@@ -1,8 +1,38 @@
-<<<<<<< HEAD
+import {
+  MAX_KEYBINDINGS_COUNT,
+  canonicalJsonDigest,
+  type KeybindingRule,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import { assert, describe, expect, it } from "vite-plus/test";
 
-import { matchesKeybindingShortcut } from "./keybindingMatching.ts";
-import { DEFAULT_KEYBINDINGS, parseKeybindingShortcut } from "./keybindings.ts";
+import {
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  compileResolvedKeybindingsConfig,
+  extractKeybindingOverrides,
+  matchesKeybindingShortcut,
+  mergeWithDefaultKeybindings,
+  parseKeybindingShortcut,
+  resolveShortcutForComposerModifier,
+} from "./keybindings.ts";
+
+it("keeps a single Mod+N default per focus context and the fork's prefix bindings", () => {
+  expect(DEFAULT_KEYBINDINGS.filter(({ key }) => key === "mod+n")).toEqual([
+    { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
+    { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
+  ]);
+  expect(
+    DEFAULT_KEYBINDINGS.filter(
+      ({ command, when }) => command === "prefix.start" || when === "prefixActive",
+    ),
+  ).toEqual([
+    { key: "ctrl+space", command: "prefix.start" },
+    { key: "a", command: "thread.nextWaiting", when: "prefixActive" },
+    { key: "c", command: "chat.new", when: "prefixActive" },
+  ]);
+});
 
 function noteCaptureShortcut() {
   const rule = DEFAULT_KEYBINDINGS.find(({ command }) => command === "notes.capture");
@@ -121,26 +151,8 @@ describe("pair seat cycling defaults", () => {
       { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
       { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
     ]);
-||||||| 163c174803
-=======
-import {
-  MAX_KEYBINDINGS_COUNT,
-  canonicalJsonDigest,
-  type KeybindingRule,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
-
-import {
-  DEFAULT_KEYBINDINGS,
-  DEFAULT_RESOLVED_KEYBINDINGS,
-  KEYBINDINGS_DEFAULTS_DIGEST,
-  compileResolvedKeybindingsConfig,
-  extractKeybindingOverrides,
-  matchesKeybindingShortcut,
-  mergeWithDefaultKeybindings,
-  resolveShortcutForComposerModifier,
-} from "./keybindings.ts";
+  });
+});
 
 describe("KEYBINDINGS_DEFAULTS_DIGEST", () => {
   it("computes a stable deterministic hex digest that changes when defaults change", () => {
@@ -486,6 +498,5 @@ describe("extractKeybindingOverrides", () => {
     const compactSidebarOverride = extractKeybindingOverrides(standardSidebarOverride);
     expect(compactSidebarOverride.map((rule) => rule.command)).toEqual(["sidebar.toggle"]);
     expect(mergeWithDefaultKeybindings(compactSidebarOverride)).toEqual(standardSidebarOverride);
->>>>>>> 48308f146c
   });
 });

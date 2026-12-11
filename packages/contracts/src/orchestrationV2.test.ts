@@ -17,23 +17,15 @@ import {
 import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
+  OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
-<<<<<<< HEAD
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ThreadShellJson,
-  OrchestrationV2SubagentJson,
-||||||| 163c174803
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadShellJson,
-  OrchestrationV2SubagentJson,
-=======
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
->>>>>>> 48308f146c
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadShellJson,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
@@ -43,6 +35,7 @@ import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
+const decodeOrchestrationV2Command = Schema.decodeUnknownSync(OrchestrationV2Command);
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
@@ -57,7 +50,68 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
-<<<<<<< HEAD
+  describe("thread.create", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2Command);
+    const decode = Schema.decodeUnknownSync(codec);
+    const encode = Schema.encodeSync(codec);
+    const create = {
+      type: "thread.create",
+      commandId: "create-thread",
+      threadId: "thread-child",
+      projectId: "project-test",
+      title: "Thread",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    };
+    const parentThreadId = "thread-parent";
+    const group = { id: "qa-1", name: "QA" };
+
+    it.each([
+      { name: "neither field", fields: {} },
+      { name: "just the parent", fields: { parentThreadId } },
+      { name: "just the group", fields: { group } },
+      { name: "both fields", fields: { parentThreadId, group } },
+      { name: "minimum group lengths", fields: { group: { id: "a", name: "x" } } },
+      {
+        name: "maximum group lengths",
+        fields: { group: { id: "a".repeat(64), name: "x".repeat(80) } },
+      },
+    ])("keeps $name in the command on decode and encode", ({ fields }) => {
+      const command = { ...create, ...fields };
+      expect(decode(command)).toStrictEqual(command);
+      expect(encode(decode(command))).toStrictEqual(command);
+    });
+
+    it("decodes a null wire group as undefined and rejects it in a runtime command", () => {
+      const input = { ...create, parentThreadId, group: null };
+      expect(decode(input)).toStrictEqual({ ...create, parentThreadId, group: undefined });
+      expect(() => decodeOrchestrationV2Command(input)).toThrow();
+    });
+
+    it.each([
+      { parentThreadId: "" },
+      { parentThreadId: "  " },
+      { parentThreadId: 0 },
+      { parentThreadId: null },
+      { group: { name: "QA" } },
+      { group: { id: "qa-1" } },
+      { group: { id: "", name: "QA" } },
+      { group: { id: "qa-1", name: "" } },
+      { group: { id: "qa-1", name: "  " } },
+      { group: { id: "qa/1", name: "QA" } },
+      { group: { id: "qa-1", name: "QA\nTeam" } },
+      { group: { id: "a".repeat(65), name: "QA" } },
+      { group: { id: "qa-1", name: "x".repeat(81) } },
+    ])("rejects malformed optional fields %j", (fields) => {
+      expect(() => decode({ ...create, ...fields })).toThrow();
+    });
+  });
+
   it.each([
     "pluginCards.subscribeThread",
     "pluginCards.subscribeLive",
@@ -108,25 +162,6 @@ describe("orchestration V2 contracts", () => {
     expect(WsRpcGroup.requests.has(method)).toBe(true);
   });
 
-  it("preserves trailing spaces in file search result paths on the wire", () => {
-    const codec = Schema.toCodecJson(OrchestrationV2FileSearchResult);
-    const result = { fileName: "docs/Release notes.md ", line: 3 };
-    const encoded = Schema.encodeSync(codec)(result);
-    expect(encoded).toEqual(result);
-    expect(Schema.decodeSync(codec)(result)).toEqual(result);
-  });
-
-||||||| 163c174803
-  it("preserves trailing spaces in file search result paths on the wire", () => {
-    const codec = Schema.toCodecJson(OrchestrationV2FileSearchResult);
-    const result = { fileName: "docs/Release notes.md ", line: 3 };
-    const encoded = Schema.encodeSync(codec)(result);
-    expect(encoded).toEqual(result);
-    expect(Schema.decodeSync(codec)(result)).toEqual(result);
-  });
-
-=======
->>>>>>> 48308f146c
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
@@ -496,7 +531,6 @@ describe("orchestration V2 contracts", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("thread shells", () => {
   const shell = {
     id: "thread-test",
@@ -529,13 +563,6 @@ describe("thread shells", () => {
     settledAt: null,
     deletedAt: null,
   };
-
-  it("reads a thread whose open stats this build cannot read, without them", () => {
-    const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
-    const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
-    expect(decode({ ...shell, opens }).opens).toEqual(opens);
-    expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
-  });
 
   describe.each([
     {
@@ -739,49 +766,6 @@ describe("command presentation item JSON", () => {
   });
 });
 
-||||||| 163c174803
-describe("thread open stats", () => {
-  it("reads a thread whose open stats this build cannot read, without them", () => {
-    const shell = {
-      id: "thread-test",
-      projectId: "project-test",
-      title: "Thread",
-      providerInstanceId: "codex",
-      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: "thread-test", parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdBy: "user",
-      creationSource: "mobile",
-      latestRunId: null,
-      activeRunId: null,
-      status: "idle",
-      pendingRuntimeRequest: null,
-      latestVisibleMessage: null,
-      latestUserMessageAt: null,
-      hasActionableProposedPlan: false,
-      itemCount: 0,
-      visibleItemCount: 0,
-      createdAt: "2026-10-01T00:00:00.000Z",
-      updatedAt: "2026-10-01T00:00:00.000Z",
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      deletedAt: null,
-    };
-    const decode = Schema.decodeUnknownSync(OrchestrationV2ThreadShellJson);
-    const opens = { openedAt: 1, score: 1, picks: [{ query: "upl", at: 1 }] };
-    expect(decode({ ...shell, opens }).opens).toEqual(opens);
-    expect(decode({ ...shell, opens: { openedAt: "2026-10-01", score: 1 } }).opens).toBeNull();
-  });
-});
-
-=======
->>>>>>> 48308f146c
 describe("background work kinds from older or newer servers", () => {
   const storedNotification = (source: unknown) => ({
     id: "notification",
@@ -980,36 +964,14 @@ describe("withMessageSenderNote", () => {
     senderThreadId: ThreadId.make("t"),
   } as const;
   it.each([
-<<<<<<< HEAD
     [
       thread,
       "Hi",
       '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]\n\nHi',
     ],
-    [thread, "", '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]'],
-||||||| 163c174803
-    [thread, "Hi", '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]\n\nHi'],
-    [thread, "", '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]'],
-=======
-    [thread, "Hi", '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]\n\nHi'],
->>>>>>> 48308f146c
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
     [
-<<<<<<< HEAD
-      thread,
-      "$25 left",
-      '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]\n\n$25 left',
-    ],
-    [
-||||||| 163c174803
-      thread,
-      "$25 left",
-      '[RuCode: the agent in RuCode thread "t" sent this message, not the user.]\n\n$25 left',
-    ],
-    [
-=======
->>>>>>> 48308f146c
       {
         createdBy: "agent",
         creationSource: "mcp",

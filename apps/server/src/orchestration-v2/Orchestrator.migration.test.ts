@@ -18,48 +18,8 @@ import { importedThreadRows } from "../project/AgentSessionImporter.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { shouldPrepareLegacyImportHandoff } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-
-it("reissues imported context until a V2 run completes", () => {
-  assert.isTrue(
-    shouldPrepareLegacyImportHandoff({
-      historyOrigin: "v1_import",
-      hasCompletedRun: false,
-      legacyImportItemCount: 2,
-    }),
-  );
-  assert.isFalse(
-    shouldPrepareLegacyImportHandoff({
-      historyOrigin: "v1_import",
-      hasCompletedRun: false,
-      legacyImportItemCount: 2,
-      hasNativeHistory: true,
-    }),
-  );
-  assert.isFalse(
-    shouldPrepareLegacyImportHandoff({
-      historyOrigin: "v1_import",
-      hasCompletedRun: true,
-      legacyImportItemCount: 2,
-    }),
-  );
-  assert.isFalse(
-    shouldPrepareLegacyImportHandoff({
-      historyOrigin: undefined,
-      hasCompletedRun: false,
-      legacyImportItemCount: 2,
-    }),
-  );
-  assert.isFalse(
-    shouldPrepareLegacyImportHandoff({
-      historyOrigin: "v1_import",
-      hasCompletedRun: false,
-      legacyImportItemCount: 0,
-    }),
-  );
-});
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CLAUDE_INSTANCE = ProviderInstanceId.make("claudeAgent");

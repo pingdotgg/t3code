@@ -92,12 +92,8 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-<<<<<<< HEAD
 import * as ProviderSessionKeepAlive from "./ProviderSessionKeepAlive.ts";
-||||||| 163c174803
-=======
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
->>>>>>> 48308f146c
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -1912,27 +1908,12 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-<<<<<<< HEAD
-          const hasPendingBackgroundWork =
-||||||| 163c174803
-          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined
-=======
           const hasPendingRuntimeWork =
->>>>>>> 48308f146c
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-<<<<<<< HEAD
-          // Closing now would skip the archive of a child whose parent has not taken its result.
-          const hasPendingDelegatedChildResult =
-            !hasPendingBackgroundWork &&
-||||||| 163c174803
-                )) ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-=======
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
@@ -1940,11 +1921,10 @@ export const layerWithOptions = (
           const hasListeningAgentServer = runtimeProcessBound
             ? false
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
-          const hasPendingWork =
-            hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
->>>>>>> 48308f146c
+          // Closing now would skip the archive of a child whose parent has not taken its result.
+          const hasPendingDelegatedChildResult =
+            !hasPendingRuntimeWork &&
+            !hasListeningAgentServer &&
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
                 delegatedChildArchive(threadId).pipe(
@@ -1952,11 +1932,13 @@ export const layerWithOptions = (
                 ),
               ),
             );
-          const reason = hasPendingBackgroundWork
+          const reason = hasPendingRuntimeWork
             ? "background_work"
-            : hasPendingDelegatedChildResult
-              ? "delegated_child_result"
-              : yield* getKeepAliveReason(entry);
+            : hasListeningAgentServer
+              ? "listening_agent_server"
+              : hasPendingDelegatedChildResult
+                ? "delegated_child_result"
+                : yield* getKeepAliveReason(entry);
           if (reason !== null) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;

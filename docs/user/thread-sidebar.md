@@ -22,35 +22,21 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 - **Send and go to next** (web/desktop): Press the same shortcut in an existing idle thread to send and open the next thread in the list. After the last thread, it opens a new thread. If your send shortcut already requires `Cmd/Ctrl+Enter`, add `Shift`.
 - **Same prompt, multiple models** (web/desktop, Git projects): `Shift`-click models in a new thread's model picker to select several. Sending starts a separate thread and worktree for each model.
 
-<<<<<<< HEAD
-## Organize threads
-||||||| 163c174803
-## Sidebar layout and organization
-=======
 ## Move a thread on the same machine
 
 Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them.
 
-If a turn fails because its workspace folder is missing, T3 pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
+If a turn fails because its workspace folder is missing, RuCode pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
 
 - **Change project folder** opens the folder picker on the thread's machine. Threads that use the project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's workspace.
 - **Continue without project** moves only this thread to an empty folder managed by RuCode. Use **Move to project…** when you want to attach it to a project again.
 
-## Sidebar layout and organization
->>>>>>> 48308f146c
+## Organize threads
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
-<<<<<<< HEAD
-- **Pin and reorder**: Pin a thread from its menu (on web and desktop, also from the pin button that appears when you hover or focus its card), or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
-- **Undo** (web/desktop) is available for about five seconds in the sidebar footer after unpinning, settling, snoozing, archiving, or discarding a draft. You can also press `mod+z`.
-||||||| 163c174803
-- **Pin and reorder**: Pin a thread from its menu (on web and desktop, also from the pin button that appears when you hover or focus its card), or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
-- **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
-=======
 - **Pin and reorder**: Pin a thread from its menu or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
-- **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
->>>>>>> 48308f146c
+- **Undo** (web/desktop) is available for about five seconds in the sidebar footer after unpinning, settling, snoozing, archiving, or discarding a draft. You can also press `mod+z`.
 - **Titles**: Choose **Regenerate title** from a thread's menu, or customize title style in **Settings → Threads → Text generation → Thread title instructions** (global or per-project).
 
 ### Working section (beta)
@@ -88,32 +74,15 @@ The header menu and the Settings switch change the same setting. The switch turn
 
 ### Group threads by project (beta)
 
-<<<<<<< HEAD
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. This is separate from **Project grouping**, which decides what counts as one project. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. This is separate from **Project grouping**, which decides what counts as one project. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works).
 
 ### See what is waiting for you
 
-A thread that needs you shows a status word on its row:
-
-- **Approval**: the agent wants permission to run something.
-- **Input**: the agent asked you a question.
-- **Decision**: a [dispatch run](./dispatch-runs.md) is waiting for your call.
-- **Request**: a [guest](./guest-links.md) sent a message that waits for you.
-- **Failed**: the last run failed and you have not opened the thread since.
-- **Limited**: the provider's usage limit stopped the thread (see [usage limits](#usage-limits-subagents-and-thread-details)).
-
-When a subagent needs approval or input, its parent thread shows **Approval** or **Input**, so you can find it without opening the subagent.
-
-The sidebar header shows **N waiting** when anything needs you. It counts Approval, Input, Request, Decision and unseen Failed threads, and selecting it filters every section to those threads in place; select it again to clear the filter. **Limited** appears on its row but is never counted or included in the filter, because it clears by itself when the limit resets. Opening a failed thread clears its **Failed** count.
+Use **N waiting** in the sidebar header to filter every section to threads that need your attention. Select it again to clear the filter. The count includes approvals, questions, [guest requests](./guest-links.md), [dispatch](./dispatch-runs.md) **Decision** requests, and failures you have yet to open. A subagent's approval or question also appears on its parent thread. Provider limits appear on the thread and stay out of the count because they clear on their own.
 
 ### Open the Board
 
 On web and desktop, select **Board** in the sidebar to see open dispatch initiatives and their progress. Select an initiative to open its board.
-||||||| 163c174803
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
-=======
-Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works).
->>>>>>> 48308f146c
 
 ## Settle, snooze, and archive
 

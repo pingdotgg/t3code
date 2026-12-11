@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-<<<<<<< HEAD
-import { buildProjectActionsPrompt, buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
-||||||| 163c174803
-import { buildThreadTitlePrompt } from "./textGenerationPrompts.ts";
-=======
-import { buildPrContentPrompt } from "./textGenerationPrompts.ts";
->>>>>>> 48308f146c
+import { buildPrContentPrompt, buildProjectActionsPrompt } from "./textGenerationPrompts.ts";
 import { normalizeCliError } from "./textGenerationUtils.ts";
 
 describe("normalizeCliError", () => {

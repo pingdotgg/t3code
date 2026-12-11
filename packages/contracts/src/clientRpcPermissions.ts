@@ -71,12 +71,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Writing a guide runs a model on this environment's providers, which reading one does not.
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
-<<<<<<< HEAD
   [WS_METHODS.projectActionsSuggest]: AuthSettingsWriteScope,
-||||||| 163c174803
-=======
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
->>>>>>> 48308f146c
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,

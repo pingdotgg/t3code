@@ -114,21 +114,15 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
-<<<<<<< HEAD
-export function fromRunner(name: string, run: Runner) {
-||||||| 163c174803
-export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
-=======
 export function fromRunner(
   name: string,
   runner: Runner,
   options?: { readonly timesResponse?: boolean },
-): ProviderTextGeneration {
+) {
   const run: Runner = options?.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
 
->>>>>>> 48308f146c
   const generateCommitMessage: ProviderTextGeneration["generateCommitMessage"] = Effect.fn(
     `${name}.generateCommitMessage`,
   )(function* (input) {

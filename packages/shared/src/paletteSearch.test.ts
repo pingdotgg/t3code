@@ -306,6 +306,14 @@ describe("scoreThreadSearch", () => {
 });
 
 describe("scoreThreadSearch beyond Latin text and titles", () => {
+  it("matches a joined title prefix from the first word", () => {
+    expect(rankTitles("rucodev", [thread("RuCode vs Gemini")])).toEqual(["RuCode vs Gemini"]);
+    expect(rankTitles("t3co", [thread("T3 Connect Tunnel Review")])).toEqual([
+      "T3 Connect Tunnel Review",
+    ]);
+    expect(rankTitles("t3co", [thread("Review the T3 Connect Tunnel")])).toEqual([]);
+  });
+
   it("leaves out a row whose words only meet across unrelated fields", () => {
     const scattered = thread("eMudhra certificate update request", {
       pullRequests: [
@@ -339,164 +347,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     );
   });
 
-<<<<<<< HEAD
-  it("says which field matched when the title does not", () => {
-    const subject = thread("Trim model lists", {
-      branch: "t3/cleanup-payloads",
-      pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
-    });
-    for (const query of ["#22889", "pr 22889", "pr22889", "pull request #22889"]) {
-      expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.(), query).toEqual({
-        field: "pull-request",
-        label: "PR",
-        text: "#22889 Smaller MCP payloads",
-        ranges: [{ start: 1, end: 6 }],
-      });
-    }
-    // The app's own worktree prefix is not part of what the branch says.
-    expect(scoreThreadSearch("cleanup", subject, NOW)?.explain?.()).toEqual({
-      field: "branch",
-      label: "Branch",
-      text: "cleanup-payloads",
-      ranges: [{ start: 0, end: 7 }],
-    });
-    expect(scoreThreadSearch("trim", subject, NOW)?.explain?.()).toBeUndefined();
-    // Nor is it in the flat t3-<hex> form used when a `t3` branch blocks nested refs.
-    const flat = thread("Add search", { branch: "t3-abcd1234" });
-    expect(scoreThreadSearch("t3", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("t3 connect", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("abcd1234", flat, NOW)).not.toBeNull();
-    for (const query of ["t3-abcd", "t3-abcd1234 connect", "connect t3-abcd1234"]) {
-      expect(scoreThreadSearch(query, { ...flat, projectTitle: "connect" }, NOW)).not.toBeNull();
-    }
-  });
-
-  it("reads letters and numbers typed together, without forgiving typos in numbers", () => {
-    const threads = [
-      thread("Upgrade to pnpm 12"),
-      thread("GPT-5 eval"),
-      thread("iOS 26 support"),
-      thread("Other"),
-    ];
-    expect(rankTitles("pnpm12", threads)).toEqual(["Upgrade to pnpm 12"]);
-    expect(rankTitles("gpt5", threads)).toEqual(["GPT-5 eval"]);
-    expect(rankTitles("ios26", threads)).toEqual(["iOS 26 support"]);
-    expect(rankTitles("pnpm13", threads)).toEqual([]);
-  });
-
-  it("reads whole words typed together, but not scattered letters", () => {
-    const threads = [
-      thread("VS Code extension settings"),
-      thread("Fix UI bug in sidebar"),
-      thread("I plan to open source all of lakebed in the next few weeks"),
-    ];
-    expect(rankTitles("vscode", threads)).toEqual(["VS Code extension settings"]);
-    expect(rankTitles("fixuibug", threads)).toEqual(["Fix UI bug in sidebar"]);
-    expect(rankTitles("lint", threads)).toEqual([]);
-    // Short words before a mere prefix are a coincidence.
-    expect(rankTitles("inth", [thread("Show skill names in thread overview")])).toEqual([]);
-    expect(rankTitles("tos", [thread("Move Client State to Server")])).toEqual([]);
-    expect(rankTitles("rucodev", [thread("RuCode vs Gemini")])).toEqual(["RuCode vs Gemini"]);
-    expect(rankTitles("t3co", [thread("T3 Connect Tunnel Review")])).toEqual([
-      "T3 Connect Tunnel Review",
-    ]);
-    expect(rankTitles("t3co", [thread("Review the T3 Connect Tunnel")])).toEqual([]);
-    expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
-    // A pasted query with a separate accent mark matches the composed title.
-    expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
-    // Three letters of the last word are enough, as it is typed.
-    expect(rankTitles("gomod", [thread("Migrate to Go modules")])).toEqual([
-      "Migrate to Go modules",
-    ]);
-    // Joined words beat an earlier match inside a word.
-    expect(scoreThreadSearch("vscode", thread("Fixvscode and VS Code"), NOW)?.quality).toBe(0.6);
-    // A strong match elsewhere does not hide joined words.
-    expect(
-      rankTitles("vscode", [
-        thread("VS Code remote support"),
-        thread("Old work", { branch: "vscode", activityAt: NOW - 400 * DAY }),
-      ]),
-    ).toContain("VS Code remote support");
-  });
-
-||||||| 163c174803
-  it("says which field matched when the title does not", () => {
-    const subject = thread("Trim model lists", {
-      branch: "t3/cleanup-payloads",
-      pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
-    });
-    for (const query of ["#22889", "pr 22889", "pr22889", "pull request #22889"]) {
-      expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.(), query).toEqual({
-        field: "pull-request",
-        label: "PR",
-        text: "#22889 Smaller MCP payloads",
-        ranges: [{ start: 1, end: 6 }],
-      });
-    }
-    // The app's own worktree prefix is not part of what the branch says.
-    expect(scoreThreadSearch("cleanup", subject, NOW)?.explain?.()).toEqual({
-      field: "branch",
-      label: "Branch",
-      text: "cleanup-payloads",
-      ranges: [{ start: 0, end: 7 }],
-    });
-    expect(scoreThreadSearch("trim", subject, NOW)?.explain?.()).toBeUndefined();
-    // Nor is it in the flat t3-<hex> form used when a `t3` branch blocks nested refs.
-    const flat = thread("Add search", { branch: "t3-abcd1234" });
-    expect(scoreThreadSearch("t3", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("t3 connect", flat, NOW)).toBeNull();
-    expect(scoreThreadSearch("abcd1234", flat, NOW)).not.toBeNull();
-    for (const query of ["t3-abcd", "t3-abcd1234 connect", "connect t3-abcd1234"]) {
-      expect(scoreThreadSearch(query, { ...flat, projectTitle: "connect" }, NOW)).not.toBeNull();
-    }
-  });
-
-  it("reads letters and numbers typed together, without forgiving typos in numbers", () => {
-    const threads = [
-      thread("Upgrade to pnpm 12"),
-      thread("GPT-5 eval"),
-      thread("iOS 26 support"),
-      thread("Other"),
-    ];
-    expect(rankTitles("pnpm12", threads)).toEqual(["Upgrade to pnpm 12"]);
-    expect(rankTitles("gpt5", threads)).toEqual(["GPT-5 eval"]);
-    expect(rankTitles("ios26", threads)).toEqual(["iOS 26 support"]);
-    expect(rankTitles("pnpm13", threads)).toEqual([]);
-  });
-
-  it("reads whole words typed together, but not scattered letters", () => {
-    const threads = [
-      thread("VS Code extension settings"),
-      thread("Fix UI bug in sidebar"),
-      thread("I plan to open source all of lakebed in the next few weeks"),
-    ];
-    expect(rankTitles("vscode", threads)).toEqual(["VS Code extension settings"]);
-    expect(rankTitles("fixuibug", threads)).toEqual(["Fix UI bug in sidebar"]);
-    expect(rankTitles("lint", threads)).toEqual([]);
-    // Short words before a mere prefix are a coincidence.
-    expect(rankTitles("inth", [thread("Show skill names in thread overview")])).toEqual([]);
-    expect(rankTitles("tos", [thread("Move Client State to Server")])).toEqual([]);
-    expect(rankTitles("t3co", [thread("RuCode vs Gemini")])).toEqual(["RuCode vs Gemini"]);
-    expect(rankTitles('"sidebar lag"', [thread("Fix sidebar lag")])).toEqual(["Fix sidebar lag"]);
-    // A pasted query with a separate accent mark matches the composed title.
-    expect(rankTitles("cafe\u0301", [thread("Café menu")])).toEqual(["Café menu"]);
-    // Three letters of the last word are enough, as it is typed.
-    expect(rankTitles("gomod", [thread("Migrate to Go modules")])).toEqual([
-      "Migrate to Go modules",
-    ]);
-    // Joined words beat an earlier match inside a word.
-    expect(scoreThreadSearch("vscode", thread("Fixvscode and VS Code"), NOW)?.quality).toBe(0.6);
-    // A strong match elsewhere does not hide joined words.
-    expect(
-      rankTitles("vscode", [
-        thread("VS Code remote support"),
-        thread("Old work", { branch: "vscode", activityAt: NOW - 400 * DAY }),
-      ]),
-    ).toContain("VS Code remote support");
-  });
-
-=======
->>>>>>> 48308f146c
   it("matches a query in double quotes only as whole words together, as typed", () => {
     const threads = [
       thread("Fix sidebar lag"),

@@ -776,7 +776,6 @@ const settledEvent = (thread: OrchestrationV2AppThread): OrchestrationV2DomainEv
 });
 
 describe("ThreadSettlementServiceV2 worker", () => {
-<<<<<<< HEAD
   it.effect("stamps automatic command ids on quiet, merged, and delegated settlements", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
@@ -838,67 +837,6 @@ describe("ThreadSettlementServiceV2 worker", () => {
     }),
   );
 
-  it.effect("skips settings and PR decisions for recent branchless threads", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(NOW));
-      const threads = Array.from({ length: 32 }, (_, index) =>
-        makeThread(`recent-${index}`, {
-          updatedAt: DateTime.makeUnsafe(NOW),
-          latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - 2 * DAY_MS),
-        }),
-      );
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot(threads),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        assert.deepEqual(yield* Ref.get(fixture.commands), []);
-        assert.deepEqual(yield* Ref.get(fixture.branchCalls), []);
-        assert.equal(yield* Ref.get(fixture.settingsReadCount), 2);
-        yield* fixture.updateSettings({ sidebarAutoSettleAfterDays: 1 });
-        yield* Queue.take(fixture.snapshotReads);
-        yield* service.drain;
-        assert.deepEqual(
-          new Set((yield* Ref.get(fixture.commands)).map((command) => command.threadId)),
-          new Set(threads.map((thread) => thread.id)),
-        );
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  );
-||||||| 163c174803
-  it.effect("skips settings and PR decisions for recent branchless threads", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(NOW));
-      const threads = Array.from({ length: 32 }, (_, index) =>
-        makeThread(`recent-${index}`, {
-          updatedAt: DateTime.makeUnsafe(NOW),
-          latestUserMessageAt: DateTime.makeUnsafe(Date.parse(NOW) - 2 * DAY_MS),
-        }),
-      );
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot(threads),
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 3 },
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        assert.deepEqual(yield* Ref.get(fixture.commands), []);
-        assert.deepEqual(yield* Ref.get(fixture.branchCalls), []);
-        assert.equal(yield* Ref.get(fixture.settingsReadCount), 2);
-        yield* fixture.updateSettings({ sidebarAutoSettleAfterDays: 1 });
-        yield* Queue.take(fixture.snapshotReads);
-        yield* service.drain;
-        assert.deepEqual(
-          new Set((yield* Ref.get(fixture.commands)).map((command) => command.threadId)),
-          new Set(threads.map((thread) => thread.id)),
-        );
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  );
-=======
->>>>>>> 48308f146c
   it.effect("settles a merged pull request stored only in the thread links", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

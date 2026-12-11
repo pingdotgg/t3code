@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ProviderTurnId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   type LaunchFenceHold,
   type OrchestrationV2Command,
@@ -260,6 +261,68 @@ it.effect("refuses an atomic thread create with its first message", () =>
   ),
 );
 
+it.effect("retries a refused scheduled dispatch without releasing a held follow-up", () =>
+  withFence((hold) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:scheduled");
+      const scheduledTaskId = ScheduledTaskId.make("task:scheduled");
+      yield* orchestrator.dispatch(createThread(threadId));
+      yield* orchestrator.dispatch(send(threadId, "active"));
+      yield* orchestrator.dispatch(send(threadId, "follow-up", { type: "queue_after_active" }));
+      const [active, queued] = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs;
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:scheduled-active-completed"),
+        type: "run.updated",
+        threadId,
+        runId: active!.id,
+        occurredAt: now,
+        payload: { ...active!, status: "completed", completedAt: now },
+      });
+      const heldFollowUp = { ...queued!, queueHeld: true as const };
+      yield* projections.apply({
+        id: EventId.make("event:scheduled-follow-up-held"),
+        type: "run.updated",
+        threadId,
+        runId: heldFollowUp.id,
+        occurredAt: now,
+        payload: heldFollowUp,
+      });
+      const command = {
+        ...send(threadId, "scheduled-prompt", { type: "queue_after_active" }),
+        scheduledTaskId,
+      };
+
+      yield* Ref.set(hold, closed);
+      assert.equal(
+        (yield* orchestrator.dispatch(command).pipe(Effect.flip))._tag,
+        "LaunchFenceHeldError",
+      );
+      yield* assertUncommitted(command.commandId);
+
+      yield* Ref.set(hold, null);
+      const accepted = yield* orchestrator.dispatch(command);
+      const { messages, runs } = yield* orchestrator.getThreadRecords(threadId, [
+        "messages",
+        "runs",
+      ]);
+      assert.deepEqual(runs[1], heldFollowUp);
+      assert.deepEqual(
+        runs.map(({ status }) => status),
+        ["completed", "queued", "starting"],
+      );
+      assert.equal(
+        messages.find(({ id }) => id === command.messageId)?.scheduledTaskId,
+        scheduledTaskId,
+      );
+      assert.equal((yield* orchestrator.dispatch(command)).sequence, accepted.sequence);
+      assert.equal(yield* orchestrator.getThreadEventSequence(threadId), accepted.sequence);
+    }),
+  ),
+);
+
 it.effect("reads the fence after a blocked launch acquires the thread lock", () =>
   withFence((hold) =>
     Effect.gen(function* () {
@@ -413,6 +476,42 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)("accepts %s while held
       assert.equal(
         (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[0]?.status,
         "interrupted",
+      );
+    }),
+  ),
+);
+
+it.effect("accepts an automatic interrupt that reaches an already settled run while held", () =>
+  withFence((hold) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:interrupt-settled");
+      yield* orchestrator.dispatch(createThread(threadId));
+      yield* orchestrator.dispatch(send(threadId, "settle-before-interrupt"));
+      const [run] = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs;
+      const interrupt = {
+        type: "run.interrupt",
+        commandId: CommandId.make("interrupt-first"),
+        threadId,
+        runId: run!.id,
+      } as const;
+      const before = yield* orchestrator.dispatch(interrupt);
+      yield* Ref.set(hold, closed);
+      const result = yield* orchestrator.dispatch({
+        ...interrupt,
+        commandId: CommandId.make("interrupt-settled"),
+        allowAlreadySettled: true,
+      });
+      assert.deepEqual(result.storedEvents, []);
+      assert.equal(result.sequence, before.sequence);
+      assert.equal(
+        (yield* orchestrator
+          .dispatch({
+            ...interrupt,
+            commandId: CommandId.make("interrupt-strict"),
+          })
+          .pipe(Effect.flip))._tag,
+        "OrchestratorDispatchError",
       );
     }),
   ),

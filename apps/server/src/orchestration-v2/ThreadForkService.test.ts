@@ -152,7 +152,6 @@ it.effect.each([
         threadId: ThreadId.make("linked-parent"),
         title: "Linked parent",
       },
-<<<<<<< HEAD
       ...(from
         ? {
             handedOffFrom: {
@@ -172,8 +171,6 @@ it.effect.each([
             },
           }
         : {}),
-||||||| 163c174803
-=======
       handoff: {
         state: "departed",
         handoffId: "handoff:fork-source",
@@ -181,7 +178,6 @@ it.effect.each([
         label: "Linked laptop",
         threadId: ThreadId.make("linked-moved-source"),
       },
->>>>>>> 48308f146c
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
@@ -200,13 +196,9 @@ it.effect.each([
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
-<<<<<<< HEAD
     assert.notProperty(result.targetThread, "handedOffFrom");
     assert.notProperty(result.targetThread, "handedOffTo");
-||||||| 163c174803
-=======
     assert.isUndefined(result.targetThread.handoff);
->>>>>>> 48308f146c
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);

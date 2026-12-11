@@ -12,18 +12,13 @@ import type {
 import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-<<<<<<< HEAD
 import {
   projectRunAttentionAwareness,
   projectThreadAwarenessV2,
   runAttentionClearedSlugs,
   runNeedsAttention,
+  subagentUserWait,
 } from "./agentAwareness.ts";
-||||||| 163c174803
-import { projectThreadAwarenessV2 } from "./agentAwareness.ts";
-=======
-import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
->>>>>>> 48308f146c
 
 const NOW = "2026-05-22T12:00:00.000Z";
 

@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { toolActivityFaviconUrl } from "./favicon.ts";
 
-<<<<<<< HEAD
 const PNG_DATA_URL = "data:image/png;base64,iVBORw0KGgo=";
 const DARK_PNG_DATA_URL = "data:image/png;base64,ZGFyaw==";
 const PAGE_URL = "https://example.com/docs";
@@ -11,31 +10,6 @@ const VISITED_PAGE_URLS = [
   "http://localhost:5173/app",
   "https://github.com/x/y",
 ];
-||||||| 163c174803
-describe("faviconUrlForOrigin", () => {
-  it("sends only the public hostname and requested size, never the port", () => {
-    expect(faviconUrlForOrigin("https://github.com:8443/pingdotgg/t3code?private=query", 64)).toBe(
-      "https://www.google.com/s2/favicons?domain=github.com&sz=64",
-    );
-  });
-
-  // regression: #5838 no favicon request for missing or non-http origins
-  it.each([null, "invalid URL", "file:///tmp/private"])(
-    "rejects an invalid or unsupported origin %s",
-    (origin) => {
-      expect(faviconUrlForOrigin(origin)).toBeNull();
-    },
-  );
-});
-=======
-describe("faviconUrlForOrigin", () => {
-  it("sends only the public hostname and requested size, never the port", () => {
-    expect(faviconUrlForOrigin("https://github.com:8443/pingdotgg/t3code?private=query", 64)).toBe(
-      "https://www.google.com/s2/favicons?domain=github.com&sz=64",
-    );
-  });
-});
->>>>>>> 48308f146c
 
 describe("toolActivityFaviconUrl", () => {
   it("computes no remote icon address for a visited website in either appearance", () => {
@@ -77,7 +51,6 @@ describe("toolActivityFaviconUrl", () => {
       PNG_DATA_URL,
     );
   });
-<<<<<<< HEAD
 
   it("prefers the inline dark icon in dark appearance when both inline icons are present", () => {
     const icon = { pageUrl: PAGE_URL, faviconUrl: PNG_DATA_URL, faviconUrlDark: DARK_PNG_DATA_URL };
@@ -145,22 +118,4 @@ describe("toolActivityFaviconUrl", () => {
       toolActivityFaviconUrl({ pageUrl: PAGE_URL, faviconUrl: "not a url" }, "light"),
     ).toBeNull();
   });
-||||||| 163c174803
-
-  it("accepts provider-supplied image URLs but rejects extension URLs", () => {
-    expect(
-      toolActivityFaviconUrl(
-        { pageUrl: "https://example.com/docs", faviconUrl: "https://example.com/icon.png" },
-        "light",
-      ),
-    ).toBe("https://example.com/icon.png");
-    expect(
-      toolActivityFaviconUrl(
-        { pageUrl: "https://example.com/docs", faviconUrl: "chrome-extension://example/_favicon/" },
-        "light",
-      ),
-    ).toBe("https://example.com/favicon.ico");
-  });
-=======
->>>>>>> 48308f146c
 });

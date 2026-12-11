@@ -8,36 +8,6 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 
 ## Common composer shortcuts
 
-<<<<<<< HEAD
-| Action                      | Default           | Notes                                                              |
-| --------------------------- | ----------------- | ------------------------------------------------------------------ |
-| Start / finish dictation    | `mod+shift+d`     | `Esc` discards. See [Voice input](./voice-input.md).               |
-| Opposite queue/steer action | `mod+Enter`       | Uses the non-default follow-up behavior while a turn runs.         |
-| Start thread in background  | `mod+Alt+Enter`   | Also `mod+Enter` in a new thread; opens a fresh draft immediately. |
-| Send first queued message   | `mod+Shift+Enter` | Steers if running, or starts a turn if stopped.                    |
-| Pick model                  | `mod+shift+m`     | `mod+shift+up/down` switches providers inside the picker.          |
-| Pick host / environment     | `mod+shift+h`     | Bind **Composer: Cycle Host** to step without a menu.              |
-| Pick effort                 | `mod+shift+e`     | Bind **Increase/Decrease Effort** to step without a menu.          |
-| Pick permissions            | `mod+shift+a`     |                                                                    |
-| Pick workspace mode         | `mod+shift+x`     | `mod+shift+l` reuses the previous worktree directly.               |
-| Pick Git branch             | `mod+shift+g`     |                                                                    |
-| **Composer: Attach note**   | `alt+shift+n`     | Opens the note picker when a terminal doesn't have focus.          |
-
-The `composer.attachNote` shortcut is offered in threads with a project on an environment that supports issues. Otherwise, the keypress passes through. See [Attach notes to a message](./notes.md#attach-notes-to-a-message).
-||||||| 163c174803
-| Action                      | Default           | Notes                                                              |
-| --------------------------- | ----------------- | ------------------------------------------------------------------ |
-| Start / finish dictation    | `mod+shift+d`     | `Esc` discards. See [Voice input](./voice-input.md).               |
-| Opposite queue/steer action | `mod+Enter`       | Uses the non-default follow-up behavior while a turn runs.         |
-| Start thread in background  | `mod+Alt+Enter`   | Also `mod+Enter` in a new thread; opens a fresh draft immediately. |
-| Send first queued message   | `mod+Shift+Enter` | Steers if running, or starts a turn if stopped.                    |
-| Pick model                  | `mod+shift+m`     | `mod+shift+up/down` switches providers inside the picker.          |
-| Pick host / environment     | `mod+shift+h`     | Bind **Composer: Cycle Host** to step without a menu.              |
-| Pick effort                 | `mod+shift+e`     | Bind **Increase/Decrease Effort** to step without a menu.          |
-| Pick permissions            | `mod+shift+a`     |                                                                    |
-| Pick workspace mode         | `mod+shift+x`     | `mod+shift+l` reuses the previous worktree directly.               |
-| Pick Git branch             | `mod+shift+g`     |                                                                    |
-=======
 | Action                      | Default         | Notes                                                                                                                                    |
 | --------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Start / finish dictation    | `mod+shift+d`   | `Esc` discards. See [Voice input](./voice-input.md).                                                                                     |
@@ -51,7 +21,9 @@ The `composer.attachNote` shortcut is offered in threads with a project on an en
 | Pick permissions            | `mod+shift+a`   |                                                                                                                                          |
 | Pick workspace mode         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
 | Pick Git branch             | `mod+shift+g`   |                                                                                                                                          |
->>>>>>> 48308f146c
+| **Composer: Attach note**   | `alt+shift+n`   | Opens the note picker when a terminal doesn't have focus.                                                                                |
+
+The `composer.attachNote` shortcut is offered in threads with a project on an environment that supports issues. Otherwise, the keypress passes through. See [Attach notes to a message](./notes.md#attach-notes-to-a-message).
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
 

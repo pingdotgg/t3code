@@ -8,18 +8,12 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-<<<<<<< HEAD
 import {
   RELEASE_SOURCE_GIT_URL,
   cliReleaseDownloadBaseUrl,
   devBuildCommitOf,
 } from "@t3tools/shared/cliRelease";
-||||||| 163c174803
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
-=======
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
->>>>>>> 48308f146c
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -1357,16 +1351,8 @@ if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; 
     WAIT_COUNT=$((WAIT_COUNT + 1))
     sleep 0.1
   done
-<<<<<<< HEAD
-  if kill -0 "$REMOTE_PID" 2>/dev/null; then
-    printf 'Remote RuCode server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
-||||||| 163c174803
-  if kill -0 "$REMOTE_PID" 2>/dev/null; then
-    printf 'Remote RuCode server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
-=======
   if managed_server_running "$REMOTE_PID"; then
     printf 'Remote RuCode server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
->>>>>>> 48308f146c
     exit 1
   fi
 fi
@@ -1458,26 +1444,13 @@ function buildRemoteSourceBuildScript(mode: RemoteRunnerMode): string {
 
 export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string {
   const mode = resolveRemoteRunnerMode(input ?? {});
+  const releaseBaseUrl = releaseDownloadRoot(input?.releaseBaseUrl);
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
-<<<<<<< HEAD
       T3_NODE_SCRIPT_PATH: shellSingleQuote(mode.kind === "node-script" ? mode.nodeScriptPath : ""),
       T3_ARCHIVE_VERSION: shellSingleQuote(input?.archiveVersion?.trim() || ""),
-      T3_RELEASE_BASE_URL: shellSingleQuote(releaseDownloadRoot(input?.releaseBaseUrl)),
-||||||| 163c174803
-      T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
-      T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
-      T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
-=======
-      T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
-      T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
-      // The download error reaches the desktop's error and trace, so it names the mirror
-      // without its credentials.
       T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
-      T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
->>>>>>> 48308f146c
       T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
       T3_INSTALL_LOCK_SCRIPT: buildRemoteInstallLockScript(),
@@ -2591,12 +2564,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         return entry;
       }
       if (Exit.isSuccess(readinessExit)) {
-<<<<<<< HEAD
         const answering =
           expectedEnvironmentId === undefined
             ? null
             : yield* fetchAnsweringEnvironmentId(entry.httpBaseUrl);
         if (answering === null || answering === expectedEnvironmentId) {
+          unverifiedTunnels.delete(entry);
           yield* Effect.logDebug("ssh.environment.tunnel.reused", {
             ...sshTargetLogFields(resolvedTarget),
             key,
@@ -2606,12 +2579,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           return entry;
         }
         yield* Effect.logWarning("ssh.environment.tunnel.existing.foreign", {
-||||||| 163c174803
-        yield* Effect.logDebug("ssh.environment.tunnel.reused", {
-=======
-        unverifiedTunnels.delete(entry);
-        yield* Effect.logDebug("ssh.environment.tunnel.reused", {
->>>>>>> 48308f146c
           ...sshTargetLogFields(resolvedTarget),
           key,
           localPort: entry.localPort,

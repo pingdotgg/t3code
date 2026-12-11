@@ -37,23 +37,9 @@ import {
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
-<<<<<<< HEAD
-  projectStoredEventForWire,
-||||||| 163c174803
-  projectStoredEventForWire,
-=======
->>>>>>> 48308f146c
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
-<<<<<<< HEAD
 import { emptyProjection, threadShellFromProjection } from "./ProjectionStore.ts";
-import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOutput";
-||||||| 163c174803
-import { threadShellFromProjection } from "./ProjectionStore.ts";
-import { MAX_TOOL_OUTPUT_IMAGES, toolOutputImages } from "@t3tools/shared/toolOutput";
-=======
-import { threadShellFromProjection } from "./ProjectionStore.ts";
->>>>>>> 48308f146c
 
 const decodeTurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const encodeTurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);

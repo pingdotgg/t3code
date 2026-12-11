@@ -18373,12 +18373,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
-<<<<<<< HEAD
           command.type === "thread.handed-off.record" ||
-||||||| 163c174803
-=======
           (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
->>>>>>> 48308f146c
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||

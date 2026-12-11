@@ -4,13 +4,9 @@ import type {
   MessageId,
   NodeId,
   OrchestrationV2Checkpoint,
-<<<<<<< HEAD
   OrchestrationV2CommandSummary,
   OrchestrationV2ConversationMessage,
-||||||| 163c174803
-=======
   OrchestrationV2CheckpointFileTotals,
->>>>>>> 48308f146c
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProjectedTurnItem,
@@ -483,7 +479,6 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
   return item.type === "checkpoint" ? capCheckpointFiles(item) : item;
 }
 
-<<<<<<< HEAD
 type CommandExecutionItem = Extract<OrchestrationV2TurnItem, { type: "command_execution" }>;
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 
@@ -527,12 +522,7 @@ export function presentClaudeCommandRecordText(
   return text === value.text ? value : { ...value, text };
 }
 
-export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-||||||| 163c174803
-export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-=======
 function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
->>>>>>> 48308f146c
   switch (item.type) {
     case "user_message":
       return presentClaudeCommandRecordText(item);
@@ -744,14 +734,10 @@ export function projectThreadProjectionForWire(
     ...projection,
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
-<<<<<<< HEAD
     messages: projection.messages.map(presentClaudeCommandRecordText),
-||||||| 163c174803
-=======
     ...(options?.compactItemBodies === true
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
       : {}),
->>>>>>> 48308f146c
     turnItems: projection.turnItems.map(project),
     visibleTurnItems: projection.visibleTurnItems.map((row) => ({
       ...row,

@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
+import { baseSshArgs, parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
 import { SshCommandError } from "./errors.ts";
 
 const encoder = new TextEncoder();
@@ -75,7 +75,6 @@ describe("ssh command", () => {
     );
   });
 
-<<<<<<< HEAD
   it.effect("overrides an alias's RemoteCommand, RequestTTY and forwards", () =>
     Effect.sync(() => {
       const target = { alias: "devbox", hostname: "devbox", username: null, port: 2222 };
@@ -99,32 +98,6 @@ describe("ssh command", () => {
     }),
   );
 
-||||||| 163c174803
-  it.effect("overrides an alias's RemoteCommand and RequestTTY", () =>
-    Effect.sync(() => {
-      assert.deepEqual(
-        baseSshArgs(
-          { alias: "devbox", hostname: "devbox", username: null, port: 2222 },
-          { batchMode: "yes" },
-        ),
-        [
-          "-o",
-          "BatchMode=yes",
-          "-o",
-          "ConnectTimeout=10",
-          "-o",
-          "RemoteCommand=none",
-          "-o",
-          "RequestTTY=no",
-          "-p",
-          "2222",
-        ],
-      );
-    }),
-  );
-
-=======
->>>>>>> 48308f146c
   // Remote servers store state under this key, so it must not change across releases.
   it.effect("derives a stable remote state key", () =>
     Effect.gen(function* () {

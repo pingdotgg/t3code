@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -23,6 +24,7 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
+const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -38,7 +40,43 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
-<<<<<<< HEAD
+describe("ServerSettings thread groups, MCP sign-ins, and reviewdesk", () => {
+  it("defaults missing settings and leaves them absent from an empty patch", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      threadGroupsEnabled: false,
+      mcpGatewayEnabled: false,
+      dismissedMcpSignIns: [],
+      reviewdeskQueueCardEnabled: false,
+    });
+    expect(decodeServerSettingsPatch({})).toStrictEqual({});
+  });
+
+  it.each([
+    { threadGroupsEnabled: true },
+    { threadGroupsEnabled: false },
+    { mcpGatewayEnabled: false, reviewdeskQueueCardEnabled: true },
+    { mcpGatewayEnabled: true, reviewdeskQueueCardEnabled: false },
+    { dismissedMcpSignIns: ["work", "personal", "work"] },
+    { dismissedMcpSignIns: [] },
+  ])("preserves the settings in %j and patches only the supplied keys", (input) => {
+    const settings = decodeServerSettings(input);
+    expect(settings).toMatchObject(input);
+    expect(encodeServerSettings(settings)).toMatchObject(input);
+    expect(decodeServerSettingsPatch(input)).toStrictEqual(input);
+  });
+
+  it.each([
+    { threadGroupsEnabled: "true" },
+    { mcpGatewayEnabled: 1 },
+    { reviewdeskQueueCardEnabled: null },
+    { dismissedMcpSignIns: "work" },
+    { dismissedMcpSignIns: ["work", 1] },
+  ])("rejects malformed settings and patches %j", (input) => {
+    expect(() => decodeServerSettings(input)).toThrow();
+    expect(() => decodeServerSettingsPatch(input)).toThrow();
+  });
+});
+
 it("defaults missing or blank Slack commands and accepts trimmed executable paths", () => {
   expect(DEFAULT_SERVER_SETTINGS.slack.command).toBe("mcp-gateway");
   expect(decodeServerSettings({}).slack.command).toBe("mcp-gateway");
@@ -58,33 +96,6 @@ it("defaults missing or blank Slack commands and accepts trimmed executable path
   expect(() => decodeServerSettings({ slack: { command: 123 } })).toThrow();
 });
 
-it("drops theme defaults from a client's settings patch", () => {
-  expect(
-    decodeClientServerSettingsPatch({
-      newWorktreesStartFromOrigin: false,
-      defaultTheme: "grove",
-      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
-      defaultAppearance: "dark",
-      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
-    }),
-  ).toEqual({ newWorktreesStartFromOrigin: false });
-});
-
-||||||| 163c174803
-it("drops theme defaults from a client's settings patch", () => {
-  expect(
-    decodeClientServerSettingsPatch({
-      newWorktreesStartFromOrigin: false,
-      defaultTheme: "grove",
-      defaultThemeSetAt: "2026-11-13T00:00:00.000Z",
-      defaultAppearance: "dark",
-      defaultAppearanceSetAt: "2026-11-13T00:00:00.000Z",
-    }),
-  ).toEqual({ newWorktreesStartFromOrigin: false });
-});
-
-=======
->>>>>>> 48308f146c
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
@@ -121,13 +132,6 @@ describe("storage cleanup settings", () => {
     expect(() =>
       decodeServerSettingsPatch({ storageCleanup: { worktreeKeepWhen: "unknown" } }),
     ).toThrow();
-  });
-});
-
-<<<<<<< HEAD
-describe("ClientSettings terminal close confirmation", () => {
-  it("keeps confirmation enabled for settings without a saved preference", () => {
-    expect(decodeClientSettings({}).confirmTerminalClose).toBe(true);
   });
 });
 
@@ -208,83 +212,6 @@ describe("ClientSettings sidebar layout", () => {
   });
 });
 
-describe("ServerSettings usage price overrides", () => {
-  const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
-
-  it("rejects empty model IDs and incomplete input/output pricing", () => {
-    for (const usagePriceOverrides of [
-      { " ": prices },
-      { "example-model": { inputCostPerMillionTokens: 2 } },
-      { "example-model": { outputCostPerMillionTokens: 8 } },
-    ]) {
-      expect(() => decodeServerSettingsPatch({ usagePriceOverrides })).toThrow();
-    }
-  });
-
-  it("ignores an invalid model filter without dropping the other settings", () => {
-    const valid = { include: [{ provider: "newer-provider", model: "orbit-1" }] };
-    expect(decodeServerSettings({ usageModelFilter: valid }).usageModelFilter).toEqual(valid);
-    const settings = decodeServerSettings({
-      usageModelFilter: { exclude: [{ model: "" }] },
-      usageModelAliases: { "drift-9": "orbit-1" },
-    });
-    expect(settings.usageModelFilter).toBeUndefined();
-    expect(settings.usageModelAliases).toEqual({ "drift-9": "orbit-1" });
-  });
-});
-
-it("drops a hand-edited non-string hidden tag and keeps the rest of the settings", () => {
-  const settings = decodeServerSettings({
-    hiddenThreadTags: ["private", 123],
-    hideTaggedThreads: true,
-  });
-  expect(settings.hiddenThreadTags).toEqual(["private"]);
-  expect(settings.hideTaggedThreads).toBe(true);
-});
-
-||||||| 163c174803
-describe("ClientSettings terminal close confirmation", () => {
-  it("keeps confirmation enabled for settings without a saved preference", () => {
-    expect(decodeClientSettings({}).confirmTerminalClose).toBe(true);
-  });
-});
-
-describe("ServerSettings usage price overrides", () => {
-  const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
-
-  it("rejects empty model IDs and incomplete input/output pricing", () => {
-    for (const usagePriceOverrides of [
-      { " ": prices },
-      { "example-model": { inputCostPerMillionTokens: 2 } },
-      { "example-model": { outputCostPerMillionTokens: 8 } },
-    ]) {
-      expect(() => decodeServerSettingsPatch({ usagePriceOverrides })).toThrow();
-    }
-  });
-
-  it("ignores an invalid model filter without dropping the other settings", () => {
-    const valid = { include: [{ provider: "newer-provider", model: "orbit-1" }] };
-    expect(decodeServerSettings({ usageModelFilter: valid }).usageModelFilter).toEqual(valid);
-    const settings = decodeServerSettings({
-      usageModelFilter: { exclude: [{ model: "" }] },
-      usageModelAliases: { "drift-9": "orbit-1" },
-    });
-    expect(settings.usageModelFilter).toBeUndefined();
-    expect(settings.usageModelAliases).toEqual({ "drift-9": "orbit-1" });
-  });
-});
-
-it("drops a hand-edited non-string hidden tag and keeps the rest of the settings", () => {
-  const settings = decodeServerSettings({
-    hiddenThreadTags: ["private", 123],
-    hideTaggedThreads: true,
-  });
-  expect(settings.hiddenThreadTags).toEqual(["private"]);
-  expect(settings.hideTaggedThreads).toBe(true);
-});
-
-=======
->>>>>>> 48308f146c
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({
@@ -419,30 +346,6 @@ describe("provider enabled defaults", () => {
   });
 });
 
-<<<<<<< HEAD
-describe("ServerSettings worktree defaults", () => {
-  it("defaults the thread env mode to inherit and keeps stored values", () => {
-    expect(decodeServerSettings({}).defaultThreadEnvMode).toBeNull();
-    expect(decodeServerSettings({ defaultThreadEnvMode: "worktree" }).defaultThreadEnvMode).toBe(
-      "worktree",
-    );
-    expect(
-      decodeServerSettings({ defaultThreadEnvMode: "remote" }).defaultThreadEnvMode,
-    ).toBeNull();
-    expect(
-      decodeServerSettingsPatch({ defaultThreadEnvMode: null }).defaultThreadEnvMode,
-    ).toBeNull();
-  });
-
-  it("keeps an inherited thread env mode off the wire for older clients", () => {
-    const encode = Schema.encodeSync(ServerSettings);
-    expect("defaultThreadEnvMode" in encode(decodeServerSettings({}))).toBe(false);
-    expect(
-      encode(decodeServerSettings({ defaultThreadEnvMode: "worktree" })).defaultThreadEnvMode,
-    ).toBe("worktree");
-  });
-});
-
 describe("ServerSettings notes directory", () => {
   it.each([
     { name: "absent", input: {}, expected: {} },
@@ -523,32 +426,6 @@ describe("ServerSettings notes directory", () => {
   });
 });
 
-||||||| 163c174803
-describe("ServerSettings worktree defaults", () => {
-  it("defaults the thread env mode to inherit and keeps stored values", () => {
-    expect(decodeServerSettings({}).defaultThreadEnvMode).toBeNull();
-    expect(decodeServerSettings({ defaultThreadEnvMode: "worktree" }).defaultThreadEnvMode).toBe(
-      "worktree",
-    );
-    expect(
-      decodeServerSettings({ defaultThreadEnvMode: "remote" }).defaultThreadEnvMode,
-    ).toBeNull();
-    expect(
-      decodeServerSettingsPatch({ defaultThreadEnvMode: null }).defaultThreadEnvMode,
-    ).toBeNull();
-  });
-
-  it("keeps an inherited thread env mode off the wire for older clients", () => {
-    const encode = Schema.encodeSync(ServerSettings);
-    expect("defaultThreadEnvMode" in encode(decodeServerSettings({}))).toBe(false);
-    expect(
-      encode(decodeServerSettings({ defaultThreadEnvMode: "worktree" })).defaultThreadEnvMode,
-    ).toBe("worktree");
-  });
-});
-
-=======
->>>>>>> 48308f146c
 describe("ServerSettings.sourceControlWritingStyle", () => {
   it.each([
     { legacy: "", mode: "repo_conventions", customInstructions: "" },
@@ -647,37 +524,6 @@ describe("requiredScopesForProjectMutation", () => {
   });
 });
 
-<<<<<<< HEAD
-describe("voice settings", () => {
-  it("does not import voice consent from ordinary device preferences", () => {
-    const imported = {
-      voiceTranscriptionEnvironmentId: "env-1",
-      voiceTranscriptionDestination: { kind: "environment", environmentId: "env-1" },
-      speechPostProcessingEnabled: true,
-    };
-    expect(decodeClientSettings({}).speechSilenceFiltering).toBe(true);
-    expect(decodeClientSettings({}).speechStreaming).toBe(true);
-    expect(decodeClientSettings({ speechStreaming: false }).speechStreaming).toBe(false);
-    expect(decodeClientSettingsPatch({ speechStreaming: false })).toEqual({
-      speechStreaming: false,
-    });
-    expect(decodeClientSettingsPatch({ speechSilenceFiltering: false })).toEqual({
-      speechSilenceFiltering: false,
-    });
-    for (const key of Object.keys(imported)) {
-      expect(decodeClientSettings(imported)).not.toHaveProperty(key);
-      expect(decodeClientSettingsPatch(imported)).not.toHaveProperty(key);
-    }
-  });
-
-  it("keeps the correction cue personal and project vocabulary on the environment", () => {
-    expect(decodeClientSettings({}).speechCorrectionWord).toBe("");
-    expect(() => decodeClientSettingsPatch({ speechCorrectionWord: "x".repeat(51) })).toThrow();
-    expect(DEFAULT_SERVER_SETTINGS.speechProjectCustomWords).toEqual([]);
-    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("speechProjectCustomWords");
-  });
-});
-
 describe("ServerSettings outbound defaults", () => {
   it("keeps review asks off for settings without a saved preference", () => {
     expect(decodeServerSettings({}).reviewAskEnabled).toBe(false);
@@ -708,39 +554,6 @@ describe("ServerSettings outbound defaults", () => {
   });
 });
 
-||||||| 163c174803
-describe("voice settings", () => {
-  it("does not import voice consent from ordinary device preferences", () => {
-    const imported = {
-      voiceTranscriptionEnvironmentId: "env-1",
-      voiceTranscriptionDestination: { kind: "environment", environmentId: "env-1" },
-      speechPostProcessingEnabled: true,
-    };
-    expect(decodeClientSettings({}).speechSilenceFiltering).toBe(true);
-    expect(decodeClientSettings({}).speechStreaming).toBe(true);
-    expect(decodeClientSettings({ speechStreaming: false }).speechStreaming).toBe(false);
-    expect(decodeClientSettingsPatch({ speechStreaming: false })).toEqual({
-      speechStreaming: false,
-    });
-    expect(decodeClientSettingsPatch({ speechSilenceFiltering: false })).toEqual({
-      speechSilenceFiltering: false,
-    });
-    for (const key of Object.keys(imported)) {
-      expect(decodeClientSettings(imported)).not.toHaveProperty(key);
-      expect(decodeClientSettingsPatch(imported)).not.toHaveProperty(key);
-    }
-  });
-
-  it("keeps the correction cue personal and project vocabulary on the environment", () => {
-    expect(decodeClientSettings({}).speechCorrectionWord).toBe("");
-    expect(() => decodeClientSettingsPatch({ speechCorrectionWord: "x".repeat(51) })).toThrow();
-    expect(DEFAULT_SERVER_SETTINGS.speechProjectCustomWords).toEqual([]);
-    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("speechProjectCustomWords");
-  });
-});
-
-=======
->>>>>>> 48308f146c
 describe("server model preferences", () => {
   it("distinguishes unmigrated lists from deliberately cleared lists", () => {
     expect(decodeServerSettings({})).toMatchObject({

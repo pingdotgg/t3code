@@ -5,14 +5,8 @@ import * as DateTime from "effect/DateTime";
 import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
-<<<<<<< HEAD
   isParentThreadRelationship,
   isSpawnedChildLineage,
-  orderWebThreadLineageRows,
-||||||| 163c174803
-  orderWebThreadLineageRows,
-=======
->>>>>>> 48308f146c
   resolveMergeBackTargetThreadId,
   selectLatestSubagentsByChildThread,
   threadRelationshipRowStatus,
@@ -83,7 +77,6 @@ describe("thread relationships", () => {
     },
   );
 
-<<<<<<< HEAD
   it.each([
     { links: "both", reverse: false, activityRunStatus: "running", expectedStatus: "running" },
     { links: "both", reverse: true, activityRunStatus: null, expectedStatus: "completed" },
@@ -235,121 +228,6 @@ describe("thread relationships", () => {
     ).toBe(spawned);
   });
 
-  it("keeps an older activity run visible over a newer cancelled run", () => {
-    const parent = ThreadId.make("thread-parent");
-    const child = ThreadId.make("thread-child");
-    const graph = deriveThreadRelationshipGraph({
-      threads: [
-        {
-          id: child,
-          title: "Active child",
-          activityRunStatus: "running",
-          status: "cancelled",
-          forkedFrom: { type: "run", threadId: parent, runId: "run-parent" },
-          lineage: {
-            rootThreadId: parent,
-            parentThreadId: parent,
-            relationshipToParent: "subagent",
-          },
-        },
-      ] as never,
-      projection: null,
-    });
-
-    expect(graph.edges).toEqual([
-      expect.objectContaining({ targetThreadId: child, status: "running" }),
-    ]);
-  });
-
-  it("keeps missing parents and cycles navigable without recursive traversal", () => {
-    const root = ThreadId.make("thread-root");
-    const child = ThreadId.make("thread-child");
-    const missing = ThreadId.make("thread-missing");
-    const graph = deriveThreadRelationshipGraph({
-      threads: [
-        {
-          id: root,
-          title: "Root",
-          status: "completed",
-          forkedFrom: { type: "run", threadId: child, runId: "run-cycle" },
-          lineage: { rootThreadId: root, parentThreadId: child, relationshipToParent: "fork" },
-        },
-        {
-          id: child,
-          title: "Child",
-          status: "completed",
-          forkedFrom: { type: "run", threadId: missing, runId: "run-missing" },
-          lineage: { rootThreadId: root, parentThreadId: missing, relationshipToParent: "fork" },
-        },
-      ] as never,
-      projection: null,
-    });
-
-    expect(graph.nodes.get(missing)?.missing).toBe(true);
-    expect(immediateThreadRelationships(graph, root).map(({ threadId }) => threadId)).toEqual([
-      child,
-    ]);
-  });
-
-||||||| 163c174803
-  it("keeps an older activity run visible over a newer cancelled run", () => {
-    const parent = ThreadId.make("thread-parent");
-    const child = ThreadId.make("thread-child");
-    const graph = deriveThreadRelationshipGraph({
-      threads: [
-        {
-          id: child,
-          title: "Active child",
-          activityRunStatus: "running",
-          status: "cancelled",
-          forkedFrom: { type: "run", threadId: parent, runId: "run-parent" },
-          lineage: {
-            rootThreadId: parent,
-            parentThreadId: parent,
-            relationshipToParent: "subagent",
-          },
-        },
-      ] as never,
-      projection: null,
-    });
-
-    expect(graph.edges).toEqual([
-      expect.objectContaining({ targetThreadId: child, status: "running" }),
-    ]);
-  });
-
-  it("keeps missing parents and cycles navigable without recursive traversal", () => {
-    const root = ThreadId.make("thread-root");
-    const child = ThreadId.make("thread-child");
-    const missing = ThreadId.make("thread-missing");
-    const graph = deriveThreadRelationshipGraph({
-      threads: [
-        {
-          id: root,
-          title: "Root",
-          status: "completed",
-          forkedFrom: { type: "run", threadId: child, runId: "run-cycle" },
-          lineage: { rootThreadId: root, parentThreadId: child, relationshipToParent: "fork" },
-        },
-        {
-          id: child,
-          title: "Child",
-          status: "completed",
-          forkedFrom: { type: "run", threadId: missing, runId: "run-missing" },
-          lineage: { rootThreadId: root, parentThreadId: missing, relationshipToParent: "fork" },
-        },
-      ] as never,
-      projection: null,
-    });
-
-    expect(graph.nodes.get(missing)?.missing).toBe(true);
-    expect(immediateThreadRelationships(graph, root).map(({ threadId }) => threadId)).toEqual([
-      child,
-    ]);
-  });
-
-=======
->>>>>>> 48308f146c
   it("combines subagent and transfer edges with archived shell state", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");

@@ -123,10 +123,6 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "composer.sendAndNewThread",
     when: "composerFocus && !draftThreadRoute",
   },
-<<<<<<< HEAD
-||||||| 163c174803
-  { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
-=======
   {
     key: "mod+enter",
     command: "composer.sendAndNextThread",
@@ -137,8 +133,6 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "thread.steerQueuedMessage",
     when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
   },
-  { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
->>>>>>> 48308f146c
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },

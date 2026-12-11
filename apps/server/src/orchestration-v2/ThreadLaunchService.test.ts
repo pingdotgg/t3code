@@ -1741,7 +1741,6 @@ it.effect.each(["failed", "interrupted"] as const)(
   },
 );
 
-<<<<<<< HEAD
 const spawnedLaunchInput = (parentThreadId: ThreadId) => ({
   ...launchInput({
     command: "command:launch:driver",
@@ -1833,8 +1832,7 @@ it.effect("rejects a spawned launch with a missing parent before committing its 
     assert.equal(yield* threads.getThreadEventSequence(input.threadId), 0);
   }).pipe(Effect.provide(harness.layer));
 });
-||||||| 163c174803
-=======
+
 it.effect("keeps the first message from starting during blocking worktree setup", () =>
   Effect.gen(function* () {
     const setupStarted = yield* Deferred.make<void>();
@@ -1943,7 +1941,6 @@ it.effect("finishes an empty worktree launch retried after a server restart", ()
     }).pipe(Effect.provide(afterRestart.layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
->>>>>>> 48308f146c
 
 it.effect("replays a server-allocated launch", () =>
   Effect.gen(function* () {
@@ -2303,218 +2300,6 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
   }).pipe(Effect.provide(harness.layer));
 });
 
-<<<<<<< HEAD
-it.effect("imports a native ACP session again after its RuCode thread is deleted", () => {
-  const instanceId = ProviderInstanceId.make("acpRegistry");
-  const driver = ProviderDriverKind.make("acpRegistry");
-  const harness = makeHarness({
-    adapters: [{ ...adapter, instanceId, driver }],
-    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
-  });
-  const instance = {
-    driverKind: driver,
-    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
-    acpSessionManagement: {},
-  } as unknown as ProviderInstance;
-  const importLayer = AcpRegistrySessions.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        harness.layer,
-        NodeCrypto.layer,
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: () => Effect.succeed(instance),
-        }),
-        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-          withSessionMutation: (effect) => effect,
-        }),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (effect) => effect,
-        }),
-        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
-          importNativeHistory: () => Effect.succeed(1),
-        }),
-      ),
-    ),
-  );
-
-  return Effect.gen(function* () {
-    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const input = { projectId, instanceId, sessionId: "native-session-kept-after-delete" };
-    const first = yield* sessions.importSession(input);
-    yield* threads.dispatch({
-      type: "thread.delete",
-      commandId: CommandId.make("command:delete-imported-session"),
-      threadId: first.threadId,
-    });
-    assert.isNull(yield* threads.getThreadShell(first.threadId));
-    assert.isNull(yield* sessions.findOwner({ driver, instanceId, sessionId: input.sessionId }));
-
-    const second = yield* sessions.importSession(input).pipe(
-      Effect.match({
-        onFailure: (error) => error.message,
-        onSuccess: (result) => result.imported,
-      }),
-    );
-    assert.strictEqual(second, true);
-  }).pipe(Effect.provide(importLayer));
-});
-
-it.effect("does not report a native ACP session as imported when its history read fails", () => {
-  const instanceId = ProviderInstanceId.make("acpRegistry");
-  const driver = ProviderDriverKind.make("acpRegistry");
-  const harness = makeHarness({
-    adapters: [{ ...adapter, instanceId, driver }],
-    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
-  });
-  const instance = {
-    driverKind: driver,
-    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
-    acpSessionManagement: {},
-  } as unknown as ProviderInstance;
-  const importLayer = AcpRegistrySessions.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        harness.layer,
-        NodeCrypto.layer,
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: () => Effect.succeed(instance),
-        }),
-        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-          withSessionMutation: (effect) => effect,
-        }),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (effect) => effect,
-        }),
-        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
-          importNativeHistory: () =>
-            Effect.fail(new Cause.TimeoutError("History temporarily unavailable")),
-        }),
-      ),
-    ),
-  );
-
-  return Effect.gen(function* () {
-    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const reported = yield* sessions
-      .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
-      .pipe(
-        Effect.match({
-          onFailure: () => "failed",
-          onSuccess: (result) => (result.imported ? "imported" : "not imported"),
-        }),
-      );
-    assert.notStrictEqual(reported, "imported");
-  }).pipe(Effect.provide(importLayer));
-});
-
-||||||| 163c174803
-it.effect("imports a native ACP session again after its RuCode thread is deleted", () => {
-  const instanceId = ProviderInstanceId.make("acpRegistry");
-  const driver = ProviderDriverKind.make("acpRegistry");
-  const harness = makeHarness({
-    adapters: [{ ...adapter, instanceId, driver }],
-    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
-  });
-  const instance = {
-    driverKind: driver,
-    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
-    acpSessionManagement: {},
-  } as unknown as ProviderInstance;
-  const importLayer = AcpRegistrySessions.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        harness.layer,
-        NodeCrypto.layer,
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: () => Effect.succeed(instance),
-        }),
-        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-          withSessionMutation: (effect) => effect,
-        }),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (effect) => effect,
-        }),
-        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
-          importNativeHistory: () => Effect.succeed(1),
-        }),
-      ),
-    ),
-  );
-
-  return Effect.gen(function* () {
-    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const input = { projectId, instanceId, sessionId: "native-session-kept-after-delete" };
-    const first = yield* sessions.importSession(input);
-    yield* threads.dispatch({
-      type: "thread.delete",
-      commandId: CommandId.make("command:delete-imported-session"),
-      threadId: first.threadId,
-    });
-    assert.isNull(yield* threads.getThreadShell(first.threadId));
-    assert.isNull(yield* sessions.findOwner({ driver, instanceId, sessionId: input.sessionId }));
-
-    const second = yield* sessions.importSession(input).pipe(
-      Effect.match({
-        onFailure: (error) => error.message,
-        onSuccess: (result) => result.imported,
-      }),
-    );
-    assert.strictEqual(second, true);
-  }).pipe(Effect.provide(importLayer));
-});
-
-it.effect("does not report a native ACP session as imported when its history read fails", () => {
-  const instanceId = ProviderInstanceId.make("acpRegistry");
-  const driver = ProviderDriverKind.make("acpRegistry");
-  const harness = makeHarness({
-    adapters: [{ ...adapter, instanceId, driver }],
-    serverSettings: { providerInstances: { [instanceId]: { driver, enabled: true } } },
-  });
-  const instance = {
-    driverKind: driver,
-    snapshot: { getSnapshot: Effect.succeed({ nativeSessions: { canLoad: true } }) },
-    acpSessionManagement: {},
-  } as unknown as ProviderInstance;
-  const importLayer = AcpRegistrySessions.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        harness.layer,
-        NodeCrypto.layer,
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: () => Effect.succeed(instance),
-        }),
-        Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({
-          withSessionMutation: (effect) => effect,
-        }),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (effect) => effect,
-        }),
-        Layer.mock(AgentSessionImporter.AgentSessionImporter)({
-          importNativeHistory: () =>
-            Effect.fail(new Cause.TimeoutError("History temporarily unavailable")),
-        }),
-      ),
-    ),
-  );
-
-  return Effect.gen(function* () {
-    const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const reported = yield* sessions
-      .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
-      .pipe(
-        Effect.match({
-          onFailure: () => "failed",
-          onSuccess: (result) => (result.imported ? "imported" : "not imported"),
-        }),
-      );
-    assert.notStrictEqual(reported, "imported");
-  }).pipe(Effect.provide(importLayer));
-});
-
-=======
->>>>>>> 48308f146c
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
   const harness = makeHarness();
   const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "t3-message-intake-" }).pipe(

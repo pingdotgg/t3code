@@ -2925,13 +2925,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-<<<<<<< HEAD
-    ...(deviceInstructions || input.onStop !== undefined || input.sessionStart !== undefined
-||||||| 163c174803
-    ...(deviceInstructions || input.onStop !== undefined
-=======
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
->>>>>>> 48308f146c
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.sessionStart !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -6155,24 +6152,14 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
 
 interface ClaudeLiveQueryContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
-<<<<<<< HEAD
   readonly compactDelivery: ReturnType<typeof makeThreadFactsCompactDelivery>;
-  readonly nativeThreadId: string;
-||||||| 163c174803
-  readonly nativeThreadId: string;
-=======
   nativeThreadId: string;
->>>>>>> 48308f146c
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
-<<<<<<< HEAD
   readonly jarvisThread: boolean;
-||||||| 163c174803
-=======
   readonly queryPolicyKeyWithoutWorkspace: string;
->>>>>>> 48308f146c
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -6675,11 +6662,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-<<<<<<< HEAD
-  // `onElicitation` shows RuCode's own requests and passes on the person's answer to each.
-||||||| 163c174803
-  // `onElicitation` shows RuCode's own requests and passes on the person's answer to each.
-=======
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
       .read(threadId)
@@ -6691,7 +6673,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         ),
       );
   // `onElicitation` shows RuCode's own requests and passes on the person's answer to each.
->>>>>>> 48308f146c
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -15452,15 +15433,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             query: querySession,
-<<<<<<< HEAD
-            queryPolicyKey,
-            jarvisThread,
-||||||| 163c174803
-            queryPolicyKey,
-=======
             queryPolicyKey: openedQueryPolicyKey,
             queryPolicyKeyWithoutWorkspace,
->>>>>>> 48308f146c
+            jarvisThread,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,
@@ -15815,14 +15790,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
                     );
-<<<<<<< HEAD
-            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
-            querySession.compactDelivery.onTurnStart(turnInput.appContext);
-            yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
-||||||| 163c174803
-            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
-            yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
-=======
             const [querySession] = yield* Effect.all(
               [
                 openQuery(turnInput, nativeThreadId, queryPolicy),
@@ -15830,12 +15797,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ],
               { concurrency: "unbounded" },
             );
+            querySession.compactDelivery.onTurnStart(turnInput.appContext);
             yield* applySessionTitle(
               querySession.query,
               querySession.nativeThreadId,
               turnInput.appThread.title,
             );
->>>>>>> 48308f146c
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
               turnInput.modelSelection,

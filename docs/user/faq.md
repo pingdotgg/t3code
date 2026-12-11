@@ -23,13 +23,7 @@ Nothing. You pay your own model/agent providers. T3 Connect is free for up to 3 
 
 ## Can I fork or redistribute RuCode?
 
-<<<<<<< HEAD
-Yes, for the source code. The [MIT License](../../LICENSE) covers source code only—not RuCode's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](../../TRADEMARK.md).
-||||||| 163c174803
-Yes, for the source code. The [MIT License](../../LICENSE) covers source code only—not RuCode's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](../../TRADEMARK.md).
-=======
 Yes, for the source code. The [MIT License](https://github.com/pingdotgg/t3code/blob/main/LICENSE) covers source code only—not RuCode's trademarks, name, wordmark, logos, or icons. Any public fork or build must use its own branding and clearly state that it is unofficial and not affiliated with T3 Tools, Inc. See [TRADEMARK.md](https://github.com/pingdotgg/t3code/blob/main/TRADEMARK.md).
->>>>>>> 48308f146c
 
 ## Can I connect more than 3 machines with T3 Connect?
 
@@ -53,13 +47,7 @@ Open **Settings → Environments**, select the machine, and choose **Details**�
 
 ## Will I get banned for using my subscription?
 
-<<<<<<< HEAD
-No. RuCode stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, Cursor, and official ACP bindings.
-||||||| 163c174803
-No. RuCode stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, Cursor, and official ACP bindings.
-=======
 No. RuCode stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, and official ACP bindings.
->>>>>>> 48308f146c
 
 ## Can I add a bunch of accounts for one provider?
 

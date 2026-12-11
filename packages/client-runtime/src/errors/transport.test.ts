@@ -27,7 +27,6 @@ describe("isTransportConnectionErrorMessage", () => {
     ).toBe(false);
   });
 });
-<<<<<<< HEAD
 
 describe("isTransportConnectionErrorMessage server WebSocket wording", () => {
   it.each([
@@ -37,18 +36,3 @@ describe("isTransportConnectionErrorMessage server WebSocket wording", () => {
     expect(isTransportConnectionErrorMessage(message)).toBe(true);
   });
 });
-
-describe("sanitizeThreadErrorMessage", () => {
-  it("strips transport errors", () => {
-    expect(sanitizeThreadErrorMessage("SocketCloseError: oops")).toBeNull();
-  });
-});
-||||||| 163c174803
-
-describe("sanitizeThreadErrorMessage", () => {
-  it("strips transport errors", () => {
-    expect(sanitizeThreadErrorMessage("SocketCloseError: oops")).toBeNull();
-  });
-});
-=======
->>>>>>> 48308f146c

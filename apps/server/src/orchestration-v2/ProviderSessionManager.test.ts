@@ -891,14 +891,10 @@ function layerTest(input: {
           layerConfiguredMcpRegistry,
           layerManagerProjectionStore,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
-<<<<<<< HEAD
           ...(input.keepAlive === undefined
             ? []
             : [Layer.succeed(ProviderSessionKeepAlive.ProviderSessionKeepAlive, input.keepAlive)]),
-||||||| 163c174803
-=======
           ThreadCommandExecutor.layer,
->>>>>>> 48308f146c
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
@@ -1878,16 +1874,8 @@ it.effect.each([
     minutes: 30,
   },
 ])(
-<<<<<<< HEAD
   "ProviderSessionManagerV2 without a keep-alive service releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, minutes }) =>
-||||||| 163c174803
-  "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, minutes }) =>
-=======
-  "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
   ({ supportsNativeResume, canResumeAfterRestart, runtimeIdleTimeoutMs, minutes }) =>
->>>>>>> 48308f146c
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {

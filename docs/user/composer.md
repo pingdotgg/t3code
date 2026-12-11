@@ -74,18 +74,10 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 ## Quote an assistant response
 
-<<<<<<< HEAD
 **Web and desktop**
-||||||| 163c174803
-- **Web and desktop**: Select text in an assistant message and click **Cite in composer**. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
-- **Mobile**: Long-press an assistant response, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source message.
-=======
-- **Web and desktop**: Select text in an assistant message or an expanded proposed plan and click **Cite** in the toolbar next to the selection. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
-- **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source.
->>>>>>> 48308f146c
 
-On web and desktop, select text within one assistant response. Choose **Cite**
-to add the quote to your draft or **Comment** to add the quote and write a comment.
+On web and desktop, select text within one assistant response or an expanded proposed plan.
+Choose **Cite** to add the quote to your draft or **Comment** to add the quote and write a comment.
 
 The quoted passage stays highlighted while its chip is in the composer. Hover
 over the chip or focus it with the keyboard to make its passage stand out. Use
@@ -101,7 +93,7 @@ delete it like other inline context. Copying, reloading, and restoring a
 with its quote, and sending tells the agent which words were quoted and which comment you wrote.
 The quoted text and comment count toward the message limit.
 
-- **Mobile**: Long-press an assistant response, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source message.
+- **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source message.
 
 ## Recall a sent prompt
 
@@ -213,12 +205,8 @@ Attached context—files, terminal excerpts, diff/file review comments, preview 
 
 - **Pull requests (`#`)**: On web and desktop, type `#` to browse recent PRs in the current repository (linked PRs appear first), type digits to match by number, or type a word to search by text.
 - **Threads (`@`)**: Type `@` and part of a thread title to reference a thread on the same server (or on a linked machine when Linked environments is enabled). You can also drag threads from the sidebar onto the composer, or paste a copied thread link. The prompt carries only a reference—the agent reads the thread on demand. Dropping a thread from an unlinked environment attaches a snapshot transcript file instead.
-<<<<<<< HEAD
-- **Notes (`@`)** Type `@` to see today's open notes in the current project, or type words from the title to find a note to attach. See [Notes](./notes.md#attach-notes-to-a-message).
-||||||| 163c174803
-=======
+- **Notes (`@`)**: Type `@` to see today's open notes in the current project, or type words from the title to find a note to attach. See [Notes](./notes.md#attach-notes-to-a-message).
 - **Projects (`@`)**: Type `@` and part of a project name to insert its folder path. Projects on the thread's machine appear with their full paths, even outside the current workspace. This references the project folder without changing the thread's workspace; the agent's file access permissions still apply.
->>>>>>> 48308f146c
 - **Models (`@`)**: Type `@` and part of a model or provider name (e.g. `@opus` or `@opus:opencode`) to reference a model in your prompt (such as for delegation) without changing the thread's model.
 - **Images vs. files**: Images keep a thumbnail shelf above the composer plus optional inline chips; files live only as inline chips (deleting the last chip removes the file).
 
