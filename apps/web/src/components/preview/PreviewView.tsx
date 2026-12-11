@@ -1003,12 +1003,14 @@ export function PreviewView({
         />
       ) : null}
       <PreviewChromeRow
+        key={runtimeTabId ?? "new"}
         url={url}
         loading={loading || serverStreamPending}
         canGoBack={canGoBack && !serverInputDisabled}
         canGoForward={canGoForward && !serverInputDisabled}
         refreshDisabled={refreshDisabled || serverInputDisabled}
         inputDisabled={serverInputDisabled}
+        focusDefault={showEmptyState}
         urlInputRef={urlInputRef}
         onBack={handleBack}
         onForward={handleForward}
@@ -1074,7 +1076,12 @@ export function PreviewView({
         }
       />
 
-      <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={serverBodyRef}
+        tabIndex={showEmptyState ? undefined : -1}
+        data-workspace-focus-default={showEmptyState ? undefined : ""}
+        className="relative min-h-0 flex-1 overflow-hidden outline-none"
+      >
         {runtimeTabId && snapshot && isServerTab ? (
           <>
             {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (

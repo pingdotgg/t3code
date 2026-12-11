@@ -131,6 +131,21 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
+  it("does not return focus to a remounted control marked no-restore", async () => {
+    using fixture = setup();
+    const panel = fixture.area("panel", 3);
+    const viewport = conversationScroller(100);
+    panel.element.append(viewport);
+    const addressBar = () =>
+      '<input aria-label="Search or enter URL" data-workspace-focus-no-restore>';
+    panel.element.insertAdjacentHTML("afterbegin", addressBar());
+    const lost = panel.element.querySelector("input")!;
+    lost.focus();
+    lost.remove();
+    panel.element.insertAdjacentHTML("afterbegin", addressBar());
+    await vi.waitFor(() => expect(document.activeElement).toBe(viewport));
+  });
+
   it("focuses a side chat's message input when the panel opens on it", () => {
     using fixture = setup();
     const panel = fixture.area("panel", 3);
