@@ -138,6 +138,8 @@ export const Content = <M, C extends View.Children<M>>(
   options: {
     readonly empty?: string | undefined;
     readonly resolve?: Messages | undefined;
+    /** Drawn above the list, such as the search field of an `inputInPopup` combobox. */
+    readonly before?: View.Content<M> | undefined;
     readonly children: C;
   },
 ) =>
@@ -161,6 +163,7 @@ export const Content = <M, C extends View.Children<M>>(
             ),
         )
         .children(
+          options.before ?? null,
           Empty(h, combobox).children(
             options.empty ?? (options.resolve ?? mFallback)(msg("No results found.")),
           ),

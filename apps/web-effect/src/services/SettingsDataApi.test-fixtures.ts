@@ -52,6 +52,8 @@ export interface SettingsDataMemorySeed {
   readonly layoutCommands?: ReadonlyArray<WorktreeLayoutCommand>;
   readonly databaseStorage?: DataDatabaseStatus;
   readonly storageCleanupReport?: StorageCleanupReport;
+  /** False for a server that predates scheduled task thread modes. */
+  readonly scheduledTaskThreadModes?: boolean;
 }
 
 const MEMORY_MODELS: ReadonlyArray<DataModelOption> = [
@@ -125,6 +127,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
         tasks: (seed?.scheduledTasks ?? []).map((task) => ({ ...task, environmentId })),
         timeZone: "UTC",
         gateScriptEnvironments: [environmentId],
+        threadModeEnvironments: seed?.scheduledTaskThreadModes === false ? [] : [environmentId],
       });
       const reportRef = yield* SubscriptionRef.make<DataStorageReport>(
         seed?.storageCleanupReport ?? null,

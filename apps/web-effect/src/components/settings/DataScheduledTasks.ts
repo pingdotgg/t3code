@@ -339,6 +339,8 @@ export function draftToUpsert(
   resolve: M = mFallback,
   /** Only where the task's environment saves gate scripts, as apps/web sends it. */
   gateScripts = false,
+  /** Only where the task's environment takes thread modes, as apps/web sends it. */
+  threadModes = false,
 ):
   | { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> }
   | { readonly problems: ReadonlyArray<DraftProblem> } {
@@ -401,7 +403,7 @@ export function draftToUpsert(
       projectId: draft.projectId,
       threadId: draft.threadId,
       ...(draft.threadId === null && draft.savedThreadId !== null ? { unbindThread: true } : {}),
-      ...(draft.threadId ? { threadMode: draft.threadMode } : {}),
+      ...(threadModes ? { threadMode: draft.threadMode } : {}),
       workspaceStrategy:
         draft.workspaceMode === "root"
           ? { type: "root" }

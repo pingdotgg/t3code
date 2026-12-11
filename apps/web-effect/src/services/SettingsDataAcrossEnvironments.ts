@@ -95,6 +95,9 @@ const make = Effect.gen(function* () {
                 {
                   tasks: answers.flatMap((answer) => answer.tasks),
                   timeZone: next.get(primaryId)?.timeZone ?? value.timeZone,
+                  threadModeEnvironments: answers.flatMap(
+                    (answer) => answer.threadModeEnvironments,
+                  ),
                   gateScriptEnvironments: answers.flatMap(
                     (answer) => answer.gateScriptEnvironments,
                   ),

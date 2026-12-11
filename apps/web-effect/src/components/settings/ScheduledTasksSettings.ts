@@ -17,11 +17,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
 import {
   AlarmClock,
   ArrowRight,
@@ -29,6 +32,7 @@ import {
   Ellipsis,
   FlaskConical,
   GitBranch,
+  ChevronDown,
   Inbox,
   MessageSquare,
   Package,
@@ -38,12 +42,15 @@ import {
 } from "lucide";
 
 import { AppRoute, threadRoute } from "../../routes.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import {
   Alert,
   Badge,
   Button,
+  buttonClass,
+  Combobox,
   ConfirmDialog,
   Dialog,
   Input,
@@ -138,6 +145,8 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   actionsMenuId: Schema.NullOr(ScheduledTaskId),
   deliveries: Schema.NullOr(Deliveries),
   models: Schema.Array(SettingsDataApi.DataModelOption),
+  /** apps/web's destination combobox: whether its list shows, and what it searches. */
+  destinationOpen: Schema.Boolean,
   threadQuery: Schema.String,
   threadHits: Schema.Array(SettingsDataApi.DataThreadHit),
   deepLinkTaskId: Schema.NullOr(ScheduledTaskId),
@@ -185,7 +194,8 @@ export const ScheduledTasksSettingsMessage = UiSchema.TaggedEnum({
   },
   FailedSearchThreads: { message: Schema.String },
   PickedDestinationThread: { id: ThreadId, title: Schema.String },
-  PressedClearThread: {},
+  OpenedDestination: {},
+  ClosedDestination: {},
   PressedSaveTask: {},
   SucceededSaveScheduledTask: {},
   FailedSaveScheduledTask: { message: Schema.String },
@@ -454,7 +464,47 @@ const FormField = <M, C extends View.Children<M>>(
       children,
     );
 
-const Muted = <M>(h: Html.H<M>) => h.span.class("text-xs text-muted-foreground");
+/**
+ * apps/web's scheduledTaskDestinationRows: the current thread first, then the project's others
+ * newest first, and the older ones the server's search finds that the shell leaves out.
+ */
+function destinationRows(
+  threads: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly projectId: string;
+    readonly title: string;
+    readonly updatedAt: string;
+  }>,
+  hits: ReadonlyArray<SettingsDataApi.DataThreadHit>,
+  target: {
+    readonly projectId: string;
+    readonly current: { readonly id: ThreadId; readonly title: string } | null;
+    readonly query: string;
+    readonly untitled: string;
+  },
+): ReadonlyArray<{ readonly id: ThreadId; readonly title: string }> {
+  const listed = threads
+    .filter(
+      (thread) =>
+        thread.projectId === target.projectId &&
+        thread.id !== target.current?.id &&
+        threadTitleMatchesQuery(thread.title, target.query),
+    )
+    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  const searched = hits.filter(
+    (hit) =>
+      hit.projectId === target.projectId &&
+      hit.id !== target.current?.id &&
+      !listed.some((thread) => thread.id === hit.id),
+  );
+  const others = [...listed, ...searched].map((thread) => ({
+    id: thread.id,
+    title: thread.title.trim() || target.untitled,
+  }));
+  return target.current !== null && threadTitleMatchesQuery(target.current.title, target.query)
+    ? [target.current, ...others]
+    : others;
+}
 
 const updateDraft = (
   model: ScheduledTasksSettingsModel,
@@ -500,6 +550,7 @@ const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   draftError: null,
   deliveries: null,
   actionsMenuId: null,
+  destinationOpen: false,
   threadQuery: "",
   threadHits: [],
 });
@@ -522,6 +573,20 @@ export const ScheduledTasksSettings = Html.component({
   model: ScheduledTasksSettingsModel,
   message: ScheduledTasksSettingsMessage,
   reads: { i18n: I18n },
+  queries: {
+    // apps/web reads the shell's threads only while the destination list is open.
+    shells: {
+      query: LiveShells,
+      args: ({ props, model }) => {
+        const projectId = model.draft?.projectId;
+        const environmentId = props.projects.find(
+          (project) => project.id === projectId,
+        )?.environmentId;
+        return model.destinationOpen && environmentId !== undefined ? { environmentId } : undefined;
+      },
+      restore: false,
+    },
+  },
   // A delete confirm open when the page left history doesn't come back with it.
   restore: (model) => ({ ...model, confirming: null }),
 })
@@ -539,6 +604,7 @@ export const ScheduledTasksSettings = Html.component({
         actionsMenuId: null,
         deliveries: null,
         models: [],
+        destinationOpen: false,
         threadQuery: "",
         threadHits: [],
         deepLinkTaskId: null,
@@ -747,18 +813,14 @@ export const ScheduledTasksSettings = Html.component({
         $.evolve({ draftError: messagesFor($.reads.i18n.locale)(message) }),
       PickedDestinationThread: ($, { id, title }) =>
         $.set({
-          ...updateDraft($.model, (draft) => ({
-            ...draft,
-            threadId: id,
-            threadTitle: title,
-            threadMode: draft.threadMode === "new_thread" ? "continue" : draft.threadMode,
-          })),
+          ...updateDraft($.model, (draft) => ({ ...draft, threadId: id, threadTitle: title })),
+          destinationOpen: false,
           threadQuery: "",
           threadHits: [],
         }),
-      // apps/web's destination picker: only the mode select goes back to a new thread each run.
-      PressedClearThread: ($) =>
-        $.set(updateDraft($.model, (draft) => ({ ...draft, threadId: null, threadTitle: "" }))),
+      OpenedDestination: ($) => $.evolve({ destinationOpen: true }),
+      ClosedDestination: ($) =>
+        $.evolve({ destinationOpen: false, threadQuery: "", threadHits: [] }),
       PressedSaveTask: ($) => {
         const draft = $.model.draft;
         if (draft === null || $.model.saving) return $.model;
@@ -771,6 +833,8 @@ export const ScheduledTasksSettings = Html.component({
           messagesFor($.reads.i18n.locale),
           draftEnvironment !== undefined &&
             ($.model.tasks?.gateScriptEnvironments.includes(draftEnvironment) ?? false),
+          draftEnvironment !== undefined &&
+            ($.model.tasks?.threadModeEnvironments.includes(draftEnvironment) ?? false),
         );
         // apps/web reports each problem as an error toast and keeps the form as it is.
         if ("problems" in result) {
@@ -1187,80 +1251,124 @@ export const ScheduledTasksSettings = Html.component({
                     ),
                   );
 
+        const offersThreadModes =
+          draftEnvironment !== null &&
+          (tasks?.threadModeEnvironments.includes(draftEnvironment) ?? false);
+        // Without thread modes there is no way back to a new thread each run, so stay read-only.
+        const destinationDisabled = model.saving || !offersThreadModes;
+        const currentThreadLabel = draft.threadId
+          ? draft.threadTitle.trim() || m(msg`Thread ${{ id: draft.threadId }}`)
+          : draft.threadMode === "new_thread"
+            ? m(msg("New thread each run"))
+            : m(msg("Started by the first run"));
+        const destinationRowsShown = destinationRows(
+          Option.getOrNull(AsyncResult.value(h.queries.shells))?.threads ?? [],
+          model.threadHits,
+          {
+            projectId: draft.projectId ?? "",
+            current:
+              draft.threadId === null ? null : { id: draft.threadId, title: currentThreadLabel },
+            query: model.threadQuery,
+            untitled: m(msg("Untitled thread")),
+          },
+        );
+        const destinationItems = destinationRowsShown.map((row) => ({
+          value: row.id,
+          label: row.title,
+        }));
         const destination = FormField(h, m(msg("Destination")), [
-          // SettingsSelect draws a `display: contents` wrapper, which drops space-y's margin.
-          h.div.children(
-            SettingsSelect(h, {
-              key: "destination-mode",
-              width: "w-full",
-              label: m(msg("Destination")),
-              value: draft.threadMode,
-              options: THREAD_MODE_CHOICES.map((choice) => ({ ...choice, label: m(choice.label) })),
-              onChange: (mode) => ScheduledTasksSettingsMessage.SelectedThreadMode({ mode }),
-            }),
-          ),
+          offersThreadModes
+            ? // SettingsSelect draws a `display: contents` wrapper, which drops space-y's margin.
+              h.div.children(
+                SettingsSelect(h, {
+                  key: "destination-mode",
+                  width: "w-full",
+                  label: m(msg("Destination")),
+                  value: draft.threadMode,
+                  options: THREAD_MODE_CHOICES.map((choice) => ({
+                    ...choice,
+                    label: m(choice.label),
+                  })),
+                  onChange: (mode) => ScheduledTasksSettingsMessage.SelectedThreadMode({ mode }),
+                }),
+              )
+            : null,
           draft.threadMode === "new_thread"
             ? null
-            : draft.threadId
-              ? h.div.class("flex items-center gap-2").children(
-                  h.span
-                    .class(
-                      "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input px-2.5 text-sm sm:h-7",
-                    )
-                    .children(
-                      h.span
-                        .class("inline-flex shrink-0 text-muted-foreground")
-                        .children(LucideIcon(h, MessageSquare, { size: 14 })),
-                      h.span
-                        .class("min-w-0 flex-1 truncate")
-                        .children(draft.threadTitle || m(msg`Thread ${{ id: draft.threadId }}`)),
-                    ),
-                  Button(h, {
-                    variant: "ghost",
-                    size: "icon-sm",
-                    onPress: ScheduledTasksSettingsMessage.PressedClearThread(),
-                  })
-                    .attr("aria-label", m(msg("Choose another thread")))
-                    .children(Icons.x(h, 14)),
-                )
-              : h.div.class("space-y-1.5").children(
-                  Input(h, {
-                    value: model.threadQuery,
-                    onUpdate: (value) =>
-                      ScheduledTasksSettingsMessage.UpdatedThreadQuery({ value }),
-                  })
-                    .attr("type", "search")
-                    .attr("aria-label", m(msg("Search threads")))
-                    .attr("placeholder", m(msg("Search all threads..."))),
-                  model.threadQuery.trim().length >= 2
-                    ? model.threadHits.length === 0
-                      ? Muted(h).children(m(msg("No threads found.")))
-                      : h.div
-                          .attr("role", "listbox")
-                          .attr("aria-label", m(msg("Matching threads")))
-                          .class("flex max-h-72 flex-col overflow-auto rounded-lg border p-1")
-                          .children(
-                            model.threadHits.map((hit) =>
-                              Button(h, {
-                                variant: "ghost",
-                                size: "sm",
-                                align: "start",
-                                onPress: ScheduledTasksSettingsMessage.PickedDestinationThread({
-                                  id: hit.id,
-                                  title: hit.title,
-                                }),
-                              })
-                                .key(hit.id)
-                                .attr("role", "option")
-                                .children(
-                                  h.span
-                                    .class("truncate")
-                                    .children(hit.title || m(msg("Untitled thread"))),
-                                ),
+            : Combobox.Root(h, {
+                key: "destination-thread",
+                props: {
+                  open: model.destinationOpen && !destinationDisabled,
+                  inputValue: model.threadQuery,
+                  items: destinationItems,
+                  filteredItems: destinationItems,
+                  filter: "none",
+                  value: draft.threadId,
+                  autoHighlight: true,
+                  inputInPopup: true,
+                  disabled: destinationDisabled,
+                },
+                onEmit: Combobox.events(h, {
+                  onOpen: () => ScheduledTasksSettingsMessage.OpenedDestination(),
+                  onClose: () => ScheduledTasksSettingsMessage.ClosedDestination(),
+                  onPick: (value) => {
+                    const row = destinationRowsShown.find((candidate) => candidate.id === value);
+                    return row === undefined || row.id === draft.threadId
+                      ? ScheduledTasksSettingsMessage.ClosedDestination()
+                      : ScheduledTasksSettingsMessage.PickedDestinationThread({
+                          id: row.id,
+                          title: row.title,
+                        });
+                  },
+                  onInputValue: (value) =>
+                    ScheduledTasksSettingsMessage.UpdatedThreadQuery({ value }),
+                }),
+                view: (combobox) =>
+                  h.div.class("contents").children(
+                    combobox
+                      .trigger(
+                        h.button.class(
+                          buttonClass({ variant: "outline", size: "sm" }),
+                          "w-full justify-between",
+                        ),
+                      )
+                      .attr(
+                        "aria-label",
+                        offersThreadModes ? m(msg("Destination thread")) : m(msg("Destination")),
+                      )
+                      .children(
+                        LucideIcon(h, MessageSquare, { size: 14 }).attr(
+                          "class",
+                          "size-3.5 shrink-0 text-muted-foreground",
+                        ),
+                        h.span
+                          .class("min-w-0 flex-1 truncate text-left")
+                          .children(currentThreadLabel),
+                        LucideIcon(h, ChevronDown, { size: 14 }).attr(
+                          "class",
+                          "size-3.5 shrink-0 text-muted-foreground",
+                        ),
+                      ),
+                    Combobox.Content(h, combobox, {
+                      empty: m(msg("No threads found.")),
+                      resolve: m,
+                      before: h.div.class("border-b p-1").children(
+                        combobox.input(
+                          h.input
+                            .attr("type", "search")
+                            .attr("aria-label", m(msg("Search threads")))
+                            .attr("placeholder", m(msg("Search all threads...")))
+                            .class(
+                              "h-8 w-full rounded-md bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground/72",
                             ),
-                          )
-                    : null,
-                ),
+                        ),
+                      ),
+                      children: combobox.items.map(({ value, label }) =>
+                        Combobox.Item(h, combobox, { value, label }),
+                      ),
+                    }),
+                  ),
+              }),
           h.div
             .class("space-y-1 text-sm")
             .children(
@@ -2138,6 +2246,7 @@ export const ScheduledTasksSettings = Html.component({
     Component.provide(FetchWebhookDeliveries.layer),
     Component.provide(FetchWebhookDelivery.layer),
     Component.provide(SearchDestinationThreads.layer),
+    Component.provide(LiveShells.layer),
     Component.provide(FetchProviderModels.layer),
     Component.provide(ReadTaskDeepLink.layer),
   );

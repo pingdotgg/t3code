@@ -537,13 +537,13 @@ it.effect(
       yield* play.type(HtmlLocator.label("Name"), "Triage PRs");
       yield* play.click(HtmlLocator.label("Destination"));
       yield* play.click(Locator.text("One thread, continuing the conversation"));
+      // apps/web's destination combobox: its search finds the thread, and the trigger names it.
+      yield* play.click(HtmlLocator.label("Destination thread"));
       yield* play.type(HtmlLocator.label("Search threads"), "rel");
       yield* play.click(Locator.text("Release notes"));
-      // Clearing the thread picks another one; only the mode goes back to a new thread each run.
-      yield* play.click(HtmlLocator.role("button", { name: "Choose another thread" }));
-      yield* play.expect(Locator.text("One thread, continuing the conversation")).toExist();
-      yield* play.type(HtmlLocator.label("Search threads"), "rel");
-      yield* play.click(Locator.text("Release notes"));
+      yield* play
+        .expect(HtmlLocator.role("combobox", { name: "Destination thread" }))
+        .toHaveText("Release notes");
       yield* play.click(Locator.text("On webhook"));
       yield* play.click(Locator.text("Add filter"));
       yield* play.type(HtmlLocator.label("Filter 1 path"), "headers.x-github-event");
@@ -588,6 +588,20 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "a server without thread modes offers no destination mode, so a task starts a new thread each run, as apps/web (#53306)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
+      yield* play.click(HtmlLocator.role("button", { name: "New task" }));
+      yield* play
+        .expect(Locator.text("Each run starts a new thread with the workspace and model below."))
+        .toExist();
+      yield* play.expect(HtmlLocator.label("Destination")).toBeAbsent();
+      yield* play.expect(HtmlLocator.label("Destination thread")).toBeAbsent();
+    }).pipe(Effect.provide(makeTestLayer({ scheduledTaskThreadModes: false }))),
 );
 
 it.effect("project icon picker keeps a picked icon in view and won't save a pasted non-emoji", () =>

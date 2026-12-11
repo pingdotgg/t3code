@@ -183,6 +183,8 @@ export const DataScheduledTasks = Schema.Struct({
   timeZone: Schema.NullOr(Schema.String),
   /** Environments whose server saves and runs a task's gate script; older servers ignore it. */
   gateScriptEnvironments: Schema.Array(EnvironmentId),
+  /** Environments whose server takes a task's thread mode; older ones only bind a thread. */
+  threadModeEnvironments: Schema.Array(EnvironmentId),
 });
 export type DataScheduledTasks = typeof DataScheduledTasks.Type;
 
@@ -1038,6 +1040,12 @@ const make = Effect.gen(function* () {
             gateScriptEnvironments: Option.exists(
               config,
               (value) => value.environment.capabilities.scheduledTaskGateScripts === true,
+            )
+              ? [environmentId]
+              : [],
+            threadModeEnvironments: Option.exists(
+              config,
+              (value) => value.environment.capabilities.scheduledTaskThreadModes === true,
             )
               ? [environmentId]
               : [],
