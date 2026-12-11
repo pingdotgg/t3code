@@ -8,6 +8,7 @@ import {
 
 import {
   INLINE_CODE_FILE_LINK_REGEX,
+  absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -32,11 +33,20 @@ describe("inlineCodeFilePathCandidate", () => {
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    // punctuation that names a file in a link destination is syntax in code
+    ["!dist/index.js", null],
+    ["src/a.ts,src/b.ts", null],
+    ["make&&./run.sh", null],
+    ["docs/R&D/notes.md", null],
+    ["odd/C%23.md", null],
     // regression: #30757 an agent's shortened path is not a file
     ["/tmp/claude-1000/...", null],
     // regression: #37740 absolute paths with spaces are files, commands are not
     ["/Users/me/Path Test/notes with spaces.md", "/Users/me/Path Test/notes with spaces.md"],
     ["cd /tmp && ls", null],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["~\\$235/mo", null],
+    ["\\$0.50", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -48,8 +58,26 @@ describe("parseMarkdownFileLink", () => {
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
     ["app/(marketing)/page.tsx:12", "app/(marketing)/page.tsx"],
     ["pages/posts/%5Bid%5D.tsx", "pages/posts/[id].tsx"],
+    ["~\\@work\\notes.md", "~/@work/notes.md"],
+    ["docs/R&D/notes.md", "docs/R&D/notes.md"],
+    ["it's.md", "it's.md"],
+    ["a,b.md", "a,b.md"],
+    ["hi!.md", "hi!.md"],
+    ["odd/C%23.md", "odd/C#.md"],
   ])("recognizes %s as a file", (href, path) => {
     expect(parseMarkdownFileLink(href)?.path).toBe(path);
+  });
+
+  it.each(["Q&A", "foo&bar", "?a=1&b=2"])("leaves %s as a non-file", (href) => {
+    expect(parseMarkdownFileLink(href)).toBeNull();
+  });
+
+  it.each([
+    ["docs/My%20File.md", "/workspace/project/docs/My File.md"],
+    ["pages/posts/%5Bid%5D.tsx", "/workspace/project/pages/posts/[id].tsx"],
+  ])("resolves the encoded inline code path %s", (code, target) => {
+    const candidate = inlineCodeFilePathCandidate(code);
+    expect(resolveMarkdownFileLinkTarget(candidate ?? "", "/workspace/project")).toBe(target);
   });
 
   it.each(["pages/posts/[id].tsx", "docs/My File (draft).md"])(
@@ -75,6 +103,7 @@ describe("parseMarkdownFileLink", () => {
     "sandbox://server/share/notes.txt",
     "sandbox:/%2Fserver/share/notes.txt",
     "sandbox:/%5Cserver/share/notes.txt",
+    "~\\$235/mo",
   ])("does not treat %s as a file", (href) => {
     expect(parseMarkdownFileLink(href)).toBeNull();
   });
@@ -236,5 +265,47 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     }
     expect(nested).toEqual([]);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/[id]/+page.svelte")).toBe(true);
+  });
+
+  it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
+  });
+});
+
+describe("absoluteFilePathMatches", () => {
+  it.each([
+    [`see “/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‘/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
+    [`see «/tmp/dir/file.ts» now`, "/tmp/dir/file.ts"],
+    [`see „/tmp/dir/file.ts” now`, "/tmp/dir/file.ts"],
+    [`see ‚/tmp/dir/file.ts‘ now`, "/tmp/dir/file.ts"],
+    [`see ‛/tmp/dir/file.ts’ now`, "/tmp/dir/file.ts"],
+  ])("finds %s as %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it("ends a path at an ellipsis", () => {
+    expect(
+      absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
+    ).toEqual(["/tmp/dir/file.ts"]);
+  });
+
+  it("ends a path at a dash that runs into the next word", () => {
+    for (const [text, path] of [
+      ["see /tmp/dir/file.ts—the handler", "/tmp/dir/file.ts"],
+      ["see /tmp/dir/file.ts:12–that one", "/tmp/dir/file.ts:12"],
+      ["see /tmp/dir/file.ts—", "/tmp/dir/file.ts"],
+      ["see /tmp/draft—final.md now", "/tmp/draft—final.md"],
+      ["see /tmp/a—b/file.ts now", "/tmp/a—b/file.ts"],
+      ["see /tmp/v1.2—old/file.ts now", "/tmp/v1.2—old/file.ts"],
+      ["see /tmp/a.md—b.md now", "/tmp/a.md—b.md"],
+      ["see /tmp/notes.2024—draft.md now", "/tmp/notes.2024—draft.md"],
+      ["see /tmp/a.md—b.md:12 now", "/tmp/a.md—b.md:12"],
+      ["see /tmp/draft—final.md#L12 now", "/tmp/draft—final.md#L12"],
+      ["see (/tmp/draft—final.md) now", "/tmp/draft—final.md"],
+    ]) {
+      expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
+    }
   });
 });
