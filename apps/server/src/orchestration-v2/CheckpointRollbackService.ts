@@ -1,6 +1,5 @@
 import {
   CheckpointId,
-  type CheckpointRef,
   CheckpointScopeId,
   type CommandId,
   isIntermediateCheckpointBaseline,
@@ -382,35 +381,12 @@ export const layer: Layer.Layer<
         repositories.length === 0
           ? []
           : (yield* projections.getCheckpointContext(input.threadId)).checkpoints;
-      const latestReadyRef = (
-        candidates: ReadonlyArray<{
-          readonly ordinalWithinScope?: number;
-          readonly status: string;
-          readonly ref?: CheckpointRef;
-        }>,
-      ) => {
-        let latest: { readonly ordinal: number; readonly ref: CheckpointRef } | undefined;
-        for (const candidate of candidates) {
-          if (candidate.status !== "ready" || candidate.ref === undefined) continue;
-          const ordinal = candidate.ordinalWithinScope ?? -1;
-          if (latest === undefined || ordinal > latest.ordinal) {
-            latest = { ordinal, ref: candidate.ref };
-          }
-        }
-        return latest?.ref;
-      };
       const repositoryTargets = repositories.flatMap((repository) => {
-        const repoRecorded = recorded.filter((candidate) => candidate.scopeId === repository.id);
-        const target = repositoryRewindCheckpoint(repoRecorded, targetOrdinal);
-        if (target === null) return [];
-        const latestRef = latestReadyRef(repoRecorded);
-        return [
-          {
-            scope: repository,
-            checkpoint: target,
-            ...(latestRef === undefined ? {} : { latestRef }),
-          },
-        ];
+        const target = repositoryRewindCheckpoint(
+          recorded.filter((candidate) => candidate.scopeId === repository.id),
+          targetOrdinal,
+        );
+        return target === null ? [] : [{ scope: repository, checkpoint: target }];
       });
       // Changed by a discarded run, with no snapshot of how it was before: left as it is.
       const unrestorable = repositories.filter(
@@ -429,20 +405,8 @@ export const layer: Layer.Layer<
           repositories: unrestorable.map((repository) => repository.cwd),
         });
       }
-      const rootLatestRef = latestReadyRef([
-        checkpoint,
-        ...staleCheckpoints.filter((candidate) => candidate.scopeId === scope.id),
-      ]);
       const restoreTargets = [
-        ...(checkpoint.status === "ready"
-          ? [
-              {
-                scope,
-                checkpoint,
-                ...(rootLatestRef === undefined ? {} : { latestRef: rootLatestRef }),
-              },
-            ]
-          : []),
+        ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();

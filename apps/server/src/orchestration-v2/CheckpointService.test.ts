@@ -677,7 +677,6 @@ it.live(
           {
             scope,
             checkpoint: { ordinalWithinScope: 0, ref: baselineRef, status: "ready" },
-            latestRef: turn1.ref,
           },
         ],
         scopes: [scope],
@@ -697,7 +696,6 @@ it.live(
           {
             scope,
             checkpoint: { ordinalWithinScope: 0, ref: baselineRef, status: "ready" },
-            latestRef: turn1.ref,
           },
         ],
         scopes: [scope],

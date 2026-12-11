@@ -174,8 +174,6 @@ export interface CheckpointRestoreInput {
   readonly targets: ReadonlyArray<{
     readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
     readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
-    /** Most recent ready checkpoint ref on this scope, to copy when the folder is still unchanged. */
-    readonly latestRef?: CheckpointRef;
   }>;
   /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
   readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
@@ -984,75 +982,22 @@ export const layer: Layer.Layer<
                 cwd: target.scope.cwd,
                 ...(excludePaths === undefined ? {} : { excludePaths }),
               };
-              const [preRewindRef, legacyPreRewindRef] = yield* Effect.all([
-                scopeRef(target.scope.id, "ordinal/pre-rewind"),
-                scopeRef(target.scope.id, "pre-rewind"),
-              ]).pipe(Effect.provideService(Digest.Digest, crypto));
-              // One an earlier failed rewind left (including legacy ref names) is still the only copy.
-              const [hasCurrent, hasLegacy] = yield* Effect.all(
-                [
-                  checkpointStore.hasCheckpointRef({
-                    cwd: target.scope.cwd,
-                    checkpointRef: preRewindRef,
-                  }),
-                  checkpointStore.hasCheckpointRef({
-                    cwd: target.scope.cwd,
-                    checkpointRef: legacyPreRewindRef,
-                  }),
-                ],
-                { concurrency: 2 },
+              const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                Effect.provideService(Digest.Digest, crypto),
               );
-              const activePreRewindRef =
-                hasLegacy && !hasCurrent ? legacyPreRewindRef : preRewindRef;
-              const kept = hasCurrent || hasLegacy;
-              const snapshot: SnapshotEntry = {
-                ...folder,
-                checkpointRef: activePreRewindRef,
-                kept,
-              };
+              // One an earlier failed rewind left is still the only copy of how the folder was.
+              const kept = yield* checkpointStore.hasCheckpointRef({
+                cwd: target.scope.cwd,
+                checkpointRef: preRewindRef,
+              });
+              const snapshot: SnapshotEntry = { ...folder, checkpointRef: preRewindRef, kept };
               // Record before capture so an interrupt after update-ref still cleans up owned refs.
               snapshots.push(snapshot);
               if (!kept) {
-                const copied =
-                  target.latestRef !== undefined &&
-                  (yield* checkpointStore
-                    .copyCheckpointRefIfUnchanged({
-                      ...folder,
-                      fromCheckpointRef: target.latestRef,
-                      toCheckpointRef: activePreRewindRef,
-                    })
-                    .pipe(Effect.orElseSucceed(() => false)));
-                if (!copied) {
-                  const [isRepoRoot, hasGitmodules] = yield* Effect.all(
-                    [
-                      fileSystem
-                        .exists(path.join(target.scope.cwd, ".git"))
-                        .pipe(Effect.orElseSucceed(() => false)),
-                      fileSystem
-                        .exists(path.join(target.scope.cwd, ".gitmodules"))
-                        .pipe(Effect.orElseSucceed(() => true)),
-                    ],
-                    { concurrency: 2 },
-                  );
-                  const cleanHead =
-                    isRepoRoot && !hasGitmodules
-                      ? yield* checkpointStore
-                          .resolveCleanHead(target.scope.cwd)
-                          .pipe(Effect.orElseSucceed(() => null))
-                      : null;
-                  if (cleanHead !== null) {
-                    yield* checkpointStore.captureHeadCheckpoint({
-                      cwd: target.scope.cwd,
-                      checkpointRef: activePreRewindRef,
-                      head: cleanHead,
-                    });
-                  } else {
-                    yield* checkpointStore.captureCheckpoint({
-                      ...folder,
-                      checkpointRef: activePreRewindRef,
-                    });
-                  }
-                }
+                yield* checkpointStore.captureCheckpoint({
+                  ...folder,
+                  checkpointRef: preRewindRef,
+                });
               }
               return { target, folder, snapshot };
             }),

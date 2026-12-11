@@ -1160,11 +1160,9 @@ it.effect.each([false, true])(
       const checkpointId = CheckpointId.make("checkpoint:prepare-overlap");
       const scopeId = CheckpointScopeId.make("scope:prepare-overlap");
       const targetRef = CheckpointRef.make("refs/t3/prepare-overlap/ordinal/0");
-      const latestRef = CheckpointRef.make("refs/t3/prepare-overlap/ordinal/2");
       const openStarted = yield* Deferred.make<void>();
       const prepareStarted = yield* Deferred.make<void>();
       const events: string[] = [];
-      let receivedLatestRef: CheckpointRef | undefined;
       const projection = {
         thread: {
           id: threadId,
@@ -1195,15 +1193,7 @@ it.effect.each([false, true])(
         runsToRollback: [{ id: RunId.make("run:prepare-overlap:1"), ordinal: 1, rootNodeId: null }],
         targetAttempt: undefined,
         rolledBackAttemptIds: [],
-        staleCheckpoints: [
-          {
-            id: CheckpointId.make("checkpoint:prepare-overlap:2"),
-            scopeId,
-            status: "ready",
-            ordinalWithinScope: 2,
-            ref: latestRef,
-          },
-        ],
+        staleCheckpoints: [],
         rootNodes: [],
         providerTurns: [],
       } as unknown as ProjectionStore.ProjectionCheckpointRollbackContext;
@@ -1213,9 +1203,8 @@ it.effect.each([false, true])(
             ThreadCommandExecutor.layer,
             IdAllocator.layer,
             Layer.mock(CheckpointService.CheckpointServiceV2)({
-              prepareRestore: (input) =>
+              prepareRestore: () =>
                 Effect.gen(function* () {
-                  receivedLatestRef = input.targets[0]?.latestRef;
                   yield* Effect.addFinalizer(() =>
                     Effect.sync(() => {
                       events.push("finalizer");
@@ -1285,7 +1274,6 @@ it.effect.each([false, true])(
         assert.include(events, "finalizer");
       } else {
         yield* call;
-        assert.equal(receivedLatestRef, latestRef);
         assert.isBelow(events.indexOf("rollbackThread"), events.indexOf("apply"));
         // Closing the preparation scope first would delete the backups apply relies on.
         assert.isBelow(events.indexOf("apply"), events.indexOf("finalizer"));
