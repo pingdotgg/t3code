@@ -199,6 +199,8 @@ export interface PressureSample {
   readonly agentsMemoryFull: number | null;
   /** Linux MemAvailable over MemTotal, read where the memory PSI is the whole host's. */
   readonly memoryAvailableShare: number | null;
+  /** The agents slice's unused share of its tightest memory limit; 1 without one. */
+  readonly agentsMemoryAvailableShare: number | null;
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   readonly darwinMemoryLevel: number | null;
   /** Linux PSI avg60 percentages; a minute, so a build's burst is not an overload. */
@@ -272,8 +274,9 @@ function diskLevel(previous: HostPressureLevel, free: number, total: number): Ho
 
 /**
  * `full` means every task waited. The agents slice is throttled first, so it gets looser
- * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, so it counts
- * only while memory is short. An unreadable kind keeps its level.
+ * thresholds. Host PSI also rises for a cgroup outside T3 stalled at its own limit, and the
+ * slice's for swap-ins under host reclaim, so each counts only while memory is short: the host's,
+ * or for the slice also its own limit. An unreadable kind keeps its level.
  */
 export function nextPressureLevels(
   previous: PressureLevels,
@@ -284,16 +287,17 @@ export function nextPressureLevels(
     sample.memoryFull !== null ||
     sample.agentsMemoryFull !== null ||
     sample.darwinMemoryLevel !== null;
-  // No hysteresis: a raised memory level must not hold this gate open.
-  const hostMemoryCounts =
-    sample.memoryAvailableShare === null || sample.memoryAvailableShare < SHORT_MEMORY_SHARE;
+  // No hysteresis: the memory level follows what these gates let through, so it cannot hold one open.
+  const short = (share: number | null) => share === null || !(share >= SHORT_MEMORY_SHARE);
+  const hostMemoryCounts = short(sample.memoryAvailableShare);
+  const agentsMemoryCounts = hostMemoryCounts || short(sample.agentsMemoryAvailableShare);
   const memory = memoryRead
     ? worst([
         hostMemoryCounts
           ? grade(previous.memory, sample.memorySome, 10, Number.POSITIVE_INFINITY)
           : "none",
         hostMemoryCounts ? grade(previous.memory, sample.memoryFull, 2, 10) : "none",
-        grade(previous.memory, sample.agentsMemoryFull, 5, 20),
+        agentsMemoryCounts ? grade(previous.memory, sample.agentsMemoryFull, 5, 20) : "none",
         sample.darwinMemoryLevel === null
           ? "none"
           : sample.darwinMemoryLevel >= 4
@@ -680,6 +684,24 @@ function cgroup2MountPoint(mountInfo: string): string {
   return mounts.includes(CGROUP_ROOT) ? CGROUP_ROOT : (mounts[0] ?? CGROUP_ROOT);
 }
 
+/** A cgroup's unused share of its tightest memory limit, from memory.current, .high and .max. */
+function cgroupMemoryAvailableShare(current: string, high: string, max: string): number | null {
+  const scalar = (text: string) => {
+    const trimmed = text.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const value = Number(trimmed);
+    return Number.isFinite(value) ? value : null;
+  };
+  const limit = (text: string) => (text.trim() === "max" ? Number.POSITIVE_INFINITY : scalar(text));
+  const used = scalar(current);
+  const highLimit = limit(high);
+  const maxLimit = limit(max);
+  if (used === null || highLimit === null || maxLimit === null) return null;
+  const tightest = Math.min(highLimit, maxLimit);
+  if (!Number.isFinite(tightest)) return 1;
+  return tightest === 0 ? 0 : Math.max(0, tightest - used) / tightest;
+}
+
 const make = Effect.fn("makeHostResources")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const platform = yield* HostProcess.Platform;
@@ -1059,6 +1081,13 @@ const make = Effect.fn("makeHostResources")(function* () {
       : "";
     const agentsPsi =
       agents === undefined ? "" : yield* readFile(`${root}${agents.slice}/memory.pressure`);
+    const agentsMemory = (file: string) =>
+      agents === undefined ? Effect.succeed("") : readFile(`${root}${agents.slice}/${file}`);
+    const agentsMemoryAvailableShare = cgroupMemoryAvailableShare(
+      yield* agentsMemory("memory.current"),
+      yield* agentsMemory("memory.high"),
+      yield* agentsMemory("memory.max"),
+    );
     // The real root cgroup (WSL2 without systemd) has no memory.max; a container's own root does.
     const hostMemoryPsi =
       linux &&
@@ -1117,6 +1146,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         memoryAvailable === undefined || memoryTotal === undefined || Number(memoryTotal) === 0
           ? null
           : Number(memoryAvailable) / Number(memoryTotal),
+      agentsMemoryAvailableShare,
       darwinMemoryLevel,
       cpuSome,
       ioFull: psiAverage(ioPsi, "full", "avg60"),
