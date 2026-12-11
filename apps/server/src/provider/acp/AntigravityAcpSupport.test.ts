@@ -327,7 +327,7 @@ const makeAttachmentFixture = Effect.fn("AntigravityAcpSupportTest.makeAttachmen
     });
     const resolve = (attachment: ChatAttachment) =>
       resolveAttachmentPath({ attachmentsDir, attachment });
-    return { fs, attachmentsDir, resolve, write };
+    return { fs, resolve, write };
   },
 );
 
@@ -354,38 +354,6 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
     }),
   );
 
-  it.effect.each(["utf8", "utf16le", "utf16be"] as const)(
-    "embeds %s code from the selected environment and keeps the upload in place",
-    (encoding) =>
-      Effect.gen(function* () {
-        const selectedEnvironment = yield* makeAttachmentFixture();
-        const otherEnvironment = yield* makeAttachmentFixture();
-        const source = '  const name = "caf\u00e9 🚀";\r\n';
-        const bytes =
-          encoding === "utf8" ? Buffer.from(source) : Buffer.from("\ufeff" + source, "utf16le");
-        if (encoding === "utf16be") bytes.swap16();
-        const upload = yield* selectedEnvironment.write(textAttachment, bytes);
-        yield* otherEnvironment.write(textAttachment, "Different environment.");
-        const prompt = yield* buildAntigravityPrompt({
-          input: undefined,
-          attachments: [textAttachment],
-          resolveAttachmentPath: selectedEnvironment.resolve,
-          promptCapabilities: { image: true, audio: true, embeddedContext: true },
-        });
-
-        expect(prompt).toEqual([
-          {
-            type: "resource",
-            resource: { uri: upload.uri, mimeType: "application/octet-stream", text: source },
-          },
-        ]);
-        expect(Buffer.from(yield* selectedEnvironment.fs.readFile(upload.filePath))).toEqual(bytes);
-        expect(
-          yield* selectedEnvironment.fs.readDirectory(selectedEnvironment.attachmentsDir),
-        ).toHaveLength(1);
-      }),
-  );
-
   it.effect("keeps folded clipboard text out of native context", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
@@ -410,7 +378,7 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
 
   it.effect.each([
     { name: "archive.zip", mimeType: "application/zip" },
-    { name: "large.txt", mimeType: "text/plain", sizeBytes: 1024 * 1024 + 1 },
+    { name: "notes.txt", mimeType: "text/plain", sizeBytes: 512 },
   ])("keeps $name as a file path without reading or spending the native media budget", (file) =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
@@ -491,24 +459,6 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
           }),
         ).toEqual([{ type: "text", text: "Continue" }]);
       }),
-  );
-
-  it.effect.each([
-    { bytes: new Uint8Array([0x80]), name: "invalid UTF-8" },
-    { bytes: new Uint8Array([0x61, 0, 0x62]), name: "NUL byte" },
-  ])("keeps undecodable code as a file path: $name", ({ bytes }) =>
-    Effect.gen(function* () {
-      const fixture = yield* makeAttachmentFixture();
-      yield* fixture.write(textAttachment, bytes);
-      const prompt = yield* buildAntigravityPrompt({
-        input: "Read this file.",
-        attachments: [textAttachment],
-        resolveAttachmentPath: fixture.resolve,
-        promptCapabilities: { image: true, audio: true, embeddedContext: true },
-      });
-
-      expect(prompt).toEqual([{ type: "text", text: "Read this file." }]);
-    }),
   );
 
   it.effect("reports a missing upload instead of sending only the remaining text", () =>

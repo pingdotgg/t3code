@@ -97,11 +97,17 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
           EffectAcpErrors.AcpRequestError.internalError(`Could not read '${input.request.path}'.`),
         ),
       );
+    const encoding =
+      bytes[0] === 0xff && bytes[1] === 0xfe
+        ? "utf-16le"
+        : bytes[0] === 0xfe && bytes[1] === 0xff
+          ? "utf-16be"
+          : "utf-8";
     const text = yield* Effect.try({
-      try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      try: () => new TextDecoder(encoding, { fatal: true }).decode(bytes),
       catch: () =>
         EffectAcpErrors.AcpRequestError.invalidParams(
-          `File '${input.request.path}' is not a UTF-8 text file.`,
+          `File '${input.request.path}' is not valid UTF-8 or BOM-marked UTF-16 text.`,
         ),
     });
     if (text.includes("\0")) {
