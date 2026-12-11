@@ -15,7 +15,7 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
 import { GitHubIcon, GoogleIcon } from "../Icons";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -275,7 +275,7 @@ function SignInPage({
               <T>Sign in below for the best experience</T>
             </p>
             <div
-              className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-4 [@media(max-height:30rem)]:gap-1.5"
+              className="mt-6 grid gap-2 [@media(max-height:30rem)]:mt-3 [@media(max-height:30rem)]:gap-1.5"
               aria-busy={methods === undefined || busy}
             >
               {(methods ?? likelyMethods()).map((method) => {
@@ -285,26 +285,29 @@ function SignInPage({
                     key={method}
                     variant="outline"
                     size="lg"
-                    className="w-full justify-start sm:h-10 [@media(max-height:30rem)]:h-9"
                     disabled={methods === undefined || busy}
                     onClick={() => signInWith(method)}
                   >
                     <Icon aria-hidden className="mr-1" />
-                    {label}
+                    <span className="flex-1 text-start">{label}</span>
                   </Button>
                 );
               })}
             </div>
-            <button
-              type="button"
-              className="mx-auto mt-2 flex min-h-11 cursor-pointer [@media(max-height:30rem)]:mt-0.5 [@media(max-height:30rem)]:min-h-9 items-center px-3 text-sm text-muted-foreground underline decoration-current/50 underline-offset-3 outline-none hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={() => {
-                attemptRef.current += 1;
-                onSkip();
-              }}
-            >
-              {gt`Skip for now`}
-            </button>
+            <div className="mt-2 flex justify-center text-sm [@media(max-height:30rem)]:mt-0.5">
+              <InlineButton
+                tone="muted"
+                onClick={() => {
+                  attemptRef.current += 1;
+                  onSkip();
+                }}
+              >
+                {/* Always underlined; the span also gives Skip its 44px target. */}
+                <span className="flex min-h-11 items-center px-3 underline decoration-current/50 underline-offset-2 [@media(max-height:30rem)]:min-h-9">
+                  {gt`Skip for now`}
+                </span>
+              </InlineButton>
+            </div>
           </div>
         </div>
       </div>
