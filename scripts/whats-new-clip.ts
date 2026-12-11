@@ -27,10 +27,10 @@ export class ClipToolMissingError extends Schema.TaggedError<ClipToolMissingErro
 
 export class ClipCommandFailedError extends Schema.TaggedError<ClipCommandFailedError>()(
   "ClipCommandFailedError",
-  { command: Schema.String, exitCode: Schema.Int, output: Schema.String },
+  { tool: Schema.String, exitCode: Schema.Int, outputTail: Schema.String },
 ) {
   override get message(): string {
-    return `${this.command} exited with code ${this.exitCode}.\n${this.output.trim().split("\n").slice(-12).join("\n")}`;
+    return `${this.tool} exited with code ${this.exitCode}.\n${this.outputTail}`;
   }
 }
 
@@ -122,9 +122,9 @@ const run = Effect.fn("whatsNewClip.run")(function* (tool: string, args: Readonl
   );
   if (Number(exitCode) !== 0) {
     return yield* new ClipCommandFailedError({
-      command: `${tool} ${args.join(" ")}`,
+      tool,
       exitCode: Number(exitCode),
-      output: stderr,
+      outputTail: stderr.trim().split("\n").slice(-12).join("\n").slice(-2000),
     });
   }
   return { stdout, stderr };
@@ -211,7 +211,7 @@ export const makeClip = Effect.fn("whatsNewClip.makeClip")(function* (input: {
       `fps=${FRAME_RATE}`,
       `select='${select || "1"}'`,
       `setpts=N/${FRAME_RATE}/TB`,
-      `scale='min(${input.maxWidth},iw)':-2:flags=lanczos`,
+      `scale='trunc(min(${input.maxWidth},iw)/2)*2':-2:flags=lanczos`,
     ].join(","),
     "-r",
     String(FRAME_RATE),
