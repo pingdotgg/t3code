@@ -819,3 +819,35 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
   });
   await expect.element(draftBox).not.toBeInTheDocument();
 });
+
+it("lays a right-to-left commit subject out right to left in the Commits menu, so a long one keeps its opening words", async () => {
+  using context = setup(null);
+  const subject =
+    "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة وإعادة حساب الضرائب لكل الفواتير المفتوحة في الحساب";
+  state.commits = Atom.make(
+    AsyncResult.success({
+      commits: [{ sha: "a".repeat(40), subject, committedAt: "2026-01-01T00:00:00Z" }],
+      truncated: false,
+    }),
+  );
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /^Diff scope:/ }));
+  await userEvent.hover(page.getByText("Commits", { exact: true }));
+  const label = page.getByText(subject, { exact: true });
+  await expect.element(label).toBeVisible();
+  const element = label.element() as HTMLElement;
+  const range = document.createRange();
+  range.setStart(element.firstChild!, 0);
+  range.setEnd(element.firstChild!, "إصلاح".length);
+  const word = range.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  expect(element.scrollWidth).toBeGreaterThan(element.clientWidth);
+  expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
+  expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
+});
