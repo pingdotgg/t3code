@@ -81,6 +81,9 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   ).pipe(Effect.asVoid),
 );
 
+// This module loads with the app, so it stands for when the process started.
+const processStartedAtMs = Date.now();
+
 const applicationActiveChanges = Stream.callback<
   "application-active-probe" | "application-active-long"
 >((queue) =>
@@ -89,7 +92,7 @@ const applicationActiveChanges = Stream.callback<
       const nowMs = yield* Clock.currentTimeMillis;
       let backgroundedAtMs = currentAppState() === "background" ? nowMs : null;
       // Only while the launch's own activation is still to come.
-      let launchedAtMs: number | null = currentAppState() === "active" ? null : nowMs;
+      let launchedAtMs: number | null = currentAppState() === "active" ? null : processStartedAtMs;
       return onAppStateChange((state) => {
         if (state === "background") {
           backgroundedAtMs = Date.now();

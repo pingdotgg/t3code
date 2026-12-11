@@ -22,12 +22,13 @@ import "@formatjs/intl-pluralrules/locale-data/zh";
 import { markStartupPhase } from "./startupTrace.ts";
 
 // The plural polyfill runs decimal arithmetic on every select, and plural messages ask on each
-// render. A category depends only on the rules' resolved options and the number.
+// render. A whole number's category depends only on the rules' resolved options; a fraction's
+// also depends on the rounding mode, which the polyfill does not report, so those are not cached.
 const selectPlural = Intl.PluralRules.prototype.select;
 const rulesKeys = new WeakMap<Intl.PluralRules, string>();
 const categoriesByRules = new Map<string, Map<number, Intl.LDMLPluralRule>>();
 Intl.PluralRules.prototype.select = function (this: Intl.PluralRules, value: number) {
-  if (typeof value !== "number") return selectPlural.call(this, value);
+  if (!Number.isInteger(value)) return selectPlural.call(this, value);
   let key = rulesKeys.get(this);
   if (key === undefined) {
     key = JSON.stringify(this.resolvedOptions());
