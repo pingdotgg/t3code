@@ -322,9 +322,6 @@ export function evaluateDelegateRestart(input: {
   ) {
     return { type: "waiting_for_reset" };
   }
-  const anchor = Math.max(recent.at(-1)?.at ?? failedAt, failedAt);
-  const readyAt = anchor + RESTART_BACKOFF_MS[recent.length]!;
-  if (now < readyAt) return { type: "backoff", readyAt };
   const to = restartTarget({
     cause,
     current,
@@ -333,6 +330,14 @@ export function evaluateDelegateRestart(input: {
     usageLimitResetAt: input.usageLimitResetAt,
     now,
   });
+  // Another account fixes a spent or unroutable one at once; waiting only lets its parent move on.
+  const movesOffAccount =
+    to !== null &&
+    (cause === "usage_limit" || cause === "unroutable_model") &&
+    !sameEntry(to, current);
+  const anchor = Math.max(recent.at(-1)?.at ?? failedAt, failedAt);
+  const readyAt = anchor + (movesOffAccount ? 0 : RESTART_BACKOFF_MS[recent.length]!);
+  if (now < readyAt) return { type: "backoff", readyAt };
   if (to === null) return { type: "waiting_for_capacity" };
   const attempt = recent.length + 1;
   const reason = restartReason(cause, current, to, attempt);
