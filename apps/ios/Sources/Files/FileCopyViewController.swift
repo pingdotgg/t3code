@@ -23,6 +23,8 @@ final class FileCopyViewController: UITableViewController {
     private let help = UILabel()
     private let problem = UILabel()
     private let suggestion = UIButton(type: .system)
+    private lazy var fields = UIStackView(arrangedSubviews: [name, problem, suggestion, path, help])
+    private lazy var form = ProjectFormCell(fields)
     private var base: String
     private var occupied = Set<String>()
     private var lookup: Task<Void, Never>?
@@ -70,11 +72,17 @@ final class FileCopyViewController: UITableViewController {
     }
 
     private func resizeForm() {
+        updateAccessibleFields()
         // The height changes when the conflict explanation and suggested name disappear.
         UIView.performWithoutAnimation {
             tableView.performBatchUpdates(nil)
             tableView.layoutIfNeeded()
         }
+    }
+
+    private func updateAccessibleFields() {
+        // A table cell can cache the controls that were visible before the name conflict.
+        form.accessibilityElements = fields.arrangedSubviews.filter { !$0.isHidden }
     }
 
     override func viewDidLoad() {
@@ -96,6 +104,17 @@ final class FileCopyViewController: UITableViewController {
         height.isActive = true
         suggestion.addTarget(self, action: #selector(useSuggestion), for: .touchUpInside)
         configureFolder()
+        if case .comparison(.some) = contents { fields.insertArrangedSubview(versions, at: 1) }
+        fields.axis = .vertical
+        fields.spacing = 14
+        form.isAccessibilityElement = false
+        help.textColor = .secondaryLabel
+        for label in [problem, help] {
+            label.font = .preferredFont(forTextStyle: .subheadline)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+        }
+        updateAccessibleFields()
         updateName()
         suggest(afterConflict: false)
     }
@@ -125,19 +144,7 @@ final class FileCopyViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { 1 }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        help.textColor = .secondaryLabel
-        for label in [problem, help] {
-            label.font = .preferredFont(forTextStyle: .subheadline)
-            label.adjustsFontForContentSizeCategory = true
-            label.numberOfLines = 0
-        }
-        let stack = UIStackView(arrangedSubviews: [name, problem, suggestion, path, help])
-        if case .comparison(.some) = contents { stack.insertArrangedSubview(versions, at: 1) }
-        stack.axis = .vertical
-        stack.spacing = 14
-        let cell = ProjectFormCell(stack)
-        cell.isAccessibilityElement = false
-        return cell
+        form
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
