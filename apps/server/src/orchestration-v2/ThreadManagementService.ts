@@ -1051,13 +1051,13 @@ const make = Effect.gen(function* () {
             ? "restarted"
             : "steered";
     // Dispatch writes a steer as completed at once; only a provider's later completion is a read.
+    // An in-place confirmation keeps completedAt at startedAt, so the read shows in updatedAt.
     const read =
       delivery !== "steered" || turnItem === null
         ? undefined
         : turnItem.status === "completed" &&
           turnItem.startedAt !== null &&
-          turnItem.completedAt !== null &&
-          DateTime.toEpochMillis(turnItem.completedAt) > DateTime.toEpochMillis(turnItem.startedAt);
+          DateTime.toEpochMillis(turnItem.updatedAt) > DateTime.toEpochMillis(turnItem.startedAt);
     return {
       dispatch: dispatched,
       message,
@@ -1401,6 +1401,7 @@ const make = Effect.gen(function* () {
         (item) =>
           item.type === "user_message" &&
           (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+          item.status === "completed" &&
           item.completedAt !== null &&
           !DateTime.isLessThan(DateTime.makeUnsafe(item.completedAt), requestedAt),
       )
