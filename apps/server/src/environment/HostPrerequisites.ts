@@ -107,8 +107,9 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
 
-  const onPath = (executable: string) =>
-    isExecutableOnPath(executable).pipe(Effect.orElseSucceed(() => false));
+  const onPath = Effect.fn("HostPrerequisites.onPath")((executable: string) =>
+    isExecutableOnPath(executable).pipe(Effect.orElseSucceed(() => false)),
+  );
 
   // `xcode-select -p` only reads the selected path; running the /usr/bin/git stub instead would
   // open Apple's install dialog unasked.
@@ -118,6 +119,7 @@ const make = Effect.gen(function* () {
       Effect.timeout(Duration.seconds(5)),
       Effect.map((code) => code === 0),
       Effect.orElseSucceed(() => false),
+      Effect.withSpan("HostPrerequisites.developerToolsInstalled"),
     );
 
   // `-n` fails instead of prompting, so this never waits on a password.
@@ -127,10 +129,12 @@ const make = Effect.gen(function* () {
       Effect.timeout(Duration.seconds(5)),
       Effect.map((code) => code === 0),
       Effect.orElseSucceed(() => false),
+      Effect.withSpan("HostPrerequisites.passwordlessSudo"),
     );
 
-  const fileExists = (filePath: string) =>
-    fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false));
+  const fileExists = Effect.fn("HostPrerequisites.fileExists")((filePath: string) =>
+    fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false)),
+  );
 
   const gitBashInstalled = Effect.gen(function* () {
     const configured = env.CLAUDE_CODE_GIT_BASH_PATH?.trim();
