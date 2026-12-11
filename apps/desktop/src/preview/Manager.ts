@@ -3958,6 +3958,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.sync(() => {
         forwardedShortcuts = shortcuts;
       }),
+    hasActiveRecording: SynchronizedRef.get(frameCaptureSessionsRef).pipe(
+      Effect.map((sessions) =>
+        Array.from(sessions.values()).some((s) => s.consumers.has("recording")),
+      ),
+    ),
     startRecording,
     closePictureInPicture,
     stopFindInPage,
@@ -4227,6 +4232,7 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<Uint8Array, PreviewManagerError>;
     readonly openPictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly closePictureInPicture: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly hasActiveRecording: Effect.Effect<boolean>;
     readonly startRecording: (
       tabId: string,
       options?: RecordingInputOptions,
@@ -4393,6 +4399,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     readArtifact: operations.readArtifact,
     openPictureInPicture: operations.openPictureInPicture,
     closePictureInPicture: operations.closePictureInPicture,
+    hasActiveRecording: operations.hasActiveRecording,
     startRecording: operations.startRecording,
     stopRecording: operations.stopRecording,
     saveRecording: operations.saveRecording,

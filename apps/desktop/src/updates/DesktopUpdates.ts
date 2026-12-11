@@ -232,6 +232,7 @@ export class DesktopUpdates extends Context.Service<
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
+      automatic?: boolean,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -974,7 +975,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (expectedVersion?: string, automatic = false) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -992,7 +993,7 @@ export const make = Effect.gen(function* () {
               return "refused" as const;
             }
             if (Option.isSome(activeAction)) {
-              return activeAction.value === "check"
+              return !automatic && activeAction.value === "check"
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
@@ -1093,6 +1094,7 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    automatic = false,
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1110,10 +1112,12 @@ export const make = Effect.gen(function* () {
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
-      yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
+      yield* logUpdaterWarning("the downloaded update file is gone", {
         version: retainedVersion,
       });
-      yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
+      const state = yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
+      // A replacement download needs a fresh readiness check before automatic installation.
+      if (automatic) return { accepted: false, completed: false, failed: false, state };
       const download = yield* downloadAvailableUpdate(true, retainedVersion);
       if (!download.completed) {
         return {
@@ -1128,6 +1132,7 @@ export const make = Effect.gen(function* () {
       }
     } else if (
       // A download can be hours old: a release published since replaces it before restarting.
+      !automatic &&
       retainsExpectedDownload &&
       (yield* checkForUpdates(
         "install",
@@ -1158,7 +1163,7 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const result = yield* installDownloadedUpdate(installVersion);
+    const result = yield* installDownloadedUpdate(installVersion, automatic);
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1608,9 +1613,11 @@ export const make = Effect.gen(function* () {
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
-    }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(
+      function (expectedVersion, automatic) {
+        return installWithExpectedVersion(expectedVersion, automatic);
+      },
+    ),
   });
 });
 

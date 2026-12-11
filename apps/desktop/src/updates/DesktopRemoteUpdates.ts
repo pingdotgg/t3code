@@ -47,14 +47,9 @@ type CommitClaim =
   | { readonly _tag: "committing" }
   | { readonly _tag: "claimed"; readonly prepared: PreparedUpdate };
 
-export const listen: Effect.Effect<
-  void,
-  never,
-  | DesktopUpdates.DesktopUpdates
-  | DesktopTelemetryPublisher.DesktopTelemetryPublisher
-  | DesktopBackendPool.DesktopBackendPool
-  | Scope.Scope
-> = Effect.gen(function* () {
+export const listen = Effect.fn("DesktopRemoteUpdates.listen")(function* (
+  hasActiveRecording: Effect.Effect<boolean>,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const backends = yield* DesktopBackendPool.DesktopBackendPool;
   const publisher = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
@@ -467,12 +462,15 @@ export const listen: Effect.Effect<
         const running = yield* Effect.filter(yield* backends.list, (instance) =>
           instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
         );
-        if (running.length > 1) {
+        const recording = yield* hasActiveRecording;
+        if (running.length > 1 || recording) {
           yield* publishReport(
             current,
             {
               outcome: "failed",
-              reason: "Other backends are running, so this update waits to be installed by hand.",
+              reason: recording
+                ? "A browser recording is running."
+                : "Other backends are running, so this update waits to be installed by hand.",
             },
             commit.requestId,
           );
@@ -535,7 +533,10 @@ export const listen: Effect.Effect<
         }
         return;
       }
-      const result = yield* updates.installPrepared(claim.prepared.downloadedVersion);
+      const result = yield* updates.installPrepared(
+        claim.prepared.downloadedVersion,
+        commit.automatic,
+      );
       if (
         !result.accepted &&
         result.state.downloadedVersion === claim.prepared.downloadedVersion &&

@@ -145,7 +145,7 @@ export const layer = Layer.effectDiscard(
     const decideToRestart = Effect.gen(function* () {
       yield* holdHooks.pipe(Effect.provideContext(relayContext));
       if (!(yield* enabled)) return false;
-      return (yield* check(true)).length === 0;
+      return (yield* check(true)).length === 0 && (yield* enabled);
     });
 
     const apply = Effect.fn("AutoUpdater.apply")(function* (targetVersion: string) {

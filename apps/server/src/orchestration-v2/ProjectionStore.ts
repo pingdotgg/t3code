@@ -6313,10 +6313,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
             case "waiting-work":
               return sql`
-                -- Both predicates match the recovery and pending-tasks partial indexes.
+                -- Match the recovery and pending-tasks partial indexes.
                 SELECT thread_id FROM orchestration_v2_projection_runs
                 WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                   AND status = 'waiting'
+                UNION
+                -- A native child can need a decision after its parent run completed.
+                SELECT thread_id FROM orchestration_v2_projection_runtime_requests
+                WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
                 UNION
                 SELECT provider.thread_id FROM orchestration_v2_projection_provider_threads AS provider
                 WHERE CASE WHEN json_valid(provider.payload_json)

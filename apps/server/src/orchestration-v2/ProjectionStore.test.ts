@@ -11379,6 +11379,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isFalse(yield* backgroundWork);
       yield* subagentItem("provider_native", "running");
       assert.isTrue(yield* backgroundWork);
+      const nodeId = NodeId.make("node:held-completion:provider_native");
+      for (const status of ["pending", "resolved"] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:held-completion:approval:${status}`),
+          type: "runtime-request.updated",
+          threadId,
+          runId,
+          nodeId,
+          occurredAt: releasedAt,
+          payload: {
+            id: RuntimeRequestId.make("request:held-completion:approval"),
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "command",
+            status,
+            responseCapability: {
+              type: "live",
+              providerSessionId: ProviderSessionId.make("session:child"),
+            },
+            createdAt: releasedAt,
+            resolvedAt: status === "pending" ? null : releasedAt,
+          },
+        });
+        assert.equal(yield* waitsOnUser, status === "pending");
+      }
       yield* subagentItem("provider_native", "completed");
       assert.isFalse(yield* backgroundWork);
 
