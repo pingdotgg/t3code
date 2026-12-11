@@ -188,6 +188,8 @@ import {
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import { delegateFailureHeld, PlacementBookRef } from "../placement/PlacementBook.ts";
+import { placementProfileOfTags } from "@t3tools/shared/placement";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -16612,6 +16614,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
 
+  // Placement continues the delegate on another account, or releases the failure to the parent.
+  const placementMovesFailedDelegate = Effect.fnUntraced(function* (
+    thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "tags">,
+    run: OrchestrationV2Run,
+  ) {
+    if (run.status !== "failed" || run.completedAt === null) return false;
+    if (placementProfileOfTags(thread.tags) === null) return false;
+    const errors = yield* projectionStore
+      .getThreadRecords(thread.id, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["error"],
+      })
+      .pipe(
+        Effect.map((records) => records.turnItems),
+        Effect.orElseSucceed(() => []),
+      );
+    const failure = errors.flatMap((item) => (item.type === "error" ? [item.failure] : [])).at(-1);
+    return delegateFailureHeld(yield* PlacementBookRef, {
+      tags: thread.tags,
+      runId: run.id,
+      completedAt: DateTime.toEpochMillis(run.completedAt),
+      failure,
+      now: DateTime.toEpochMillis(yield* DateTime.now),
+    });
+  });
+
   const childAwaitsRestartContinuation = (
     runs: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
@@ -17011,6 +17039,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+      if (yield* placementMovesFailedDelegate(childControls.thread, childRun)) return;
 
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };

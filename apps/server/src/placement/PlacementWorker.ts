@@ -58,6 +58,7 @@ import {
   recordPlacementLimit,
   recordSessionSample,
   recordUnroutableEntry,
+  releaseDelegateFailure,
 } from "./PlacementBook.ts";
 
 const SWEEP_EVERY_MS = 30_000;
@@ -541,7 +542,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
 
   /**
    * A stopped delegate in a profile: restarts it on the profile's next account that can take
-   * work, after a backoff and at most RESTART_MAX_ATTEMPTS_PER_HOUR times an hour.
+   * work, after a backoff and at most RESTART_MAX_ATTEMPTS_PER_HOUR times an hour. True once
+   * this run's restart is dispatched.
    */
   const restartDelegate = Effect.fnUntraced(function* (
     thread: OrchestrationV2ThreadShell,
@@ -550,10 +552,10 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     providers: ReadonlyArray<ServerProvider>,
     nowMs: number,
   ) {
-    if (thread.latestRunId === null) return;
+    if (thread.latestRunId === null) return false;
     const failureKey = `${thread.id}:${thread.latestRunId}`;
-    if (handledFailures.has(failureKey)) return;
-    if ((yield* restartRefusalReason(thread, nowMs)) !== null) return;
+    if (handledFailures.has(failureKey)) return true;
+    if ((yield* restartRefusalReason(thread, nowMs)) !== null) return false;
     const decision = decideProfile(book, {
       profileId,
       settings,
@@ -561,7 +563,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       now: nowMs,
       projectId: thread.projectId,
     });
-    if (decision === null) return;
+    if (decision === null) return false;
     const history = restartHistory.get(thread.id) ?? [];
     const outcome: DelegateRestartOutcome = evaluateDelegateRestart({
       thread,
@@ -590,9 +592,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         reason: outcome.reason,
         at,
       });
-      return;
+      return false;
     }
-    if (outcome.type !== "restart") return;
+    if (outcome.type !== "restart") return false;
     // Re-read right before dispatch: the thread may have moved on since the snapshot.
     const fresh = (yield* projections.getShellSnapshot({ location: "active" })).threads.find(
       (candidate) => candidate.id === thread.id,
@@ -605,7 +607,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       placementProfileOfTags(fresh.tags) !== profileId ||
       (yield* restartRefusalReason(fresh, nowMs)) !== null
     ) {
-      return;
+      return false;
     }
     const runId = thread.latestRunId;
     handledFailures.add(failureKey);
@@ -632,6 +634,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         Effect.logWarning("placement.parent-notice-failed", { threadId: thread.id, cause }),
       ),
     );
+    return true;
   });
 
   const waitingForCapacity = new Map<ThreadId, RunId>();
@@ -727,11 +730,35 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       if (thread.archivedAt !== null || isLive(thread) || !isRestartableDelegate(thread)) continue;
       const profileId = placementProfileOfTags(thread.tags);
       if (profileId === null || queuedMoves.has(thread.id)) continue;
-      yield* restartDelegate(thread, profileId, settings, providers, nowMs).pipe(
+      const restarted = yield* restartDelegate(thread, profileId, settings, providers, nowMs).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("placement.delegate-restart-failed", { threadId: thread.id, cause }),
+          Effect.as(
+            Effect.logWarning("placement.delegate-restart-failed", { threadId: thread.id, cause }),
+            false,
+          ),
         ),
       );
+      // The parent's delivery held this failure for a move that is not coming.
+      if (
+        !restarted &&
+        failedOnItsAccount(thread) &&
+        thread.latestRunId !== null &&
+        releaseDelegateFailure(
+          book,
+          thread.latestRunId,
+          DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+          nowMs,
+        )
+      ) {
+        yield* engine.recoverDelegatedTask(thread.id).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("placement.delegate-release-failed", {
+              threadId: thread.id,
+              cause,
+            }),
+          ),
+        );
+      }
     }
 
     for (const thread of shell.threads) {
