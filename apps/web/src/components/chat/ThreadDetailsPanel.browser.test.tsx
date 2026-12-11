@@ -175,6 +175,13 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
+vi.mock(import("./ThreadRelationshipsControl"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  ThreadRelationshipsPanel: (() => (
+    <section data-thread-relationships-panel>Lineage · 1 running</section>
+  )) as never,
+}));
+
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -271,6 +278,7 @@ function Panel({
   forceNewWorktree = false,
   onMachines = false,
   withScripts = false,
+  height = placement.height,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -282,6 +290,8 @@ function Panel({
   forceNewWorktree?: boolean;
   onMachines?: boolean;
   withScripts?: boolean;
+  /** The card's available height; a short card drops to a smaller density. */
+  height?: number;
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
@@ -294,8 +304,8 @@ function Panel({
         previewKey: null,
         measureDetailsCard: noop,
         detailsCardTopInset: 0,
-        preferredDetailsCard: placement,
-        detailsCardPlacement: placement,
+        preferredDetailsCard: { ...placement, height },
+        detailsCardPlacement: { ...placement, height },
       }}
     >
       <ThreadDetailsPanel
@@ -440,4 +450,18 @@ it("lists a linked issue when the project root is not a repository", async () =>
   await expect
     .element(page.getByRole("link", { name: "Issue PROJ-7: Linked from a plain folder" }))
     .toBeInTheDocument();
+});
+
+it("keeps running agents listed when the card is too short for full density", async () => {
+  using fixture = setup({ workspaceRoot: "/work/plain", folder: "/work/plain" });
+
+  await using screen = await render(<Panel fixture={fixture} height={1} />);
+
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-thread-details-panel=inline]")).toHaveAttribute(
+      "data-density",
+      "essential",
+    ),
+  );
+  await expect.element(page.getByText("Lineage · 1 running")).toBeVisible();
 });
