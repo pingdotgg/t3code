@@ -1,3 +1,4 @@
+import { withThreadMute } from "@t3tools/shared/deviceThreadMute";
 import { T3Voice } from "app-t3voice";
 import { Atom } from "effect/reactivity";
 import { Platform } from "nitro-ui-core";
@@ -97,6 +98,25 @@ export function savePreferences(patch: Partial<Preferences>): Promise<void> {
   }
   writes = writes
     .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(next)));
+    .then(() =>
+      t3Platform().writeCacheFile(PREFERENCES_FILE, encodePreferences(readPreferences())),
+    );
+  return writes;
+}
+
+/** Publish mute changes to the UI and push registration only after the file is durable. */
+export function saveDeviceThreadMute(key: string, muted: boolean): Promise<void> {
+  writes = writes
+    .catch(() => undefined)
+    .then(async () => {
+      await loadPreferences();
+      const current = readPreferences();
+      const mutedThreadKeys = withThreadMute(current.mutedThreadKeys, key, muted);
+      await t3Platform().writeCacheFile(
+        PREFERENCES_FILE,
+        encodePreferences({ ...current, mutedThreadKeys }),
+      );
+      appAtomRegistry.set(preferencesAtom, { ...readPreferences(), mutedThreadKeys });
+    });
   return writes;
 }

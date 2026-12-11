@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import {
+  RelayAgentActivityAggregateRow,
   RelayAgentActivityState,
   RelayAgentActivityAggregateState,
   type RelayAgentAwarenessPreferences,
@@ -45,6 +46,7 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
+  restoredRows: Schema.optional(Schema.Array(RelayAgentActivityAggregateRow)),
   restoredThreadKeys: Schema.optional(Schema.Array(Schema.String)),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
@@ -124,6 +126,7 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
+      readonly restoredRows?: ReadonlyArray<RelayAgentActivityAggregateRow> | undefined;
       readonly restoredThreadKeys?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
@@ -174,6 +177,7 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
+          ...(input.restoredRows ? { restoredRows: input.restoredRows } : {}),
           ...(input.restoredThreadKeys ? { restoredThreadKeys: input.restoredThreadKeys } : {}),
           queuedAt: now.epochMilliseconds,
         })
@@ -349,6 +353,14 @@ const make = Effect.gen(function* () {
             previousAggregate,
             displayedAggregate,
             job.restoredThreadKeys,
+            job.restoredRows ??
+              (job.restoredThreadKeys
+                ? displayedAggregate?.activities.filter(
+                    (row) =>
+                      isMutedForDevice(job.restoredThreadKeys, row) &&
+                      Date.parse(row.updatedAt) <= job.queuedAt,
+                  )
+                : undefined),
           ),
           deliveredAt: DateTime.formatIso(now),
         });

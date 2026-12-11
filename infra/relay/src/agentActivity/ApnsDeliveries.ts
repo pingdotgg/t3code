@@ -672,6 +672,7 @@ const make = Effect.gen(function* () {
     const selectionChanged =
       queuedKeys.length !== currentKeys.length ||
       queuedKeys.some((key) => !currentKeys.includes(key));
+    let acknowledgedRows: RelayAgentActivityAggregateState["activities"] | undefined;
     let alertAggregate = aggregate;
     if (aggregate !== null) {
       const states = yield* activityRows.listForUser({ userId: input.target.user_id });
@@ -694,6 +695,7 @@ const make = Effect.gen(function* () {
       ) {
         // The queued alert may still belong to an unaffected thread. Rebuild the card and
         // limit the alert to transitions already present in this job.
+        acknowledgedRows = currentRows;
         alertAggregate = { ...aggregate, activities: currentRows };
         aggregate = makeAggregateState({
           activeStates: states,
@@ -766,7 +768,12 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate: preferenceReplayBaseline(previousAggregate, aggregate, input.restoredThreadKeys),
+        aggregate: preferenceReplayBaseline(
+          previousAggregate,
+          aggregate,
+          input.restoredThreadKeys,
+          acknowledgedRows,
+        ),
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {

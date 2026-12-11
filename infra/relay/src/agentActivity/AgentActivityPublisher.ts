@@ -1,5 +1,6 @@
 import { parsePreferences } from "./agentActivityAlerts.ts";
 import {
+  isMutedForDevice,
   makeAggregateState,
   TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
 } from "./agentActivityAggregate.ts";
@@ -136,14 +137,6 @@ const make = Effect.gen(function* () {
       if (target === null) {
         return null;
       }
-      if (target.platform === "android") {
-        return yield* fcmDeliveries.enqueue({
-          target,
-          state: null,
-          replay: true,
-          restoredThreadKeys: input.restoredThreadKeys,
-        });
-      }
       const now = yield* DateTime.now;
       const aggregate = makeAggregateState({
         mutedThreadKeys: parsePreferences(target.preferences_json)?.mutedThreadKeys,
@@ -151,6 +144,18 @@ const make = Effect.gen(function* () {
         terminalState: null,
         nowMs: now.epochMilliseconds,
       });
+      if (target.platform === "android") {
+        return yield* fcmDeliveries.enqueue({
+          target,
+          state: null,
+          replay: true,
+          restoredRows: input.restoredThreadKeys
+            ? (aggregate?.activities ?? []).filter((row) =>
+                isMutedForDevice(input.restoredThreadKeys, row),
+              )
+            : undefined,
+        });
+      }
       return yield* apnsDeliveries.sendForTarget({
         target,
         aggregate,

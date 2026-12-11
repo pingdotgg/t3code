@@ -114,6 +114,8 @@ import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+  monitorHoldsWakeCompletion,
   derivePendingBackgroundWork,
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
@@ -6213,6 +6215,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.provider-switched" as const;
       }
     })();
+    let restoredBackgroundRunId: RunId | null = null;
+    if (command.type === "thread.mute.set" && !command.muted) {
+      const {
+        threads: [shell],
+      } = yield* projectionStore
+        .getAgentAwarenessSnapshot(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (
+        shell &&
+        (shell.activityRunStatus ?? shell.status) === "completed" &&
+        (backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? []) ||
+          backgroundWorkNeedsUserAction(shell.pendingBackgroundTasks ?? []) ||
+          monitorHoldsWakeCompletion(shell))
+      ) {
+        restoredBackgroundRunId = shell.latestRunId;
+      }
+    }
     yield* emit(
       events,
       command,
@@ -6221,7 +6240,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: updatedThread.providerInstanceId,
       occurredAt: now,
-      payload: updatedThread,
+      payload: restoredBackgroundRunId
+        ? { ...updatedThread, restoredBackgroundRunId }
+        : updatedThread,
     });
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);

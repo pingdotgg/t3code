@@ -5,6 +5,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type Project,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -524,7 +525,10 @@ export const make = Effect.gen(function* () {
   // When each thread was last unmuted, from the event itself so a batched
   // publish cannot move the cutoff. Work that finished while a thread was muted
   // must not alert once it is unmuted.
-  const unmutedAtByThread = new Map<ThreadId, number>();
+  const unmuteByThread = new Map<
+    ThreadId,
+    { at: number; restoredBackgroundRunId?: RunId | undefined }
+  >();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
@@ -665,6 +669,7 @@ export const make = Effect.gen(function* () {
     });
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
+    const unmute = unmuteByThread.get(threadId);
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     if (
@@ -690,21 +695,27 @@ export const make = Effect.gen(function* () {
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    if (isHeartbeatPhase(snapshot.state?.phase) || isWaitingPhase(snapshot.state?.phase)) {
-      unmutedAtByThread.delete(threadId);
-    }
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
+    // Hydration can overlap an unmute. Its queued publish will read the new shell.
+    if (unmute !== unmuteByThread.get(threadId)) return;
+    if (isHeartbeatPhase(snapshot.state?.phase) || isWaitingPhase(snapshot.state?.phase)) {
+      unmuteByThread.delete(threadId);
+    }
+    const restoredBackgroundRun =
+      unmute?.restoredBackgroundRunId != null &&
+      unmute.restoredBackgroundRunId === threadShell?.latestRunId;
     if (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") {
       // Startup has no publish history, and unmuting follows a withdrawal. Only
       // work that finished after that point may produce a terminal alert.
       const hasLiveState = hasLivePublishedState(publishedStateByThread, threadId);
-      const quietBefore = unmutedAtByThread.get(threadId) ?? (hasLiveState ? undefined : startedAt);
+      const quietBefore = unmute?.at ?? (hasLiveState ? undefined : startedAt);
       if (
+        !restoredBackgroundRun &&
         quietBefore !== undefined &&
         (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, quietBefore))
       ) {
         // After restart an unmute can precede the confirmation of a queued withdrawal.
-        if (!hasLiveState && !unmutedAtByThread.has(threadId)) return;
+        if (!hasLiveState && !unmute) return;
         snapshot = { ...snapshot, state: null };
       }
     }
@@ -774,11 +785,12 @@ export const make = Effect.gen(function* () {
               pendingSubagentRequest: null,
             })
           : null;
-      const unmutedAt = unmutedAtByThread.get(threadId);
+      if (unmute !== unmuteByThread.get(threadId)) return;
       if (
         unsettled?.state?.phase === "completed" &&
-        (unmutedAt === undefined ||
-          (Option.isSome(thread) && terminalWorkSinceStart(thread.value, unmutedAt)))
+        (unmute === undefined ||
+          restoredBackgroundRun ||
+          (Option.isSome(thread) && terminalWorkSinceStart(thread.value, unmute.at)))
       ) {
         const completion = unsettled.state;
         yield* publishState({
@@ -1156,7 +1168,10 @@ export const make = Effect.gen(function* () {
         Stream.runForEach(threads.streamDomainEvents, (event) => {
           const threadId = eventThreadId(event);
           if (event.type === "thread.mute-set" && event.payload.mutedAt == null) {
-            unmutedAtByThread.set(threadId, DateTime.toEpochMillis(event.occurredAt));
+            unmuteByThread.set(threadId, {
+              at: DateTime.toEpochMillis(event.occurredAt),
+              restoredBackgroundRunId: event.payload.restoredBackgroundRunId,
+            });
           }
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;

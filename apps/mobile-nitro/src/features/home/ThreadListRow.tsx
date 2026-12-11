@@ -1,5 +1,5 @@
-import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMute";
-import { readPreferences, savePreferences } from "../../state/preferences.ts";
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
+import { readPreferences, saveDeviceThreadMute } from "../../state/preferences.ts";
 import { refreshDeviceMuteRegistration } from "../notifications/pushRegistration.ts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -632,8 +632,12 @@ function toMenuEntry(action: ThreadListMenuGroup<RowMenuAction>): MenuEntry {
   };
 }
 
-function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boolean) {
-  return entries.filter((entry) => keep(entry.id));
+function filterMenu(entries: ReadonlyArray<MenuEntry>, keep: (id: string) => boolean): MenuEntry[] {
+  return entries.flatMap((entry) => {
+    if (keep(entry.id)) return [entry];
+    const children = entry.children && filterMenu(entry.children, keep);
+    return children?.length ? [{ ...entry, children }] : [];
+  });
 }
 
 type CardContext = Pick<
@@ -1218,15 +1222,12 @@ function ThreadListRowView(props: ThreadRowData) {
         return Actions.unsettleThread(thread);
       case "device-mute":
       case "device-unmute":
-        return savePreferences({
-          mutedThreadKeys: withThreadMute(
-            readPreferences().mutedThreadKeys,
-            deviceThreadKey(thread.environmentId, thread.id),
-            id === "device-mute",
-          ),
-        })
-          .then(refreshDeviceMuteRegistration)
-          .then((synced) => {
+        return saveDeviceThreadMute(
+          deviceThreadKey(thread.environmentId, thread.id),
+          id === "device-mute",
+        ).then(
+          async () => {
+            const synced = await refreshDeviceMuteRegistration().catch(() => false);
             if (!synced)
               alert(
                 m(msg("Failed to update notifications")),
@@ -1237,7 +1238,12 @@ function ThreadListRowView(props: ThreadRowData) {
                 ),
               );
             return synced;
-          });
+          },
+          () => {
+            alert(m(msg("Could not save settings")), m(msg("The settings could not be saved.")));
+            return false;
+          },
+        );
       case "mute":
       case "unmute":
         return Actions.setThreadMuted(thread, id === "mute");

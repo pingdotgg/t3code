@@ -873,13 +873,18 @@ describe("AgentAwarenessRelay", () => {
     const deliverMuteSet = Effect.fnUntraced(function* (
       mutedAt: DateTime.Utc | null,
       occurredAt: DateTime.Utc,
+      restoredBackgroundRunId?: RunId,
     ) {
       yield* Queue.offer(events, {
         id: EventId.make(`event:mute:${DateTime.toEpochMillis(occurredAt)}`),
         type: "thread.mute-set",
         threadId: THREAD_ID,
         occurredAt,
-        payload: { ...shell({ mutedAt, updatedAt: occurredAt }), lastVisitedAt: null },
+        payload: {
+          ...shell({ mutedAt, updatedAt: occurredAt }),
+          lastVisitedAt: null,
+          ...(restoredBackgroundRunId && { restoredBackgroundRunId }),
+        },
       });
       yield* Queue.take(pulls);
       yield* harness.relay.drain;
@@ -953,6 +958,23 @@ describe("AgentAwarenessRelay", () => {
         yield* relay.drain;
         assert.equal(publications.at(-1)?.state?.phase, "completed");
       }),
+  );
+
+  it.effect("alerts when background work finishes before the unmute event is consumed", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications, deliverMuteSet } = yield* makeMuteRelay();
+      const latestRunId = RunId.make("background-run");
+      const latestRunCompletedAt = yield* DateTime.now;
+      yield* TestClock.adjust("1 second");
+      yield* Ref.set(
+        currentShell,
+        shell({ status: "completed", latestRunId, latestRunCompletedAt }),
+      );
+      yield* deliverMuteSet(null, yield* DateTime.now, latestRunId);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "completed");
+    }),
   );
 
   it.effect.each([true, false])(

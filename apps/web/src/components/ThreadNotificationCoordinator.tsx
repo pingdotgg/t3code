@@ -213,6 +213,7 @@ export function startThreadNotifications(
         kind,
         () =>
           hasNotificationSound(getClientSettings().notificationMode) &&
+          watched.get(environmentId)?.previous.get(thread.id)?.raw.mutedAt == null &&
           !getClientSettings().mutedThreadKeys?.includes(deviceThreadKey(environmentId, thread.id)),
       );
     }

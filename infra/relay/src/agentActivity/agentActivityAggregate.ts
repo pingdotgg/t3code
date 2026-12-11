@@ -98,14 +98,20 @@ export function preferenceReplayBaseline(
   previous: Pick<RelayAgentActivityAggregateState, "activities"> | null,
   current: RelayAgentActivityAggregateState | null,
   restoredThreadKeys: ReadonlyArray<string> | undefined,
+  acknowledgedRows?: RelayAgentActivityAggregateState["activities"],
 ): RelayAgentActivityAggregateState | null {
-  if (!current || !restoredThreadKeys) return current;
+  if (!current || (!restoredThreadKeys && !acknowledgedRows)) return current;
+  const acknowledged =
+    acknowledgedRows ??
+    current.activities.filter((row) => isMutedForDevice(restoredThreadKeys, row));
   const activities = current.activities.flatMap((row) => {
-    if (isMutedForDevice(restoredThreadKeys, row)) return [row];
-    const old = previous?.activities.find(
-      (entry) => entry.environmentId === row.environmentId && entry.threadId === row.threadId,
-    );
-    return old ? [old] : [];
+    const matches = (entry: typeof row) =>
+      entry.environmentId === row.environmentId && entry.threadId === row.threadId;
+    const old = previous?.activities.find(matches);
+    // A redelivered replay must not roll back a transition already handled by its own job.
+    if (old?.phase === row.phase && old.updatedAt === row.updatedAt) return [old];
+    const baseline = acknowledged.find(matches) ?? old;
+    return baseline ? [baseline] : [];
   });
   return { ...current, activities };
 }

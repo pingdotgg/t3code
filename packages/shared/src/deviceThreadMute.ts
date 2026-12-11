@@ -24,10 +24,15 @@ export function filterMutedActivitySnapshot(
     (row) => !keys.includes(deviceThreadKey(row.environmentId, row.threadId)),
   );
   if (activities.length === aggregate.activities.length) return aggregate;
-  if (!activities.length) return null;
-  const activeCount = activities.filter(
-    (row) => row.phase !== "completed" && row.phase !== "failed",
+  // The relay counts all active threads but only sends the first few rows.
+  const mutedActiveCount = aggregate.activities.filter(
+    (row) =>
+      row.phase !== "completed" &&
+      row.phase !== "failed" &&
+      keys.includes(deviceThreadKey(row.environmentId, row.threadId)),
   ).length;
+  const activeCount = Math.max(0, aggregate.activeCount - mutedActiveCount);
+  if (!activities.length) return activeCount ? { ...aggregate, activities, activeCount } : null;
   const newest = activities.reduce((a, b) => (a.updatedAt >= b.updatedAt ? a : b));
   const subtitle = activeCount
     ? aggregate.subtitle

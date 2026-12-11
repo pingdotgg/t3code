@@ -2418,6 +2418,15 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.mute-set"),
+    payload: Schema.Struct({
+      ...OrchestrationV2AppThread.fields,
+      // The run whose completion was still held by background work at unmute.
+      restoredBackgroundRunId: Schema.optionalKey(RunId),
+    }),
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literals([
       "thread.archived",
       "thread.unarchived",
@@ -2428,7 +2437,6 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.unsnoozed",
       "thread.pinned",
       "thread.auto-settle-set",
-      "thread.mute-set",
       "thread.unpinned",
       "thread.pin-reordered",
       "thread.active-reordered",
@@ -3544,6 +3552,15 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.mute-set"),
+    payload: Schema.Struct({
+      ...OrchestrationV2AppThreadJson.fields,
+      // The run whose completion was still held by background work at unmute.
+      restoredBackgroundRunId: Schema.optionalKey(RunId),
+    }),
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literals([
       "thread.archived",
       "thread.unarchived",
@@ -3554,7 +3571,6 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.unsnoozed",
       "thread.pinned",
       "thread.auto-settle-set",
-      "thread.mute-set",
       "thread.unpinned",
       "thread.pin-reordered",
       "thread.active-reordered",

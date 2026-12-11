@@ -654,6 +654,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       const staleRefresh = yield* Effect.forkChild(refreshAgentAwarenessRegistration());
       yield* Effect.promise(() => lookupStarted);
       const listener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
+      vi.mocked(loadPreferences).mockResolvedValue({
+        liveActivitiesEnabled: true,
+        mutedThreadKeys: ["muted-on-this-device"],
+      } as Preferences);
       listener({ type: "android", data: "rotated-fcm-token" } as never);
       yield* runBackgroundOperations();
       resolveStaleLookup({ type: "android", data: "fcm-token" });
@@ -663,7 +667,10 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       );
       yield* refreshAgentAwarenessRegistration();
 
-      expect(registrations.at(-1)).toMatchObject({ pushToken: "rotated-fcm-token" });
+      expect(registrations.at(-1)).toMatchObject({
+        pushToken: "rotated-fcm-token",
+        preferences: { mutedThreadKeys: ["muted-on-this-device"] },
+      });
     }).pipe(
       Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
       Effect.provide(layerRelayTest),
@@ -828,29 +835,38 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       }).pipe(Effect.provide(relay));
     });
 
-    it.effect(
-      "filters a snapshot from before the device mute without hiding other conversations",
-      () => {
-        const other = { ...aggregate.activities[0]!, threadId: "other" as ThreadId };
+    it.effect.each([1, 5])(
+      "keeps the full widget count when %i of five displayed rows are muted",
+      (mutedCount) => {
+        const rows = Array.from({ length: 5 }, (_, index) => ({
+          ...aggregate.activities[0]!,
+          threadId: String(index) as ThreadId,
+        }));
         const relay = fakeRelay(() =>
           Effect.succeed({
             aggregate: {
               ...aggregate,
-              activeCount: 2,
-              activities: [...aggregate.activities, other],
+              activeCount: 7,
+              activities: rows,
             },
           }),
         );
         vi.mocked(loadPreferences).mockResolvedValue({
           liveActivitiesEnabled: false,
-          mutedThreadKeys: [JSON.stringify(["env-1", "thread-1"])],
+          mutedThreadKeys: rows
+            .slice(0, mutedCount)
+            .map((row) => JSON.stringify(["env-1", row.threadId])),
         } as Preferences);
         setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token"), "user-a");
         return Effect.gen(function* () {
           yield* refreshActiveLiveActivityRemoteRegistration();
           expect(publishWidgetMock).toHaveBeenLastCalledWith({
             kind: "snapshot",
-            aggregate: { ...aggregate, activities: [other] },
+            aggregate: {
+              ...aggregate,
+              activeCount: 7 - mutedCount,
+              activities: rows.slice(mutedCount),
+            },
           });
         }).pipe(Effect.provide(relay));
       },

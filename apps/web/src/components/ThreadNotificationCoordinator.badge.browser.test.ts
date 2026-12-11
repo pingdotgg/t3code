@@ -487,6 +487,10 @@ it("silences only the chosen environment/thread on this device", async () => {
   expect(canPlay()).toBe(true);
   state.mutedThreadKeys.push(JSON.stringify(["two", "thread"]));
   expect(canPlay()).toBe(false);
+  state.mutedThreadKeys.pop();
+  expect(canPlay()).toBe(true);
+  state.shells.set("two", shell({ mutedAt: "2026-09-13T07:02:00Z" }));
+  expect(canPlay()).toBe(false);
 });
 
 it.each([

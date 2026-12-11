@@ -314,6 +314,26 @@ describe("Android delivery routing", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
+  it.effect("an unmute replay preserves a completion that arrived after registration", () => {
+    const h = harness();
+    h.current.target.last_aggregate_json = encodeJson(aggregateFor([secondState]));
+    h.current.otherStates = [secondState];
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.enqueue({
+        target,
+        state: null,
+        replay: true,
+        restoredRows: aggregateFor([state]).activities,
+      });
+      h.current.state = { ...state, phase: "completed" };
+      yield* delivery.process(h.queued[0]);
+      expect(h.sent[0]?.alert).toBe(false);
+      yield* delivery.process({ ...h.job, state: h.current.state });
+      expect(h.sent[1]?.alert).toBe(true);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("registration replay establishes a baseline without alerting", () => {
     const h = harness();
     h.current.state = { ...state, phase: "waiting_for_approval" };

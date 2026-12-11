@@ -517,7 +517,8 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
     .catch(() => null)
     .then((preferences) => {
       if (
-        preferences?.liveActivitiesEnabled === false ||
+        !preferences ||
+        preferences.liveActivitiesEnabled === false ||
         (input.threadId &&
           preferences?.mutedThreadKeys?.includes(
             deviceThreadKey(input.environmentId, input.threadId),
@@ -711,78 +712,88 @@ function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: stri
   startPendingDeviceRegistration();
 }
 
+const deviceRegistrationLock = Semaphore.makeUnsafe(1);
 const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* (
   input: RegisterDeviceInput = {},
   expectedGeneration = deviceRegistrationGeneration,
 ): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
-  if (!canRegisterPushNotifications()) {
+  if (expectedGeneration !== deviceRegistrationGeneration || !canRegisterPushNotifications()) {
     return;
   }
 
-  const storage = yield* MobileStorage.MobileStorage;
-  const preferencesStore = yield* MobilePreferencesStore;
-  const [deviceId, storedPreferences] = yield* Effect.all([
-    storage.loadOrCreateAgentAwarenessDeviceId.pipe(
-      Effect.mapError(
-        (cause) =>
-          new AgentAwarenessOperationError({
-            operation: "load-device-registration-identifier",
-            cause,
-          }),
-      ),
-    ),
-    preferencesStore.load.pipe(
-      Effect.mapError(
-        (cause) =>
-          new AgentAwarenessOperationError({
-            operation: "load-device-registration-preferences",
-            cause,
-          }),
-      ),
-    ),
-  ]);
-  const preferences = mergeAgentAwarenessRegistrationPreferences(
-    storedPreferences,
-    input.preferencesOverride,
-  );
-  if (expectedGeneration !== deviceRegistrationGeneration) return;
-  if (relayTokenProvider && relayTokenProviderIdentity) {
-    configureAndroidAgentNotifications(
-      deviceId,
-      relayTokenProviderIdentity,
-      preferences.liveActivitiesEnabled !== false,
-    );
-  }
-  const pushTokenRegistration = yield* nativePushTokenRegistration(input?.observedPushToken);
-  const bundleId =
-    Platform.OS === "android"
-      ? Constants.expoConfig?.android?.package?.trim()
-      : Constants.expoConfig?.ios?.bundleIdentifier?.trim();
-  yield* registerDeviceWithRelay(
-    makeRelayDeviceRegistrationRequest({
-      deviceId,
-      label:
-        Constants.deviceName?.trim() ||
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- device label stored on the relay and shown to every client
-        (Platform.OS === "android" ? "Android device" : "iOS device"),
-      ...(Platform.OS === "android"
-        ? {
-            platform: "android" as const,
-            androidApiLevel: Number(Platform.Version),
-            notificationPermissionGranted: pushTokenRegistration.notificationPermissionGranted,
-          }
-        : { platform: "ios" as const, iosMajorVersion: iosMajorVersion() }),
-      appVersion: Constants.expoConfig?.version,
-      ...(bundleId ? { bundleId } : {}),
-      ...(Platform.OS === "ios"
-        ? { apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant) }
-        : {}),
-      ...(pushTokenRegistration.pushToken ? { pushToken: pushTokenRegistration.pushToken } : {}),
-      notificationsEnabled: pushTokenRegistration.notificationsEnabled,
-      preferences,
+  // A token rotation can arrive while a native lookup is pending. Finish token resolution
+  // before serializing the preference read and its corresponding relay write.
+  const pushTokenRegistration = yield* nativePushTokenRegistration(input.observedPushToken);
+  yield* deviceRegistrationLock.withPermit(
+    Effect.gen(function* () {
+      if (expectedGeneration !== deviceRegistrationGeneration) return;
+      const storage = yield* MobileStorage.MobileStorage;
+      const preferencesStore = yield* MobilePreferencesStore;
+      const [deviceId, storedPreferences] = yield* Effect.all([
+        storage.loadOrCreateAgentAwarenessDeviceId.pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgentAwarenessOperationError({
+                operation: "load-device-registration-identifier",
+                cause,
+              }),
+          ),
+        ),
+        preferencesStore.load.pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgentAwarenessOperationError({
+                operation: "load-device-registration-preferences",
+                cause,
+              }),
+          ),
+        ),
+      ]);
+      const preferences = mergeAgentAwarenessRegistrationPreferences(
+        storedPreferences,
+        input.preferencesOverride,
+      );
+      if (expectedGeneration !== deviceRegistrationGeneration) return;
+      if (relayTokenProvider && relayTokenProviderIdentity) {
+        configureAndroidAgentNotifications(
+          deviceId,
+          relayTokenProviderIdentity,
+          preferences.liveActivitiesEnabled !== false,
+        );
+      }
+      const bundleId =
+        Platform.OS === "android"
+          ? Constants.expoConfig?.android?.package?.trim()
+          : Constants.expoConfig?.ios?.bundleIdentifier?.trim();
+      yield* registerDeviceWithRelay(
+        makeRelayDeviceRegistrationRequest({
+          deviceId,
+          label:
+            Constants.deviceName?.trim() ||
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- device label stored on the relay and shown to every client
+            (Platform.OS === "android" ? "Android device" : "iOS device"),
+          ...(Platform.OS === "android"
+            ? {
+                platform: "android" as const,
+                androidApiLevel: Number(Platform.Version),
+                notificationPermissionGranted: pushTokenRegistration.notificationPermissionGranted,
+              }
+            : { platform: "ios" as const, iosMajorVersion: iosMajorVersion() }),
+          appVersion: Constants.expoConfig?.version,
+          ...(bundleId ? { bundleId } : {}),
+          ...(Platform.OS === "ios"
+            ? { apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant) }
+            : {}),
+          ...(pushTokenRegistration.pushToken
+            ? { pushToken: pushTokenRegistration.pushToken }
+            : {}),
+          notificationsEnabled: pushTokenRegistration.notificationsEnabled,
+          preferences,
+        }),
+        expectedGeneration,
+        input.force,
+      );
     }),
-    expectedGeneration,
-    input.force,
   );
 });
 
