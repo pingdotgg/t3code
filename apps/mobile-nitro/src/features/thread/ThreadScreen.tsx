@@ -301,7 +301,11 @@ function pendingMessageEntry(
     message: {
       id: pending.messageId,
       role: "user",
-      text: pending.text,
+      // Local files can't render as server attachments yet; an attachment-only chat names them.
+      text:
+        pending.text.trim().length > 0
+          ? pending.text
+          : pending.attachments.map((attachment) => attachment.name).join(", "),
       attachments: [],
       runId: null,
       streaming: false,

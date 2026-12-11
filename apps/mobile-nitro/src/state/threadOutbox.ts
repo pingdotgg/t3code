@@ -205,11 +205,12 @@ export function withLaunchingThreads(
 let writes: Promise<void> = Promise.resolve();
 
 function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
-  appAtomRegistry.set(threadOutboxAtom, chats);
+  // Keys first: setting the outbox can drain and deliver synchronously, publishing a newer list.
   appAtomRegistry.set(
     undeliveredThreadKeysAtom,
     new Set(chats.map((chat) => scopedThreadKey(chat))),
   );
+  appAtomRegistry.set(threadOutboxAtom, chats);
 }
 
 function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
@@ -241,7 +242,7 @@ const inFlight = new Set<MessageId>();
 type DeliveredChat = Pick<
   QueuedNewChat,
   "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
->;
+> & { readonly attachments: ReadonlyArray<{ readonly name: string }> };
 const deliveredChatsAtom = Atom.make<ReadonlyArray<DeliveredChat>>([]).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:thread-outbox:delivered"),
@@ -258,22 +259,44 @@ export const threadPendingMessageAtom = Atom.family((key: string) =>
     const matches = (chat: DeliveredChat) => scopedThreadKey(chat) === key;
     const queued = get(threadOutboxAtom).find(matches);
     if (queued !== undefined) return queued;
-    const delivered = get(deliveredChatsAtom).find(matches);
-    if (delivered === undefined) return null;
-    const { environmentId, threadId } = delivered;
-    const shell = get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
-    return shell === null || shell.visibleItemCount === 0 ? delivered : null;
+    return get(deliveredChatsAtom).find(matches) ?? null;
   }),
 );
+
+let stopPruningDelivered: (() => void) | null = null;
+
+/** Retires delivered stand-ins once their thread lists anything, so a rollback can't revive one. */
+function pruneDelivered() {
+  const shells = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+  const listed = new Set(
+    shells.flatMap((shell) =>
+      shell.visibleItemCount > 0
+        ? [scopedThreadKey({ environmentId: shell.environmentId, threadId: shell.id })]
+        : [],
+    ),
+  );
+  const delivered = appAtomRegistry.get(deliveredChatsAtom);
+  const pending = delivered.filter((chat) => !listed.has(scopedThreadKey(chat)));
+  if (pending.length !== delivered.length) appAtomRegistry.set(deliveredChatsAtom, pending);
+  if (pending.length === 0) {
+    stopPruningDelivered?.();
+    stopPruningDelivered = null;
+  }
+}
 
 function finish(chat: QueuedNewChat) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
-  const { environmentId, threadId, messageId, text, createdAt } = chat;
+  const { environmentId, threadId, messageId, text, createdAt, attachments } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
-    { environmentId, threadId, messageId, text, createdAt },
+    { environmentId, threadId, messageId, text, createdAt, attachments },
   ]);
+  stopPruningDelivered ??= appAtomRegistry.subscribe(
+    environmentThreadShells.threadShellsAtom,
+    pruneDelivered,
+  );
+  pruneDelivered();
   return replaceChat(chat.messageId, () => null);
 }
 
