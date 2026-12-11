@@ -2594,16 +2594,17 @@ function ProductAnalyticsRow() {
   const envVar = connectedEnvironments
     .map((environment) => environment.serverConfig?.observability?.telemetryDisabledByEnv)
     .find((variable) => variable !== undefined);
-  const lockedOff =
-    policyOff ??
-    (envVar === undefined ? undefined : gt`Disabled by ${{ envVar }} in the server environment.`);
+  const lockedOff = policyOff !== undefined || envVar !== undefined;
   return (
     <SettingsRow
       serverScoped
       settingKeys={["telemetryEnabled"]}
-      managed={lockedOff}
+      managed={policyOff}
       {...setting("product-analytics")}
       description={gt`Send pseudonymous product usage data to help improve T3 Code.`}
+      status={
+        envVar === undefined ? undefined : gt`Disabled by ${{ envVar }} in the server environment.`
+      }
       resetAction={
         settings.telemetryEnabled !== DEFAULT_UNIFIED_SETTINGS.telemetryEnabled ? (
           <SettingResetButton
@@ -2617,7 +2618,8 @@ function ProductAnalyticsRow() {
       control={
         <ScopedSwitch
           settingKeys={["telemetryEnabled"]}
-          checked={lockedOff === undefined && settings.telemetryEnabled}
+          checked={!lockedOff && settings.telemetryEnabled}
+          disabled={lockedOff}
           onCheckedChange={(checked) => updateSettings({ telemetryEnabled: Boolean(checked) })}
           aria-label={gt`Product analytics`}
         />
