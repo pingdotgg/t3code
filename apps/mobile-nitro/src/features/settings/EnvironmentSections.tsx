@@ -458,9 +458,12 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
               <TextBlock
                 title={name}
                 lines={[
-                  latest == null
-                    ? installed
-                    : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
+                  // No driver ran for an unavailable instance, so `installed` is a placeholder.
+                  provider.availability === "unavailable"
+                    ? undefined
+                    : latest == null
+                      ? installed
+                      : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
                   update === undefined || update.status === "idle"
                     ? undefined
                     : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
