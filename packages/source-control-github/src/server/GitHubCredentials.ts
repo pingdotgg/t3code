@@ -277,7 +277,11 @@ export const make = Effect.gen(function* () {
         LOGIN.test(login)
           ? fromGh(host, login).pipe(
               Effect.map((token) => ({ token, account: login === token ? undefined : login })),
-              Effect.catchTags({ GitHubNotSignedInError: () => unnamed(host) }),
+              // A named lookup can hang on a locked desktop keyring that the unnamed one skips.
+              Effect.catchTags({
+                GitHubNotSignedInError: () => unnamed(host),
+                GitHubCliTimeoutError: () => unnamed(host),
+              }),
             )
           : unnamed(host),
       ),
