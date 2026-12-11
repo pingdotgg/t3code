@@ -91,5 +91,7 @@ SQLite and the filesystem without a shared commit. Preserve the
 during recovery rather than treating file presence as proof of readiness. The actor recorded on each
 page revision is set by the transport, never read from a payload: RPC callers are the user, Spaces MCP
 tools are an agent, and background work and anonymous form submissions record none. A new agent entry
-point that skips the MCP invoke wrapper would be recorded as the user. Public page links that
-show databases follow [their own boundary rules](./spaces-public-databases.md).
+point that skips the MCP invoke wrapper would be recorded as the user. The mention index behind backlinks is kept by SQLite triggers on
+`spaces_blocks`, so every payload writer updates it. A version can be rebuilt or restored only while
+every later revision preimage is retained, so code that skips `RevisionStore.capture` or evicts a
+middle revision breaks history. Public page links that show databases follow [their own boundary rules](./spaces-public-databases.md).

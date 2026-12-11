@@ -62,8 +62,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    or error messages. A token sent to an address that has not answered as the
    expected environment, or a token paired over HTTPS sent over plain HTTP.
 7. **Impersonation and egress.** Another process or the relay impersonating an
-   environment; endpoint discovery, previews, or webhooks used to reach
-   arbitrary hosts (SSRF).
+   environment; endpoint discovery, previews (including Spaces bookmark previews),
+   or webhooks used to reach arbitrary hosts (SSRF).
 8. **Client-side code execution.** Untrusted content running script in the web
    origin, the desktop renderer, or with access to preload or IPC.
 9. **Filesystem writes escaping workspace path rules.** Reads are separate:

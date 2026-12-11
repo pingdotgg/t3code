@@ -27,15 +27,36 @@ Click the title at the top of a page to rename it. Hover above the title and cho
 
 An open page updates when it is changed on another device or by an agent. If you have unsaved edits, they stay and the page shows the conflict when it saves.
 
-- Type **/** for a command menu: headings, lists, to-do, toggle list, quote, callout, code, divider, **Image**, **PDF**, **Video**, **Tabs**, **Synced block**, **Database**, **Linked view of database** and **Page**, which creates a sub-page below the block and opens it with its title selected. Markdown shortcuts also work, such as `# `, `- `, `1. `, `[] `, `> ` and three backticks. Type `>> ` for a toggle list: Enter at the end of an open toggle's first line starts its first nested block, and the arrow collapses or expands it for you only. Toggles open as expanded and are read-only on mobile. Press Enter on an empty block to leave a list or quote. An empty page shows a hint with things to try, such as **/** for blocks, **@** to mention and **Ask agent**. To-do checkboxes have a visible border in both themes.
+- Type **/** for a command menu: headings, lists, to-do, toggle list, quote, callout, code, divider, **Image**, **PDF**, **Video**, **Table**, **Table of contents**, **2 columns**, **3 columns**, **Bookmark**, **Tabs**, **Synced block**, **Database**, **Linked view of database** and **Page**, which creates a sub-page below the block and opens it with its title selected. Markdown shortcuts also work, such as `# `, `- `, `1. `, `[] `, `> ` and three backticks. Type `>> ` for a toggle list: Enter at the end of an open toggle's first line starts its first nested block, and the arrow collapses or expands it for you only. Toggles open as expanded and are read-only on mobile. Press Enter on an empty block to leave a list or quote. An empty page shows a hint with things to try, such as **/** for blocks, **@** to mention and **Ask agent**. To-do checkboxes have a visible border in both themes.
+- [Tables, columns, bookmarks and a table of contents](#tables-columns-bookmarks-and-contents) are covered below.
 - **Tabs** groups content into named tabs. Double-click a tab to rename it, drag tabs to reorder them, and use **+** to add one. The tab you have open is remembered only on your screen.
 - **Synced block** keeps the same content on several pages; see [Synced blocks](#synced-blocks).
 - Select text for a toolbar with bold, italic, strikethrough, inline code, links and **Turn into**. Press Cmd/Ctrl+Z to undo and Cmd/Ctrl+Shift+Z to redo.
 - Change a heading's level from **Turn into**. Click a callout's icon to pick another emoji. Code blocks have a language menu, **Copy code** and a line-wrap button; code is not run.
 - Hover a block to show **+** (add a block below) and a handle. Drag the handle to reorder blocks, or click it for **Turn into**, duplicate, delete, move, **Split block**, **Join with previous**, **Copy as Markdown** and **Ask agent…**. With several blocks selected, the handle also offers **Move selected blocks…**. On a media block it offers **Replace media…**.
-- Paste Markdown, for example a chat answer, to turn it into blocks: headings, lists, to-dos, quotes, code blocks and dividers keep their structure, and bold, italic, strikethrough, inline code and links keep their formatting. A paste converts when it has more than one line and clear Markdown syntax, such as a heading, a list or a fenced code block; anything else pastes as plain text. Pasting inside a code block always stays plain. One paste adds up to 100 blocks, and a toast tells you when the rest was left out. Tables arrive as a code block holding the table's text. Undo reverts the whole paste in one step.
-- Copy blocks to the clipboard and paste them elsewhere as Markdown text; pasting them back into a page keeps them as blocks. **Copy as Markdown** in a block's handle menu copies that block or the blocks you selected, and the page's **…** menu has **Copy as Markdown** and **Export as Markdown** for the whole page. Export downloads a `.md` file named after the page. Images, PDFs, videos, databases and sub-pages appear as short labeled placeholders, since only text is exported. Copying or exporting the whole page uses its saved content.
+- Paste Markdown, for example a chat answer, to turn it into blocks: headings, lists, to-dos, quotes, code blocks and dividers keep their structure, and bold, italic, strikethrough, inline code and links keep their formatting. A paste converts when it has more than one line and clear Markdown syntax, such as a heading, a list or a fenced code block; anything else pastes as plain text. Pasting inside a code block always stays plain. One paste adds up to 100 blocks, and a toast tells you when the rest was left out. Markdown tables arrive as table blocks. Undo reverts the whole paste in one step.
+- Copy blocks to the clipboard and paste them elsewhere as Markdown text; pasting them back into a page keeps them as blocks. **Copy as Markdown** in a block's handle menu copies that block or the blocks you selected, and the page's **…** menu has **Copy as Markdown** and **Export as Markdown** for the whole page. Export downloads a `.md` file named after the page. Tables are exported as Markdown tables, and bookmarks as links. Images, PDFs, videos, databases and sub-pages appear as short labeled placeholders, since only text is exported. Copying or exporting the whole page uses its saved content.
 - Type **@** to mention a page, a block or a session. The picker searches as you type and shows recent pages when empty. A page or block mention links to it. A session mention is a chip that opens that session; it needs a server that supports session mentions, and older apps show it as plain text.
+
+## Tables, columns, bookmarks and contents
+
+### Tables
+
+Type **/Table** to add a table with a header row. Each cell holds formatted text. Press **Tab** to move to the next cell and **Shift+Tab** to go back; Tab in the last cell adds a row. **Enter** and **Shift+Enter** start a new line inside a cell. Use the block's handle menu to turn the header row on or off, add or delete rows and columns, and delete the whole table. Backspace at the start of a cell never merges cells or deletes the table. A table has up to 20 columns and 100 rows, and cells cannot be merged. Undo reverts a table change as it does any other edit.
+
+Paste a Markdown table to get a table block, and copy or export a table to get a Markdown table. A pasted table longer than 100 rows is split into several tables.
+
+### Table of contents
+
+**/Table of contents** lists the page's headings, indented by level. Click a heading to jump to it. The list updates as you edit headings. On a long page it lists the headings in the part of the page that is loaded.
+
+### Columns
+
+**/2 columns** and **/3 columns** place blocks side by side, up to five columns of equal width. Columns cannot be nested. In the columns block's handle menu, **Add column** and **Remove last column** change the count (blocks from a removed column move to the one before it), and **Unwrap columns** turns them back into ordinary blocks in column order. Columns stack on narrow screens and on mobile.
+
+### Bookmarks
+
+**/Bookmark** asks for an address and adds a card for it. T2 Code reads the page's title and description once, when you add the bookmark, and **Refresh preview** in the block's handle menu reads them again. Until then, or if the page cannot be read, the card shows the address. The page is read by the machine that runs T2 Code, and addresses on private networks are not read, so a bookmark to an intranet page shows only its address. Shared pages never fetch previews; they show what the bookmark already holds. Agents can add bookmarks, with a title if they have one.
 
 ## Synced blocks
 
@@ -68,7 +89,7 @@ Shared page links never show comments.
 
 ## Work with agents
 
-Agents change pages through the same Spaces access you have. These features show you what they did and make it quick to ask for more. They appear only on servers that support them, so on an older server some of them are missing until it is updated.
+Agents change pages through the same Spaces access you have. These features show you what they did and make it quick to ask for more. They appear only on servers that support them, so on an older server some of them are missing until it is updated. The same holds for tables, columns, bookmarks, Linked from and Version history. An older app opens pages that use new blocks, but shows those blocks as read-only placeholders.
 
 ### Ask agent
 
@@ -88,7 +109,17 @@ Asking does not create a comment. Turn on **Keep as comment** to also leave the 
 
 The page header says who saved the latest change, for example "Edited by you" or "Edited by Claude", with the time. For an agent, choose its name to open the session that edited. Edits made by an outside client show that client's name; edits with no known author just show the time. Authors are kept only for recent saved changes (about the last week and the last 20 saves of a page), so older changes show just the time.
 
-Blocks an agent changed since you last looked at the page get a soft highlight, and the header shows how many blocks changed. What "last looked" means is kept on this device, so a page you open for the first time is never highlighted. Choose **Clear** to remove the highlights; later agent edits highlight again. Highlights are not shown on shared page links. If you do not like a change, **Undo saved change** in the page menu reverts it; the revert is recorded as your edit.
+Blocks an agent changed since you last looked at the page get a soft highlight, and the header shows how many blocks changed. What "last looked" means is kept on this device, so a page you open for the first time is never highlighted. Choose **Clear** to remove the highlights; later agent edits highlight again. Highlights are not shown on shared page links. If you do not like a change, **Undo saved change** in the page menu reverts it; the revert is recorded as your edit. To go back further, use [Version history](#version-history).
+
+### Linked from
+
+A page that other pages mention shows **Linked from N pages** at the end of the page. Open it to see those pages and go to one. Mentions inside table cells count. Pages in the trash are left out. The count updates when you open the page or it changes. Database rows show the same line in their peek. Shared pages do not show it.
+
+### Version history
+
+Choose **Version history…** in the page's **…** menu or **Show version history** in the command palette, or choose the time in the **Edited by** line. Each retained version lists who saved it and when. Versions are kept for 7 days, up to 20 per page. Pick one to preview how many blocks differ from the page now and what the page held in that version.
+
+**Restore** brings that version's blocks back as a new version, so you can undo a restore by restoring the version before it. Restoring changes blocks only; the title, icon and location stay as they are. Blocks deleted since come back as new blocks, so old links to them still show as deleted. Sub-pages, databases, and blocks that were moved to another page are not brought back, and the confirmation says how many were skipped. A version that can no longer be rebuilt is shown but cannot be restored.
 
 ### Sessions on this page
 
@@ -176,7 +207,7 @@ Start a new page from a template with **Create → From template…**. **Starter
 
 ## Pages: move, trash and restore
 
-The page header shows the breadcrumb, who last edited (see [Work with agents](#work-with-agents)), the sessions button, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Ask agent…**, **Copy as Markdown**, **Export as Markdown**, **Full width**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
+The page header shows the breadcrumb, who last edited (see [Work with agents](#work-with-agents)), the sessions button, the comment count, **Share**, a star and one **…** menu. The menu holds **Duplicate**, **Duplicate without sub-pages**, **Move to…**, **Add sub-page**, **Copy link**, **Share…**, **Mark as template**, **Ask agent…**, **Copy as Markdown**, **Export as Markdown**, **Full width**, **Version history…**, **Undo saved change** and **Redo saved change** for the last saved edit, **Open beside chat**, **Move to trash** and **View trash**. Block actions live in each block's handle menu.
 
 Star a page to add it to **Favorites** in the sidebar. Favorites and recents are shared by devices connected to the same environment. **Full width** removes the page's side margins, which helps with wide code or tables; it applies to that page on this device only.
 
@@ -197,6 +228,8 @@ Share a page and its sub-pages with someone who has no T2 Code account. Page lin
 3. Copy the link, or send it from the share sheet on mobile.
 
 Anyone with the link can read the page and all its sub-pages, read-only, without signing in. Nothing above or beside the page is reachable. Viewers see the page as it was when they opened it and reload to see changes. A **Shared** button on the page shows the link again. Use **Create new link** to replace it, or **Stop sharing** to end it.
+
+Tables, columns, bookmarks and tables of contents appear on shared pages read-only, and bookmarks show only what they already hold. Linked from and Version history never appear on them.
 
 Databases on a shared page appear read-only. Viewers can switch between the views saved on the page and open a row to read it, but they cannot search, filter or edit. Each view shows 50 rows at a time and only the properties it displays, up to 500 rows per view. Board columns show 10 rows at a time and stop at 200 rows each, so a board can show more than 500 in total. Calendars and timelines show as a month list. Sub-pages and databases inside an opened row are not shown. To keep rows off a link, filter them out in every view on the page; hiding a board column is not enough. A relation column shows the titles of related rows even when the view's filter excludes them, so hide the column to keep those titles off the link. Rollup and formula columns show their result as calculated from all related rows, including ones the filter excludes, and a formula can use properties the view hides, so hide those columns too when the values are private. Formulas that use `now()` or `today()` do not appear. A linked view appears only when its original database is also inside the shared page.
 
@@ -258,7 +291,7 @@ attachment and retry limits, and [outside agents](./outside-agents.md#spaces) fo
 
 On mobile, open **Spaces** from the thread list, Settings, or the command palette, then choose an environment. Enable it from that environment’s Settings page. Use **First** and **Next** to browse windows, including an empty window that offers a continuation. Open child pages from the page or library.
 
-Tabs show as a switcher at the top of each tab group, and synced blocks show their original content. Both are read-only on mobile. Open pages update when they change elsewhere.
+Tabs show as a switcher at the top of each tab group, and synced blocks show their original content. Both are read-only on mobile. Tables, columns, bookmarks and tables of contents are shown on mobile too: columns stack, tapping a heading in the table of contents scrolls to it, and tapping a bookmark opens its link. **Linked from** shows on an open page, and **Version history** lists a page's versions with a preview. Restoring a version is not available on mobile. Open pages update when they change elsewhere.
 
 Databases open on mobile in every view type, drawn as lists and cards suited to a phone. Calendars and timelines show as a month agenda, and **Open database** on a page's database shows the full list. Charts and feeds are read-only on mobile. Forms can be filled in and submitted. Views apply as saved on desktop; change filters, sorting, layout, properties, formulas, relations and templates there. Open a row to read it and edit its title, text, number, checkbox, select, multi-select, status, date, URL, email and phone values, add options to a select, multi-select or status there, and use **New row** to add one. A database title you hid on desktop stays hidden. Cell changes save right away and are not kept as a draft; if one cannot be sent, retry or discard it. Dates are entered as YYYY-MM-DD; dates with a time and formatted text are edited on desktop. Long views stop at 500 rows, or 200 per group, and point you to desktop for the rest.
 
