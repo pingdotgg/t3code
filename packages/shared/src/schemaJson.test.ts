@@ -29,6 +29,9 @@ Done.`),
     expect(extractJsonObject('Use the "{" placeholder, then {"subject":"x"}')).toBe(
       '{"subject":"x"}',
     );
+    expect(extractJsonObject('The 5" screen: {"subject":"x","body":"{}"}')).toBe(
+      '{"subject":"x","body":"{}"}',
+    );
     expect(extractJsonObject("loaded nvm {default}\n{oops} {")).toBe("{default}");
   });
 

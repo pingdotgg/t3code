@@ -56,13 +56,11 @@ export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
 
 const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
 
-// Prose can quote a brace (`Use the "{" placeholder`): a scan starting there takes the closing
-// quote for an opener and swallows the object that follows. Prefer the first brace outside
-// quoted text, and keep the first brace when every one is quoted.
-function firstObjectStart(text: string): number {
+function balancedObjectEnd(text: string, start: number): number {
+  let depth = 0;
   let inString = false;
   let escaping = false;
-  for (let index = 0; index < text.length; index += 1) {
+  for (let index = start; index < text.length; index += 1) {
     const char = text[index];
     if (inString) {
       if (escaping) {
@@ -75,68 +73,43 @@ function firstObjectStart(text: string): number {
     } else if (char === '"') {
       inString = true;
     } else if (char === "{") {
-      return index;
+      depth += 1;
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
     }
   }
-  return text.indexOf("{");
+  return -1;
 }
 
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return trimmed;
-  }
-
-  let start = firstObjectStart(trimmed);
-  if (start < 0) {
+  const firstStart = trimmed.indexOf("{");
+  if (firstStart < 0) {
     return trimmed;
   }
 
   let firstObject: string | undefined;
-  let depth = 0;
-  let inString = false;
-  let escaping = false;
-  for (let index = start; index < trimmed.length; index += 1) {
-    const char = trimmed[index];
-    if (inString) {
-      if (escaping) {
-        escaping = false;
-      } else if (char === "\\") {
-        escaping = true;
-      } else if (char === '"') {
-        inString = false;
-      }
+  let start = firstStart;
+  while (start >= 0) {
+    const end = balancedObjectEnd(trimmed, start);
+    if (end < 0) {
+      // A brace quoted in prose (`Use the "{" placeholder`) pairs its closing quote with the
+      // object's quotes and never balances, so retry from the next brace.
+      start = trimmed.indexOf("{", start + 1);
       continue;
     }
-
-    if (char === '"') {
-      inString = true;
-      continue;
+    const candidate = trimmed.slice(start, end + 1);
+    if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
+      return candidate;
     }
-
-    if (char === "{") {
-      depth += 1;
-      continue;
-    }
-
-    if (char === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        const candidate = trimmed.slice(start, index + 1);
-        if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
-          return candidate;
-        }
-        firstObject ??= candidate;
-        start = trimmed.indexOf("{", index + 1);
-        if (start < 0) {
-          break;
-        }
-        index = start - 1;
-      }
-    }
+    firstObject ??= candidate;
+    start = trimmed.indexOf("{", end + 1);
   }
 
-  return firstObject ?? trimmed.slice(start);
+  return firstObject ?? trimmed.slice(firstStart);
 }
 
 export const fromJsonStringPretty = <S extends Schema.Top>(schema: S) =>
