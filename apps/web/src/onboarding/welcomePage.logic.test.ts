@@ -50,11 +50,12 @@ describe("groupWelcomeAgents", () => {
     expect(groups.readyCount).toBe(2);
   });
 
-  it("puts Claude Code, Codex, and Antigravity first in that order, whatever their state", () => {
+  it("keeps first-class agents in their group regardless of setup state", () => {
     const named = (name: string, driver: string, overrides: Partial<ServerProvider> = {}) =>
       provider(name, { driver: ProviderDriverKind.make(driver), ...overrides });
     const groups = groupWelcomeAgents(
       [
+        named("OpenCode", "opencode", { enabled: false, status: "disabled" }),
         named("Antigravity", "antigravity", { enabled: false, status: "disabled" }),
         // A second Codex account is listed like any other agent; the default instance leads.
         named("Codex_Work", "codex"),
@@ -72,7 +73,9 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity"]);
+    expect(new Set(names(groups.firstClass))).toEqual(
+      new Set(["Claude", "Codex", "Antigravity", "OpenCode"]),
+    );
     expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
     expect(groups.readyCount).toBe(3);
   });

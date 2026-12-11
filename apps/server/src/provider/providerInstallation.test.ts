@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstallState,
+  SecretProviderId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -326,6 +327,33 @@ describe("provider installation routing", () => {
       const harness = yield* makeHarness({ vendorOperations: ["vendor-1"] });
       yield* harness.router.cancel({ instanceId, operationId });
       assert.deepEqual(harness.calls, [expected]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses a shared OpenCode upgrade when another database path is a secret", () =>
+    Effect.gen(function* () {
+      const id = ProviderInstanceId.make("opencode");
+      const kind = ProviderDriverKind.make("opencode");
+      const harness = yield* makeHarness({
+        instance: instance(kind, id),
+        settings: {
+          providerInstances: {
+            [ProviderInstanceId.make("work")]: {
+              driver: kind,
+              environment: [
+                {
+                  name: "OPENCODE_DB",
+                  value: { provider: SecretProviderId.make("personal"), reference: "work-db" },
+                  sensitive: true,
+                },
+              ],
+            },
+          },
+        },
+      });
+      const error = yield* Effect.flip(harness.router.start({ instanceId: id }));
+      assert.include(error.detail, "Could not check for OpenCode 1 data");
+      assert.deepEqual(harness.vendorStarts, []);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

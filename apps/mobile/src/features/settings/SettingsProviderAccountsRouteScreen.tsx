@@ -1,3 +1,8 @@
+import {
+  canManageProvider,
+  isInstallRunning,
+  turnOnProviderInput,
+} from "@t3tools/client-runtime/provider-clients";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -133,12 +138,6 @@ function managedProviders(
   );
 }
 
-function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
-  );
-}
-
 function ProviderAccount({
   environment,
   provider,
@@ -160,6 +159,14 @@ function ProviderAccount({
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
+  const install = useEnvironmentQuery(
+    provider.setup?.canInstall && !provider.installed
+      ? serverEnvironment.providerInstallState(target)
+      : null,
+  );
+  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
+  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
+  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
@@ -184,7 +191,10 @@ function ProviderAccount({
     !signedIn &&
     !auth.error &&
     state?.methods === undefined;
+  const installing = isInstallRunning(install.data);
+  const operationId = install.data?.operationId;
   const needsExternalSetup =
+    provider.installed &&
     !active &&
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
@@ -257,6 +267,11 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  const installStatus = installing
+    ? gt`Installing…`
+    : install.data?.phase === "failed"
+      ? install.data.message
+      : null;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -269,10 +284,12 @@ function ProviderAccount({
             : needsExternalSetup
               ? gt`No in-app sign-in advertised. Follow the provider's docs to finish setup.`
               : !provider.installed
-                ? gt`Not installed`
+                ? (installStatus ?? gt`Not installed`)
                 : usesCredentials
                   ? gt`Connect to load models`
-                  : gt`Not signed in`;
+                  : provider.auth.status === "unknown" && provider.auth.label
+                    ? provider.auth.label
+                    : gt`Not signed in`;
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -359,6 +376,38 @@ function ProviderAccount({
     <View className="h-11 w-11 items-center justify-center">
       <AppActivityIndicator colorClassName="accent-icon" />
     </View>
+  ) : !provider.enabled ? (
+    <ControlPill
+      variant="primary"
+      label={gt`Turn on`}
+      accessibilityLabel={gt`Turn on ${{ provider: name }}`}
+      onPress={() => {
+        void run(() =>
+          mutateProviderInstance({
+            environmentId,
+            input: turnOnProviderInput(provider, environment.serverConfig.settings),
+          }),
+        );
+      }}
+    />
+  ) : installing && operationId ? (
+    <ControlPill
+      variant="pill"
+      label={gt`Cancel`}
+      accessibilityLabel={gt`Cancel ${{ provider: name }} install`}
+      onPress={() => {
+        void run(() => cancelInstall({ environmentId, input: { instanceId, operationId } }));
+      }}
+    />
+  ) : !provider.installed && provider.setup?.canInstall ? (
+    <ControlPill
+      variant="primary"
+      label={gt`Install`}
+      accessibilityLabel={gt`Install ${{ provider: name }}`}
+      onPress={() => {
+        void run(() => startInstall(target));
+      }}
+    />
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
     <ControlPill
       variant="pill"
@@ -483,7 +532,11 @@ function ProviderAccount({
           ) : null}
           {showCallback ? (
             <>
-              {field("callback", gt`Final localhost URL`, false)}
+              {field(
+                "callback",
+                provider.driver === "opencode" ? gt`Paste the code` : gt`Final localhost URL`,
+                provider.driver === "opencode",
+              )}
               <SettingsActionRow
                 icon="arrow.right"
                 label={gt`Continue`}

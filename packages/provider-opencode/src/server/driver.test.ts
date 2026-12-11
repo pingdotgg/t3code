@@ -395,7 +395,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
         yield* TestClock.adjust("5 minutes");
         assert.strictEqual((yield* instance.snapshot.getSnapshot).status, "ready");
         const [ready] = Array.from(yield* Fiber.join(recovered));
-        assert.strictEqual(ready?.auth.status, "authenticated");
+        // Free models need no account, so a model list does not mean signed in.
+        assert.strictEqual(ready?.auth.status, "unknown");
         assert.deepStrictEqual(
           ready?.models.map((model) => model.slug),
           ["opencode/big-pickle"],

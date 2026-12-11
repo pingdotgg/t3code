@@ -67,7 +67,10 @@ import {
   structuralProtocolMethod,
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -692,6 +695,16 @@ function openCodeRuntimePermissionRules(
     ];
   }
 
+  // Auto mode defers to the user's own OpenCode permission rules instead of clobbering them with
+  // blanket deny/ask rules, unless an explicit sandbox or approval policy was requested.
+  if (
+    runtimePolicy.runtimeMode === "auto" &&
+    sandboxType === undefined &&
+    rawApprovalPolicy === undefined
+  ) {
+    return extraRootRules(runtimePolicy);
+  }
+
   // Children initially inherit only denies; seed them before overrides to protect the policy-install gap.
   const rules: PermissionRuleset = [
     { permission: "*", pattern: "*", action: "deny" },
@@ -758,6 +771,13 @@ function openCodeRuntimePermissionRules(
     }
   }
 
+  return [...rules, ...extraRootRules(runtimePolicy)];
+}
+
+function extraRootRules(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+): PermissionRuleset {
+  const rules: PermissionRuleset = [];
   // The thread's other folders count as workspace; `edit` still decides whether writes ask.
   for (const root of runtimePolicy.workspace?.extraRoots ?? []) {
     // A glob character in the path would allow sibling folders, so such a root keeps asking.
@@ -4666,7 +4686,9 @@ export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
       return yield* makeOpenCodeAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* withVendorCliInstallPath(
+          yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),

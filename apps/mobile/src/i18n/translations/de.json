@@ -2579,8 +2579,6 @@
   "54696ff0d5fe1b8e": "Verbinden",
   "5124470f73c12ee5": "Abschließende localhost-URL",
   "d65c9ce2327b587d": ["Anmeldung bei ", ["provider"], " abbrechen"],
-  "64bc23ced3f6e6dc": ["Konto wechseln: ", ["method"]],
-  "51a4f2af5676c203": ["Mit ", ["method"], " anmelden"],
   "dee7577532a78229": "Konto wechseln",
   "d2c60c72dce56502": "Anmelden",
   "e0aa6fd386bfdbbc": "Neuer Thread bei jeder Ausführung",
@@ -14178,5 +14176,11 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "bb13948928f4ce11": "Wird installiert…",
+  "df56c63ff5b235be": [["provider"], " einschalten"],
+  "cc6ed6f03686e2c4": ["Installation von ", ["provider"], " abbrechen"],
+  "d8f78e87d83ce2d9": [["provider"], " installieren"],
+  "e0ba31a8b02bd1a8": "Einschalten",
+  "00170ec99e166656": "Installieren"
 }

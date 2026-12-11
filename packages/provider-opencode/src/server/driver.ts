@@ -33,6 +33,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as OpenCodeAdapterV2 from "./adapter.ts";
+import { openCodeDatabasePath } from "./database.ts";
 import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
@@ -69,6 +70,7 @@ import {
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 import * as OpenCode2Server from "./v2/OpenCode2Server.ts";
+import * as OpenCode2Auth from "./v2/auth.ts";
 import { replaceOutdatedService } from "./v2/OpenCode2Service.ts";
 import {
   defaultProviderContinuationIdentity,
@@ -76,7 +78,10 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { providerProbeEnvironment } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -287,7 +292,10 @@ export const OpenCodeDriver: ProviderDriver<
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const digest = yield* Digest.Digest;
     const host = yield* ProviderHost.ProviderHost;
-    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
+    // OpenCode's install script puts it in a folder a running server's PATH lacks.
+    const processEnv = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -299,13 +307,17 @@ export const OpenCodeDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const homeDirectory = yield* HostProcess.HomeDirectory;
     const effectiveConfig = {
       ...config,
       enabled,
-      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
+      binaryPath: expandHomePath(config.binaryPath, homeDirectory),
       // The instance registry has already read a referenced password from its secret provider.
       serverPassword: settingsSecretLiteral(config.serverPassword),
     } satisfies OpenCodeSettings;
+    // The install script puts `opencode` where the default binary path finds it.
+    const canInstall =
+      ["", "opencode"].includes(config.binaryPath.trim()) && !config.serverUrl.trim();
     const probeRuntime = (probeEnv: NodeJS.ProcessEnv) =>
       probeOpenCodeRuntime(effectiveConfig, probeEnv).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -413,6 +425,18 @@ export const OpenCodeDriver: ProviderDriver<
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
+    // Annotated: its onChanged refreshes the snapshot, whose check reads this sign-in.
+    const onChanged: Effect.Effect<void> = Effect.suspend(() => snapshot.refresh).pipe(
+      Effect.ignore,
+    );
+    const credentialStore =
+      effectiveConfig.serverUrl.trim() || (yield* openCodeDatabasePath(processEnv)) || instanceId;
+    const { controller: auth, readSignIn } = yield* OpenCode2Auth.make({
+      instanceId,
+      credentialKey: `opencode:${credentialStore}`,
+      locationOf: (connection) => (connection.external ? undefined : { directory: host.paths.cwd }),
+      onChanged,
+    }).pipe(Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server));
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
       catalogWatch.follow(
         connection.url,
@@ -627,6 +651,11 @@ export const OpenCodeDriver: ProviderDriver<
           loadOpenCode2Models,
           processEnv,
           host.compatibility,
+          readSignIn.pipe(
+            Effect.orElseSucceed(() => ({ status: "unknown" as const, canLogout: false })),
+            // Method discovery can take longer than a cold provider check.
+            Effect.tap(() => (auth.refreshMethods ?? Effect.void).pipe(Effect.forkIn(driverScope))),
+          ),
         ).pipe(
           Effect.annotateLogs({ providerInstanceId: instanceId }),
           Effect.annotateSpans({ providerInstanceId: instanceId }),
@@ -637,6 +666,7 @@ export const OpenCodeDriver: ProviderDriver<
     ).pipe(
       Effect.map(({ provider, usageLimits, installedVersion }) => ({
         ...provider,
+        setup: { canInstall, canAuthenticate: provider.setup?.canAuthenticate === true },
         usageLimits,
         ...(installedVersion === undefined ? {} : { installedVersion }),
       })),
@@ -755,12 +785,15 @@ export const OpenCodeDriver: ProviderDriver<
       // A failed or still-loading catalog must recover without a manual
       // refresh. Healthy instances need no recurring server starts.
       refreshOnInterval: (snapshot) =>
-        snapshot.enabled &&
-        snapshot.installed &&
-        snapshot.status !== "ready" &&
-        snapshot.auth.status === "unknown",
+        snapshot.enabled && snapshot.installed && snapshot.status !== "ready",
       initialSnapshot: (settings) =>
-        makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
+        makePendingOpenCodeProvider(settings.provider).pipe(
+          Effect.map((provider) => ({
+            ...provider,
+            setup: { canInstall, canAuthenticate: false },
+          })),
+          Effect.map(stampIdentity),
+        ),
       checkProvider,
       checkUsageLimits,
       recoverUsageOnInterval: true,
@@ -840,6 +873,7 @@ export const OpenCodeDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot,
+      auth,
       // A scan never installs OpenCode: without an offline probe result it fails and keeps the
       // last inventory rather than guessing 1.x.
       snapshotForCwd: (cwd) =>

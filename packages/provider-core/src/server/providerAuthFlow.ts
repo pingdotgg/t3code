@@ -28,6 +28,7 @@ export interface ProviderAuthFlowContext {
   readonly expiresAt: number;
   readonly returnUrl?: string;
   readonly callbackMode?: "server" | "client";
+  readonly setInstructions: (message: string, url?: string) => Effect.Effect<void>;
   readonly setInteraction: (
     interaction: ProviderAuthInteraction,
     respond?: (response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>,
@@ -56,6 +57,8 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   readonly methods: Effect.Effect<ReadonlyArray<ProviderAuthMethod>, ProviderSetupError>;
   readonly defaultMethodId?: string;
   readonly refreshMethodsAfterAuth?: boolean;
+  /** False when reading the methods starts the provider; its check refreshes them instead. */
+  readonly refreshMethodsOnCreate?: boolean;
   /** Fail with ProviderSetupError containing safe text for the user, never native token data. */
   readonly authenticate: (
     methodId: string,
@@ -141,7 +144,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       })),
     ),
   );
-  yield* refreshMethods.pipe(Effect.forkIn(scope));
+  if (options.refreshMethodsOnCreate !== false) yield* refreshMethods.pipe(Effect.forkIn(scope));
 
   const controller: ProviderAuth.ProviderAuthController = {
     credentialBinding: options.credentialBinding,
@@ -306,6 +309,13 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
               expiresAt: flow.expiresAt,
               ...(returnUrl ? { returnUrl } : {}),
               ...(callbackMode ? { callbackMode } : {}),
+              setInstructions: (message, url) =>
+                publish(flow, {
+                  phase: "starting",
+                  message,
+                  authorizationUrl: url ?? null,
+                  interaction: url ? { type: "browser", id, url, requiresConsent: false } : null,
+                }),
               // Terminal sign-in updates this for every output chunk within the auth operation.
               setInteraction: Effect.fnUntraced(function* (interaction, respond, complete) {
                 if (active !== flow) return;

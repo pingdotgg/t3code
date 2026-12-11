@@ -2707,8 +2707,6 @@
   "54696ff0d5fe1b8e": "Połącz",
   "5124470f73c12ee5": "Końcowy adres URL localhost",
   "d65c9ce2327b587d": ["Anuluj logowanie ", ["provider"]],
-  "64bc23ced3f6e6dc": ["Change account: ", ["method"]],
-  "51a4f2af5676c203": ["Sign in with ", ["method"]],
   "dee7577532a78229": "Zmień konto",
   "d2c60c72dce56502": "Zaloguj się",
   "e0aa6fd386bfdbbc": "Nowy wątek przy każdym uruchomieniu",
@@ -15232,5 +15230,11 @@
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "bb13948928f4ce11": "Instalowanie…",
+  "df56c63ff5b235be": ["Włącz ", ["provider"]],
+  "cc6ed6f03686e2c4": ["Anuluj instalację ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Zainstaluj ", ["provider"]],
+  "e0ba31a8b02bd1a8": "Włącz",
+  "00170ec99e166656": "Zainstaluj"
 }

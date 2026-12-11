@@ -2566,8 +2566,6 @@
   "54696ff0d5fe1b8e": "Connect",
   "5124470f73c12ee5": "Final localhost URL",
   "d65c9ce2327b587d": ["Cancel ", ["provider"], " sign-in"],
-  "64bc23ced3f6e6dc": ["Change account: ", ["method"]],
-  "51a4f2af5676c203": ["Sign in with ", ["method"]],
   "dee7577532a78229": "Change account",
   "d2c60c72dce56502": "Sign in",
   "e0aa6fd386bfdbbc": "New thread each run",
@@ -13913,5 +13911,11 @@
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "bb13948928f4ce11": "Installing…",
+  "df56c63ff5b235be": ["Turn on ", ["provider"]],
+  "cc6ed6f03686e2c4": ["Cancel ", ["provider"], " install"],
+  "d8f78e87d83ce2d9": ["Install ", ["provider"]],
+  "e0ba31a8b02bd1a8": "Turn on",
+  "00170ec99e166656": "Install"
 }

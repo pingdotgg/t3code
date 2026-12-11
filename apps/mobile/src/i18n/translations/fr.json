@@ -2622,8 +2622,6 @@
   "54696ff0d5fe1b8e": "Se connecter",
   "5124470f73c12ee5": "URL localhost finale",
   "d65c9ce2327b587d": ["Annuler la connexion à ", ["provider"]],
-  "64bc23ced3f6e6dc": ["Changer de compte : ", ["method"]],
-  "51a4f2af5676c203": ["Se connecter avec ", ["method"]],
   "dee7577532a78229": "Changer de compte",
   "d2c60c72dce56502": "Se connecter",
   "e0aa6fd386bfdbbc": "Nouveau fil à chaque exécution",
@@ -14185,5 +14183,11 @@
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "bb13948928f4ce11": "Installation…",
+  "df56c63ff5b235be": ["Activer ", ["provider"]],
+  "cc6ed6f03686e2c4": ["Annuler l'installation de ", ["provider"]],
+  "d8f78e87d83ce2d9": ["Installer ", ["provider"]],
+  "e0ba31a8b02bd1a8": "Activer",
+  "00170ec99e166656": "Installer"
 }
