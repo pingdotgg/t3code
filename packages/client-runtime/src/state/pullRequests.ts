@@ -236,6 +236,14 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   );
 }
 
+function clearDisabledAutoMerge<
+  T extends Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
+>(value: T) {
+  if (value.autoMergeEnabled !== false) return value;
+  const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...rest } = value;
+  return rest;
+}
+
 function withEdit<T extends object>(
   value: T,
   edit: PullRequestPendingEdit,
@@ -1442,14 +1450,14 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       patch: (_input, value, _reference, reply) =>
         isStalePullRequestReply(value, reply)
           ? value
-          : {
+          : clearDisabledAutoMerge({
               ...value,
               ...reply,
               projectId: value.projectId,
               repository: value.repository,
               number: value.number,
               ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
-            },
+            }),
       edit: (_input, value, edits) =>
         edits.reduce(
           (current, edit) =>
@@ -1649,13 +1657,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "mergeQueue",
             ]),
           };
-          if (reply.autoMergeEnabled !== false) return patched;
-          const {
-            autoMergeMethod: _disarmed,
-            mergeQueue: _dequeued,
-            ...withoutAutoMerge
-          } = patched;
-          return withoutAutoMerge;
+          return clearDisabledAutoMerge(patched);
         },
         edit: (_input, value, edits) =>
           edits.reduce(

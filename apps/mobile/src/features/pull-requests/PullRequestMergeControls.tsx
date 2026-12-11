@@ -143,7 +143,10 @@ export function PullRequestMergeControls(props: {
                 icon: PullRequestGlyph.draft,
               }
             : pr.mergeQueue
-              ? { label: gt`Queued (#${{ position: pr.mergeQueue.position }})`, icon: "clock" }
+              ? {
+                  label: gt`Queued (#${{ position: pr.mergeQueue.position }}, ${select({ state: pr.mergeQueue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+                  icon: "clock",
+                }
               : pr.mergeability === "conflicting"
                 ? { label: gt`Resolve conflicts to merge`, icon: PullRequestGlyph.conflicting }
                 : pr.autoMergeEnabled
