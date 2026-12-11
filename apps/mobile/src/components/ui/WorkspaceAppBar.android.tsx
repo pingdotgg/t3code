@@ -26,6 +26,7 @@ const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
 const ACTION_END_INSET = 4;
+const EMPTY_CONTENT: WorkspaceAppBarProps = { title: "" };
 
 export interface WorkspaceAppBarProps {
   readonly title: string;
@@ -69,7 +70,8 @@ function createWorkspaceAppBarStore() {
     clear: (previousOwner: object) => {
       if (owner !== previousOwner) return;
       owner = null;
-      content = null;
+      // Keep the mounted Compose bar alive across tabs without an AppBar (e.g. split-view Usage).
+      content = EMPTY_CONTENT;
       emit();
     },
   };
@@ -98,10 +100,15 @@ export function WorkspaceAppBarScope(props: {
   );
 }
 
+function WorkspaceAppBarSpacer() {
+  const { height, paddingTop, paddingBottom } = useToolbarLayout();
+  return <View className="bg-header" style={{ height: paddingTop + height + paddingBottom }} />;
+}
+
 function WorkspaceAppBarHost() {
   const store = use(WorkspaceAppBarStoreContext)!;
   const content = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return <WorkspaceAppBarView {...(content ?? { title: "" })} />;
+  return content ? <WorkspaceAppBarView {...content} /> : <WorkspaceAppBarSpacer />;
 }
 
 export function useHasWorkspaceAppBar() {
