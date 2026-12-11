@@ -389,20 +389,15 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         ChildProcess.make(
           ssh,
           [
+            // SSH uses the first value. The readiness marker requires every requested bind to succeed.
+            "-o",
+            "ExitOnForwardFailure=yes",
             ...baseSshArgs(targetFor(config), { batchMode: "yes", forwardsPorts: true }),
             ...identityArgs(config),
-<<<<<<< HEAD
-||||||| 163c174803
-            "-o",
-            "ExitOnForwardFailure=yes",
-=======
-            "-o",
-            "ExitOnForwardFailure=yes",
             // A user's config could clear the -L forwards, which ssh would then never bind
             // while still running the command that prints the marker.
             "-o",
             "ClearAllForwardings=no",
->>>>>>> 48308f146c
             // Multiplexed clients exit after handing forwards to the master; own this connection.
             "-o",
             "ControlMaster=no",

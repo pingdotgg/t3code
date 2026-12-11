@@ -146,15 +146,9 @@ import {
 } from "./delegatedTaskModes.ts";
 import {
   assertTargetWithinLimits,
-<<<<<<< HEAD
   dispatchFailure,
   isLiveCallerShell,
-||||||| 163c174803
-import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
-=======
-  isLiveCallerShell,
   readableDelegatedTaskId,
->>>>>>> 48308f146c
   threadNotFound,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
@@ -2119,74 +2113,6 @@ const make = Effect.gen(function* () {
       childRun,
       heldForRestart ? taskResultRun : undefined,
     );
-<<<<<<< HEAD
-    // Only the task's own result looks back for its report, and only among its own runs.
-    const reportRuns =
-      task.result === null && taskResultRun !== undefined
-        ? delegatedTaskReportRuns(childControls, taskResultRun)
-        : [];
-    const resultRunIds = [
-      ...new Set(
-        [
-          taskResultRun?.id,
-          terminalRun?.id,
-          childRun?.id,
-          settledRunId,
-          ...reportRuns.map((run) => run.id),
-        ].filter((id): id is RunId => id !== undefined),
-      ),
-    ];
-    const resultRecords = yield* threadManagement
-      .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
-        messageRoles: ["assistant"],
-        messageRunIds: resultRunIds,
-        turnItemRunIds: resultRunIds,
-        turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-      })
-      .pipe(Effect.mapError(threadManagementFailure));
-    const childProjection = {
-      ...childControls,
-      messages: [...childControls.messages, ...resultRecords.messages],
-      turnItems: resultRecords.turnItems,
-    };
-    const resultText = (run: OrchestrationV2Run) =>
-      subagentResultForRun(
-        { ...childProjection, runs: run.id === taskResultRun?.id ? reportRuns : [] },
-        run,
-      ).text;
-||||||| 163c174803
-    // Only the task's own result looks back for its report, and only among its own runs.
-    const reportRuns =
-      task.result === null && taskResultRun !== undefined
-        ? delegatedTaskReportRuns(childControls, taskResultRun)
-        : [];
-    const resultRunIds = [
-      ...new Set(
-        [taskResultRun?.id, terminalRun?.id, ...reportRuns.map((run) => run.id)].filter(
-          (id): id is RunId => id !== undefined,
-        ),
-      ),
-    ];
-    const resultRecords = yield* threadManagement
-      .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
-        messageRoles: ["assistant"],
-        messageRunIds: resultRunIds,
-        turnItemRunIds: resultRunIds,
-        turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-      })
-      .pipe(Effect.mapError(threadManagementFailure));
-    const childProjection = {
-      ...childControls,
-      messages: [...childControls.messages, ...resultRecords.messages],
-      turnItems: resultRecords.turnItems,
-    };
-    const resultText = (run: OrchestrationV2Run) =>
-      subagentResultForRun(
-        { ...childProjection, runs: run.id === taskResultRun?.id ? reportRuns : [] },
-        run,
-      ).text;
-=======
->>>>>>> 48308f146c
     const workState =
       task.result !== null ? "result_available" : heldForRestart ? "working" : taskWorkState;
     const runStatus = taskStatusForRun(taskResultRun ?? childRun);
@@ -2220,6 +2146,11 @@ const make = Effect.gen(function* () {
     const runsNeedingText = [summaryRun, latestSummaryRun].filter(
       (run): run is OrchestrationV2Run => run !== undefined,
     );
+    const settledRun =
+      settledRunId === undefined
+        ? undefined
+        : childControls.runs.find((run) => run.id === settledRunId);
+    const failureRun = status === "failed" ? (settledRun ?? taskResultRun ?? childRun) : undefined;
     // Only the task's own result looks back for its report, and only among its own runs.
     const reportRuns =
       task.result === null &&
@@ -2228,14 +2159,18 @@ const make = Effect.gen(function* () {
         ? delegatedTaskReportRuns(childControls, taskResultRun)
         : [];
     const resultRunIds = [...new Set([...runsNeedingText, ...reportRuns].map((run) => run.id))];
+    const turnItemRunIds =
+      failureRun === undefined || resultRunIds.includes(failureRun.id)
+        ? resultRunIds
+        : [...resultRunIds, failureRun.id];
     const resultRecords =
-      resultRunIds.length === 0
+      turnItemRunIds.length === 0
         ? { messages: [], turnItems: [] }
         : yield* threadManagement
             .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
               messageRoles: ["assistant"],
               messageRunIds: resultRunIds,
-              turnItemRunIds: resultRunIds,
+              turnItemRunIds,
               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
             })
             .pipe(Effect.mapError(threadManagementFailure));
@@ -2266,32 +2201,16 @@ const make = Effect.gen(function* () {
             ? resultTransfers.find((transfer) => transfer.sourcePoint.runId === undefined)
             : undefined) ??
           null);
-<<<<<<< HEAD
-||||||| 163c174803
-    const resultTransfer = taskResultTransfer(scope.thread.threadId, childProjection, task) ?? null;
-=======
-    const resultTransfer = taskResultTransfer(scope.thread.threadId, childControls, task) ?? null;
->>>>>>> 48308f146c
     const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
     const resultContextTransferId = resultTransfer?.id ?? null;
     const latestTerminalResultContextTransferId = resultTransferForRun(terminalRun)?.id ?? null;
-    const settledRun =
-      settledRunId === undefined
-        ? undefined
-        : childControls.runs.find((run) => run.id === settledRunId);
     const executionRun = (task.result === null ? taskResultRun : settledRun) ?? childRun;
     const modelSelection = executionRun?.modelSelection ??
       childControls.thread.modelSelection ?? {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
-    const providerFailure =
-      status === "failed"
-        ? latestRootProviderFailure(
-            settledRun ?? taskResultRun ?? childRun ?? null,
-            resultRecords.turnItems,
-          )
-        : null;
+    const providerFailure = latestRootProviderFailure(failureRun ?? null, resultRecords.turnItems);
     const executionDriver = Option.isSome(priceTaskTurn)
       ? (yield* loadProviders).find((provider) => provider.instanceId === modelSelection.instanceId)
           ?.driver

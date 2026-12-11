@@ -1129,7 +1129,6 @@ export const layer = Layer.effect(
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
-<<<<<<< HEAD
       input:
         | { readonly trigger: "scheduled"; readonly polledAt: DateTime.DateTime }
         | { readonly trigger: "manual" }
@@ -1139,22 +1138,6 @@ export const layer = Layer.effect(
             readonly prompt: string;
             readonly dispatched: Ref.Ref<boolean>;
           },
-||||||| 163c174803
-      trigger: "scheduled" | "manual" | "webhook",
-      webhook?: {
-        readonly deliveryId: string;
-        readonly prompt: string;
-        readonly dispatched: Ref.Ref<boolean>;
-      },
-=======
-      trigger: "scheduled" | "manual" | "webhook",
-      webhook?: {
-        readonly deliveryId: string;
-        readonly prompt: string;
-        readonly dispatched: Ref.Ref<boolean>;
-      },
-      slot?: DateTime.DateTime,
->>>>>>> 48308f146c
     ) {
       const { trigger } = input;
       if (trigger === "manual") {
@@ -1197,10 +1180,7 @@ export const layer = Layer.effect(
           trigger === "scheduled" &&
           (!active.enabled ||
             Option.isNone(parsedNextRunAt) ||
-            DateTime.toEpochMillis(parsedNextRunAt.value) > DateTime.toEpochMillis(startedAt) ||
-            // The clock can step back after the poll picked a later slot for a missed one.
-            (slot !== undefined &&
-              DateTime.toEpochMillis(slot) > DateTime.toEpochMillis(startedAt)))
+            DateTime.toEpochMillis(parsedNextRunAt.value) > DateTime.toEpochMillis(startedAt))
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
@@ -1210,20 +1190,22 @@ export const layer = Layer.effect(
         }
         const registration =
           trigger === "webhook" ? undefined : (yield* Ref.get(runHandlers)).get(active.id);
-        // An earlier task can hold the poll past the grace period before a handler starts.
-        const checkedAt =
-          input.trigger === "scheduled" && registration === undefined ? input.polledAt : startedAt;
-        const missedAt =
-          input.trigger === "scheduled" &&
-          Option.isSome(parsedNextRunAt) &&
-          isMissedFixedTimeRun(
-            active.schedule,
-            // Time spent behind the fence does not count toward the missed-run grace.
-            DateTime.max(parsedNextRunAt.value, lastFenceRelease ?? parsedNextRunAt.value),
-            checkedAt,
-          )
-            ? checkedAt
-            : null;
+        let missedAt: DateTime.DateTime | null = null;
+        if (input.trigger === "scheduled" && Option.isSome(parsedNextRunAt)) {
+          // A handler needs to know if it starts late because an earlier task held up the poll.
+          const checkedAt = registration === undefined ? input.polledAt : startedAt;
+          const dueAt = parsedNextRunAt.value;
+          // Time spent behind the fence does not count toward the missed-run grace.
+          const graceFrom = DateTime.max(dueAt, lastFenceRelease ?? dueAt);
+          if (isMissedFixedTimeRun(active.schedule, graceFrom, checkedAt)) {
+            const slot = currentFixedTimeSlot(active.schedule, checkedAt);
+            if (slot === null) {
+              missedAt = checkedAt;
+            } else if (DateTime.toEpochMillis(slot) > DateTime.toEpochMillis(startedAt)) {
+              return { task: active, threadId: null, dispatchFailed: false };
+            }
+          }
+        }
         if (missedAt !== null && registration === undefined) {
           yield* rescheduleMissedRun(
             active,
@@ -1427,7 +1409,8 @@ export const layer = Layer.effect(
             error: lastRunError,
             startedAtIso,
             disable: movedOff,
-            pendingOutcome: threadId === null ? null : { threadId, messageId },
+            pendingOutcome:
+              threadId === null || handlerDispatch !== undefined ? null : { threadId, messageId },
           });
           let written = false;
           if (webhook === undefined) written = yield* completion;
@@ -1460,32 +1443,8 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
-<<<<<<< HEAD
         if (written && threadId !== null && handlerDispatch === undefined) {
-          yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record scheduled run outcome", {
-                taskId: active.id,
-                cause,
-              }),
-            ),
-            Effect.forkIn(serviceScope),
-          );
-||||||| 163c174803
-        if (written && threadId !== null) {
-          yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record scheduled run outcome", {
-                taskId: active.id,
-                cause,
-              }),
-            ),
-            Effect.forkIn(serviceScope),
-          );
-=======
-        if (written && threadId !== null) {
           yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId);
->>>>>>> 48308f146c
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
@@ -1597,41 +1556,9 @@ export const layer = Layer.effect(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
         yield* Effect.forEach(
-<<<<<<< HEAD
           tasks,
           (task) =>
             runTask(task, { trigger: "scheduled", polledAt: now }).pipe(
-||||||| 163c174803
-          due,
-          ({ task, dueAt }) =>
-            Effect.suspend(() =>
-              isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled"),
-            ).pipe(
-=======
-          due,
-          ({ task, dueAt }) =>
-            Effect.suspend(() => {
-              // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? currentFixedTimeSlot(task.schedule, now)
-                : dueAt;
-              return slot === null
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled", undefined, slot);
-            }).pipe(
->>>>>>> 48308f146c
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
               ),

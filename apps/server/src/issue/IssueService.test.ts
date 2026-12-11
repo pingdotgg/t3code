@@ -5,13 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-<<<<<<< HEAD
 import * as Path from "effect/Path";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-||||||| 163c174803
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-=======
->>>>>>> 48308f146c
 import {
   IssueTrackerAccountId,
   IssueTrackerKind,

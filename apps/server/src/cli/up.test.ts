@@ -189,50 +189,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       envAfter: "T3CODE_LAN=true\n",
     },
     {
-<<<<<<< HEAD
-      label: "a route turns off with no service to run",
-      prints: ["Run `t3 --base-dir <baseDir>` to use RuCode here."],
-      installed: false,
-      env: "T3CODE_LAN=true\n",
-      args: ["--no-lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-      label: "a stopped newer service starts as it is",
-      installed: true,
-      status: { current: false, installedVersion: "999.0.0", problems: ["service-stopped"] },
-      env: "T3CODE_LAN=false\n",
-      args: ["--yes"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-||||||| 163c174803
-      label: "a route turns off with no service to run",
-      prints: ["Run `t3 --base-dir <baseDir>` to use RuCode here."],
-      installed: false,
-      env: "T3CODE_LAN=true\n",
-      args: ["--no-lan"],
-      installs: 0,
-      restarts: 0,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-      label: "a stopped newer service starts as it is",
-      installed: true,
-      status: { current: false, installedVersion: "999.0.0", problems: ["service-stopped"] },
-      env: "T3CODE_LAN=false\n",
-      args: ["--yes"],
-      installs: 0,
-      restarts: 1,
-      envAfter: "T3CODE_LAN=false\n",
-    },
-    {
-=======
->>>>>>> 48308f146c
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
       prints: ["Fix that, then run `t3 up --base-dir <baseDir>` again."],

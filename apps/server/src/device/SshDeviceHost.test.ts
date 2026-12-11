@@ -190,6 +190,8 @@ it.effect("preserves installed status after probes and cleans failed agent activ
       }
       // The tunnel lives only as long as the server holds the write end of its stdin.
       expect(args).not.toContain("-N");
+      const bindPolicy = args.find((arg) => arg.startsWith("ExitOnForwardFailure="));
+      expect(bindPolicy).toBe("ExitOnForwardFailure=yes");
       expect(args.slice(args.indexOf("test.example") + 1)).toEqual([
         "sh",
         "-c",

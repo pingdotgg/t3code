@@ -62,18 +62,10 @@ const pickPort = Command.make("pick-port", {
   ),
 );
 
-<<<<<<< HEAD
-const probe = (port: number, probeTimeoutMs: number, path: string) =>
+export const probe = (port: number, probeTimeoutMs: number, path: string) =>
   new Promise<
     { readonly kind: "ok"; readonly body: string } | { readonly kind: "refused" | "not-ready" }
   >((resolve) => {
-||||||| 163c174803
-const probe = (port: number, probeTimeoutMs: number) =>
-  new Promise<"ready" | "refused" | "not-ready">((resolve) => {
-=======
-export const probe = (port: number, probeTimeoutMs: number) =>
-  new Promise<"ready" | "refused" | "not-ready">((resolve) => {
->>>>>>> 48308f146c
     const request = NodeHttp.get(
       { hostname: "127.0.0.1", port, path, timeout: probeTimeoutMs },
       (response) => {
@@ -86,7 +78,7 @@ export const probe = (port: number, probeTimeoutMs: number) =>
           const status = response.statusCode ?? 0;
           resolve(status >= 200 && status < 300 ? { kind: "ok", body } : { kind: "not-ready" });
         });
-        response.once("close", () => resolve("not-ready"));
+        response.once("close", () => resolve({ kind: "not-ready" }));
       },
     );
     request.once("timeout", () => {

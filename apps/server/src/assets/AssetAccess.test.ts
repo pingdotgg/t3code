@@ -31,14 +31,8 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-<<<<<<< HEAD
-import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http";
-import * as RpcTest from "effect/rpc/RpcTest";
-||||||| 163c174803
-import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http";
-=======
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
->>>>>>> 48308f146c
+import * as RpcTest from "effect/rpc/RpcTest";
 import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
@@ -1298,70 +1292,6 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-<<<<<<< HEAD
-  it.effect("previews workspace files with literal fragment characters in their paths", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-preview-literal-" });
-      const directory = path.join(root, "assets#archive");
-      yield* fileSystem.makeDirectory(directory);
-
-      for (const name of [
-        "icon#v2.png",
-        "report#draft.pdf",
-        "report.docx",
-        "workbook.xlsx",
-        "slides.pptx",
-        "notes.odt",
-        "budget.ods",
-        "slides.odp",
-        "notes.rtf",
-        "book.epub",
-        "analysis.ipynb",
-        "specimen.ttf",
-        "specimen.otf",
-        "specimen.woff",
-        "specimen.woff2",
-        "image.bmp",
-        "image.heic",
-        "image.tif",
-        "image.tiff",
-      ]) {
-        const filePath = path.join(directory, name);
-        yield* fileSystem.writeFileString(filePath, "preview fixture");
-        const canonicalFile = yield* fileSystem.realPath(filePath);
-        const result = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            path: filePath,
-          },
-          workspaceRoot: root,
-        });
-        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const token = suffix.slice(0, suffix.indexOf("/"));
-
-        expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalFile });
-        if (name.endsWith(".png")) {
-          expect(yield* resolveAsset(token, "other.png")).toBeNull();
-        }
-      }
-
-      const disguisedPath = path.join(root, "image.png#notes.txt");
-      yield* fileSystem.writeFileString(disguisedPath, "not an image");
-      const error = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
-          threadId: ThreadId.make("thread-1"),
-          path: disguisedPath,
-        },
-        workspaceRoot: root,
-      }).pipe(Effect.flip);
-      expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   describe("issue attachment assets", () => {
     const imageBytes = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC",
@@ -1556,72 +1486,6 @@ describe("AssetAccess", () => {
     );
   });
 
-||||||| 163c174803
-  it.effect("previews workspace files with literal fragment characters in their paths", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-preview-literal-" });
-      const directory = path.join(root, "assets#archive");
-      yield* fileSystem.makeDirectory(directory);
-
-      for (const name of [
-        "icon#v2.png",
-        "report#draft.pdf",
-        "report.docx",
-        "workbook.xlsx",
-        "slides.pptx",
-        "notes.odt",
-        "budget.ods",
-        "slides.odp",
-        "notes.rtf",
-        "book.epub",
-        "analysis.ipynb",
-        "specimen.ttf",
-        "specimen.otf",
-        "specimen.woff",
-        "specimen.woff2",
-        "image.bmp",
-        "image.heic",
-        "image.tif",
-        "image.tiff",
-      ]) {
-        const filePath = path.join(directory, name);
-        yield* fileSystem.writeFileString(filePath, "preview fixture");
-        const canonicalFile = yield* fileSystem.realPath(filePath);
-        const result = yield* issueAssetUrl({
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            path: filePath,
-          },
-          workspaceRoot: root,
-        });
-        const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const token = suffix.slice(0, suffix.indexOf("/"));
-
-        expect(yield* resolveAsset(token, name)).toEqual({ kind: "file", path: canonicalFile });
-        if (name.endsWith(".png")) {
-          expect(yield* resolveAsset(token, "other.png")).toBeNull();
-        }
-      }
-
-      const disguisedPath = path.join(root, "image.png#notes.txt");
-      yield* fileSystem.writeFileString(disguisedPath, "not an image");
-      const error = yield* issueAssetUrl({
-        resource: {
-          _tag: "workspace-file",
-          threadId: ThreadId.make("thread-1"),
-          path: disguisedPath,
-        },
-        workspaceRoot: root,
-      }).pipe(Effect.flip);
-      expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-=======
->>>>>>> 48308f146c
   it.effect("signs MCP render intent only for inline HTML attachments", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

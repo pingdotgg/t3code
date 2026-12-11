@@ -4,6 +4,8 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  LaunchFenceHeldError,
+  type LaunchFenceHold,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -60,6 +62,7 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  readonly fenceHold?: LaunchFenceHold;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
 }) => {
@@ -147,6 +150,16 @@ const clientLaunchHarness = (input: {
       checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
       launch: (launch) => {
         input.launched.push(launch);
+        if (input.fenceHold !== undefined) {
+          return Effect.fail(
+            new ThreadLaunch.ThreadLaunchError({
+              operation: "create-thread",
+              commandId: launch.commandId,
+              projectId: launch.projectId,
+              cause: new LaunchFenceHeldError({ hold: input.fenceHold }),
+            }),
+          );
+        }
         if (input.refusedByCeiling) {
           return Effect.fail(
             new ThreadLaunch.ThreadLaunchError({
@@ -347,6 +360,32 @@ it.effect(
         message: "Example Corp limits threads to Supervised.",
       });
     }),
+);
+
+it.effect.each([
+  [{ state: "closed" }, ""],
+  [{ state: "stale" }, " The fence has expired but has not been released."],
+  [{ state: "unreadable", reason: "invalid JSON" }, " The fence record cannot be read."],
+] as const)("reports a launch fence refusal to the MCP client (%j)", ([fenceHold, detail]) =>
+  Effect.gen(function* () {
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      fenceHold,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", { projectId, title: "Fix", message: "Fix the bug" })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(result.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: `This account is paused for an update. Try again after the update finishes.${detail}`,
+    });
+  }),
 );
 
 it.effect("a launch steps an inherited mode down to the provider's, and refuses one it lacks", () =>

@@ -4,21 +4,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-<<<<<<< HEAD
 import * as Path from "effect/Path";
-import type { IssueTrackerKind } from "@t3tools/contracts";
-import * as JiraDriver from "@t3tools/issue-tracker-jira/server/driver";
-import * as LinearDriver from "@t3tools/issue-tracker-linear/server/driver";
+import { IssueTrackerKind, SourceControlProviderKind } from "@t3tools/contracts";
 import * as NotesDriver from "@t3tools/issue-tracker-notes/server/driver";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-||||||| 163c174803
-import type { IssueTrackerKind } from "@t3tools/contracts";
-import * as JiraDriver from "@t3tools/issue-tracker-jira/server/driver";
-import * as LinearDriver from "@t3tools/issue-tracker-linear/server/driver";
-=======
-import { IssueTrackerKind, SourceControlProviderKind } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import {
   isStandaloneIssueTracker,
   type IssueTrackerApi,
@@ -85,8 +75,6 @@ export const notesDirectory = Effect.fn("IssueTrackerRegistry.notesDirectory")(f
 
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
-<<<<<<< HEAD
-  const standalone = yield* Effect.all(STANDALONE_TRACKERS);
   const notes = yield* NotesDriver.make({
     directory: notesDirectory(
       yield* ServerSettings.ServerSettingsService,
@@ -94,15 +82,6 @@ const make = Effect.gen(function* () {
       yield* Path.Path,
     ),
   });
-  return fromTrackers([
-    ...drivers.flatMap(({ instance }) => instance.issues ?? []),
-    notes,
-    ...standalone,
-  ]);
-||||||| 163c174803
-  const standalone = yield* Effect.all(STANDALONE_TRACKERS);
-  return fromTrackers([...drivers.flatMap(({ instance }) => instance.issues ?? []), ...standalone]);
-=======
   const standaloneKinds = [...STANDALONE_TRACKERS.keys()];
   const trackers = yield* Cache.makeWith(
     (kind: IssueTrackerKind) =>
@@ -115,16 +94,17 @@ const make = Effect.gen(function* () {
   );
   return IssueTrackerRegistry.of({
     get: Effect.fn("IssueTrackerRegistry.get")((kind) =>
-      STANDALONE_TRACKERS.has(kind)
-        ? Cache.get(trackers, kind)
-        : drivers
-            .get(SourceControlProviderKind.make(kind))
-            .pipe(Effect.map((instance) => instance?.issues ?? null)),
+      kind === notes.kind
+        ? Effect.succeed(notes)
+        : STANDALONE_TRACKERS.has(kind)
+          ? Cache.get(trackers, kind)
+          : drivers
+              .get(SourceControlProviderKind.make(kind))
+              .pipe(Effect.map((instance) => instance?.issues ?? null)),
     ),
     standalone: Effect.forEach(standaloneKinds, (kind) => Cache.get(trackers, kind)),
     standaloneKinds,
   });
->>>>>>> 48308f146c
 });
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(

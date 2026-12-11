@@ -857,11 +857,6 @@ const titleFromMessage = (message: string) => {
   return `${kept.join("").trimEnd()}…`;
 };
 
-<<<<<<< HEAD
-const launchWorkspaceStrategy = Effect.fn("cli.thread.launchWorkspaceStrategy")(function* (input: {
-||||||| 163c174803
-const launchWorkspaceStrategy = (input: {
-=======
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
 const launchTitle = (title: Option.Option<string>, message: string) =>
   Option.match(title, {
@@ -872,8 +867,7 @@ const launchTitle = (title: Option.Option<string>, message: string) =>
     }),
   });
 
-const launchWorkspaceStrategy = (input: {
->>>>>>> 48308f146c
+const launchWorkspaceStrategy = Effect.fn("cli.thread.launchWorkspaceStrategy")(function* (input: {
   readonly worktree: Option.Option<string>;
   readonly existingWorktree: Option.Option<string>;
   readonly branch: Option.Option<string>;

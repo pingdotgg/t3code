@@ -54,21 +54,9 @@ import * as PeerLinks from "../PeerLinks.ts";
 import { liveDispatchRunIn } from "./checkoutInUse.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
-<<<<<<< HEAD
-||||||| 163c174803
-/** What the thread there starts with, unless the move names its own. */
-const DEFAULT_CONTINUATION =
-  "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
-
-=======
-/** What the thread there starts with, unless the move names its own. */
-const DEFAULT_CONTINUATION =
-  "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
-
 const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
->>>>>>> 48308f146c
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
 
 const holdsCheckout = (run: { readonly status: string }) =>
@@ -221,11 +209,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-<<<<<<< HEAD
   const initiativesDir = yield* dispatchInitiativesRoot;
-||||||| 163c174803
-=======
->>>>>>> 48308f146c
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -605,15 +589,6 @@ const make = Effect.gen(function* () {
         thread.projectId,
         handoff.projectId,
       );
-<<<<<<< HEAD
-      const cwd = yield* checkoutOf(thread);
-||||||| 163c174803
-      const project = yield* projects.getById(thread.projectId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const cwd = thread.worktreePath ?? project?.workspaceRoot;
-=======
       const project = yield* projects.getById(thread.projectId).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
@@ -649,7 +624,6 @@ const make = Effect.gen(function* () {
                   Effect.provideService(Path.Path, path),
                 )
               : [];
->>>>>>> 48308f146c
       const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           () =>
@@ -710,86 +684,14 @@ const make = Effect.gen(function* () {
               })),
               Effect.catch(orSentBundle),
             );
-<<<<<<< HEAD
-      const attachmentId =
-        packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
-      const importThere = forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_import,
-        handoff.environmentId,
-        {
-          source: {
-            environmentId: hereId,
-            threadId,
-            handoffId: handoff.handoffId,
-          },
-          projectId,
-          title: thread.title,
-          modelSelection: thread.modelSelection,
-          runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
-          interactionMode: thread.interactionMode,
-          messages: yield* conversation(threadId),
-          continuationPrompt:
-            handoff.continuationPrompt ??
-            (packed === undefined ? DEFAULT_CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION),
-          ...(packed === undefined || attachmentId === undefined
-            ? {}
-            : {
-                bundle: {
-                  attachmentId,
-                  branch: packed.branch,
-                  tip: packed.tip,
-                  snapshot: packed.snapshot,
-                },
-              }),
-        },
-||||||| 163c174803
-      const attachmentId =
-        packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
-      const importThere = forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_import,
-        handoff.environmentId,
-        {
-          source: {
-            environmentId: hereId,
-            threadId,
-            handoffId: handoff.handoffId,
-          },
-          projectId,
-          title: thread.title,
-          modelSelection: thread.modelSelection,
-          runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
-          interactionMode: thread.interactionMode,
-          messages: yield* conversation(threadId),
-          continuationPrompt:
-            handoff.continuationPrompt ??
-            (packed === undefined
-              ? "This thread was moved here with its conversation. Continue where it left off."
-              : DEFAULT_CONTINUATION),
-          ...(packed === undefined || attachmentId === undefined
-            ? {}
-            : {
-                bundle: {
-                  attachmentId,
-                  branch: packed.branch,
-                  tip: packed.tip,
-                  snapshot: packed.snapshot,
-                },
-              }),
-        },
-=======
       const bundle = uploaded ?? handoff.sentBundle;
       const extras = packed?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
->>>>>>> 48308f146c
       );
       const continuation =
         handoff.continuationPrompt ??
-        (bundle === undefined
-          ? "This thread was moved here with its conversation. Continue where it left off."
-          : DEFAULT_CONTINUATION);
+        (bundle === undefined ? DEFAULT_CONVERSATION_CONTINUATION : DEFAULT_CONTINUATION);
       const lfsNotice = packed?.lfs
         ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
         : extras.some((extra) => extra.commit !== null && extra.lfs)
@@ -842,19 +744,12 @@ const make = Effect.gen(function* () {
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") {
-<<<<<<< HEAD
         uncertain =
           handoff.confirmingImport === true &&
           !(
             reply.failure.code === "invalid_request" &&
             reply.failure.message.startsWith(REFUSED_BEFORE_WRITE)
           );
-||||||| 163c174803
-      if (reply.failure.code !== "orchestration_error") return yield* fromRemote(reply.failure);
-=======
-        // A retried import returns the thread an earlier one created, so a refusal means none landed.
-        uncertain = false;
->>>>>>> 48308f146c
         return yield* fromRemote(reply.failure);
       }
       uncertain = true;

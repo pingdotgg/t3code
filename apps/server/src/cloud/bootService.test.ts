@@ -1,14 +1,6 @@
-<<<<<<< HEAD
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE, type LaunchFenceHold } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Cross-process launcher contention uses real filesystem leases and IPC barriers.
 import * as NodeChildProcess from "node:child_process";
-||||||| 163c174803
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Cross-process launcher contention uses real filesystem leases and IPC barriers.
-import * as NodeChildProcess from "node:child_process";
-=======
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -24,7 +16,6 @@ import * as Path from "effect/Path";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as RestartGuard from "../dispatchPair/RestartGuard.ts";
@@ -45,24 +36,6 @@ import {
   serviceStateHasPendingUpdate,
 } from "./serviceProtocol.ts";
 
-const leaseObserver = vi.hoisted(() => ({ contended: (_destination: string) => {} }));
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  return {
-    ...actual,
-    renameSync: (...args: Parameters<typeof actual.renameSync>) => {
-      try {
-        return actual.renameSync(...args);
-      } catch (error) {
-        if (["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) {
-          leaseObserver.contended(String(args[1]));
-        }
-        throw error;
-      }
-    },
-  };
-});
-
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
 
 const windowsTaskOptions = {
@@ -71,134 +44,6 @@ const windowsTaskOptions = {
   conhostPath: "C:\\Windows\\System32\\conhost.exe",
 };
 
-<<<<<<< HEAD
-it("reads the served RuCode home and log back out of a rendered unit, plist, or task", () => {
-  const plan = (baseDir: string) => ({
-    program: [`${baseDir}/runtime/versions/1.2.3/t3`, "__service-launcher"],
-    baseDir,
-    logPath: `${baseDir}/userdata/logs/boot-service.log`,
-    unitPath: "/home/theo/.config/systemd/user/t3code.service",
-  });
-
-  expect(
-    BootService.bootServiceBaseDirOf(BootService.renderBootServiceUnit(plan("/home/theo/.t3"))),
-  ).toBe("/home/theo/.t3");
-  expect(
-    BootService.bootServiceBaseDirOf(
-      BootService.renderBootServiceUnit(plan("/home/theo/T3 Data/100%")),
-    ),
-  ).toBe("/home/theo/T3 Data/100%");
-  expect(
-    serviceUnitLogPathOf(BootService.renderBootServiceUnit(plan("/home/theo/T3 Data/100%"))),
-  ).toBe("/home/theo/T3 Data/100%/userdata/logs/boot-service.log");
-  expect(
-    serviceUnitLogPathOf(
-      BootService.renderBootServicePlist(plan("/Users/theo/a&b"), {
-        homeDir: "/Users/theo",
-        environmentPath: "/usr/bin",
-      }),
-    ),
-  ).toBe("/Users/theo/a&b/userdata/logs/boot-service.log");
-  expect(
-    BootService.bootServiceBaseDirOf(
-      BootService.renderBootServicePlist(plan("/Users/theo/a&b"), {
-        homeDir: "/Users/theo",
-        environmentPath: "/usr/bin",
-      }),
-    ),
-  ).toBe("/Users/theo/a&b");
-  expect(
-    BootService.bootServiceBaseDirOf(
-      BootService.renderBootServiceTask(plan("C:\\Users\\theo\\T3 a&b\\"), windowsTaskOptions),
-    ),
-  ).toBe("C:\\Users\\theo\\T3 a&b\\");
-  expect(BootService.bootServiceBaseDirOf("[Service]\nExecStart=/x\n")).toBeUndefined();
-});
-
-it("protects the server unit from agents under CPU and memory pressure", () => {
-  const unit = BootService.renderBootServiceUnit({
-    program: ["/home/theo/.t3/runtime/versions/1.2.3/t3", "__service-launcher"],
-    baseDir: "/home/theo/.t3",
-    logPath: "/home/theo/.t3/userdata/logs/boot-service.log",
-    unitPath: "/home/theo/.config/systemd/user/t3code.service",
-  });
-  const service = unit.slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"));
-  for (const line of [
-    "CPUWeight=1000",
-    "IOWeight=1000",
-    "MemoryLow=1536M",
-    "OOMScoreAdjust=100",
-    "OOMPolicy=continue",
-  ]) {
-    expect(service.split("\n")).toContain(line);
-  }
-});
-
-||||||| 163c174803
-it("reads the served RuCode home and log back out of a rendered unit, plist, or task", () => {
-  const plan = (baseDir: string) => ({
-    program: [`${baseDir}/runtime/versions/1.2.3/t3`, "__service-launcher"],
-    baseDir,
-    logPath: `${baseDir}/userdata/logs/boot-service.log`,
-    unitPath: "/home/theo/.config/systemd/user/t3code.service",
-  });
-
-  expect(
-    BootService.bootServiceBaseDirOf(BootService.renderBootServiceUnit(plan("/home/theo/.t3"))),
-  ).toBe("/home/theo/.t3");
-  expect(
-    BootService.bootServiceBaseDirOf(
-      BootService.renderBootServiceUnit(plan("/home/theo/T3 Data/100%")),
-    ),
-  ).toBe("/home/theo/T3 Data/100%");
-  expect(
-    serviceUnitLogPathOf(BootService.renderBootServiceUnit(plan("/home/theo/T3 Data/100%"))),
-  ).toBe("/home/theo/T3 Data/100%/userdata/logs/boot-service.log");
-  expect(
-    serviceUnitLogPathOf(
-      BootService.renderBootServicePlist(plan("/Users/theo/a&b"), {
-        homeDir: "/Users/theo",
-        environmentPath: "/usr/bin",
-      }),
-    ),
-  ).toBe("/Users/theo/a&b/userdata/logs/boot-service.log");
-  expect(
-    BootService.bootServiceBaseDirOf(
-      BootService.renderBootServicePlist(plan("/Users/theo/a&b"), {
-        homeDir: "/Users/theo",
-        environmentPath: "/usr/bin",
-      }),
-    ),
-  ).toBe("/Users/theo/a&b");
-  expect(
-    BootService.bootServiceBaseDirOf(
-      BootService.renderBootServiceTask(plan("C:\\Users\\theo\\T3 a&b\\"), windowsTaskOptions),
-    ),
-  ).toBe("C:\\Users\\theo\\T3 a&b\\");
-  expect(BootService.bootServiceBaseDirOf("[Service]\nExecStart=/x\n")).toBeUndefined();
-});
-
-it("protects the server unit from agents under CPU and memory pressure", () => {
-  const unit = BootService.renderBootServiceUnit({
-    program: ["/home/theo/.t3/runtime/versions/1.2.3/t3", "__service-launcher"],
-    baseDir: "/home/theo/.t3",
-    logPath: "/home/theo/.t3/userdata/logs/boot-service.log",
-    unitPath: "/home/theo/.config/systemd/user/t3code.service",
-  });
-  const service = unit.slice(unit.indexOf("[Service]"), unit.indexOf("[Install]"));
-  for (const line of [
-    "CPUWeight=1000",
-    "IOWeight=1000",
-    "MemoryLow=1536M",
-    "OOMScoreAdjust=100",
-    "OOMPolicy=continue",
-  ]) {
-    expect(service.split("\n")).toContain(line);
-  }
-});
-
-=======
->>>>>>> 48308f146c
 it.each([
   ["a unit", "/home/theo/T3 Data/100%$x", BootService.renderBootServiceUnit],
   [
@@ -222,80 +67,6 @@ it.each([
   ).toBe(program);
 });
 
-<<<<<<< HEAD
-// systemd rejects a unit whose executable has a control character, quote or backslash, even quoted.
-it.each([
-  ["a double quote", '/home/theo/T3 "Data"'],
-  ["a single quote", "/home/theo/Theo's T3"],
-  ["a backslash", "/home/theo/T3\\Data"],
-  ["a newline", "/home/theo/T3\nData"],
-])("renders a loadable unit, or refuses, for a RuCode home with %s", (_, baseDir) => {
-  let unit: string;
-  try {
-    unit = BootService.renderBootServiceUnit({
-      program: [`${baseDir}/runtime/versions/1.2.3/t3`, "__service-launcher"],
-      baseDir,
-      logPath: `${baseDir}/userdata/logs/boot-service.log`,
-      unitPath: "/home/theo/.config/systemd/user/t3code.service",
-    });
-  } catch {
-    return;
-  }
-  for (const line of unit.split("\n")) {
-    expect(line === "" || line.startsWith("[") || line.includes("=")).toBe(true);
-  }
-  const execStart = unit.split("\n").find((line) => line.startsWith("ExecStart="));
-  const executable = execStart
-    ?.slice("ExecStart=".length)
-    .match(/^"((?:\\.|[^"\\])*)"|^(\S+)/)
-    ?.slice(1)
-    .find((group) => group !== undefined)
-    ?.replace(/\\(.)/g, "$1");
-  expect(executable).toBeDefined();
-  const unsafe = [...(executable ?? "")].filter(
-    (char) => char.charCodeAt(0) < 0x20 || `"'\\`.includes(char),
-  );
-  expect(unsafe).toEqual([]);
-});
-
-||||||| 163c174803
-// systemd rejects a unit whose executable has a control character, quote or backslash, even quoted.
-it.each([
-  ["a double quote", '/home/theo/T3 "Data"'],
-  ["a single quote", "/home/theo/Theo's T3"],
-  ["a backslash", "/home/theo/T3\\Data"],
-  ["a newline", "/home/theo/T3\nData"],
-])("renders a loadable unit, or refuses, for a RuCode home with %s", (_, baseDir) => {
-  let unit: string;
-  try {
-    unit = BootService.renderBootServiceUnit({
-      program: [`${baseDir}/runtime/versions/1.2.3/t3`, "__service-launcher"],
-      baseDir,
-      logPath: `${baseDir}/userdata/logs/boot-service.log`,
-      unitPath: "/home/theo/.config/systemd/user/t3code.service",
-    });
-  } catch {
-    return;
-  }
-  for (const line of unit.split("\n")) {
-    expect(line === "" || line.startsWith("[") || line.includes("=")).toBe(true);
-  }
-  const execStart = unit.split("\n").find((line) => line.startsWith("ExecStart="));
-  const executable = execStart
-    ?.slice("ExecStart=".length)
-    .match(/^"((?:\\.|[^"\\])*)"|^(\S+)/)
-    ?.slice(1)
-    .find((group) => group !== undefined)
-    ?.replace(/\\(.)/g, "$1");
-  expect(executable).toBeDefined();
-  const unsafe = [...(executable ?? "")].filter(
-    (char) => char.charCodeAt(0) < 0x20 || `"'\\`.includes(char),
-  );
-  expect(unsafe).toEqual([]);
-});
-
-=======
->>>>>>> 48308f146c
 const macInstallerPath =
   "/opt/homebrew/bin:/Users/theo/.npm-global/bin:/Users/theo/.nvm/versions/node/v22.16.0/bin:/usr/bin:/bin";
 
@@ -305,12 +76,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   xdgConfigHome?: string,
   managerXdgConfigHome = xdgConfigHome,
   installBinDir?: string,
-<<<<<<< HEAD
-  homePrefix = "t3-boot-service-test-",
-||||||| 163c174803
-=======
   installerPwd?: string,
->>>>>>> 48308f146c
+  homePrefix = "t3-boot-service-test-",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1019,6 +786,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         undefined,
         undefined,
         undefined,
+        undefined,
         "t3's test-",
       );
       const quotedHome = home.replace("t3's test-", "t3'\\''s test-");
@@ -1676,7 +1444,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-<<<<<<< HEAD
   it.effect("an install that another home's install overtakes leaves that home's unit alone", () =>
     Effect.gen(function* () {
       const { service, fs, control, makeService } = yield* makeHarness();
@@ -1699,53 +1466,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
-  it.effect("treats a symlinked RuCode home path as the same home", () =>
-    Effect.gen(function* () {
-      const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
-      yield* service.install();
-      const path = yield* Path.Path;
-      const linkDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-symlink-home-" });
-      const aliasDir = path.join(linkDir, "a$$b");
-      yield* fs.symlink(baseDir, aliasDir);
-
-      const alias = yield* makeService(undefined, "1.2.3", aliasDir);
-      expect(yield* alias.status).toMatchObject({ current: true });
-      expect((yield* alias.status).otherBaseDir).toBeUndefined();
-      expect(yield* alias.restart).toBe("restarted");
-      commands.length = 0;
-      yield* alias.withStopped(Effect.void);
-      expect(commands).toContain("systemctl --user stop t3code.service");
-      expect((yield* alias.install()).baseDir).toBe(aliasDir);
-      expect(yield* service.status).toMatchObject({ current: true });
-      expect((yield* service.status).otherBaseDir).toBeUndefined();
-    }),
-  );
-
-||||||| 163c174803
-  it.effect("treats a symlinked RuCode home path as the same home", () =>
-    Effect.gen(function* () {
-      const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
-      yield* service.install();
-      const path = yield* Path.Path;
-      const linkDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-symlink-home-" });
-      const aliasDir = path.join(linkDir, "a$$b");
-      yield* fs.symlink(baseDir, aliasDir);
-
-      const alias = yield* makeService(undefined, "1.2.3", aliasDir);
-      expect(yield* alias.status).toMatchObject({ current: true });
-      expect((yield* alias.status).otherBaseDir).toBeUndefined();
-      expect(yield* alias.restart).toBe("restarted");
-      commands.length = 0;
-      yield* alias.withStopped(Effect.void);
-      expect(commands).toContain("systemctl --user stop t3code.service");
-      expect((yield* alias.install()).baseDir).toBe(aliasDir);
-      expect(yield* service.status).toMatchObject({ current: true });
-      expect((yield* service.status).otherBaseDir).toBeUndefined();
-    }),
-  );
-
-=======
->>>>>>> 48308f146c
   it.effect("hands the whole install to systemd without changing the running service", () =>
     Effect.gen(function* () {
       const { fs, commands, invocations, control, makeService } = yield* makeHarness();

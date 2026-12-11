@@ -6,13 +6,9 @@ import {
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-<<<<<<< HEAD
 import { isCommandAvailable } from "@t3tools/shared/shell";
 import * as Config from "effect/Config";
-||||||| 163c174803
-=======
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
->>>>>>> 48308f146c
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -35,14 +31,9 @@ import { claudeTerminalSessionsDefault as resolveClaudeTerminalSessionsDefault }
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
-<<<<<<< HEAD
-import { ServerSettingsService } from "../serverSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { SlackFixtureState } from "../slack/SlackFixture.ts";
 import { SLACK_FIXTURE_ENV } from "../slack/SlackLayer.ts";
-||||||| 163c174803
-=======
-import * as ServerSettings from "../serverSettings.ts";
->>>>>>> 48308f146c
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { makeStaleWhileRevalidate } from "./staleWhileRevalidate.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
@@ -226,7 +217,7 @@ export const make = Effect.gen(function* () {
     },
     { concurrency: "unbounded" },
   ).pipe(Effect.forkScoped);
-  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -389,9 +380,18 @@ export const make = Effect.gen(function* () {
   // A settings `environmentName` renames this environment live; empty uses the machine's name.
   // Settings are cached in memory, but a reload can wait on disk, so a stall keeps the last name.
   let lastEnvironmentName = "";
-  const environmentName = serverSettings.getSettings.pipe(
+  const currentSettings = Effect.serviceOption(ServerSettings.ServerSettingsService).pipe(
+    Effect.map(Option.orElse(() => serverSettings)),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.succeed(undefined),
+        onSome: (settings) => settings.getSettings,
+      }),
+    ),
+  );
+  const environmentName = currentSettings.pipe(
     Effect.map((settings) => {
-      lastEnvironmentName = settings.environmentName.trim();
+      lastEnvironmentName = settings?.environmentName.trim() ?? "";
       return lastEnvironmentName;
     }),
     Effect.timeoutOption("1 second"),
@@ -406,22 +406,17 @@ export const make = Effect.gen(function* () {
       Effect.map((fixture) => Option.flatMap(fixture, decodeSlackFixture).pipe(Option.isSome)),
       Effect.orElseSucceed(() => false),
     ));
-  // Settings are read from the requesting fiber: this layer is built before the settings service
-  // exists in server.ts, so a build-time lookup would never see it.
   const slackGatewayAvailable = Effect.fn("ServerEnvironment.slackGateway")(function* () {
     if (slackFixtureActive) return true;
-    const settings = yield* Effect.serviceOption(ServerSettingsService);
-    const command = Option.isNone(settings)
-      ? SLACK_DEFAULT_COMMAND
-      : yield* settings.value.getSettings.pipe(
-          Effect.map((current) => current.slack.command),
-          Effect.catchTags({
-            ServerSettingsError: (cause) =>
-              Effect.logWarning("Failed to read the Slack command setting", { cause }).pipe(
-                Effect.as(SLACK_DEFAULT_COMMAND),
-              ),
-          }),
-        );
+    const command = yield* currentSettings.pipe(
+      Effect.map((settings) => settings?.slack.command ?? SLACK_DEFAULT_COMMAND),
+      Effect.catchTags({
+        ServerSettingsError: (cause) =>
+          Effect.logWarning("Failed to read the Slack command setting", { cause }).pipe(
+            Effect.as(SLACK_DEFAULT_COMMAND),
+          ),
+      }),
+    );
     return yield* isCommandAvailable(command);
   });
   const cachedSlackGateway = yield* makeStaleWhileRevalidate(
@@ -431,36 +426,25 @@ export const make = Effect.gen(function* () {
     ),
     "1 minute",
   );
-  const slackGateway = cachedSlackGateway.pipe(
+  const slackGateway = cachedSlackGateway.read.pipe(
     Effect.timeoutOption("1 second"),
     Effect.map(Option.getOrElse(() => false)),
   );
 
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
-<<<<<<< HEAD
-    getDescriptor: Effect.all(
-      { agentActivityPublishing, slackGateway },
-      { concurrency: "unbounded" },
-    ).pipe(
-      Effect.map((dynamic) => ({
-        ...descriptor,
-        capabilities: { ...descriptor.capabilities, ...dynamic },
-      })),
-    ),
-||||||| 163c174803
-    getDescriptor: agentActivityPublishing.pipe(
-      Effect.map((agentActivityPublishing) => ({
-        ...descriptor,
-        capabilities: { ...descriptor.capabilities, agentActivityPublishing },
-      })),
-    ),
-=======
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
+      const [
+        { label: machineLabel, machine },
+        { agentActivityPublishing, alwaysOn },
+        name,
+        slackGatewayAvailable,
+      ] = yield* Effect.all(
+        [Fiber.join(hostMetadataFiber), runtimeFields, environmentName, slackGateway],
+        {
           concurrency: "unbounded",
-        });
+        },
+      );
       return {
         ...baseDescriptor,
         label: name || machineLabel,
@@ -470,10 +454,13 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          slackGateway: slackGatewayAvailable,
+        },
       };
     }),
->>>>>>> 48308f146c
   });
 });
 

@@ -6,13 +6,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
-<<<<<<< HEAD
+import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
-||||||| 163c174803
-=======
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
->>>>>>> 48308f146c
 
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -243,7 +240,6 @@ it.effect("stops the server when the launcher asks over IPC", () =>
   }),
 );
 
-<<<<<<< HEAD
 const launcherContext = { protocol: SERVICE_LAUNCHER_PROTOCOL, childVersion: "1.0.0" };
 
 const respondToLauncher = <CheckError>(
@@ -539,45 +535,6 @@ it.effect("cancels a pending quiet check when the launcher disconnects", () =>
   }),
 );
 
-it.effect("rejects contradictory trial context instead of leaving activation closed", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.1.0",
-      update: {
-        id: "update-1",
-        fromVersion: "1.0.0",
-        targetVersion: "1.2.0",
-        dbPath: "/tmp/state.sqlite",
-        status: "pending",
-      },
-    });
-    const error = yield* makeClient(host, "1.1.0").pipe(Effect.flip);
-    expect(error.message).toBe("The service launcher supplied invalid startup context.");
-  }),
-);
-
-||||||| 163c174803
-it.effect("rejects contradictory trial context instead of leaving activation closed", () =>
-  Effect.gen(function* () {
-    const host = new FakeLauncherProcess({
-      protocol: SERVICE_LAUNCHER_PROTOCOL,
-      childVersion: "1.1.0",
-      update: {
-        id: "update-1",
-        fromVersion: "1.0.0",
-        targetVersion: "1.2.0",
-        dbPath: "/tmp/state.sqlite",
-        status: "pending",
-      },
-    });
-    const error = yield* makeClient(host, "1.1.0").pipe(Effect.flip);
-    expect(error.message).toBe("The service launcher supplied invalid startup context.");
-  }),
-);
-
-=======
->>>>>>> 48308f146c
 it.effect("ignores launcher context inherited without an IPC channel", () =>
   Effect.gen(function* () {
     const host = new FakeLauncherProcess(

@@ -24,6 +24,7 @@ import {
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
+import packageJson from "../../package.json" with { type: "json" };
 import * as ActivationGuard from "../launchFence/ActivationGuard.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -355,7 +356,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
   it.effect.each([
     { name: "repoints", enforced: false },
     { name: "refuses to repoint", enforced: true },
-  ])("$name a recorded Windows launcher outside PATH with an open fence", ({ enforced }) =>
+  ])("$name generated Windows launchers on and off PATH with an open fence", ({ enforced }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -379,11 +380,10 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       yield* fs.makeDirectory(path.dirname(wrapper), { recursive: true });
       yield* fs.writeFileString(wrapper, wrapped);
 
-<<<<<<< HEAD
       const repoint = repointLauncher({ launchedAs, baseDir, targetEntryPath }).pipe(
         Effect.provide(ActivationGuard.layerCli(() => Effect.die("no server status expected"))),
         Effect.provideService(HostProcess.Environment, {
-          PATH: "",
+          PATH: `${path.dirname(wrapper)};${path.dirname(onPath)}`,
           DP_FENCE_DIR: root,
           DP_FENCE_ACCOUNT: "operator",
           T3CODE_LAUNCH_FENCE_ENFORCE: String(enforced),
@@ -391,38 +391,19 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       );
       if (enforced) {
         assert.propertyVal(yield* repoint.pipe(Effect.flip), "reason", "open");
-        assert.equal(yield* fs.readFileString(launcher), `@echo off\r\n"${launchedAs}" %*`);
+        for (const shim of [launcher, onPath]) {
+          assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${launchedAs}" %*`);
+        }
+        assert.equal(yield* fs.readFileString(wrapper), wrapped);
         return;
       }
       const repointed = yield* repoint;
-||||||| 163c174803
-      const repointed = yield* repointLauncher({ launchedAs, baseDir, targetEntryPath });
-=======
-      const repointed = yield* repointLauncher({ launchedAs, baseDir, targetEntryPath }).pipe(
-        Effect.provideService(HostProcess.Environment, {
-          PATH: `${path.dirname(wrapper)};${path.dirname(onPath)}`,
-        }),
-      );
->>>>>>> 48308f146c
 
-<<<<<<< HEAD
-      assert.equal(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), `@echo off\r\n"${targetEntryPath}" %*`);
-||||||| 163c174803
-      assert.equal(Option.getOrUndefined(repointed), launcher);
-      assert.equal(yield* fs.readFileString(launcher), `@echo off\r\n"${targetEntryPath}" %*`);
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-=======
       assert.equal(Option.getOrUndefined(repointed), onPath);
       for (const shim of [launcher, onPath]) {
         assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
       }
       assert.equal(yield* fs.readFileString(wrapper), wrapped);
->>>>>>> 48308f146c
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
@@ -639,368 +620,6 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
   );
 });
 
-<<<<<<< HEAD
-// Without terminals, update skips its restart prompt whatever runs the test.
-const withoutTerminals = Effect.acquireRelease(
-  Effect.sync(() =>
-    [process.stdin, process.stdout].map((stream) => {
-      const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY");
-      Object.defineProperty(stream, "isTTY", { configurable: true, value: false });
-      return { stream, descriptor };
-    }),
-  ),
-  (saved) =>
-    Effect.sync(() => {
-      for (const { stream, descriptor } of saved) {
-        if (descriptor === undefined) Reflect.deleteProperty(stream, "isTTY");
-        else Object.defineProperty(stream, "isTTY", descriptor);
-      }
-    }),
-);
-
-it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
-  it.effect("names the version a service with a pending restart still runs", () =>
-    Effect.gen(function* () {
-      yield* withoutTerminals;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const version = packageJson.version;
-      const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
-      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-      yield* fs.writeFileString(runtime.entryPath, "");
-      yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
-      const unitPath = path.join(baseDir, "t3code.service");
-      const logPath = path.join(baseDir, "boot-service.log");
-      // An earlier `t3 update` pointed the service at this version without restarting it.
-      const service = Layer.mock(BootService.BootService, {
-        runningInsideService: false,
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: true,
-          current: false,
-          installedVersion: version,
-          installedBaseDir: baseDir,
-          problems: ["restart-pending"],
-          unitPath,
-          logPath,
-        }),
-        install: () => Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
-      });
-      vi.spyOn(BootService, "layer").mockReturnValue(service);
-      const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) =>
-          input.args?.includes("__service-preflight") === true
-            ? unrelatedLsof.run(input).pipe(
-                Effect.map((result) => ({
-                  ...result,
-                  stdout: JSON.stringify({
-                    status: "ready",
-                    version,
-                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                  }),
-                })),
-              )
-            : unrelatedLsof.run(input),
-      });
-
-      const output = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
-        requestedVersion: version,
-        allowDowngrade: false,
-        assumeYes: false,
-      }).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provide(
-          Layer.mergeAll(
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, runner),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected release lookup")),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.include(
-        output,
-        `Background service still running the version before ${version}. Run \`t3 service restart\` when you are ready to switch it to ${version}.`,
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-});
-
-it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read", (it) => {
-  it.effect("says the service's home could not be determined, not that it serves another", () =>
-    Effect.gen(function* () {
-      yield* withoutTerminals;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const targetVersion = "99.0.0";
-      const runtime = pinnedRuntimePaths(path, baseDir, targetVersion, "linux");
-      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-      yield* fs.writeFileString(runtime.entryPath, "");
-      yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-      const unitPath = path.join(baseDir, "t3code.service");
-      // A unit that names no home RuCode can read, such as a quoted Environment= line.
-      const service = Layer.mock(BootService.BootService, {
-        runningInsideService: false,
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: true,
-          current: false,
-          problems: [],
-          unitPath,
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      });
-      const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) =>
-          input.args?.includes("__service-preflight") === true
-            ? unrelatedLsof.run(input).pipe(
-                Effect.map((result) => ({
-                  ...result,
-                  stdout: JSON.stringify({
-                    status: "ready",
-                    version: targetVersion,
-                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                  }),
-                })),
-              )
-            : unrelatedLsof.run(input),
-      });
-
-      const output = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
-        requestedVersion: targetVersion,
-        allowDowngrade: false,
-        assumeYes: true,
-      }).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provide(
-          Layer.mergeAll(
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, runner),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected release lookup")),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.notInclude(output, "another RuCode home");
-      assert.include(
-        output,
-        `A background service definition was found, but its RuCode home could not be determined, so it was left unchanged. Check ${unitPath}.`,
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-});
-
-||||||| 163c174803
-// Without terminals, update skips its restart prompt whatever runs the test.
-const withoutTerminals = Effect.acquireRelease(
-  Effect.sync(() =>
-    [process.stdin, process.stdout].map((stream) => {
-      const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY");
-      Object.defineProperty(stream, "isTTY", { configurable: true, value: false });
-      return { stream, descriptor };
-    }),
-  ),
-  (saved) =>
-    Effect.sync(() => {
-      for (const { stream, descriptor } of saved) {
-        if (descriptor === undefined) Reflect.deleteProperty(stream, "isTTY");
-        else Object.defineProperty(stream, "isTTY", descriptor);
-      }
-    }),
-);
-
-it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
-  it.effect("names the version a service with a pending restart still runs", () =>
-    Effect.gen(function* () {
-      yield* withoutTerminals;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const version = packageJson.version;
-      const runtime = pinnedRuntimePaths(path, baseDir, version, "linux");
-      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-      yield* fs.writeFileString(runtime.entryPath, "");
-      yield* fs.writeFileString(runtime.sentinelPath, `${version}\n`);
-      const unitPath = path.join(baseDir, "t3code.service");
-      const logPath = path.join(baseDir, "boot-service.log");
-      // An earlier `t3 update` pointed the service at this version without restarting it.
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: true,
-          current: false,
-          installedVersion: version,
-          installedBaseDir: baseDir,
-          problems: ["restart-pending"],
-          unitPath,
-          logPath,
-        }),
-        install: () => Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
-      });
-      vi.spyOn(BootService, "layer").mockReturnValue(service);
-      const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) =>
-          input.args?.includes("__service-preflight") === true
-            ? unrelatedLsof.run(input).pipe(
-                Effect.map((result) => ({
-                  ...result,
-                  stdout: JSON.stringify({
-                    status: "ready",
-                    version,
-                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                  }),
-                })),
-              )
-            : unrelatedLsof.run(input),
-      });
-
-      const output = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
-        requestedVersion: version,
-        allowDowngrade: false,
-        assumeYes: false,
-      }).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provide(
-          Layer.mergeAll(
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, runner),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected release lookup")),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.include(
-        output,
-        `Background service still running the version before ${version}. Run \`t3 service restart\` when you are ready to switch it to ${version}.`,
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-});
-
-it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read", (it) => {
-  it.effect("says the service's home could not be determined, not that it serves another", () =>
-    Effect.gen(function* () {
-      yield* withoutTerminals;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const targetVersion = "99.0.0";
-      const runtime = pinnedRuntimePaths(path, baseDir, targetVersion, "linux");
-      yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-      yield* fs.writeFileString(runtime.entryPath, "");
-      yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-      const unitPath = path.join(baseDir, "t3code.service");
-      // A unit that names no home RuCode can read, such as a quoted Environment= line.
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: true,
-          current: false,
-          problems: [],
-          unitPath,
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      });
-      const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) =>
-          input.args?.includes("__service-preflight") === true
-            ? unrelatedLsof.run(input).pipe(
-                Effect.map((result) => ({
-                  ...result,
-                  stdout: JSON.stringify({
-                    status: "ready",
-                    version: targetVersion,
-                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                  }),
-                })),
-              )
-            : unrelatedLsof.run(input),
-      });
-
-      const output = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
-        requestedVersion: targetVersion,
-        allowDowngrade: false,
-        assumeYes: true,
-      }).pipe(
-        Effect.andThen(TestConsole.logLines),
-        Effect.map((lines) => lines.join("\n")),
-        Effect.provide(
-          Layer.mergeAll(
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, runner),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make(() => Effect.die("unexpected release lookup")),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.notInclude(output, "another RuCode home");
-      assert.include(
-        output,
-        `A background service definition was found, but its RuCode home could not be determined, so it was left unchanged. Check ${unitPath}.`,
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-});
-
-=======
->>>>>>> 48308f146c
 it.layer(NodeServices.layer)("t3 update checks the database before switching", (it) => {
   const preflightOutput = (stdout: string, code = 0) => ({
     stdout,
@@ -1132,121 +751,6 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     ),
   );
 
-<<<<<<< HEAD
-  it.effect("suggests rerunning with --github-token when an unauthenticated release 404s", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-404-" });
-      const service = Layer.mock(BootService.BootService, {
-        runningInsideService: false,
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: false,
-          current: false,
-          unitPath: path.join(baseDir, "t3code.service"),
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      });
-
-      const error = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
-        requestedVersion: "99.0.0",
-        allowDowngrade: false,
-        assumeYes: true,
-      }).pipe(
-        Effect.flip,
-        Effect.provide(
-          Layer.mergeAll(
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.succeed(
-                  HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
-                ),
-              ),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.equal(
-        error.message,
-        "No release archive was found for t3@99.0.0. If it's behind auth, run `t3 update 99.0.0 --yes --github-token $(gh auth token)`.",
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Architecture, "x64"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-
-||||||| 163c174803
-  it.effect("suggests rerunning with --github-token when an unauthenticated release 404s", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-404-" });
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: false,
-          current: false,
-          unitPath: path.join(baseDir, "t3code.service"),
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      });
-
-      const error = yield* runUpdate({
-        baseDir,
-        logsDir: baseDir,
-        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
-        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
-        channel: undefined,
-        requestedVersion: "99.0.0",
-        allowDowngrade: false,
-        assumeYes: true,
-      }).pipe(
-        Effect.flip,
-        Effect.provide(
-          Layer.mergeAll(
-            service,
-            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
-            ManagedPolicy.layerTest(),
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) =>
-                Effect.succeed(
-                  HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
-                ),
-              ),
-            ),
-            Layer.fresh(TestConsole.layer),
-          ),
-        ),
-      );
-
-      assert.equal(
-        error.message,
-        "No release archive was found for t3@99.0.0. If it's behind auth, run `t3 update 99.0.0 --yes --github-token $(gh auth token)`.",
-      );
-    }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Architecture, "x64"),
-      Effect.provideService(HostProcess.Environment, { PATH: "" }),
-    ),
-  );
-
-=======
->>>>>>> 48308f146c
   it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

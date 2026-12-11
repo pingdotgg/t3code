@@ -310,6 +310,33 @@ it.effect("uses the original grace period for a task due after an observed relea
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("waits for the current fixed-time slot when the clock steps back during a poll", () =>
+  Effect.gen(function* () {
+    const fence = yield* fixture();
+    const { service, tick, launches } = yield* withService(fence);
+    const first = taskInput("a-interval");
+    const daily = taskInput("b-daily", fixedTime);
+    const currentSlot = new Date(2026, 11, 11, 12).getTime();
+    const followingSlot = new Date(2026, 11, 12, 12).toISOString();
+    yield* service.upsert(first);
+    yield* service.upsert(daily);
+    yield* service.registerRunHandler(first.id, () =>
+      TestClock.setTime(currentSlot - 1).pipe(Effect.as({ threadId })),
+    );
+
+    yield* TestClock.setTime(currentSlot);
+    yield* tick;
+    assert.deepEqual(yield* launches, []);
+    assert.deepEqual(yield* runState(daily.id), neverRun(timestamp(noon)));
+
+    yield* TestClock.setTime(currentSlot);
+    yield* tick;
+    yield* tick;
+    assert.deepEqual(yield* launches, [daily.id]);
+    assert.deepEqual(yield* runState(daily.id), succeeded(currentSlot, followingSlot));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect.each([
   ["closed", ""],
   ["stale", " The fence has expired but has not been released."],

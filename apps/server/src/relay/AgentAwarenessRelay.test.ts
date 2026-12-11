@@ -6,17 +6,11 @@ import {
   NodeId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
-<<<<<<< HEAD
-  type OrchestrationV2TurnItem,
   type PluginDispatchReadiness,
   type PluginLiveInitiative,
   type PluginLiveState,
   type PluginRun,
   type PluginRunRole,
-||||||| 163c174803
-  type OrchestrationV2TurnItem,
-=======
->>>>>>> 48308f146c
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -350,17 +344,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
       listPage: unused,
       getShell: unused,
       listShells: unused,
-<<<<<<< HEAD
+      topologyRevision: Effect.succeed(0),
       getById: (id) =>
         id === PROJECT_ID && !options.projectMissing
           ? Effect.succeedSome(project)
           : Effect.succeedNone,
-||||||| 163c174803
-      getById: () => Effect.succeedSome(project),
-=======
-      topologyRevision: Effect.succeed(0),
-      getById: () => Effect.succeedSome(project),
->>>>>>> 48308f146c
     }),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),

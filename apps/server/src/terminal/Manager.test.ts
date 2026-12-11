@@ -54,7 +54,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as TerminalManager from "./Manager.ts";
-<<<<<<< HEAD
 import type { ForegroundCommandSources } from "./foregroundCommand.ts";
 import type {
   AdoptedTerminalSession,
@@ -64,10 +63,7 @@ import type {
   TerminalSessionHostShape,
   TerminalSessionKey,
 } from "./sessionHost.ts";
-||||||| 163c174803
-=======
 import * as GitManager from "../git/GitManager.ts";
->>>>>>> 48308f146c
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -415,12 +411,8 @@ interface CreateManagerOptions {
     never
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
-<<<<<<< HEAD
   foregroundCommandSources?: ForegroundCommandSources;
-||||||| 163c174803
-=======
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
->>>>>>> 48308f146c
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   registerTerminalProcesses?: Parameters<
@@ -483,12 +475,8 @@ const createManager = (
         ...(options.processTable !== undefined ? { processTable: options.processTable } : {}),
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
-<<<<<<< HEAD
         foregroundCommandSources: options.foregroundCommandSources ?? unreadableProcessSources,
-||||||| 163c174803
-=======
         ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
->>>>>>> 48308f146c
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -2272,358 +2260,6 @@ it.layer(
     }),
   );
 
-<<<<<<< HEAD
-  it.effect("closes an idle cmd fallback before rejecting its completion wrapper", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
-        env: { SystemRoot: "C:\\Windows" },
-        subprocessInspector: () =>
-          Effect.succeed({
-            hasRunningSubprocess: false,
-            childCommand: null,
-            processIds: [],
-          }),
-      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
-      ptyAdapter.spawnFailures.push(
-        new Error("spawn pwsh ENOENT"),
-        new Error("spawn WindowsPowerShell ENOENT"),
-        new Error("spawn powershell ENOENT"),
-      );
-      const runner = yield* ProjectSetupScriptRunner.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(TerminalManager.TerminalManager, manager),
-            Layer.mock(ProjectService.ProjectService)({}),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getThreadShell: () => Effect.succeed(null),
-            }),
-            ServerSettings.layerTest(),
-          ),
-        ),
-      );
-      const error = yield* runner
-        .runForThread({
-          threadId: "thread-cmd-fallback",
-          worktreePath: baseDir,
-          project: {
-            id: ProjectId.make("project-cmd-fallback"),
-            workspaceRoot: baseDir,
-            scripts: [
-              {
-                id: "setup",
-                name: "Setup",
-                command: "echo setup-ready",
-                icon: "play",
-                runOnWorktreeCreate: true,
-              },
-            ],
-          },
-          observeCompletion: {},
-        })
-        .pipe(Effect.flip);
-
-      expect(error._tag).toBe("ProjectSetupScriptUnsupportedShellError");
-      expect(ptyAdapter.spawnInputs.at(-1)?.shell).toBe("C:\\Windows\\System32\\cmd.exe");
-      expect(ptyAdapter.processes[0]?.writes).toEqual([]);
-      expect(ptyAdapter.processes[0]?.killed).toBe(true);
-    }),
-  );
-
-  it.effect("turns off fish terminal queries unless the user chose query-term", () =>
-    Effect.gen(function* () {
-      for (const [platform, env, runtimeEnv, expected] of [
-        ["linux", {}, {}, { fish_features: "no-query-term" }],
-        [
-          "linux",
-          { fish_features: "qmark-noglob" },
-          {},
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "qmark-noglob,query-term" },
-          {},
-          { fish_features: "qmark-noglob,query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "qmark-noglob,no-query-term" },
-          {},
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "query-term" },
-          { fish_features: "qmark-noglob" },
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "qmark-noglob" },
-          {},
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { Fish_Features: "qmark-noglob,query-term" },
-          {},
-          { Fish_Features: "qmark-noglob,query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-          {},
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { Fish_Features: "query-term" },
-          { fish_features: "qmark-noglob" },
-          { Fish_Features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "no-query-term" },
-          { fish_features: "qmark-noglob,query-term" },
-          { FISH_FEATURES: "qmark-noglob,query-term" },
-        ],
-      ] as const) {
-        const { manager, ptyAdapter } = yield* createManager(5, {
-          env,
-        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
-        yield* manager.open(openInput({ env: runtimeEnv }));
-        const fishFeatures = Object.fromEntries(
-          Object.entries(ptyAdapter.spawnInputs[0]!.env).filter(
-            ([key]) => key.toLowerCase() === "fish_features",
-          ),
-        );
-        expect.soft(fishFeatures, JSON.stringify({ platform, env, runtimeEnv })).toEqual(expected);
-      }
-    }),
-  );
-
-  it.effect.each([
-    {
-      platform: "linux",
-      parentEnv: { TERM_PROGRAM: "Apple_Terminal", TERM_PROGRAM_VERSION: "455" },
-      runtimeEnv: { TERM_PROGRAM: "", TERM_PROGRAM_VERSION: "custom-version" },
-    },
-    {
-      platform: "win32",
-      parentEnv: { term_program: "Apple_Terminal", Term_Program_Version: "455" },
-      runtimeEnv: { Term_Program: "", term_program_version: "custom-version" },
-    },
-  ] as const)(
-    "identifies as RuCode unless the terminal env overrides it on $platform",
-    ({ platform, parentEnv, runtimeEnv }) =>
-      Effect.gen(function* () {
-        const originalEnv = { ...parentEnv };
-        const env = Object.freeze(parentEnv);
-        const { manager, ptyAdapter } = yield* createManager(5, { env }).pipe(
-          Effect.provide(layerWithHostPlatform(platform)),
-        );
-
-        yield* manager.open(openInput());
-        yield* manager.open(openInput({ terminalId: "override", env: runtimeEnv }));
-
-        expect(ptyAdapter.spawnInputs).toHaveLength(2);
-        for (const [index, expected] of [
-          { TERM_PROGRAM: "t3code", TERM_PROGRAM_VERSION: packageJson.version },
-          { TERM_PROGRAM: "", TERM_PROGRAM_VERSION: "custom-version" },
-        ].entries()) {
-          const spawnEnv = ptyAdapter.spawnInputs[index]!.env;
-          for (const [key, value] of Object.entries(expected)) {
-            expect
-              .soft(
-                Object.entries(spawnEnv)
-                  .filter(([candidate]) => candidate.toUpperCase() === key)
-                  .map(([, entryValue]) => entryValue),
-                `${index === 0 ? "default" : "override"} ${key}`,
-              )
-              .toEqual([value]);
-          }
-        }
-        expect(env).toEqual(originalEnv);
-      }),
-  );
-
-||||||| 163c174803
-  it.effect("closes an idle cmd fallback before rejecting its completion wrapper", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter, baseDir } = yield* createManager(5, {
-        env: { SystemRoot: "C:\\Windows" },
-        subprocessInspector: () =>
-          Effect.succeed({
-            hasRunningSubprocess: false,
-            childCommand: null,
-            processIds: [],
-          }),
-      }).pipe(Effect.provide(layerWithHostPlatform("win32")));
-      ptyAdapter.spawnFailures.push(
-        new Error("spawn pwsh ENOENT"),
-        new Error("spawn WindowsPowerShell ENOENT"),
-        new Error("spawn powershell ENOENT"),
-      );
-      const runner = yield* ProjectSetupScriptRunner.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(TerminalManager.TerminalManager, manager),
-            Layer.mock(ProjectService.ProjectService)({}),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getThreadShell: () => Effect.succeed(null),
-            }),
-            ServerSettings.layerTest(),
-          ),
-        ),
-      );
-      const error = yield* runner
-        .runForThread({
-          threadId: "thread-cmd-fallback",
-          worktreePath: baseDir,
-          project: {
-            id: ProjectId.make("project-cmd-fallback"),
-            workspaceRoot: baseDir,
-            scripts: [
-              {
-                id: "setup",
-                name: "Setup",
-                command: "echo setup-ready",
-                icon: "play",
-                runOnWorktreeCreate: true,
-              },
-            ],
-          },
-          observeCompletion: {},
-        })
-        .pipe(Effect.flip);
-
-      expect(error._tag).toBe("ProjectSetupScriptUnsupportedShellError");
-      expect(ptyAdapter.spawnInputs.at(-1)?.shell).toBe("C:\\Windows\\System32\\cmd.exe");
-      expect(ptyAdapter.processes[0]?.writes).toEqual([]);
-      expect(ptyAdapter.processes[0]?.killed).toBe(true);
-    }),
-  );
-
-  it.effect("turns off fish terminal queries unless the user chose query-term", () =>
-    Effect.gen(function* () {
-      for (const [platform, env, runtimeEnv, expected] of [
-        ["linux", {}, {}, { fish_features: "no-query-term" }],
-        [
-          "linux",
-          { fish_features: "qmark-noglob" },
-          {},
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "qmark-noglob,query-term" },
-          {},
-          { fish_features: "qmark-noglob,query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "qmark-noglob,no-query-term" },
-          {},
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "linux",
-          { fish_features: "query-term" },
-          { fish_features: "qmark-noglob" },
-          { fish_features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "qmark-noglob" },
-          {},
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { Fish_Features: "qmark-noglob,query-term" },
-          {},
-          { Fish_Features: "qmark-noglob,query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-          {},
-          { FISH_FEATURES: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { Fish_Features: "query-term" },
-          { fish_features: "qmark-noglob" },
-          { Fish_Features: "qmark-noglob,no-query-term" },
-        ],
-        [
-          "win32",
-          { FISH_FEATURES: "no-query-term" },
-          { fish_features: "qmark-noglob,query-term" },
-          { FISH_FEATURES: "qmark-noglob,query-term" },
-        ],
-      ] as const) {
-        const { manager, ptyAdapter } = yield* createManager(5, {
-          env,
-        }).pipe(Effect.provide(layerWithHostPlatform(platform)));
-        yield* manager.open(openInput({ env: runtimeEnv }));
-        const fishFeatures = Object.fromEntries(
-          Object.entries(ptyAdapter.spawnInputs[0]!.env).filter(
-            ([key]) => key.toLowerCase() === "fish_features",
-          ),
-        );
-        expect.soft(fishFeatures, JSON.stringify({ platform, env, runtimeEnv })).toEqual(expected);
-      }
-    }),
-  );
-
-  it.effect.each([
-    {
-      platform: "linux",
-      parentEnv: { TERM_PROGRAM: "Apple_Terminal", TERM_PROGRAM_VERSION: "455" },
-      runtimeEnv: { TERM_PROGRAM: "", TERM_PROGRAM_VERSION: "custom-version" },
-    },
-    {
-      platform: "win32",
-      parentEnv: { term_program: "Apple_Terminal", Term_Program_Version: "455" },
-      runtimeEnv: { Term_Program: "", term_program_version: "custom-version" },
-    },
-  ] as const)(
-    "identifies as RuCode unless the terminal env overrides it on $platform",
-    ({ platform, parentEnv, runtimeEnv }) =>
-      Effect.gen(function* () {
-        const originalEnv = { ...parentEnv };
-        const env = Object.freeze(parentEnv);
-        const { manager, ptyAdapter } = yield* createManager(5, { env }).pipe(
-          Effect.provide(layerWithHostPlatform(platform)),
-        );
-
-        yield* manager.open(openInput());
-        yield* manager.open(openInput({ terminalId: "override", env: runtimeEnv }));
-
-        expect(ptyAdapter.spawnInputs).toHaveLength(2);
-        for (const [index, expected] of [
-          { TERM_PROGRAM: "t3code", TERM_PROGRAM_VERSION: packageJson.version },
-          { TERM_PROGRAM: "", TERM_PROGRAM_VERSION: "custom-version" },
-        ].entries()) {
-          const spawnEnv = ptyAdapter.spawnInputs[index]!.env;
-          for (const [key, value] of Object.entries(expected)) {
-            expect
-              .soft(
-                Object.entries(spawnEnv)
-                  .filter(([candidate]) => candidate.toUpperCase() === key)
-                  .map(([, entryValue]) => entryValue),
-                `${index === 0 ? "default" : "override"} ${key}`,
-              )
-              .toEqual([value]);
-          }
-        }
-        expect(env).toEqual(originalEnv);
-      }),
-  );
-
-=======
->>>>>>> 48308f146c
   it.effect("filters app runtime env variables from terminal sessions", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
@@ -3165,7 +2801,6 @@ it.layer(
     }),
   );
 
-<<<<<<< HEAD
   it.effect("detaches every live terminal without a signal when a persistent host shuts down", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -3422,7 +3057,11 @@ it.layer(
     Effect.gen(function* () {
       const adopted = adoptedTerminal({
         pid: 4242,
-        launch: { shell: "/bin/bash", runtimeEnv: { B: "2", A: "1" } },
+        launch: {
+          shell: "/bin/bash",
+          runtimeEnv: { B: "2", A: "1" },
+          runtimeUnsetEnv: ["INSTANCE_TOKEN"],
+        },
       });
       const sessionHost = new FakeSessionHost({ adoptAll: Effect.succeed([adopted.session]) });
       const { manager, baseDir } = yield* createManager(5, {
@@ -3430,7 +3069,9 @@ it.layer(
         shellResolver: () => "/bin/bash",
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
 
-      const kept = yield* manager.open(openInput({ env: { A: "1", B: "2" } }));
+      const kept = yield* manager.open(
+        openInput({ env: { A: "1", B: "2" }, unsetEnv: ["INSTANCE_TOKEN"] }),
+      );
 
       expect(kept).toMatchObject({ pid: 4242, status: "running" });
       expect(adopted.process.killed).toBe(false);
@@ -3854,8 +3495,8 @@ it.layer(
       expect(history).not.toContain("Restored after a restart");
       expect(history.startsWith("saved output")).toBe(true);
     }),
-||||||| 163c174803
-=======
+  );
+
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -4393,6 +4034,5 @@ it.layer(
         expect(caughtUp.history).toBe("");
         expect(caughtUp.sequence).toBe(missed.sequence);
       }),
->>>>>>> 48308f146c
   );
 });

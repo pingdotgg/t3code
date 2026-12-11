@@ -236,44 +236,13 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     );
 
   if (platform === "win32") {
-<<<<<<< HEAD
-    const shimPath = yield* findWindowsShim(input.launchedAs, versionsDir);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* ActivationGuard.checkForHome(input.baseDir);
-    yield* remember(shimPath);
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
-        Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-        ),
-      );
-    return Option.some(shimPath);
-||||||| 163c174803
-    const shimPath = yield* findWindowsShim(input.launchedAs, versionsDir);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? windowsShimTarget(current.value) : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* remember(shimPath);
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
-        Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-        ),
-      );
-    return Option.some(shimPath);
-=======
     const repointed: Array<string> = [];
     for (const shimPath of yield* findWindowsShims(input.launchedAs, versionsDir)) {
       const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
       // Only a shim exactly as written; an edited one is the user's own wrapper.
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
       if (quoted === undefined || !ownsTarget(quoted)) continue;
+      yield* ActivationGuard.checkForHome(input.baseDir);
       yield* remember(shimPath);
       yield* fs
         .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
@@ -286,44 +255,12 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       repointed.push(shimPath);
     }
     return Option.fromNullishOr(repointed[0]);
->>>>>>> 48308f146c
   }
 
-<<<<<<< HEAD
-  const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
-  if (launcher === undefined) return Option.none<string>();
-  yield* ActivationGuard.checkForHome(input.baseDir);
-  yield* remember(launcher);
-  yield* writePosixLauncher({
-    launcher,
-    executable: input.targetEntryPath,
-    exclusive: false,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${launcher}.`, cause }),
-    ),
-  );
-  return Option.some(launcher);
-||||||| 163c174803
-  const launcher = yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir });
-  if (launcher === undefined) return Option.none<string>();
-  yield* remember(launcher);
-  yield* writePosixLauncher({
-    launcher,
-    executable: input.targetEntryPath,
-    exclusive: false,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${launcher}.`, cause }),
-    ),
-  );
-  return Option.some(launcher);
-=======
   // argv0 names the runtime, not the script that ran it, so repoint every one that runs it.
   const launchers = yield* findPosixLaunchers({ launchedAs: input.launchedAs, versionsDir });
   for (const launcher of launchers) {
+    yield* ActivationGuard.checkForHome(input.baseDir);
     yield* remember(launcher);
     yield* writePosixLauncher({
       launcher,
@@ -340,7 +277,6 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
     );
   }
   return Option.fromNullishOr(launchers[0]);
->>>>>>> 48308f146c
 });
 
 /** Windows executables see their own path, so locate the installer shims by matching their target. */

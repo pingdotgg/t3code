@@ -5,17 +5,12 @@ import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-<<<<<<< HEAD
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-||||||| 163c174803
-import * as Option from "effect/Option";
-import * as TestClock from "effect/testing/TestClock";
-=======
->>>>>>> 48308f146c
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -28,12 +23,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
-<<<<<<< HEAD
-import { ServerSettingsService, layerTest as layerTestSettings } from "../serverSettings.ts";
-||||||| 163c174803
-=======
 import * as ServerSettings from "../serverSettings.ts";
->>>>>>> 48308f146c
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
@@ -382,60 +372,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }).pipe(Effect.provide(layerTest));
     }),
   );
-<<<<<<< HEAD
-
-  // The descriptor is the clients' liveness probe; a stalled secrets read must not hang it.
-  it.effect("answers the descriptor while secret file reads are stalled", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-server-environment-stalled-secrets-test-",
-      });
-      let stalled = false;
-      let stalledReads = 0;
-      const layerStallableSecretStore = Layer.effect(
-        ServerSecretStore.ServerSecretStore,
-        Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
-          ServerSecretStore.ServerSecretStore.of({
-            ...secrets,
-            get: (name) =>
-              stalled
-                ? Effect.sync(() => {
-                    stalledReads++;
-                  }).pipe(Effect.andThen(Effect.never))
-                : secrets.get(name),
-          }),
-        ),
-      ).pipe(Layer.provide(ServerSecretStore.layer));
-
-      const descriptor = yield* Effect.gen(function* () {
-        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-        yield* serverEnvironment.getDescriptor;
-        stalled = true;
-        const probe = Effect.gen(function* () {
-          const pending = yield* serverEnvironment.getDescriptor.pipe(
-            Effect.timeoutOption("10 seconds"),
-            Effect.forkChild,
-          );
-          yield* TestClock.adjust("10 seconds");
-          return yield* Fiber.join(pending);
-        });
-        yield* probe;
-        return yield* probe;
-      }).pipe(
-        Effect.provide(
-          ServerEnvironment.layer.pipe(
-            Layer.provide(layerStallableSecretStore),
-            Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
-          ),
-        ),
-      );
-
-      expect(Option.isSome(descriptor)).toBe(true);
-      // Both probes wait on the one stalled read instead of each starting another.
-      expect(stalledReads).toBe(1);
-    }),
-  );
 
   const writeExecutable = Effect.fn(function* (directory: string, name: string) {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -498,7 +434,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
 
       yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-        const settings = yield* ServerSettingsService;
+        const settings = yield* ServerSettings.ServerSettingsService;
         const slackGateway = serverEnvironment.getDescriptor.pipe(
           Effect.map((descriptor) => descriptor.capabilities.slackGateway),
         );
@@ -514,7 +450,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         yield* Deferred.await(probedNext);
         expect(yield* slackGateway).toBe(true);
       }).pipe(
-        Effect.provide(Layer.merge(layerServerEnvironment(baseDir), layerTestSettings())),
+        Effect.provide(Layer.merge(layerServerEnvironment(baseDir), ServerSettings.layerTest())),
         Effect.provideService(FileSystem.FileSystem, watchedFileSystem),
         Effect.provideService(HostProcess.Environment, { PATH: binDir }),
       );
@@ -562,60 +498,4 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         );
       }),
   );
-||||||| 163c174803
-
-  // The descriptor is the clients' liveness probe; a stalled secrets read must not hang it.
-  it.effect("answers the descriptor while secret file reads are stalled", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-server-environment-stalled-secrets-test-",
-      });
-      let stalled = false;
-      let stalledReads = 0;
-      const layerStallableSecretStore = Layer.effect(
-        ServerSecretStore.ServerSecretStore,
-        Effect.map(ServerSecretStore.ServerSecretStore, (secrets) =>
-          ServerSecretStore.ServerSecretStore.of({
-            ...secrets,
-            get: (name) =>
-              stalled
-                ? Effect.sync(() => {
-                    stalledReads++;
-                  }).pipe(Effect.andThen(Effect.never))
-                : secrets.get(name),
-          }),
-        ),
-      ).pipe(Layer.provide(ServerSecretStore.layer));
-
-      const descriptor = yield* Effect.gen(function* () {
-        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
-        yield* serverEnvironment.getDescriptor;
-        stalled = true;
-        const probe = Effect.gen(function* () {
-          const pending = yield* serverEnvironment.getDescriptor.pipe(
-            Effect.timeoutOption("10 seconds"),
-            Effect.forkChild,
-          );
-          yield* TestClock.adjust("10 seconds");
-          return yield* Fiber.join(pending);
-        });
-        yield* probe;
-        return yield* probe;
-      }).pipe(
-        Effect.provide(
-          ServerEnvironment.layer.pipe(
-            Layer.provide(layerStallableSecretStore),
-            Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
-          ),
-        ),
-      );
-
-      expect(Option.isSome(descriptor)).toBe(true);
-      // Both probes wait on the one stalled read instead of each starting another.
-      expect(stalledReads).toBe(1);
-    }),
-  );
-=======
->>>>>>> 48308f146c
 });

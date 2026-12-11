@@ -292,7 +292,6 @@ it.effect(
     ),
 );
 
-<<<<<<< HEAD
 it.effect("does not sign in to whatever took over a dead server's port", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -395,48 +394,6 @@ it.effect("does not sign in to whatever took over a dead server's port", () =>
   ),
 );
 
-||||||| 163c174803
-it.effect("does not sign in to whatever took over a dead server's port", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-dead-server-" });
-    const state = yield* makePersistedServerRuntimeState({
-      config: { host: "127.0.0.1", devUrl: undefined },
-      port: 3_773,
-    });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
-      state: { ...state, pid: 4_194_305 },
-    });
-    using session = vi
-      .spyOn(McpBridge, "mcpToolSession")
-      .mockReturnValue(Effect.die("no session should open"));
-
-    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "list",
-      "--base-dir",
-      baseDir,
-    ]).pipe(Effect.flip);
-
-    assert.strictEqual(error._tag, "ThreadServerNotRunningError");
-    assert.strictEqual(session.mock.calls.length, 0);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
-);
-
-=======
->>>>>>> 48308f146c
 /** Answers each tool call with the next scripted response for that tool. */
 const scriptedTools = (script: Record<string, Array<unknown>>) => {
   const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
@@ -613,7 +570,6 @@ it.effect("start sends each --option as a typed model option", () =>
   }),
 );
 
-<<<<<<< HEAD
 it.effect("handoff hands off $T3CODE_THREAD_ID or --thread and prints the new thread's id", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -793,63 +749,6 @@ it.effect("start rejects usage errors before reaching the server", () =>
   ),
 );
 
-it.effect("--output-schema reads a ~/ path from the home directory", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-schema-" });
-    yield* fs.writeFileString(path.join(home, "schema.json"), '{"type":"object"}');
-
-    const output = yield* readOutputSchema(Option.some("~/schema.json")).pipe(
-      Effect.provideService(HostProcess.HomeDirectory, home),
-    );
-
-    assert.deepStrictEqual(output, { outputSchema: { type: "object" } });
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-||||||| 163c174803
-it.effect("start rejects a repeated --option before reaching the server", () =>
-  Effect.gen(function* () {
-    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-      "start",
-      ".",
-      "hi",
-      "--provider",
-      "codex",
-      "--model",
-      "gpt-6.1-sol",
-      "--option",
-      "reasoningEffort=high",
-      "--option",
-      "reasoningEffort=low",
-    ]).pipe(Effect.flip);
-
-    assert.strictEqual(error.message, "--option reasoningEffort is given more than once.");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, TestConsole.layer),
-    ),
-  ),
-);
-
-it.effect("--output-schema reads a ~/ path from the home directory", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-schema-" });
-    yield* fs.writeFileString(path.join(home, "schema.json"), '{"type":"object"}');
-
-    const output = yield* readOutputSchema(Option.some("~/schema.json")).pipe(
-      Effect.provideService(HostProcess.HomeDirectory, home),
-    );
-
-    assert.deepStrictEqual(output, { outputSchema: { type: "object" } });
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-=======
->>>>>>> 48308f146c
 /** Serves t3_thread_read pages the way the server does: positions count every item, and a cursorless read is the newest page. */
 const timelineTools = (types: ReadonlyArray<string>) => {
   const items = types.map((type, position) => ({ position, itemId: `item-${position}`, type }));

@@ -6,13 +6,7 @@ import {
   type OrchestrationV2TurnItem,
   type PluginRun,
   type Project,
-<<<<<<< HEAD
   type ProjectId,
-  type RuntimeRequestId,
-||||||| 163c174803
-  type RuntimeRequestId,
-=======
->>>>>>> 48308f146c
   type ThreadId,
 } from "@t3tools/contracts";
 import {
@@ -27,14 +21,8 @@ import {
   type SubagentRequestAwareness,
   projectRunAttentionAwareness,
   projectThreadAwarenessV2,
-<<<<<<< HEAD
   runAttentionClearedSlugs,
-  subagentAwaitsUser,
-||||||| 163c174803
-  subagentAwaitsUser,
-=======
   subagentUserWait,
->>>>>>> 48308f146c
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
 import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -468,18 +456,14 @@ export const make = Effect.gen(function* () {
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
-<<<<<<< HEAD
   const pendingRunStates = new Map<
     ThreadId,
     { readonly state: AgentAwarenessState; readonly projectId: ProjectId | null }
   >();
   const alertedThreadBySlug = new Map<string, ThreadId>();
-||||||| 163c174803
-=======
   // Threads last published as starting or running, the only ones the heartbeat renews. True once
   // the sweep owes one a re-publish, and until that publish succeeds, so a failed one is retried.
   const heartbeatDueByWorkingThread = new Map<ThreadId, boolean>();
->>>>>>> 48308f146c
   // Android keys alerts by phase and time, so a child's unchanged request keeps
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
@@ -678,6 +662,7 @@ export const make = Effect.gen(function* () {
       }
       publishConfirmDeadlines.delete(threadId);
       heldCompletions.delete(threadId);
+      heartbeatDueByWorkingThread.delete(threadId);
       return;
     }
 

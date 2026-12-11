@@ -2014,13 +2014,13 @@ function createTerminalSpawnEnv(
   return stripAppImageRuntimeEnv(spawnEnv);
 }
 
-<<<<<<< HEAD
 function launchRecordOf(session: TerminalSessionState, shell: string): TerminalLaunchRecord {
   return {
     cwd: session.cwd,
     worktreePath: session.worktreePath,
     shell,
     runtimeEnv: session.runtimeEnv,
+    ...(session.runtimeUnsetEnv.length === 0 ? {} : { runtimeUnsetEnv: session.runtimeUnsetEnv }),
     stopOnSettle: session.stopOnSettle,
     cols: session.cols,
     rows: session.rows,
@@ -2043,11 +2043,10 @@ function restoreNotice(command: RestorableTerminalCommand): string {
 function rerunInput(command: RestorableTerminalCommand, sessionCwd: string): string {
   if (command.cwd === sessionCwd) return `${command.line}\r`;
   return `cd -- '${command.cwd.replaceAll("'", `'\\''`)}' && ${command.line}\r`;
-||||||| 163c174803
-=======
+}
+
 interface LaunchEnvironmentUnset {
   readonly unsetEnv?: ReadonlyArray<string>;
->>>>>>> 48308f146c
 }
 
 function normalizedRuntimeEnv(
@@ -2075,12 +2074,8 @@ interface TerminalManagerOptions {
     TerminalSubprocessCheckError
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
-<<<<<<< HEAD
   foregroundCommandSources?: ForegroundCommandSources;
-||||||| 163c174803
-=======
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
->>>>>>> 48308f146c
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2320,11 +2315,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => null),
             ));
-<<<<<<< HEAD
   const foregroundCommandSources =
     options.foregroundCommandSources ?? (yield* makeForegroundCommandSources());
-||||||| 163c174803
-=======
   // Whether the kernel still line-buffers the terminal's input, which no PTY library reports.
   const canonicalInput =
     options.canonicalInput ??
@@ -2350,7 +2342,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => undefined),
             ));
->>>>>>> 48308f146c
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -2542,7 +2533,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       wake();
     });
     yield* Effect.gen(function* () {
-      while (!exited && session.process === process && session.status === "running") {
+      while (session.process === process && session.status === "running") {
+        if (exited) return;
         const next = Deferred.makeUnsafe<void>();
         changed = next;
         if ((yield* canonicalInput(process)) !== true) return;
@@ -4056,7 +4048,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       status: process ? "running" : "exited",
       pid: process ? process.pid : null,
       history,
+      sessionGeneration: nextSessionGeneration(),
+      outputDeltas: [],
+      outputDeltaHead: 0,
+      outputDeltaBytes: 0,
+      outputDeltaBaseSequence: 0,
+      outputDeltaEvictedThroughSequence: 0,
+      outputDeltaBasePending: false,
+      outputDeltaTrailingHighSurrogate: false,
       pendingHistoryControlSequence: "",
+      omittedQueries: [],
       pendingProcessEvents: [],
       pendingProcessEventIndex: 0,
       processEventDrainRunning: false,
@@ -4074,6 +4075,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       hasRunningSubprocess: false,
       childCommandLabel: null,
       runtimeEnv: normalizedRuntimeEnv(launch.runtimeEnv ?? undefined),
+      runtimeUnsetEnv: normalizedRuntimeUnsetEnv(launch.runtimeUnsetEnv, platform),
       stopOnSettle: launch.stopOnSettle,
       startupError: null,
       pendingCommandLine: null,
@@ -4954,55 +4956,38 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         }
         continue;
       }
-<<<<<<< HEAD
-      let data = input.data;
-      let binary = input.binary;
-      if (input.reply !== true) {
-        const rerun = session.pendingRerun;
-        session.pendingRerun = null;
-        session.pendingCommandLine = null;
-        // A paste reaches the shell as sent: it neither answers the restore prompt nor is a typed line.
-        if (phase === undefined) {
-          // Script runners share the input path and submit text with its Enter in the same write.
-          const submittedCommand = !binary && data.endsWith("\r") && /^[^\x00-\x1f\x7f]/.test(data);
-          if (rerun !== null && !submittedCommand) {
-            // The key that answers the prompt is not shell input.
-            if (data === "\x03") return;
-            data = rerunInput(rerun, session.cwd);
-            binary = false;
-            session.pendingCommandLine = rerun.line;
-          } else {
-            session.pendingCommandLine = wholeCommandLine(data);
-          }
-        }
-      }
-      if (phase !== "start" || viewerId === undefined) {
-        return yield* writeData(data, binary);
-      }
-      if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
-        return yield* writeError("Missing start of bracketed paste");
-||||||| 163c174803
-      if (phase !== "start" || viewerId === undefined) {
-        return yield* writeData(input.data, input.binary);
-      }
-      if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
-        return yield* writeError("Missing start of bracketed paste");
-=======
       if (canWrite === undefined) break;
       if (!(yield* canWrite)) return false;
       if (session.process !== process || session.status !== "running") {
         return yield* new TerminalProcessChangedError();
->>>>>>> 48308f146c
       }
       if (!activePastes.has(process)) break;
     }
     if (phase !== "start" || viewerId === undefined) {
-      yield* writeData(input.data, input.binary);
+      let { data, binary } = input;
+      if (!input.reply && phase === undefined) {
+        const rerun = session.pendingRerun;
+        session.pendingRerun = null;
+        session.pendingCommandLine = null;
+        // Script runners share the input path and submit text with its Enter in the same write.
+        const submittedCommand = !binary && data.endsWith("\r") && /^[^\x00-\x1f\x7f]/.test(data);
+        if (rerun !== null && !submittedCommand) {
+          if (data === "\x03") return true;
+          data = rerunInput(rerun, session.cwd);
+          binary = false;
+          session.pendingCommandLine = rerun.line;
+        } else {
+          session.pendingCommandLine = wholeCommandLine(data);
+        }
+      }
+      yield* writeData(data, binary);
       return true;
     }
     if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
       return yield* writeError("Missing start of bracketed paste");
     }
+    session.pendingRerun = null;
+    session.pendingCommandLine = null;
 
     const paste = {
       owner: viewerId,
@@ -5264,32 +5249,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     attachOutputStream,
     observeStream,
     resyncStream,
-<<<<<<< HEAD
     write: afterAdoption(write),
+    writeAuthorized: afterAdoption(writeAuthorized),
     resize: afterAdoption(resize),
     clear: afterAdoption(clear),
     close: afterAdoption(close),
     closeIdle: afterAdoption(closeIdle),
     closeOnSettle: afterAdoption(closeOnSettle),
     hasActiveSubprocess: afterAdoption(hasActiveSubprocess),
-||||||| 163c174803
-    write,
-    resize,
-    clear,
-    close,
-    closeIdle,
-    closeOnSettle,
-    hasActiveSubprocess,
-=======
-    write,
-    writeAuthorized,
-    resize,
-    clear,
-    close,
-    closeIdle,
-    closeOnSettle,
-    hasActiveSubprocess,
->>>>>>> 48308f146c
     subscribe,
     listMetadata,
     subscribeMetadata,

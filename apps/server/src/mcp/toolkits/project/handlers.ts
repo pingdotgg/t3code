@@ -1,11 +1,7 @@
 import {
   CommandId,
-<<<<<<< HEAD
   LaunchFenceHeldError,
-||||||| 163c174803
-=======
   linkOriginIsFenced,
->>>>>>> 48308f146c
   MessageId,
   type ModelSelection,
   ThreadId,
@@ -56,20 +52,10 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
-<<<<<<< HEAD
-import {
-  dispatchFailure,
-  newCommandId,
-  readCaller,
-  resolveProjectId,
-  unavailable,
-} from "../../threadAccess.ts";
-||||||| 163c174803
-import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
-=======
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
+  dispatchFailure,
   loadCaller,
   newCommandId,
   readCaller,
@@ -77,7 +63,6 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
->>>>>>> 48308f146c
 import { ProjectToolkit } from "./tools.ts";
 
 const isLaunchRefusal = Schema.is(
@@ -468,71 +453,7 @@ const launchesThread = McpToolAccess.startsThreads(
                 code: "invalid_request",
                 message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
               }),
-<<<<<<< HEAD
-          createdBy: "agent",
-          creationSource: "mcp",
-          ...(linkOrigin === undefined ? {} : { linkOrigin }),
-          // Kept only alongside linkOrigin: thread.create drops it otherwise.
-          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-          ...(linkOrigin === undefined || input.handedOffFrom === undefined
-            ? {}
-            : { handedOffFrom: input.handedOffFrom }),
-          // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-          ...(linkOrigin === undefined || input.workflowRun === undefined
-            ? {}
-            : { workflowRun: input.workflowRun }),
-        }).pipe(
-          Effect.mapError((error) => {
-            if (error._tag === "AttachmentClaimError") {
-              return new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message: error.message,
-              });
-            }
-            if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-              return dispatchFailure(error);
-            }
-            if (error._tag === "ThreadLaunchError" && isLaunchRefusal(error.cause)) {
-              return dispatchFailure(error.cause);
-            }
-            return unavailable();
-          }),
-||||||| 163c174803
-          createdBy: "agent",
-          creationSource: "mcp",
-          ...(linkOrigin === undefined ? {} : { linkOrigin }),
-          // Kept only alongside linkOrigin: thread.create drops it otherwise.
-          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
-          // A link's word for it, like `delegatedFrom`: nothing else may name a run.
-          ...(linkOrigin === undefined || input.workflowRun === undefined
-            ? {}
-            : { workflowRun: input.workflowRun }),
-        }).pipe(
-          Effect.mapError((error) => {
-            if (error._tag === "AttachmentClaimError") {
-              return new OrchestratorMcpFailure({
-                code: "orchestration_error",
-                message: error.message,
-              });
-            }
-            if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-              return new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: error.message,
-              });
-            }
-            // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
-              return new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: error.cause.message,
-              });
-            }
-            return unavailable();
-          }),
-=======
           ),
->>>>>>> 48308f146c
         );
       // A caller outside a thread has nothing to inherit, so it starts with the
       // project's effective defaults, as the composer does. Its mode stays
@@ -606,6 +527,9 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(linkOrigin === undefined || input.handedOffFrom === undefined
+          ? {}
+          : { handedOffFrom: input.handedOffFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
@@ -619,17 +543,10 @@ const launchesThread = McpToolAccess.startsThreads(
             });
           }
           if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-            return new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: error.message,
-            });
+            return dispatchFailure(error);
           }
-          // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-          if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
-            return new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: error.cause.message,
-            });
+          if (error._tag === "ThreadLaunchError" && isLaunchRefusal(error.cause)) {
+            return dispatchFailure(error.cause);
           }
           return unavailable();
         }),

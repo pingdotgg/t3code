@@ -111,7 +111,6 @@ const workOnLaptop = (laptop: string) =>
     yield* sh(laptop, ["add", "new.ts"]);
   });
 
-<<<<<<< HEAD
 /** Every ref the handoff keeps, one per line. */
 const refs = (cwd: string) => sh(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3code"]);
 
@@ -204,6 +203,7 @@ const workAway = (input: {
   readonly outDir: string;
   readonly left: HandoffGit.HandoffPackage;
   readonly commit: boolean;
+  readonly stageBeforeEditing?: boolean;
 }) =>
   Effect.gen(function* () {
     const handoff = yield* HandoffGit.HandoffGit;
@@ -222,6 +222,10 @@ const workAway = (input: {
       yield* writeAt(away, "away.ts", "export const away = 1;\n");
       yield* sh(away, ["add", "away.ts"]);
       yield* sh(away, ["commit", "--quiet", "-m", "away: add file"]);
+    }
+    if (input.stageBeforeEditing === true) {
+      yield* writeAt(away, "app.ts", "export const version = 8;\n");
+      yield* sh(away, ["add", "app.ts"]);
     }
     yield* writeAt(away, "app.ts", "export const version = 4;\n");
     yield* (yield* FileSystem.FileSystem).remove(path.join(away, "new.ts"));
@@ -249,8 +253,7 @@ const inPlace = (
       }),
     ),
   );
-||||||| 163c174803
-=======
+
 /** Serves bare git repos under `root` over dumb HTTP for submodule clone tests. */
 const serveGitRoot = (root: string) =>
   Effect.gen(function* () {
@@ -310,7 +313,6 @@ const makeHttpSubmodule = (
     yield* sh(bare, ["--git-dir=.", "update-server-info"]);
     return { bare, seed, url: `${baseUrl}/${name}.git` };
   });
->>>>>>> 48308f146c
 
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
   it.effect("moves a sparse checkout containing orphaned gitlinks without .gitmodules", () =>
@@ -1437,6 +1439,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const [carried, nothing] = packed.extras;
         assert.isTrue(carried?.uncommitted);
         assert.isNull(nothing?.commit);
+        assert.deepEqual(yield* handoff.departedAt({ cwd: laptop, handoffId: "h-sub" }), {
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        yield* handoff.forgetDeparture({ cwd: laptop, handoffId: "h-sub" });
         assert.equal(yield* sh(laptop, ["for-each-ref", "refs/t3code"]), "");
         assert.deepEqual(yield* status(busy), ["?? scratch.txt"]);
 
@@ -1503,6 +1510,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           }),
         );
         assert.match(refused.message, /subagent work/);
+        yield* handoff.forgetDeparture({ cwd: worktree, handoffId: "onward" });
         yield* applied.undo;
         assert.equal(yield* sh(box, ["branch", "--list", "t3code/moved/*"]), "");
         assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
@@ -1583,11 +1591,6 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-<<<<<<< HEAD
-  it.effect("puts the work on a fresh branch when the branch here moved on, and undoes it", () =>
-||||||| 163c174803
-  it.effect("refuses a branch that moved on here, and leaves everything as it was", () =>
-=======
   it.effect("carries a staged version that differs from the working tree", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1719,8 +1722,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses a branch that moved on here, and leaves everything as it was", () =>
->>>>>>> 48308f146c
+  it.effect("puts the work on a fresh branch when the branch here moved on, and undoes it", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -2227,6 +2229,33 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           yield* readAt(box, ".git/info/exclude"),
           "# mine\n/scratch\n/.claude/work/CURRENT.md\n",
         );
+      }),
+    ),
+  );
+
+  it.effect("restores distinct staged and working edits on return to the original checkout", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { laptop, box, root, outDir, left } = yield* leave();
+        const back = yield* workAway({
+          box,
+          root,
+          outDir,
+          left,
+          commit: false,
+          stageBeforeEditing: true,
+        });
+
+        const applied = yield* inPlace(laptop, back);
+        assert.equal(applied.branch, "fix/login");
+        assert.equal(yield* sh(laptop, ["show", ":app.ts"]), "export const version = 8;");
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 4;\n");
+        assert.equal(yield* readAt(laptop, ".claude/plans/p.md"), "plan v2\n");
+
+        yield* applied.undo;
+        assert.equal(yield* sh(laptop, ["show", ":app.ts"]), "export const version = 2;");
+        assert.equal(yield* readAt(laptop, "app.ts"), "export const version = 3;\n");
+        assert.equal(yield* readAt(laptop, ".claude/plans/p.md"), "plan v1\n");
       }),
     ),
   );

@@ -364,7 +364,7 @@ const make = Effect.gen(function* () {
 
   /** Every project has notes, after its real trackers so a default scope never lands there. */
   const notesBinding: ReadonlyArray<ProjectTrackerBinding> =
-    registry.get(NOTES_KIND) === null
+    (yield* registry.get(NOTES_KIND)) === null
       ? []
       : [{ tracker: NOTES_KIND, host: NOTES_HOST, scope: NOTES_SCOPE, accountId: null }];
 
@@ -380,26 +380,15 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot)
     ).pipe(
-<<<<<<< HEAD
-      Effect.map((repositoryIdentity) => {
-        const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
-        return [...resolveStandaloneBindings(binding), ...gitHost, ...notesBinding];
-      }),
-||||||| 163c174803
-      Effect.map((repositoryIdentity) => {
-        const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
-        return [...resolveStandaloneBindings(binding), ...gitHost];
-      }),
-=======
       Effect.flatMap((repositoryIdentity) =>
         resolveStandaloneBindings(binding).pipe(
           Effect.map((standalone) => [
             ...standalone,
             ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+            ...notesBinding,
           ]),
         ),
       ),
->>>>>>> 48308f146c
     );
 
   const listProjects = (filter: {
