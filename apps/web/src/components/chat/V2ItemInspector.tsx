@@ -446,7 +446,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               ))}
             </ul>
           ) : null}
-          {filePaths.filePath ? (
+          {/* The row already names the file; the path shows only when nothing else would. */}
+          {filePaths.filePath && !showFileChangeCounts && !props.onOpenToolDiff ? (
             <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
               {filePaths.filePath}
             </div>
