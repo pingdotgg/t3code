@@ -192,6 +192,8 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const acceptsCallback =
+    interaction?.type === "browser" ? interaction.acceptsCallback : !interaction;
 
   const actionError =
     typeof error === "string"
@@ -353,7 +355,6 @@ export function ProviderAuthenticationSection({
   ) : null;
 
   function progressLabel() {
-    if (pending === "cancel") return gt`Stopping…`;
     if (auth?.phase === "verifying") {
       return usesCredentials
         ? gt`Checking credentials and loading models…`
@@ -480,12 +481,14 @@ export function ProviderAuthenticationSection({
         <p role="status" className="text-sm font-medium text-foreground">
           {gt`Finish signing in in your browser.`}
         </p>
-        <p className="text-xs text-muted-foreground">
-          <T>Approve access in your browser, then return here to continue.</T>
-        </p>
+        {acceptsCallback ? (
+          <p className="text-xs text-muted-foreground">
+            <T>Approve access in your browser, then return here to continue.</T>
+          </p>
+        ) : null}
       </div>
       {linkActions}
-      {(interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
+      {acceptsCallback ? (
         <form
           className="grid gap-1.5 border-t border-border/50 pt-3"
           onSubmit={(event) => {
@@ -675,7 +678,14 @@ export function ProviderAuthenticationSection({
               }
             />
             <WizardPanel>
-              <div className="grid gap-3">
+              {pending === "cancel" ? (
+                <p role="status" className="flex items-center gap-3 text-sm font-medium">
+                  <Spinner size="md" tone="muted" aria-hidden />
+                  {gt`Stopping…`}
+                </p>
+              ) : null}
+              {/* Keep the current form and terminal mounted if cancellation fails. */}
+              <div hidden={pending === "cancel"} className="grid gap-3">
                 {step}
                 {shownError ? (
                   <Alert variant="error">
