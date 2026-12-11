@@ -2429,11 +2429,18 @@ function renderEntry(
         .attr("aria-hidden", "true")
         .class("flex shrink-0 text-tool-error-icon/40")
         .children(LucideIcon(h, X, { size: 12 })),
-    // apps/web TimelineWorkEntryRow: an expandable row ends in a chevron that turns when open.
+    // apps/web TimelineWorkEntryRow: an expandable row ends in a chevron that turns when open,
+    // shown on hover, focus, touch, or while open.
     hasDetail &&
       h.span
         .attr("aria-hidden", "true")
-        .class("flex size-4 shrink-0 items-center justify-center")
+        .attr("data-work-chevron", "")
+        .class(
+          "flex size-4 shrink-0 items-center justify-center",
+          open
+            ? ""
+            : "opacity-0 transition-opacity group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:opacity-100 pointer-coarse:opacity-100",
+        )
         .children(
           LucideIcon(h, ChevronRight, { size: 12 }).attr(
             "class",

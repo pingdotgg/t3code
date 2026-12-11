@@ -638,6 +638,38 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("a work row's chevron hides until hover or focus, and stays while open (#53137)", () =>
+    Effect.gen(function* () {
+      const path = "/repo/src/worker.ts";
+      const hiddenChevron = Locator.make("a chevron hidden at rest", (root) =>
+        Locator.elements(root).filter(
+          (node) =>
+            node.attrs?.["data-work-chevron"] !== undefined &&
+            (node.attrs["class"]?.split(/\s+/) ?? []).includes("opacity-0"),
+        ),
+      );
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: workRow({
+          id: "read-chevron",
+          type: "dynamic_tool",
+          toolName: "read",
+          input: { path },
+          output: [{ type: "text", text: `Read file ${path}, lines 10-10\n10: const a = 1;` }],
+        }),
+      });
+      s.expect(hiddenChevron)
+        .toHaveCount(1)
+        .click(HtmlLocator.role("button", { name: /^Read / }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.attr("data-work-chevron"))
+        .toExist()
+        .expect(hiddenChevron)
+        .toBeAbsent();
+      s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
+    }),
+  );
+
   it.effect("names a missing read's file from the workspace", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {
