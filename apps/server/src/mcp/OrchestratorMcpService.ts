@@ -1864,7 +1864,7 @@ const make = Effect.gen(function* () {
         .map((selection) => ({
           providerInstanceId: selection.instanceId,
           model: selection.model,
-          options: selection.options ?? [],
+          ...(selection.options === undefined ? {} : { options: selection.options }),
         }));
     },
   );
@@ -2007,7 +2007,11 @@ const make = Effect.gen(function* () {
           descriptors,
         )
       : undefined;
-    if (requestedOptions !== undefined || antigravityTarget !== undefined) {
+    if (
+      requestedOptions !== undefined ||
+      antigravityTarget !== undefined ||
+      input.exactOptions === true
+    ) {
       const selections = new Map(
         (requestedOptions?.length === 0 || input.exactOptions === true ? [] : (options ?? [])).map(
           (selection) => [selection.id, selection],
