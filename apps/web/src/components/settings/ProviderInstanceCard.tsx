@@ -1275,7 +1275,9 @@ export function ProviderInstanceCard({
         data-selected={selected ? "" : undefined}
         className={cn(
           "relative flex items-start gap-2.5 rounded-row p-2.5",
-          selected ? "surface-selected-soft" : "hover:surface-ghost-hover",
+          selected
+            ? "surface-selected-soft forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            : "hover:surface-ghost-hover",
         )}
       >
         {/* The select button sits under the text rather than around it, so the
