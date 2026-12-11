@@ -145,6 +145,14 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["docs/گزارش‌ها.md:3: TODO", "docs/گزارش‌ها.md:3"],
+    ["می‌خواهم.sh: line 3: foo: command not found", "می‌خواهم.sh:3"],
+    ["'گزارش‌ها نهایی.md'  readme.md", "گزارش‌ها نهایی.md"],
+  ])("keeps a zero width non-joiner inside a word in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
     ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
     ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
   ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
