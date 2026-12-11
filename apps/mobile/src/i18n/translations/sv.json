@@ -13981,5 +13981,18 @@
   "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
   "c582e63ceef6b938": "Kontrollskript (valfritt)",
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "71dd6b85f48f5ba6": "MCP-appar",
+  "157ddcc1e44051c7": "Infogade",
+  "2af9803f8d97f2e2": "Ihopfällda",
+  "7ad9ab91164fecfa": "Undantag",
+  "8f762cd6e2b79708": [["server"], ": ", ["mode"]],
+  "461472839296f79b": "Tryck för att ta bort",
+  "5b45de002b06cd09": ["Alternativ för ", ["server"], "-appen"],
+  "c92e89bae39c4eab": ["Fäll alltid ihop appar från ", ["server"]],
+  "c62780190362d85f": ["Visa alltid appar från ", ["server"]],
+  "b95b6b977851e063": ["Fäll ihop ", ["server"], "-appen"],
+  "d61bf4dfa6b51100": "mcp-appar",
+  "a17e4b3f03180c5c": "fäll ihop widgetar",
+  "461e0c30d4430d1c": "Visar apparna som MCP-servrar bifogar till verktygsanrop, eller fäller ihop dem till en rad. Om du vill behandla en server annorlunda använder du menyn på en av dess ihopfällda appar."
 }

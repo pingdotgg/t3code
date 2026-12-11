@@ -15231,5 +15231,18 @@
   "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
   "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "71dd6b85f48f5ba6": "Aplikacje MCP",
+  "157ddcc1e44051c7": "W wątku",
+  "2af9803f8d97f2e2": "Zwinięte",
+  "7ad9ab91164fecfa": "Wyjątki",
+  "8f762cd6e2b79708": [["server"], ": ", ["mode"]],
+  "461472839296f79b": "Stuknij, aby usunąć",
+  "5b45de002b06cd09": ["Opcje aplikacji ", ["server"]],
+  "c92e89bae39c4eab": ["Zawsze zwijaj aplikacje ", ["server"]],
+  "c62780190362d85f": ["Zawsze pokazuj aplikacje ", ["server"]],
+  "b95b6b977851e063": ["Zwiń aplikację ", ["server"]],
+  "d61bf4dfa6b51100": "aplikacje mcp",
+  "a17e4b3f03180c5c": "zwijanie widżetów",
+  "461e0c30d4430d1c": "Wyświetlaj aplikacje dołączane przez serwery MCP do wywołań narzędzi lub zwijaj je do jednego wiersza. Aby zmienić ustawienie dla jednego serwera, otwórz menu jednej z jego zwiniętych aplikacji."
 }

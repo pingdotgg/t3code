@@ -14177,5 +14177,18 @@
   "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
   "c582e63ceef6b938": "Gate-Skript (optional)",
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
-  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet."
+  "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
+  "71dd6b85f48f5ba6": "MCP-Apps",
+  "157ddcc1e44051c7": "Eingeblendet",
+  "2af9803f8d97f2e2": "Eingeklappt",
+  "7ad9ab91164fecfa": "Ausnahmen",
+  "8f762cd6e2b79708": [["server"], ": ", ["mode"]],
+  "461472839296f79b": "Zum Entfernen tippen",
+  "5b45de002b06cd09": ["Optionen für die ", ["server"], "-App"],
+  "c92e89bae39c4eab": ["Apps von ", ["server"], " immer einklappen"],
+  "c62780190362d85f": ["Apps von ", ["server"], " immer anzeigen"],
+  "b95b6b977851e063": [["server"], "-App einklappen"],
+  "d61bf4dfa6b51100": "mcp-apps",
+  "a17e4b3f03180c5c": "widgets einklappen",
+  "461e0c30d4430d1c": "Zeigt die Apps, die MCP-Server an Tool-Aufrufe anhängen, oder klappt sie zu einer Zeile ein. Um einen Server anders zu behandeln, nutzen Sie das Menü an einer seiner eingeklappten Apps."
 }

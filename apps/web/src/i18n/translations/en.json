@@ -23052,5 +23052,30 @@
         "other": [["shown"], " threads with a pull request"]
       }
     ]
-  ]
+  ],
+  "5b45de002b06cd09": [["server"], " app options"],
+  "9c971772872999fb": [
+    "Always show ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " apps"
+  ],
+  "34bb120018a1339b": [
+    "Always collapse ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " apps"
+  ],
+  "b95b6b977851e063": ["Collapse the ", ["server"], " app"],
+  "157ddcc1e44051c7": "Inline",
+  "5ebc318ed426e848": "Show the apps that MCP servers attach to tool calls, or collapse them to a line. To treat one server differently, use the menu on one of its collapsed apps.",
+  "54dfd34ab5c9082f": "Reset MCP apps to default",
+  "71dd6b85f48f5ba6": "MCP apps",
+  "c9224a2ada7f87c6": "MCP server exceptions",
+  "024f0c567c552c25": ["Remove the exception for ", ["server"]],
+  "1ba2837f9ab654c1": "mcp apps widgets cards collapse expand inline hide jira trello connectors"
 }

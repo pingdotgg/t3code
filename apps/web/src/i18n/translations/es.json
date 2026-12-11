@@ -23352,5 +23352,28 @@
         "other": [["shown"], " hilos con pull request"]
       }
     ]
-  ]
+  ],
+  "5b45de002b06cd09": ["Opciones de la app ", ["server"]],
+  "9c971772872999fb": [
+    "Mostrar siempre las apps de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34bb120018a1339b": [
+    "Contraer siempre las apps de ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b95b6b977851e063": ["Contraer la app ", ["server"]],
+  "157ddcc1e44051c7": "En línea",
+  "5ebc318ed426e848": "Muestra las apps que los servidores MCP adjuntan a las llamadas de herramientas o contráelas en una línea. Para tratar un servidor de otra forma, usa el menú de una de sus apps contraídas.",
+  "54dfd34ab5c9082f": "Restablecer las apps MCP",
+  "71dd6b85f48f5ba6": "Apps MCP",
+  "c9224a2ada7f87c6": "Excepciones de servidores MCP",
+  "024f0c567c552c25": ["Quitar la excepción de ", ["server"]],
+  "1ba2837f9ab654c1": "mcp apps widgets tarjetas contraer expandir en línea ocultar jira trello conectores"
 }

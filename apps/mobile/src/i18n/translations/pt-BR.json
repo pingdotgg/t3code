@@ -14123,5 +14123,18 @@
   "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
   "c582e63ceef6b938": "Script de verificação (opcional)",
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "71dd6b85f48f5ba6": "Apps MCP",
+  "157ddcc1e44051c7": "Em linha",
+  "2af9803f8d97f2e2": "Recolhidos",
+  "7ad9ab91164fecfa": "Exceções",
+  "8f762cd6e2b79708": [["server"], ": ", ["mode"]],
+  "461472839296f79b": "Toque para remover",
+  "5b45de002b06cd09": ["Opções do app ", ["server"]],
+  "c92e89bae39c4eab": ["Sempre recolher apps do ", ["server"]],
+  "c62780190362d85f": ["Sempre mostrar apps do ", ["server"]],
+  "b95b6b977851e063": ["Recolher o app ", ["server"]],
+  "d61bf4dfa6b51100": "apps mcp",
+  "a17e4b3f03180c5c": "recolher widgets",
+  "461e0c30d4430d1c": "Mostra os apps que servidores MCP anexam às chamadas de ferramentas ou os recolhe em uma linha. Para tratar um servidor de outra forma, use o menu de um dos apps recolhidos dele."
 }

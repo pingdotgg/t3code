@@ -23193,5 +23193,28 @@
         "other": [["shown"], " trådar med pull request"]
       }
     ]
-  ]
+  ],
+  "5b45de002b06cd09": ["Alternativ för ", ["server"], "-appen"],
+  "9c971772872999fb": [
+    "Visa alltid appar från ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34bb120018a1339b": [
+    "Fäll alltid ihop appar från ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b95b6b977851e063": ["Fäll ihop ", ["server"], "-appen"],
+  "157ddcc1e44051c7": "Infogade",
+  "5ebc318ed426e848": "Visar apparna som MCP-servrar bifogar till verktygsanrop, eller fäller ihop dem till en rad. Om du vill behandla en server annorlunda använder du menyn på en av dess ihopfällda appar.",
+  "54dfd34ab5c9082f": "Återställ MCP-appar till standard",
+  "71dd6b85f48f5ba6": "MCP-appar",
+  "c9224a2ada7f87c6": "Undantag för MCP-servrar",
+  "024f0c567c552c25": ["Ta bort undantaget för ", ["server"]],
+  "1ba2837f9ab654c1": "mcp appar widgetar kort fäll ihop expandera infogade dölj jira trello kopplingar"
 }

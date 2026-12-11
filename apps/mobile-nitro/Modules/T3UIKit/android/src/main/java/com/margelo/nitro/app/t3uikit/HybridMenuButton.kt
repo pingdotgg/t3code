@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.view.Menu
+import android.widget.Button
 import android.widget.PopupMenu
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -15,6 +16,10 @@ private constructor(
   override val nativeState: ViewState,
 ) : HybridMenuButtonSpec(), NativeView, ViewOperations by nativeState {
   override var items: Array<NavigationFilter> = emptyArray()
+    set(value) {
+      field = value
+      nativeState.view.isLongClickable = opensOnLongPress && value.isNotEmpty()
+    }
 
   override var accessibilityTitle: String = ""
     set(value) {
@@ -23,6 +28,10 @@ private constructor(
     }
 
   override var opensOnLongPress: Boolean = false
+    set(value) {
+      field = value
+      nativeState.view.isLongClickable = value && items.isNotEmpty()
+    }
 
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
   private var onPressListener: Callback<() -> Unit>? = null
@@ -60,7 +69,6 @@ private constructor(
     nativeState.bind(this)
     val view = nativeState.view
     view.isClickable = true
-    view.isLongClickable = true
     view.setOnClickListener {
       if (opensOnLongPress) {
         onPressListener?.callAndForget()
@@ -76,11 +84,14 @@ private constructor(
         false
       }
     }
+    view.isLongClickable = false
   }
 
   companion object : HybridMenuButtonSpec.Companion {
     override fun constructor(): HybridMenuButton {
-      val view = NitroViewGroup(AndroidHost.context)
+      val view = object : NitroViewGroup(AndroidHost.context) {
+        override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+      }
       return HybridMenuButton(ViewState(view))
     }
   }

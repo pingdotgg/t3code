@@ -25,7 +25,11 @@ import {
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  McpAppPresentation,
+  McpAppServerPresentation,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
@@ -175,6 +179,9 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly mcpAppPresentation?: McpAppPresentation;
+  /** Exceptions to mcpAppPresentation, keyed by the MCP server name the provider reports. */
+  readonly mcpAppServerPresentation?: Readonly<Record<string, McpAppPresentation>>;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
@@ -238,6 +245,8 @@ export class MobilePreferencesStore extends Context.Service<
 
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
+const isMcpAppPresentation = Schema.is(McpAppPresentation);
+const isMcpAppServerPresentation = Schema.is(McpAppServerPresentation);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
@@ -281,6 +290,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    mcpAppPresentation?: McpAppPresentation;
+    mcpAppServerPresentation?: Readonly<Record<string, McpAppPresentation>>;
     workingShelfEnabled?: boolean;
     boringSidebarEnabled?: boolean;
     workflowQuestionKind?: string;
@@ -456,6 +467,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
         Array.isArray(ids) ? [[line, ids.filter((id) => typeof id === "string")]] : [],
       ),
     );
+  }
+  if (isMcpAppPresentation(parsed.mcpAppPresentation)) {
+    preferences.mcpAppPresentation = parsed.mcpAppPresentation;
+  }
+  if (isMcpAppServerPresentation(parsed.mcpAppServerPresentation)) {
+    preferences.mcpAppServerPresentation = parsed.mcpAppServerPresentation;
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;

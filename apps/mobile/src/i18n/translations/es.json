@@ -14147,5 +14147,18 @@
   "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
   "c582e63ceef6b938": "Script de control (opcional)",
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "71dd6b85f48f5ba6": "Apps MCP",
+  "157ddcc1e44051c7": "En línea",
+  "2af9803f8d97f2e2": "Contraídas",
+  "7ad9ab91164fecfa": "Excepciones",
+  "8f762cd6e2b79708": [["server"], ": ", ["mode"]],
+  "461472839296f79b": "Toca para quitar",
+  "5b45de002b06cd09": ["Opciones de la app ", ["server"]],
+  "c92e89bae39c4eab": ["Contraer siempre las apps de ", ["server"]],
+  "c62780190362d85f": ["Mostrar siempre las apps de ", ["server"]],
+  "b95b6b977851e063": ["Contraer la app ", ["server"]],
+  "d61bf4dfa6b51100": "apps mcp",
+  "a17e4b3f03180c5c": "contraer widgets",
+  "461e0c30d4430d1c": "Muestra las apps que los servidores MCP adjuntan a las llamadas de herramientas o contráelas en una línea. Para tratar un servidor de otra forma, usa el menú de una de sus apps contraídas."
 }

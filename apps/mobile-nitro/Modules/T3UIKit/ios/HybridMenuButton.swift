@@ -32,18 +32,21 @@ final class HybridMenuButton: HybridMenuButtonSpec {
 }
 
 final class MenuButtonView: UIButton {
-  var items: [NavigationFilter] = []
+  var items: [NavigationFilter] = [] {
+    didSet { menu = items.isEmpty ? nil : optionsMenu }
+  }
   var onSelect: (any Callback<(String), Void>)?
   var onPress: (any Callback<(), Void>)?
+
+  private lazy var optionsMenu = UIMenu(children: [
+    UIDeferredMenuElement.uncached { [weak self] completion in
+      completion(self?.makeMenuSections() ?? [])
+    }
+  ])
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     showsMenuAsPrimaryAction = true
-    menu = UIMenu(children: [
-      UIDeferredMenuElement.uncached { [weak self] completion in
-        completion(self?.makeMenuSections() ?? [])
-      }
-    ])
     addAction(UIAction { [weak self] _ in self?.onPress?.callAndForget() }, for: .primaryActionTriggered)
   }
 

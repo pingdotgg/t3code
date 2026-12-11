@@ -14184,5 +14184,18 @@
   "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
   "c582e63ceef6b938": "Script de contrôle (facultatif)",
   "88ce790ab2ad728f": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
-  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0.",
+  "71dd6b85f48f5ba6": "Apps MCP",
+  "157ddcc1e44051c7": "Intégrées",
+  "2af9803f8d97f2e2": "Réduites",
+  "7ad9ab91164fecfa": "Exceptions",
+  "8f762cd6e2b79708": [["server"], " : ", ["mode"]],
+  "461472839296f79b": "Touchez pour supprimer",
+  "5b45de002b06cd09": ["Options de l’app ", ["server"]],
+  "c92e89bae39c4eab": ["Toujours réduire les apps ", ["server"]],
+  "c62780190362d85f": ["Toujours afficher les apps ", ["server"]],
+  "b95b6b977851e063": ["Réduire l’app ", ["server"]],
+  "d61bf4dfa6b51100": "apps mcp",
+  "a17e4b3f03180c5c": "réduire les widgets",
+  "461e0c30d4430d1c": "Affiche les apps que les serveurs MCP joignent aux appels d’outils, ou les réduit à une ligne. Pour traiter un serveur différemment, utilisez le menu de l’une de ses apps réduites."
 }

@@ -23459,5 +23459,28 @@
         "other": [["shown"], " fils avec une pull request"]
       }
     ]
-  ]
+  ],
+  "5b45de002b06cd09": ["Options de l’app ", ["server"]],
+  "9c971772872999fb": [
+    "Toujours afficher les apps ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34bb120018a1339b": [
+    "Toujours réduire les apps ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b95b6b977851e063": ["Réduire l’app ", ["server"]],
+  "157ddcc1e44051c7": "Intégrées",
+  "5ebc318ed426e848": "Affiche les apps que les serveurs MCP joignent aux appels d’outils, ou les réduit à une ligne. Pour traiter un serveur différemment, utilisez le menu de l’une de ses apps réduites.",
+  "54dfd34ab5c9082f": "Réinitialiser les apps MCP",
+  "71dd6b85f48f5ba6": "Apps MCP",
+  "c9224a2ada7f87c6": "Exceptions des serveurs MCP",
+  "024f0c567c552c25": ["Supprimer l’exception pour ", ["server"]],
+  "1ba2837f9ab654c1": "mcp apps widgets cartes réduire développer intégrées masquer jira trello connecteurs"
 }

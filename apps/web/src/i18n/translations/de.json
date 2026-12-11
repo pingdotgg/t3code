@@ -23422,5 +23422,30 @@
         "other": [["shown"], " Threads mit Pull Request"]
       }
     ]
-  ]
+  ],
+  "5b45de002b06cd09": ["Optionen für die ", ["server"], "-App"],
+  "9c971772872999fb": [
+    "Apps von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " immer anzeigen"
+  ],
+  "34bb120018a1339b": [
+    "Apps von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " immer einklappen"
+  ],
+  "b95b6b977851e063": [["server"], "-App einklappen"],
+  "157ddcc1e44051c7": "Eingeblendet",
+  "5ebc318ed426e848": "Zeigt die Apps, die MCP-Server an Tool-Aufrufe anhängen, oder klappt sie zu einer Zeile ein. Um einen Server anders zu behandeln, nutzen Sie das Menü an einer seiner eingeklappten Apps.",
+  "54dfd34ab5c9082f": "MCP-Apps auf Standard zurücksetzen",
+  "71dd6b85f48f5ba6": "MCP-Apps",
+  "c9224a2ada7f87c6": "Ausnahmen für MCP-Server",
+  "024f0c567c552c25": ["Ausnahme für ", ["server"], " entfernen"],
+  "1ba2837f9ab654c1": "mcp apps widgets karten einklappen ausklappen eingeblendet ausblenden jira trello connectors"
 }

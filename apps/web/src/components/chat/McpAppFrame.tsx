@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, McpAppPresentation, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -12,6 +12,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   clampMcpAppHeight,
+  resolveMcpAppPresentation,
   MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_DEFAULT_HEIGHT,
   MCP_APP_MAX_HEIGHT,
@@ -22,10 +23,12 @@ import {
 import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
-import { Minimize2Icon } from "lucide-react";
+import { ChevronsDownUpIcon, Minimize2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
 import { flushSync } from "react-dom";
 
+import { McpAppCollapsedRow } from "./McpAppCollapsedRow";
+import { useClientSettings, useClientSettingsHydrationStatus } from "~/hooks/useSettings";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { APP_BASE_NAME, APP_VERSION } from "~/branding";
 import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
@@ -86,7 +89,7 @@ function saveBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export function McpAppFrame(props: {
+interface McpAppFrameProps {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;
@@ -96,7 +99,45 @@ export function McpAppFrame(props: {
   readonly onSendMessage: ((text: string) => Promise<void>) | undefined;
   readonly awaitingUser?: boolean;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
-}) {
+}
+
+export function McpAppFrame(props: McpAppFrameProps) {
+  const hydration = useClientSettingsHydrationStatus();
+  const configured = useClientSettings((settings) =>
+    resolveMcpAppPresentation(
+      settings.mcpAppPresentation,
+      settings.mcpAppServerPresentation,
+      props.app.server,
+    ),
+  );
+  // A choice on this card lasts until the configured presentation changes.
+  const [chosen, setChosen] = useState<{
+    readonly configured: McpAppPresentation;
+    readonly mode: McpAppPresentation;
+  } | null>(null);
+  if (chosen && chosen.configured !== configured) setChosen(null);
+  if (hydration === "pending") return null;
+  const mode = chosen?.mode ?? configured;
+
+  if (mode === "collapsed") {
+    return (
+      <McpAppCollapsedRow
+        app={props.app}
+        configured={configured}
+        onShow={() => setChosen({ configured, mode: "inline" })}
+      />
+    );
+  }
+
+  return (
+    <McpAppDocumentFrame
+      {...props}
+      onCollapse={() => setChosen({ configured, mode: "collapsed" })}
+    />
+  );
+}
+
+function McpAppDocumentFrame(props: McpAppFrameProps & { readonly onCollapse: () => void }) {
   const { app } = props;
   const gt = useGT();
   const theme = useHtmlRenderTheme();
@@ -506,10 +547,10 @@ export function McpAppFrame(props: {
           : {})}
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
         className={cn(
-          "relative size-full overflow-hidden",
+          "group/mcp-app size-full overflow-hidden",
           fullscreen
             ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
-            : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
+            : "block! relative! inset-auto m-0 border-0 bg-transparent p-0 text-inherit",
         )}
         // Keep the header clear of the native window controls.
         style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
@@ -527,6 +568,18 @@ export function McpAppFrame(props: {
               onClick={() => setDisplayMode("inline")}
             >
               <Minimize2Icon className="size-4" />
+            </Button>
+          </div>
+        ) : null}
+        {!fullscreen ? (
+          <div className="absolute end-2 top-2 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover/mcp-app:opacity-100 pointer-coarse:opacity-100">
+            <Button
+              aria-label={gt`Collapse the ${{ server: app.server }} app`}
+              size="icon-xs"
+              variant="glass"
+              onClick={props.onCollapse}
+            >
+              <ChevronsDownUpIcon />
             </Button>
           </div>
         ) : null}

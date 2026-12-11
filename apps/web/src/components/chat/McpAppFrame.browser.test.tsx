@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -8,6 +8,12 @@ import {
 } from "@t3tools/shared/mcpApp";
 
 import "~/index.css";
+import { page } from "vite-plus/test/browser";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+  getClientSettings,
+} from "~/hooks/useSettings";
 import { fakeTimers, render } from "../../../test/render";
 
 const DOCUMENT_PROOF = "document-proof";
@@ -63,10 +69,78 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   }),
 }));
 
+import { McpAppPresentationRow } from "../settings/McpAppPresentationRow";
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
+  it("folds other cards from the same server and keeps them folded during approvals", async () => {
+    using _settings = {
+      [Symbol.dispose]: () => {
+        __resetClientSettingsPersistenceForTests();
+        localStorage.removeItem("t3code:client-settings:v1");
+      },
+    };
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    setup("<p>Sample ticket</p>");
+    const cards = (awaitingUser: boolean) => (
+      <>
+        {["getJiraIssue", "editJiraIssue", "forecast"].map((tool) => (
+          <McpAppFrame
+            key={tool}
+            environmentId={EnvironmentId.make("environment")}
+            threadId={ThreadId.make("thread")}
+            conversationThreadId={ThreadId.make("thread")}
+            itemId={TurnItemId.make(tool)}
+            revision="1"
+            app={{
+              attachmentId: tool,
+              ...(tool === "getJiraIssue"
+                ? { jiraIssue: { key: "DEMO-42", summary: "Retry failed uploads" } }
+                : {}),
+              server: tool === "forecast" ? "Weather" : "Atlassian",
+              tool,
+              resourceUri: "ui://demo/app",
+            }}
+            onSendMessage={undefined}
+            awaitingUser={awaitingUser}
+          />
+        ))}
+      </>
+    );
+    await using screen = await render(cards(false));
+    await screen.getByRole("button", { name: "Collapse the Atlassian app" }).first().click();
+    await screen.getByRole("button", { name: "Atlassian app options" }).click();
+    await page.getByRole("menuitem", { name: "Always collapse Atlassian apps" }).click();
+    await screen.rerender(cards(true));
+    await expect.element(screen.getByText("DEMO-42 · Retry failed uploads")).toBeVisible();
+    await expect.element(screen.getByText("Atlassian · editJiraIssue")).toBeVisible();
+    expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
+    expect(getClientSettings().mcpAppServerPresentation).toEqual({ Atlassian: "collapsed" });
+    await screen.getByRole("button", { name: "Show app" }).first().click();
+    await expect.element(screen.getByTitle("Atlassian app")).toBeVisible();
+    await expect.element(screen.getByTitle("Weather app")).toBeVisible();
+    await expect.element(screen.getByText("Atlassian · editJiraIssue")).toBeVisible();
+    await screen.unmount();
+    __resetClientSettingsPersistenceForTests();
+    await using restored = await render(cards(false));
+    await expect.element(restored.getByText("DEMO-42 · Retry failed uploads")).toBeVisible();
+    await expect.element(restored.getByText("Atlassian · editJiraIssue")).toBeVisible();
+    expect(restored.container.querySelectorAll("iframe")).toHaveLength(1);
+    await using settings = await render(<McpAppPresentationRow />);
+    await settings.getByRole("button", { name: "Remove the exception for Atlassian" }).click();
+    await expect
+      .element(restored.getByText("DEMO-42 · Retry failed uploads"))
+      .not.toBeInTheDocument();
+    await settings.getByRole("combobox", { name: "MCP apps" }).click();
+    await page.getByRole("option", { name: "Collapsed" }).click();
+    await expect.element(restored.getByText("Weather · forecast")).toBeVisible();
+    expect(restored.container.querySelectorAll("iframe")).toHaveLength(0);
+    await settings.getByRole("button", { name: "Reset MCP apps to default" }).click();
+    await expect.element(restored.getByTitle("Weather app")).toBeVisible();
+    expect(restored.container.querySelectorAll("iframe")).toHaveLength(3);
+  });
+
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (
