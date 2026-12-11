@@ -214,6 +214,11 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
                 ),
             { concurrency: "unbounded" },
           );
+          // A reused project's earlier clone can still be listed when the start reply arrives.
+          const earlierClones =
+            input.waitUntilReady === true
+              ? yield* route.effect(input.targetEnvironmentId, currentClones)
+              : [];
           const createdAt = DateTime.formatIso(yield* DateTime.now);
           const started = yield* route
             .effect(
@@ -242,7 +247,13 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
           }
           const failure = yield* route.effect(
             input.targetEnvironmentId,
-            finishClone({ projectId, cwd, subdirectory: input.subdirectory ?? "", reads }),
+            finishClone({
+              projectId,
+              cwd,
+              subdirectory: input.subdirectory ?? "",
+              reads,
+              earlierStart: earlierClones.find((clone) => clone.projectId === projectId)?.startedAt,
+            }),
           );
           return failure === null
             ? AddProjectToMachineMessage.SucceededCloneReady({ projectId })
@@ -252,15 +263,27 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
   );
 }
 
+const currentClones = Effect.flatMap(T3Rpc.T3Rpc, (rpc) =>
+  rpc
+    .follow((client) => client[WS_METHODS.subscribeProjectClones]({}))
+    .pipe(
+      Stream.runHead,
+      Effect.map(Option.getOrElse((): ReadonlyArray<ProjectCloneSnapshot> => [])),
+      Effect.orElseSucceed((): ReadonlyArray<ProjectCloneSnapshot> => []),
+    ),
+);
+
 /**
  * apps/web's addProjectToMachine `finish` with waitUntilReady: waits on the target until the clone
  * is done, then writes the copied files. Null when all went well, else what failed.
  */
-const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function* (input: {
+export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function* (input: {
   readonly projectId: ProjectId;
   readonly cwd: string;
   readonly subdirectory: string;
   readonly reads: ReadonlyArray<CopiedFileRead>;
+  /** When the project's earlier clone, still listed at the start, began; it isn't this one. */
+  readonly earlierStart: string | undefined;
 }) {
   const rpc = yield* T3Rpc.T3Rpc;
   const clone = yield* rpc
@@ -269,7 +292,10 @@ const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function* (inpu
       Stream.scan(
         () => ({ seen: false, settled: Option.none<ProjectCloneSnapshot | null>() }),
         (state, clones) => {
-          const found = clones.find((entry) => entry.projectId === input.projectId);
+          const found = clones.find(
+            (entry) =>
+              entry.projectId === input.projectId && entry.startedAt !== input.earlierStart,
+          );
           const seen = state.seen || found !== undefined;
           return {
             seen,
