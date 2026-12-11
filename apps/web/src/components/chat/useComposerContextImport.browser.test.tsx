@@ -445,13 +445,14 @@ it.each([
 );
 
 it.each([
-  { held: "edit", cached: true },
-  { held: "edit", cached: false },
-  { held: "upload", cached: true },
+  { held: "edit", cached: true, marker: false },
+  { held: "edit", cached: false, marker: false },
+  { held: "upload", cached: true, marker: false },
+  { held: "edit", cached: true, marker: true },
 ] as const)(
-  "keeps a pasted file beside a held $held of the same size (cached: $cached)",
-  async ({ held, cached }) => {
-    const target = DraftId.make(`clipboard-same-size-${held}-${cached}`);
+  "keeps a pasted file beside a held $held of the same size (cached: $cached, marker: $marker)",
+  async ({ held, cached, marker }) => {
+    const target = DraftId.make(`clipboard-same-size-${held}-${cached}-${marker}`);
     const sourceEnvironmentId = EnvironmentId.make("clipboard-source");
     const store = useComposerDraftStore.getState();
     using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
@@ -471,6 +472,22 @@ it.each([
             }),
       },
     ]);
+    if (marker) {
+      store.addFiles(
+        target,
+        [
+          {
+            type: "file",
+            id: "marker",
+            name: "notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 5,
+            file: null,
+          },
+        ],
+        { allowDuplicates: true },
+      );
+    }
     rememberCopiedComposerAttachments(
       sourceEnvironmentId,
       new Map(

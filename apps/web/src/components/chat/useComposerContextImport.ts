@@ -355,7 +355,7 @@ export function useComposerContextImport(input: {
     } else {
       const { committedIds } = addComposerFilesToDraft(
         [{ type: "file", id: localId, ...metadata, file }],
-        { allowDuplicates: heldDifferentBytes },
+        { allowDuplicates: heldDifferentBytes && !replacesFileMarker },
       );
       if (!committedIds.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
