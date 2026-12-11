@@ -5,8 +5,14 @@ import { MicIcon, XIcon } from "lucide-react";
 import type { PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
+import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
+import {
+  useRetainedVoiceInputSession,
+  useVoiceInputSessionActivity,
+} from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -53,7 +59,7 @@ export function resolveSpeechPresentation(
 }
 
 /** The recording-stop square, the same shape as the composer's Interrupt glyph. */
-function StopGlyph() {
+export function StopGlyph() {
   return (
     <svg
       width="12"
@@ -213,4 +219,14 @@ export function ComposerSpeechDownload(props: {
   ) : (
     <VoiceInputPill>{content}</VoiceInputPill>
   );
+}
+
+/**
+ * While a draft records, a full row of level bars stands in for its text. It subscribes to the
+ * level itself, so the editor around it does not re-render many times a second.
+ */
+export function ComposerDictationLevel(props: { ownerKey: string }) {
+  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const { level } = useVoiceInputSessionActivity(session, props.ownerKey);
+  return <VoiceLevelLine level={level} className="h-5 w-full text-muted-foreground" />;
 }
