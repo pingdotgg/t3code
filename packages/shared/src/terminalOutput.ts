@@ -1274,7 +1274,7 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
 
   const erase = (mode: number): boolean => {
     plainParts = undefined;
-    base = undefined;
+    if (mode !== 0) base = undefined;
     wrotePrefix = false;
     if (mode === 2) {
       eraseBudget -= length;
