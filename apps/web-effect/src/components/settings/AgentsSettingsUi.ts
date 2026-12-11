@@ -33,7 +33,7 @@ export const StatusDot = <M>(h: Html.H<M>, key: string, dotClass: string, label:
         .attr("type", "button")
         .attr("aria-label", label)
         .class(
-          "relative flex size-3 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden",
+          "relative flex size-3 shrink-0 cursor-help items-center justify-center rounded-full outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )
         .children(h.span.class("relative inline-flex size-2 rounded-full", dotClass)),
   });
