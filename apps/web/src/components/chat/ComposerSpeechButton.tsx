@@ -235,7 +235,8 @@ export function ComposerDictationLevel(props: { ownerKey: string; live: boolean 
     <VoiceLevelLine
       level={level}
       history={session?.getLevelHistory() ?? SILENT_LEVEL_HISTORY}
-      className={cn("h-8 w-full text-muted-foreground", !props.live && "opacity-50")}
+      fadeEdges
+      className={cn("h-8 w-full text-foreground", !props.live && "opacity-50")}
     />
   );
 }

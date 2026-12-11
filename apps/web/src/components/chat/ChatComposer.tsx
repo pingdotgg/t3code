@@ -4678,7 +4678,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {dictationCoversDraft ? (
                   <div
                     data-chat-composer-dictation-level="true"
-                    className="pointer-events-none absolute inset-0 z-10 flex items-center px-3 sm:px-4"
+                    // Reaches past the editor's inset to the footer's, so the row lines up with attach and send.
+                    className="pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center sm:-inset-x-2"
                   >
                     <ComposerDictationLevel
                       ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
