@@ -32,7 +32,14 @@ Turn on **Prefer your own browser** to have agents use a connected browser whene
 
 The first time an agent wants to open a site in your browser, T3 Code asks. **Allow** lets the thread use that site; **Deny** refuses it. You can answer in the thread's Browser panel, in the extension's popup, or in the mobile app, so an agent is not left waiting while you are away from your desk.
 
-An agent can never open T3 Code itself in your browser. A browser on a different machine than the environment also does not open pages on its own local network, such as `localhost`, for an agent.
+An agent can never open T3 Code itself in your browser. A browser on a different machine than the environment also does not open pages on its own local network, such as `localhost`, for an agent, and pages in an agent tab cannot reach that network either.
+
+Safari cannot enforce that second part, so it works only with T3 Code running on the same computer, paired through its `localhost` address. For any other environment the popup shows **Not available**, and agents are told why.
+
+## Good to know
+
+- Agent tabs last until the browser quits. After a restart the agent opens a new one, and sites you allowed for a thread are asked about again; **Always allow** answers are kept.
+- In Firefox and Safari a snapshot includes a picture only while the agent's tab is the one in front. Otherwise the agent still gets the page's text and structure.
 
 ## Disconnect
 
