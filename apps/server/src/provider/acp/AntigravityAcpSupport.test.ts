@@ -549,6 +549,11 @@ describe("readAntigravityProfileMcpNames", () => {
       yield* addPlugin("on", { name: "on" });
       yield* addPlugin("shipoff", { name: "shipoff", disabled: true });
       yield* addPlugin("nomanifest");
+      yield* addPlugin("useroff", { name: "useroff" });
+      yield* fs.writeFileString(
+        path.join(profile, "config", "config.json"),
+        JSON.stringify({ plugins: { on: { enabled: null }, useroff: { enabled: false } } }),
+      );
 
       expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

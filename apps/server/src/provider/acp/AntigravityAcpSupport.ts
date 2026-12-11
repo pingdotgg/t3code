@@ -616,7 +616,10 @@ const decodeAntigravityPluginPreferences = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
       plugins: Schema.optional(
-        Schema.Record(Schema.String, Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({ enabled: Schema.optional(Schema.NullOr(Schema.Boolean)) }),
+        ),
       ),
     }),
   ),
@@ -630,7 +633,7 @@ const decodeAntigravityPluginManifest = Schema.decodeEffect(
 // `"disabled": true` unless config.json enables it.
 const isAntigravityPluginLoaded = Effect.fn("isAntigravityPluginLoaded")(function* (
   pluginDirectory: string,
-  enabled: boolean | undefined,
+  enabled: boolean | null | undefined,
 ) {
   if (enabled === false) return false;
   const fs = yield* FileSystem.FileSystem;
