@@ -1098,6 +1098,7 @@ export function DraftBlock(
                   project === undefined ? null : ProjectBadge(h, project),
                   h.span
                     .class("min-w-0 flex-1 truncate text-xs font-medium text-secondary-label")
+                    .attr("dir", project === undefined ? undefined : textDirection(project.title))
                     .children(project?.title ?? ""),
                   h.span
                     .class("ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end")
