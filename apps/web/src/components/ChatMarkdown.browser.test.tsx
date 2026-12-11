@@ -3,7 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
@@ -202,7 +202,7 @@ import {
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
-    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat";
+    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
@@ -212,6 +212,8 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
   });
+  // A failed expectation must not leave the reply reading for the next test.
+  onTestFinished(() => readAloudController.stop());
   await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
   // The read-aloud ::highlight rules match only under this marker, set before the first word.
   const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
@@ -231,6 +233,24 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
   ).toBe("STRONG");
   expect(painted("t3-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
+  // Only the list item has a range; its second paragraph must not light the first.
+  const stops = spoken.indexOf("The server stops");
+  await act(() => readAloudWords.emit({ start: stops, end: stops + 3 }));
+  expect(painted("t3-read-aloud-block")).toEqual(["The server stops."]);
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
+    "The server stops.",
+  );
+  // A tight item shows its words bare, so a quote under it must not take them.
+  const logs = spoken.indexOf("Check the logs");
+  await act(() => readAloudWords.emit({ start: logs, end: logs + 5 }));
+  expect(painted("t3-read-aloud-block")).toEqual(["Check the logs."]);
+  // The quote under it is its own block, though only the item has a range.
+  const docs = spoken.indexOf("Check the docs");
+  await act(() => readAloudWords.emit({ start: docs, end: docs + 5 }));
+  expect(painted("t3-read-aloud-block")).toEqual(["Check the docs."]);
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
+    "Check the docs.",
+  );
   readAloudController.stop();
   await reading;
   expect(marked()).toBe(false);

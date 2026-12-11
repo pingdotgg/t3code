@@ -76,6 +76,11 @@
   "d203713c8ff65b1e": "PR-y",
   "307416b42698c471": "Zgłoszenia",
   "9549028c19657d3b": "Workflow",
+  "875130258f1dc96e": [
+    "Nie udało się przesłać „",
+    ["name"],
+    "”. Sprawdź połączenie i spróbuj ponownie."
+  ],
   "f080d6e3b4b5fd44": ["Usuń załączniki, aż będzie ich co najwyżej ", ["max"], "."],
   "35325225704f953e": "Ponów albo usuń załącznik, którego wysyłka się nie powiodła",
   "3b7e9f240a52a34f": "This server does not support image uploads.",
@@ -10834,6 +10839,7 @@
   "69643c4709fff61e": [["hours"], " godz. ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " godz. ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Zgłoszenie",
   "bbb46141e6b2842e": "ID lub link",
   "b6696b946a92478c": [["name"], " (konfiguracja, przy dokończeniu)"],
   "28876a1af0f91aaf": [["name"], " (konfiguracja)"],
@@ -14342,6 +14348,7 @@
   "e530f384a0d19632": "Anuluj dyktowanie",
   "f03e8cc5b9869a42": "Zakończ dyktowanie",
   "27462e1470f4846e": "Przygotowywanie wejścia głosowego",
+  "af3f008d527296eb": "Zatrzymaj wejście głosowe",
   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "28e0e9951a3121ab": [["status"], ", dyktowanie do ", ["destination"]],

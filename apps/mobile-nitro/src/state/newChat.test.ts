@@ -20,7 +20,7 @@ const { enqueueNewChat } = vi.hoisted(() => ({
       readonly pullRequestReference?: string;
       readonly linkedIssue?: DraftLinkedIssue;
     }) => ({
-      _tag: "Queued" as const,
+      queued: true,
     }),
   ),
 }));
@@ -235,7 +235,9 @@ describe("threadOutbox pending issue links", () => {
     vi.doMock("./threads.ts", () => ({
       environmentThreadShells: { threadShellsAtom: shellsAtom },
       threadEnvironment: { startTurn: startTurnCommand, linkIssue: linkIssueCommand },
+      undeliveredThreadKeysAtom: Atom.make(new Set<string>()).pipe(Atom.keepAlive),
     }));
+    vi.doMock("../ui/uikit.ts", () => ({ alert: () => {} }));
     vi.doMock("./vcs.ts", () => ({ gitEnvironment: {} }));
     vi.doMock("../i18n/messages.ts", () => ({ m: String }));
 
@@ -300,7 +302,7 @@ describe("threadOutbox pending issue links", () => {
     });
 
     const outcome = await outbox.enqueueNewChat(chat);
-    expect(outcome).toEqual({ _tag: "Delivered" });
+    expect(outcome).toEqual({ queued: false });
     expect(registry.get(outbox.threadOutboxAtom)).toEqual([]);
     const persistedWhileLinking = await nextWriteMatching(
       (payload) => payload.chats?.length === 0 && (payload.pendingIssueLinks?.length ?? 0) === 1,
@@ -356,7 +358,7 @@ describe("threadOutbox pending issue links", () => {
     });
 
     const outcome = await outbox.enqueueNewChat(chat);
-    expect(outcome).toEqual({ _tag: "Delivered" });
+    expect(outcome).toEqual({ queued: false });
     await firstAttemptSettled.promise;
     expect(linkAttempts).toBe(1);
 
