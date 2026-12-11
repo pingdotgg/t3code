@@ -106,7 +106,8 @@ export function useVoiceInputController(input: {
     });
   }, [route.key, route.name, route.params, session]);
   const owns = global.ownerKey === input.ownerKey;
-  const state = owns ? global.state : IDLE_STATE;
+  const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
+  const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
   const isAvailable = global.isAvailable && (!global.isBusy || owns);
   const micVisible = isAvailable && input.ownerKey !== null && !input.hidden;
