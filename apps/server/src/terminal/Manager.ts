@@ -280,11 +280,11 @@ export class TerminalManager extends Context.Service<
 
     readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
-    /**
-     * Terminals running a command, from a process query made now rather than the last poll. Fails
-     * when the query does, so a caller about to end every terminal can treat that as busy.
-     */
-    readonly countBusyNow: Effect.Effect<number, TerminalSubprocessCheckError>;
+    /** Inspect processes now, then count any input or new shell since inspection as busy too. */
+    readonly inspectActivity: Effect.Effect<
+      { readonly countBusy: Effect.Effect<number> },
+      TerminalSubprocessCheckError
+    >;
 
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
@@ -4977,41 +4977,38 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
-  const countBusyNow = Effect.gen(function* () {
+  const inspectActivity = Effect.gen(function* () {
     const runningSessions = Effect.map(readManagerState, (state) =>
       [...state.sessions.values()].filter(
         (session): session is TerminalSessionState & { pid: number } =>
           session.status === "running" && Number.isInteger(session.pid),
       ),
     );
+    const mark = (session: TerminalSessionState) =>
+      `${session.pid}:${terminalActivityMark(session)}`;
     const running = yield* runningSessions;
-    if (running.length === 0) return 0;
-    const before = new Map(
-      running.map((session) => [session, `${session.pid}:${terminalActivityMark(session)}`]),
+    const idle = new Map(running.map((session) => [session, mark(session)]));
+    const countBusy = Effect.map(
+      runningSessions,
+      (sessions) => sessions.filter((session) => idle.get(session) !== mark(session)).length,
     );
+    if (running.length === 0) return { countBusy };
     const { inspector } = yield* acquireSubprocessInspector(
       platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
     );
     const inspect = yield* Effect.fromResult(inspector);
-    const idle = new Set<TerminalSessionState>();
     yield* Effect.forEach(
       running,
       (session) =>
         inspect(session.pid, session.shell).pipe(
           Effect.map((result) => {
-            if (!result.hasRunningSubprocess) idle.add(session);
+            if (result.hasRunningSubprocess) idle.delete(session);
           }),
         ),
       { discard: true },
     );
-    // The process table can predate input or a new shell that arrived during the inspection,
-    // so only a session unchanged since before it counts as idle.
-    return (yield* runningSessions).filter(
-      (session) =>
-        !idle.has(session) ||
-        before.get(session) !== `${session.pid}:${terminalActivityMark(session)}`,
-    ).length;
-  }).pipe(Effect.withSpan("terminal.countBusyNow"));
+    return { countBusy };
+  }).pipe(Effect.withSpan("terminal.inspectActivity"));
 
   return TerminalManager.of({
     open,
@@ -5030,7 +5027,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     hasActiveSubprocess,
     subscribe,
     listMetadata,
-    countBusyNow,
+    inspectActivity,
     subscribeMetadata,
   });
 });

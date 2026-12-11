@@ -1708,7 +1708,7 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
     assert.isFalse(yield* updateWaits);
 
     const wake = { ...run, id: RunId.make("held-queue:wake"), ordinal: 2 };
-    for (const status of ["running", "queued", "completed"] as const) {
+    for (const status of ["running", "waiting", "queued", "completed"] as const) {
       yield* store.apply({
         id: EventId.make(`held-queue:wake:${status}`),
         type: "run.updated",
@@ -1717,7 +1717,11 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
         payload: { ...wake, status },
       });
       assert.equal(yield* store.canStartQueuedRun(threadId), status === "queued");
-      assert.equal(yield* updateWaits, status !== "completed");
+      assert.equal(yield* updateWaits, status === "running" || status === "queued");
+      assert.equal(
+        (yield* store.getRecoveryThreadIds("waiting-work")).includes(threadId),
+        status === "waiting",
+      );
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
 
@@ -1736,6 +1740,10 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       }
       assert.include(plan.join("\n"), "orchestration_v2_projection_runs_recovery_idx");
     }
+    const background = traceSqlStatements();
+    yield* store.getRecoveryThreadIds("background-work").pipe(Effect.withTracer(background.tracer));
+    const plan = yield* queryPlan(background.statements[0]!);
+    assert.include(plan.join("\n"), "orchestration_v2_projection_turn_items_recovery_idx");
   }).pipe(Effect.provide(layerTest)),
 );
 

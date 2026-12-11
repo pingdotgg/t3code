@@ -45,7 +45,7 @@ backend.
 
 ## Automatic updates
 
-[`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) is the one answer to "may an update interrupt this server now". It reads each blocker from its owner (runs, workflows, schedules, terminals, recordings, devices, client and OS idle time) and treats a failed read as a blocker. Anything that replaces code under running work (the [`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts), future harness updaters) asks it instead of keeping its own rules.
+[`AutoUpdater`](../../apps/server/src/updates/AutoUpdater.ts) asks [`UpdateReadiness`](../../apps/server/src/updates/UpdateReadiness.ts) what a restart would interrupt. A failed read blocks the restart. Running turns and pending sign-ins share a database snapshot because a turn can end as it starts a sign-in.
 
 - Download any time; restart only when ready. The decision is made once, after every await before the point of no return (the relay hold included): re-read the setting, re-run readiness with fresh terminal inspection, then hand off to the launcher or the desktop commit with nothing awaited in between. Readiness never takes a lock or queues writes: a gate that held work back during the handoff lost terminal writes queued behind it.
 - Installing the desktop app stops every backend it runs, but a server can only check itself, so the desktop refuses an automatic commit while another backend (WSL) runs.

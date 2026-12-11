@@ -16,60 +16,13 @@ import { nextDueAt } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { automaticUpdateTimers } from "./updateTimers.ts";
 
-/**
- * `harness` replaces provider CLIs in place; `restart` restarts this server, which also ends
- * terminals, recordings, and device sessions.
- */
-export type UpdateKind = "harness" | "restart";
-
-export type UpdateBlockerKind =
-  | "running-work"
-  | "waiting-work"
-  | "background-work"
-  | "workflow"
-  | "scheduled-task"
-  | "terminal"
-  | "recording"
-  | "device-session"
-  | "recent-use"
-  | "unknown";
-
-export interface UpdateBlocker {
-  readonly kind: UpdateBlockerKind;
-  /** Plain English for logs and the waiting-update notice. */
-  readonly detail: string;
-}
-
-export interface UpdateReadinessResult {
-  readonly ready: boolean;
-  readonly blockers: ReadonlyArray<UpdateBlocker>;
-}
-
-export interface UpdateCheckOptions {
-  /**
-   * The update has waited past its deadline. Idle time, terminals, devices, background work, and
-   * scheduled tasks stop counting; turns (including ones waiting on an approval or question),
-   * sign-ins, workflows, and recordings still do.
-   */
-  readonly overdue?: boolean;
-  /**
-   * The check right before the point of no return: signals that are cached for cheap timer passes
-   * (terminal commands) are read fresh.
-   */
-  readonly final?: boolean;
-}
-
-/**
- * The one answer to "is it safe to update now, and if not, why". Every read comes from the
- * place that owns the state; a failed read is a blocker, never a guess that nothing runs.
- */
 export class UpdateReadiness extends Context.Service<
   UpdateReadiness,
   {
-    readonly check: (
-      kind: UpdateKind,
-      options?: UpdateCheckOptions,
-    ) => Effect.Effect<UpdateReadinessResult>;
+    readonly blockers: (options: {
+      readonly overdue: boolean;
+      readonly final: boolean;
+    }) => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("t3/updates/UpdateReadiness") {}
 
@@ -91,16 +44,6 @@ const make = Effect.gen(function* () {
       : plural(Math.round(Duration.toSeconds(idlePeriod)), "second", "seconds")
   }.`;
 
-  const unknown = (what: string) => (cause: unknown) =>
-    Effect.logWarning(`Update readiness could not read ${what}`, { cause }).pipe(
-      Effect.as<ReadonlyArray<UpdateBlocker>>([
-        { kind: "unknown", detail: `Could not check ${what}.` },
-      ]),
-    );
-
-  const threadsIn = (kind: ProjectionStore.ProjectionRecoveryKind) =>
-    projections.getRecoveryThreadIds(kind).pipe(Effect.map((ids) => new Set(ids).size));
-
   const sinceLastUse = Effect.gen(function* () {
     const sinceClient = yield* backgroundPolicy.sinceLastClientInteraction;
     // The desktop app reports the OS idle time, which also covers use outside T3 Code's window.
@@ -110,134 +53,86 @@ const make = Effect.gen(function* () {
       : sinceClient;
   });
 
-  const runBlockers = Effect.fn("UpdateReadiness.runBlockers")(
+  // A run can finish as it publishes a sign-in. Both sides must come from one snapshot.
+  const work = Effect.fn("UpdateReadiness.work")(
     function* (overdue: boolean) {
-      const blockers: Array<UpdateBlocker> = [];
+      const waiting = yield* projections.getRecoveryThreadIds("waiting-work");
+      const running = yield* projections.getRecoveryThreadIds("running-work");
+      const background = overdue ? [] : yield* projections.getRecoveryThreadIds("background-work");
+      const [workflows] = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM workflow_runs WHERE status = 'running'
+      `;
+      return {
+        waiting: waiting.length,
+        running: running.length,
+        background: background.length,
+        workflows: workflows?.count ?? 0,
+      };
+    },
+    sql.withTransaction,
+    NodeSqliteClient.readOnly,
+  );
+
+  const scheduledSoon = Effect.gen(function* () {
+    const next = yield* nextDueAt().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    if (Option.isNone(next)) return false;
+    const untilDue =
+      DateTime.toEpochMillis(next.value) - DateTime.toEpochMillis(yield* DateTime.now);
+    return untilDue <= Duration.toMillis(scheduledRunLookahead);
+  });
+
+  const blockers: UpdateReadiness["Service"]["blockers"] = Effect.fn("UpdateReadiness.blockers")(
+    function* ({ overdue, final }) {
+      // Inspect processes before SQLite, then include any terminal input accepted during the reads.
+      const inspection = final && !overdue ? yield* terminals.inspectActivity : undefined;
+      const scheduled = !overdue && (yield* scheduledSoon);
+      const { waiting, running, background, workflows } = yield* work(overdue);
+      const reasons: Array<string> = [];
+
+      if (!overdue && Duration.isLessThan(yield* sinceLastUse, idlePeriod)) {
+        reasons.push(recentUseDetail);
+      }
+      if (background > 0) {
+        reasons.push(
+          `${plural(background, "thread has", "threads have")} background work running.`,
+        );
+      }
+      if (waiting > 0) {
+        reasons.push(`${plural(waiting, "thread is", "threads are")} waiting for an answer.`);
+      }
+      if (running > 0) {
+        reasons.push(`${plural(running, "thread is", "threads are")} working.`);
+      }
+      if (workflows > 0) {
+        reasons.push(`${plural(workflows, "workflow is", "workflows are")} running.`);
+      }
+      if (scheduled) reasons.push("A scheduled task is due soon.");
+      if ((yield* browser.activeRecordings) > 0) {
+        reasons.push("A browser recording is running.");
+      }
       if (!overdue) {
-        const background = yield* threadsIn("background-work");
-        if (background > 0) {
-          blockers.push({
-            kind: "background-work",
-            detail: `${plural(background, "thread has", "threads have")} background work running.`,
-          });
+        const sessions = (yield* devices.state).sessions.length;
+        if (sessions > 0) {
+          reasons.push(`${plural(sessions, "device session is", "device sessions are")} open.`);
+        }
+        const busy = inspection
+          ? yield* inspection.countBusy
+          : (yield* terminals.listMetadata).filter((terminal) => terminal.hasRunningSubprocess)
+              .length;
+        if (busy > 0) {
+          reasons.push(`${plural(busy, "terminal is", "terminals are")} running a command.`);
         }
       }
-      // Never waived: a restart ends a sign-in in progress, and continuation cannot resume it.
-      const waiting = yield* threadsIn("waiting-work");
-      if (waiting > 0) {
-        blockers.push({
-          kind: "waiting-work",
-          detail: `${plural(waiting, "thread is", "threads are")} waiting for an answer.`,
-        });
-      }
-      // Last, so a turn started during the earlier reads is still seen.
-      const running = yield* threadsIn("running-work");
-      if (running > 0) {
-        blockers.push({
-          kind: "running-work",
-          detail: `${plural(running, "thread is", "threads are")} working.`,
-        });
-      }
-      return blockers;
+      return reasons;
     },
-    Effect.catchCause(unknown("running threads")),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not check update readiness", { cause }).pipe(
+        Effect.as(["Could not check update readiness."]),
+      ),
+    ),
   );
 
-  const workflowBlockers = sql<{ readonly count: number }>`
-    SELECT COUNT(*) AS count FROM workflow_runs WHERE status = 'running'
-  `.pipe(
-    NodeSqliteClient.readOnly,
-    Effect.map(([row]): ReadonlyArray<UpdateBlocker> => {
-      const count = row?.count ?? 0;
-      return count === 0
-        ? []
-        : [
-            {
-              kind: "workflow",
-              detail: `${plural(count, "workflow is", "workflows are")} running.`,
-            },
-          ];
-    }),
-    Effect.catchCause(unknown("workflows")),
-  );
-
-  const scheduledBlockers = Effect.gen(function* () {
-    const next = yield* nextDueAt().pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    if (Option.isNone(next)) return [];
-    const now = yield* DateTime.now;
-    const untilDue = DateTime.toEpochMillis(next.value) - DateTime.toEpochMillis(now);
-    return untilDue <= Duration.toMillis(scheduledRunLookahead)
-      ? [{ kind: "scheduled-task" as const, detail: "A scheduled task is due soon." }]
-      : [];
-  }).pipe(Effect.catchCause(unknown("scheduled tasks")));
-
-  const terminalBlockers = Effect.fn("UpdateReadiness.terminalBlockers")(
-    function* (final: boolean) {
-      const busy = final
-        ? yield* terminals.countBusyNow
-        : (yield* terminals.listMetadata).filter((terminal) => terminal.hasRunningSubprocess)
-            .length;
-      return busy === 0
-        ? []
-        : [
-            {
-              kind: "terminal" as const,
-              detail: `${plural(busy, "terminal is", "terminals are")} running a command.`,
-            },
-          ];
-    },
-    Effect.catchCause(unknown("terminals")),
-  );
-
-  const sessionBlockers = Effect.fn("UpdateReadiness.sessionBlockers")(
-    function* (overdue: boolean) {
-      const blockers: Array<UpdateBlocker> = [];
-      if ((yield* browser.activeRecordings) > 0) {
-        blockers.push({ kind: "recording", detail: "A browser recording is running." });
-      }
-      if (overdue) return blockers;
-      const sessions = (yield* devices.state).sessions.length;
-      if (sessions > 0) {
-        blockers.push({
-          kind: "device-session",
-          detail: `${plural(sessions, "device session is", "device sessions are")} open.`,
-        });
-      }
-      return blockers;
-    },
-    Effect.catchCause(unknown("recordings and devices")),
-  );
-
-  const check: UpdateReadiness["Service"]["check"] = Effect.fn("UpdateReadiness.check")(
-    function* (kind, options) {
-      const overdue = options?.overdue === true;
-      const restart = kind === "restart";
-      // The process-table read is the one slow step, so it runs first; every read after it is a
-      // SQLite round trip or in memory, and the caller hands off as soon as this returns.
-      const terminal = restart && !overdue ? yield* terminalBlockers(options?.final === true) : [];
-      const workflows = yield* workflowBlockers;
-      // A task that runs more often than the lookahead is always due soon; slots that pass
-      // during the restart run after boot, so past the deadline it stops holding the update.
-      const scheduled = overdue ? [] : yield* scheduledBlockers;
-      const idleFor = yield* sinceLastUse;
-      const recentlyUsed = Duration.isLessThan(idleFor, idlePeriod);
-      const runs = yield* runBlockers(overdue);
-      const sessions = restart ? yield* sessionBlockers(overdue) : [];
-      const blockers: Array<UpdateBlocker> = [
-        ...(recentlyUsed && !overdue
-          ? [{ kind: "recent-use" as const, detail: recentUseDetail }]
-          : []),
-        ...runs,
-        ...workflows,
-        ...scheduled,
-        ...sessions,
-        ...terminal,
-      ];
-      return { ready: blockers.length === 0, blockers };
-    },
-  );
-
-  return UpdateReadiness.of({ check });
+  return UpdateReadiness.of({ blockers });
 });
 
 export const layer = Layer.effect(UpdateReadiness, make);

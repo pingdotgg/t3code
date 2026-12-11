@@ -1246,13 +1246,16 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
       // An update about to end every terminal counts across threads, settle-scoped ones included.
-      expect(yield* manager.countBusyNow).toBe(2);
+      const inspection = yield* manager.inspectActivity;
+      expect(yield* inspection.countBusy).toBe(2);
       // A command typed into an idle shell while the process table is read counts as running.
       duringNextInspection = manager
         .write({ threadId: "thread-idle", terminalId: "idle", data: "sleep 60\n" })
         .pipe(Effect.orDie);
-      expect(yield* manager.countBusyNow).toBe(3);
-      expect(yield* manager.countBusyNow).toBe(2);
+      expect(yield* (yield* manager.inspectActivity).countBusy).toBe(3);
+      // The earlier inspection also sees input accepted after its process query completed.
+      expect(yield* inspection.countBusy).toBe(3);
+      expect(yield* (yield* manager.inspectActivity).countBusy).toBe(2);
     }),
   );
 

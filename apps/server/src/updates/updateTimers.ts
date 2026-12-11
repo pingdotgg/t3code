@@ -28,8 +28,6 @@ const FAST_TIMERS: typeof TIMERS = {
   deferralDeadline: Duration.minutes(5),
 };
 
-export type AutomaticUpdateTimers = typeof TIMERS;
-
 /** The one read of the fast-timers flag; a malformed value means the normal timers. */
 export const automaticUpdateTimers = Config.Boolean(AUTOMATIC_UPDATE_FAST_TIMERS_ENV).pipe(
   Config.withDefault(false),

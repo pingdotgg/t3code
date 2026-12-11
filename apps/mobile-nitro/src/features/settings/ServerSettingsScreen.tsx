@@ -635,7 +635,7 @@ export function ServerSettingsScreen() {
     );
   };
 
-  const toggle = (key: BooleanSettingKey, title: string, description: string) => {
+  const toggle = (key: BooleanSettingKey, title: string, description: string, disabled = false) => {
     const lockedReason = managed(key);
     const envOnlyNote =
       projectSelected &&
@@ -647,7 +647,7 @@ export function ServerSettingsScreen() {
         title={title}
         description={lockedReason ?? envOnlyNote}
         value={uniform(key)}
-        disabled={disabledFor(key)}
+        disabled={disabled || disabledFor(key)}
         onChange={(value) => write({ [key]: value } as ServerSettingsPatch)}
       />
     );
@@ -897,6 +897,7 @@ function MaintenanceSections(props: {
       | "keepAwakeWhileAgentsWork",
     title: string,
     description: string,
+    disabled?: boolean,
   ) => ReactNode;
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
@@ -942,6 +943,7 @@ function MaintenanceSections(props: {
                 ),
               )
             : m(msg("Only background services and the desktop app can update themselves.")),
+          !supportsAutomaticUpdates,
         )}
         {props.toggle(
           "continueThreadsAfterServerUpdate",
