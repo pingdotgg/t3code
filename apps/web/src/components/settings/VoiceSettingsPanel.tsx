@@ -4,6 +4,7 @@ import { m } from "~/i18n/messages";
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
+  installEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   linkEnvironmentSpeechModels,
@@ -36,6 +37,7 @@ import { createModelSelection, pickModelSelection } from "@t3tools/shared/model"
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
   cloudSpeechLanguages,
+  chooseSetupSpeechModel,
   recommendSpeechModels,
   speechModelDownloadPercent,
   type SpeechRecommendationRole,
@@ -957,12 +959,16 @@ function SpeechEngineRows({
 /** One line on the model the destination uses, so the default view never needs the browser. */
 function SpeechModelSummaryRow({
   prepared,
+  language,
   catalog: { status, models, run, controlsDisabled, requestedDownload },
 }: {
   prepared: PreparedConnection;
+  /** The person's dictation language setting, which picks the model offered before any is chosen. */
+  language: string;
   catalog: VoiceModels;
 }) {
   const gt = useGT();
+  const [preferred] = useState(preferredSpeechLanguages);
   if (!status) return null;
   const title = gt({ context: "speech-to-text model setting" })`Model`;
   if (!status.supported)
@@ -972,8 +978,20 @@ function SpeechModelSummaryRow({
         description={gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
       />
     );
+  // With nothing installed, offer what first-use setup would: a model that hears their language.
+  const setupChoice =
+    status.state === "missing-model"
+      ? chooseSetupSpeechModel(models, {
+          selectedModelId: status.modelId,
+          intent: language,
+          preferred,
+          benchmarkTier: status.benchmarkTier,
+        })
+      : null;
   const listed =
-    models.find((model) => model.active) ?? models.find((model) => model.id === status.modelId);
+    models.find((model) => model.active) ??
+    setupChoice?.model ??
+    models.find((model) => model.id === status.modelId);
   const model = {
     id: listed?.id ?? status.modelId,
     name: listed?.name ?? status.model,
@@ -1009,7 +1027,7 @@ function SpeechModelSummaryRow({
             onClick={() =>
               void run(
                 gt`Could not download the model`,
-                () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(prepared, model.id)),
+                () => runEnvironmentSpeech(installEnvironmentSpeechModel(prepared, model.id)),
                 model.id,
               )
             }
@@ -1675,7 +1693,13 @@ export function VoiceSettingsPanel() {
             }
           />
         )}
-        {prepared ? <SpeechModelSummaryRow prepared={prepared} catalog={catalog} /> : null}
+        {prepared ? (
+          <SpeechModelSummaryRow
+            prepared={prepared}
+            language={settings.speechLanguage}
+            catalog={catalog}
+          />
+        ) : null}
         {!destination.cloudProvider && !destination.device && catalog.loading ? (
           <SettingsRow
             title={gt`Language`}

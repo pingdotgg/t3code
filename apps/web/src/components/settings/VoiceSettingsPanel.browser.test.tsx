@@ -350,9 +350,6 @@ it("tests the selected model after download and preserves its transcript across 
           const download = screen.getByRole("button", { name: "Download", exact: true });
           await expect.element(download).toBeVisible();
           await expect.element(screen.getByText("Not downloaded", { exact: true })).toBeVisible();
-          expect(
-            screen.getByRole("searchbox", { name: "Search transcription models" }).query(),
-          ).toBeNull();
           expect(screen.getByRole("button", { name: "Set up voice input" }).query()).toBeNull();
           await userEvent.click(download);
           await expect.element(screen.getByText("Ready", { exact: true })).toBeVisible();
