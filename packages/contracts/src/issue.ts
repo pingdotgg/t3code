@@ -671,6 +671,22 @@ export const IssueTrackerScope = Schema.Struct({
 });
 export type IssueTrackerScope = typeof IssueTrackerScope.Type;
 
+/** How many scopes one scope search returns at most; refine the query to narrow further. */
+export const MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS = 100;
+
+/**
+ * A query across every scope the connected account can reach, not just the ones a listing
+ * already fetched. The tracker matches the text against its own keys and names.
+ */
+export const IssueTrackerScopeSearchInput = Schema.Struct({
+  tracker: IssueTrackerKind,
+  /** The account to search with; absent for a tracker's first. */
+  accountId: Schema.optionalKey(IssueTrackerAccountId),
+  /** Free text the tracker matches against scope keys and names. */
+  query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+});
+export type IssueTrackerScopeSearchInput = typeof IssueTrackerScopeSearchInput.Type;
+
 /**
  * A standalone tracker as the settings page sees it: the descriptor, whether a credential is
  * stored and still works, and the scopes it can reach. `scopes` is empty until connected.

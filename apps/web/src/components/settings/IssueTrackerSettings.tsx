@@ -12,7 +12,7 @@ import {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, type ElementType } from "react";
+import { useDeferredValue, useState, type ElementType } from "react";
 import type {
   EnvironmentId,
   IssueTrackerConnection,
@@ -23,17 +23,17 @@ import type {
 import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
-import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
+import { TrackerScopePicker } from "./TrackerScopePicker";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -364,58 +364,81 @@ function ProjectBindings({
         title={gt`Projects`}
         description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
       />
-      {projects.map((project) => {
-        // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
-        const value = bound(project.id);
-        const options = issueTrackerScopeOptions(tracker, value);
-        return (
-          <SettingsRow
-            key={project.id}
-            title={project.title}
-            control={
-              <Select
-                multiple
-                value={[...value]}
-                disabled={busy}
-                onValueChange={(next) => void change(project.id, next)}
-              >
-                <SelectTrigger
-                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-                  className="w-full @min-[32rem]/settings-row:w-56"
-                  size="sm"
-                >
-                  <SelectValue>
-                    {value.length === 0
-                      ? gt`Not bound`
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {options.map((scope) => (
-                    <SelectItem
-                      key={scope.key}
-                      value={scope.key}
-                      disabled={!scope.addable}
-                      // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
-                      data-selected={undefined}
-                    >
-                      <span className="flex items-center gap-2">
-                        <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-        );
-      })}
+      {projects.map((project) => (
+        <ProjectBindingRow
+          key={project.id}
+          environmentId={environmentId}
+          tracker={tracker}
+          project={project}
+          value={bound(project.id)}
+          disabled={busy}
+          onChange={(next) => void change(project.id, next)}
+        />
+      ))}
     </>
+  );
+}
+
+/**
+ * One project's binding row. Owns the search query so the tracker can be asked for the whole
+ * set on each keystroke; the picker shows the probed scopes filtered locally until the answer
+ * arrives, and stays non-blocking meanwhile.
+ */
+function ProjectBindingRow({
+  environmentId,
+  tracker,
+  project,
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly tracker: IssueTrackerConnection;
+  readonly project: EnvironmentProject;
+  readonly value: ReadonlyArray<string>;
+  readonly disabled: boolean;
+  readonly onChange: (next: ReadonlyArray<string>) => void;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const deferred = useDeferredValue(query.trim());
+  const search = useEnvironmentQuery(
+    deferred.length === 0
+      ? null
+      : issueTrackerEnvironment.searchScopes({
+          environmentId,
+          input: {
+            tracker: tracker.tracker,
+            ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
+            query: deferred,
+          },
+        }),
+  );
+  const probed = issueTrackerScopeOptions(tracker, value);
+  const probedKeys = new Set(probed.map((scope) => scope.key));
+  const extras = issueTrackerScopeOptions(
+    tracker,
+    value,
+    (search.data ?? []).filter((scope) => !probedKeys.has(scope.key)),
+  ).filter((scope) => !probedKeys.has(scope.key));
+  const options = [...probed, ...extras];
+  return (
+    <SettingsRow
+      title={project.title}
+      control={
+        <TrackerScopePicker
+          options={options}
+          value={value}
+          disabled={disabled}
+          onValueChange={onChange}
+          query={query}
+          onQueryChange={setQuery}
+          searching={search.isPending}
+          scopeNoun={tracker.scopeNoun}
+          ariaLabel={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
+        />
+      }
+    />
   );
 }
 

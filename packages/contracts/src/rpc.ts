@@ -240,6 +240,8 @@ import {
   IssueTrackerConnection,
   IssueTrackerConnectionError,
   IssueTrackerConnectionList,
+  IssueTrackerScope,
+  IssueTrackerScopeSearchInput,
   IssueUnavailableError,
   IssueUpdateInput,
   ThreadIssueKey,
@@ -758,6 +760,7 @@ export const WS_METHODS = {
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
+  issueTrackersSearchScopes: "issueTrackers.searchScopes",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1671,6 +1674,16 @@ const WsIssueTrackersConnectRpc = Rpc.make(WS_METHODS.issueTrackersConnect, {
 const WsIssueTrackersBindProjectRpc = Rpc.make(WS_METHODS.issueTrackersBindProject, {
   payload: IssueTrackerBindProjectInput,
   success: Schema.Void,
+  error: IssueTrackerRpcError,
+});
+
+/**
+ * Reads every scope the connected account can reach that matches the query, not just the ones a
+ * connection status already fetched. At most `MAX_ISSUE_TRACKER_SCOPE_SEARCH_RESULTS`.
+ */
+const WsIssueTrackersSearchScopesRpc = Rpc.make(WS_METHODS.issueTrackersSearchScopes, {
+  payload: IssueTrackerScopeSearchInput,
+  success: Schema.Array(IssueTrackerScope),
   error: IssueTrackerRpcError,
 });
 
@@ -2710,6 +2723,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
+  WsIssueTrackersSearchScopesRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,

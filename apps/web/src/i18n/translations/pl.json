@@ -24982,5 +24982,7 @@
   "5d17cc8341b19ee1": "Link do wątku",
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
-  "4412f47232ce48f8": "Przekaż"
+  "4412f47232ce48f8": "Przekaż",
+  "94f50e8b010fc2a3": ["Szukaj: ", ["scope"]],
+  "8339fc19b56baaaa": ["Szukaj: ", ["scope"], "…"]
 }

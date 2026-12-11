@@ -344,6 +344,20 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           })),
         ),
 
+      // Searches the whole site, so a project beyond the probed page is still found.
+      searchScopes: (credential, query) =>
+        jira
+          .searchProjects(credential, query)
+          .pipe(
+            Effect.map((projects) =>
+              projects.flatMap((project) =>
+                project.key.trim() && project.name.trim()
+                  ? [{ key: project.key, name: project.name }]
+                  : [],
+              ),
+            ),
+          ),
+
       getViewer: () => jira.myself().pipe(Effect.map((me) => toActor(me).login)),
 
       listIssues: Effect.fn("JiraIssueTracker.listIssues")(function* (input) {
