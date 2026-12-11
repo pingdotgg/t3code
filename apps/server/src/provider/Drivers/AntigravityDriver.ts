@@ -107,7 +107,6 @@ import {
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
@@ -127,17 +126,6 @@ const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
-
-function formatLoginStderrDetail(stderr: string): string | undefined {
-  const lines = stderr
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
-    .split(/\r?\n/u)
-    .map((line) => line.replace(/https?:\/\/\S+/gu, "[url]").trim())
-    .filter((line) => line.length > 0);
-  if (lines.length === 0) return undefined;
-  const summary = lines.slice(-3).join(" ");
-  return summary.length > 300 ? `${summary.slice(0, 299).trimEnd()}…` : summary;
-}
 
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
   "downloading",
@@ -628,7 +616,8 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
-      authOverride?: Partial<AntigravityAuthConfig>,
+      // `--login` keeps the SSH hint on every release; sessions need it only on old runtimes.
+      spoofSshConnection?: boolean,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -657,12 +646,10 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const spoofSshConnection =
-        authOverride?.spoofSshConnection ?? antigravityNeedsSshForFileStorage(executable.version);
       const effectiveAuth: AntigravityAuthConfig = {
         ...auth,
-        ...authOverride,
-        ...(spoofSshConnection ? { spoofSshConnection: true } : {}),
+        spoofSshConnection:
+          spoofSshConnection ?? antigravityNeedsSshForFileStorage(executable.version),
       };
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
@@ -876,9 +863,7 @@ export const AntigravityDriver: ProviderDriver<
     const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(function* (input: {
       readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
     }) {
-      if (auth.authMethod !== "oauth-personal") {
-        return undefined;
-      }
+      if (auth.authMethod !== "oauth-personal") return undefined;
       const cwd = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-login-" })
         .pipe(
@@ -891,9 +876,7 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, {
-        spoofSshConnection: true,
-      });
+      const { spawn } = yield* prepareSpawn(cwd, processEnvironment, undefined, true);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
@@ -930,14 +913,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
         Effect.forkScoped,
       );
-      const stderrFiber = yield* collectUint8StreamText({
-        stream: child.stderr,
-        maxBytes: 4_096,
-      }).pipe(
-        Effect.map((collected) => collected.text),
-        Effect.orElseSucceed(() => ""),
-        Effect.forkScoped,
-      );
+      yield* Stream.runDrain(child.stderr).pipe(Effect.ignore, Effect.forkScoped);
       return {
         submit: (response: string) => Deferred.succeed(code, response).pipe(Effect.asVoid),
         completed: Effect.gen(function* () {
@@ -951,14 +927,8 @@ export const AntigravityDriver: ProviderDriver<
             Effect.mapError((cause) => failed("Antigravity sign-in stopped unexpectedly.", cause)),
           );
           if (Number(exitCode) !== 0) {
-            const stderrText = yield* Fiber.join(stderrFiber).pipe(
-              Effect.timeoutOption("2 seconds"),
-              Effect.map(Option.getOrElse(() => "")),
-            );
-            const stderrDetail = formatLoginStderrDetail(stderrText);
             return yield* failed(
               "Antigravity could not finish Google sign-in. Start sign-in again.",
-              stderrDetail ? new Error(stderrDetail) : undefined,
             );
           }
         }),

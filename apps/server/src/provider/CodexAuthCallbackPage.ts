@@ -1,7 +1,4 @@
-import {
-  providerAuthReturnUrl,
-  type ProviderAuthReturnUrlOptions,
-} from "@t3tools/shared/providerAuthReturnUrl";
+import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 
 export const codexAuthReturnUrl = providerAuthReturnUrl;
 
@@ -16,9 +13,8 @@ export function codexAuthCallbackPage(
   success: boolean,
   returnUrl: string | undefined,
   nonce: string,
-  options?: ProviderAuthReturnUrlOptions,
 ) {
-  const destination = codexAuthReturnUrl(returnUrl, options);
+  const destination = codexAuthReturnUrl(returnUrl);
   const title = success ? "You're signed in" : "Sign-in couldn't finish";
   const description = success
     ? destination

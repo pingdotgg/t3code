@@ -3,11 +3,7 @@ import * as NodeHttp from "node:http";
 import { describe, expect, it } from "vite-plus/test";
 import { codexAuthDeliveryUrl, readCodexAuthDelivery } from "@t3tools/shared/codexAuthHandoff";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
-import {
-  receiveCodexAuthCallback,
-  receiveProviderAuthCallback,
-  cancelCodexAuthCallback,
-} from "./CodexAuthCallback.ts";
+import { receiveCodexAuthCallback, cancelCodexAuthCallback } from "./CodexAuthCallback.ts";
 
 // Holds every probe socket until all ports are read, so one call never returns the same port twice.
 async function freePorts(count: number) {
@@ -131,45 +127,6 @@ describe("desktop Codex callback helper", () => {
           return true;
         }),
       ).toBe(callback(authorizationUrl));
-    }
-  });
-  it("receives localhost provider callbacks without rewriting redirect_uri and rejects portless or privileged ports", async () => {
-    const port = await freePort();
-    const state = "b".repeat(32);
-    const redirectUri = `http://localhost:${port}/auth/callback`;
-    const authUrl = new URL("https://accounts.example.com/oauth/authorize");
-    authUrl.search = new URLSearchParams({
-      response_type: "code",
-      redirect_uri: redirectUri,
-      state,
-    }).toString();
-    const expected = `${redirectUri}?state=${state}&code=provider-code`;
-    let openedUrl = "";
-    const received = await receiveProviderAuthCallback(authUrl.toString(), async (url) => {
-      openedUrl = url;
-      const response = await fetch(expected);
-      expect(response.status).toBe(200);
-      return true;
-    });
-    expect(openedUrl).toBe(authUrl.toString());
-    expect(received).toBe(expected);
-
-    for (const badRedirect of [
-      "http://127.0.0.1/auth/callback",
-      "http://127.0.0.1:80/auth/callback",
-      "http://127.0.0.1:443/auth/callback",
-      "http://localhost:80/auth/callback",
-      "https://example.com/auth/callback",
-    ]) {
-      const invalid = new URL("https://accounts.example.com/oauth/authorize");
-      invalid.search = new URLSearchParams({
-        response_type: "code",
-        redirect_uri: badRedirect,
-        state,
-      }).toString();
-      await expect(
-        receiveProviderAuthCallback(invalid.toString(), async () => true),
-      ).rejects.toThrow("Invalid provider sign-in request.");
     }
   });
 });

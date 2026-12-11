@@ -294,18 +294,21 @@ function turnFailure(
       }),
     );
   }
+  if (
+    apiError === null
+      ? UNAUTHENTICATED_ERROR.test(text)
+      : apiError[1] === "401" || apiError[3] === "UNAUTHENTICATED"
+  ) {
+    return reusable(
+      makeProviderFailure({
+        class: "permission_error",
+        message: "Your Antigravity sign-in expired. Sign in again in Settings, then retry this turn.",
+        code: "UNAUTHENTICATED",
+        retryable: false,
+      }),
+    );
+  }
   if (apiError === null) {
-    if (UNAUTHENTICATED_ERROR.test(text)) {
-      return reusable(
-        makeProviderFailure({
-          class: "permission_error",
-          message:
-            "Your Antigravity sign-in expired or could not be refreshed. Sign in again in Settings, then retry this turn.",
-          code: "UNAUTHENTICATED",
-          retryable: false,
-        }),
-      );
-    }
     return reusable(
       makeProviderFailure({
         class: "provider_error",
@@ -314,17 +317,6 @@ function turnFailure(
     );
   }
   const [, httpStatus, message, status] = apiError;
-  if (httpStatus === "401" || status === "UNAUTHENTICATED") {
-    return reusable(
-      makeProviderFailure({
-        class: "permission_error",
-        message:
-          "Your Antigravity sign-in expired or could not be refreshed. Sign in again in Settings, then retry this turn.",
-        code: status ?? "UNAUTHENTICATED",
-        retryable: false,
-      }),
-    );
-  }
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;

@@ -267,17 +267,6 @@ it.live("rejects a non-loopback redirect returned by the Codex callback listener
       .pipe(Effect.result);
     assert.strictEqual(result._tag, "Failure");
     assert.strictEqual(h.changed(), 0);
-    // A failed callback forward must not wedge the flow into an "already sent" state.
-    const retryResult = yield* h.controller
-      .complete("owner", {
-        flowId: started.flowId!,
-        callbackUrl: callbackUrl.toString(),
-      })
-      .pipe(Effect.result);
-    assert.strictEqual(retryResult._tag, "Failure");
-    if (retryResult._tag === "Failure") {
-      assert.notInclude(retryResult.failure.detail, "already sent");
-    }
     yield* h.controller.cancel("owner", started.flowId!);
   }).pipe(Effect.scoped, provide),
 );

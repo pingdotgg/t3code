@@ -9,10 +9,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { ProviderCredentialError } from "@t3tools/provider-core/server/errors";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -26,7 +23,6 @@ import * as Stream from "effect/Stream";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
-import { AcpRegistryAdapterV2Driver } from "./adapter.ts";
 import {
   AcpRegistryDriver,
   applyAcpRegistryLiveConfiguration,
@@ -34,7 +30,6 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
-import { makeAcpRegistryEnvCredentialStore } from "./envCredentialStore.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -1048,225 +1043,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         expect(invalidations).toBe(1);
         yield* instance.snapshot.refresh;
         expect(Option.isSome(yield* Fiber.join(upgraded))).toBe(true);
-      }),
-  );
-
-  it.effect(
-    "enables canLogout when saved env credentials exist for an agent without native logout and clears it on logout",
-    () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-env-" });
-        const agentPath = path.join(directory, "agent.mjs");
-        const modelsPath = path.join(directory, "models.json");
-        yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
-        yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["model-a", "model-b"]));
-
-        const instanceId = ProviderInstanceId.make("acpRegistry_env_logout");
-        const instance = yield* AcpRegistryDriver.create({
-          instanceId,
-          displayName: identity.displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ agentId: "test-agent" }),
-        }).pipe(
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
-            ...catalogWithInspection({
-              status: "ready",
-              agentId: "test-agent",
-              version: "1.0.0",
-              distribution: "npx",
-            }),
-            resolve: (_settings, _cwd, env) =>
-              Effect.succeed({
-                distribution: "npx" as const,
-                spawn: {
-                  command: process.execPath,
-                  args: [agentPath, modelsPath],
-                  ...(env === undefined ? {} : { env }),
-                },
-              }),
-          }),
-        );
-
-        const waitForSnapshot = (predicate: (snapshot: ServerProvider) => boolean) =>
-          instance.snapshot.streamChanges.pipe(
-            Stream.filter(predicate),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-
-        const initialProbed = yield* waitForSnapshot((snapshot) =>
-          snapshot.models.some((model) => model.slug === "model-a"),
-        );
-        yield* instance.snapshot.refresh;
-        expect(Option.isSome(yield* Fiber.join(initialProbed))).toBe(true);
-        expect((yield* instance.snapshot.getSnapshot).auth.canLogout).toBe(false);
-
-        const envStore = yield* makeAcpRegistryEnvCredentialStore(instanceId);
-        yield* envStore.mergeAndSave({ TEST_API_KEY: "valid-key" });
-
-        const logoutEnabled = yield* waitForSnapshot(
-          (snapshot) => snapshot.auth.canLogout === true,
-        );
-        yield* instance.snapshot.refresh;
-        expect(Option.isSome(yield* Fiber.join(logoutEnabled))).toBe(true);
-        expect((yield* instance.snapshot.getSnapshot).auth.canLogout).toBe(true);
-
-        yield* instance.auth!.logout(Effect.void);
-        expect((yield* instance.snapshot.getSnapshot).auth.canLogout).toBe(false);
-        expect(yield* envStore.hasStored).toBe(false);
-
-        yield* envStore.mergeAndSave({ TEST_API_KEY: "valid-key-2" });
-        expect(yield* envStore.hasStored).toBe(true);
-        yield* instance.acpSessionManagement!.logout(directory);
-        expect(yield* envStore.hasStored).toBe(false);
-      }),
-  );
-
-  it.effect(
-    "fails closed instead of re-exposing ambient host env when saved env credentials cannot be read",
-    () =>
-      Effect.gen(function* () {
-        const baseHost = yield* ProviderHost.ProviderHost;
-        let stored: Uint8Array | undefined = new TextEncoder().encode(
-          JSON.stringify({ version: 2, vars: {}, cleared: ["SECRET_API_KEY"] }),
-        );
-        let failReads = true;
-        let allowReady = true;
-        const customHost = {
-          ...baseHost,
-          credentials: () =>
-            Effect.succeed({
-              binding: { owner: "t3" as const, key: "acp-registry-env:fail-closed-test" },
-              get: Effect.suspend(() =>
-                failReads
-                  ? Effect.fail(
-                      new ProviderCredentialError({
-                        operation: "get",
-                        cause: new Error("storage unavailable"),
-                      }),
-                    )
-                  : Effect.succeed(Option.fromUndefinedOr(stored)),
-              ),
-              set: (bytes: Uint8Array) =>
-                Effect.sync(() => {
-                  stored = bytes;
-                }),
-              remove: Effect.sync(() => {
-                stored = undefined;
-              }),
-            }),
-        };
-        const instanceId = ProviderInstanceId.make("acpRegistry_fail_closed");
-        const inspectedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
-        const resolvedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
-        const catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"] = {
-          ...catalogWithInspection({
-            status: "ready",
-            agentId: "test-agent",
-            version: "1.0.0",
-            distribution: "npx",
-          }),
-          inspect: (_settings, env) =>
-            Effect.sync(() => {
-              inspectedEnvs.push(env);
-              return allowReady
-                ? {
-                    status: "ready" as const,
-                    agentId: "test-agent",
-                    version: "1.0.0",
-                    distribution: "npx" as const,
-                  }
-                : {
-                    status: "unprepared" as const,
-                    agentId: "test-agent",
-                    version: "1.0.0",
-                    distribution: "binary" as const,
-                  };
-            }),
-          resolve: (_settings, _cwd, env) =>
-            Effect.sync(() => {
-              resolvedEnvs.push(env);
-            }).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new AcpRegistrySupport.AcpRegistryError({
-                    reason: "probe_failed",
-                    detail: "Unexpected resolve during fail-closed test.",
-                  }),
-                ),
-              ),
-            ),
-        };
-        const hostEnv = { PATH: "/usr/bin", SECRET_API_KEY: "ambient-host-secret" };
-
-        const adapterCreateFailed = yield* AcpRegistryAdapterV2Driver.create({
-          instanceId,
-          displayName: identity.displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ agentId: "test-agent" }),
-        }).pipe(
-          Effect.provideService(ProviderHost.ProviderHost, customHost),
-          Effect.provideService(HostProcess.Environment, hostEnv),
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
-          Effect.result,
-        );
-        expect(adapterCreateFailed._tag).toBe("Failure");
-        if (adapterCreateFailed._tag === "Failure") {
-          expect(adapterCreateFailed.failure._tag).toBe("ProviderAdapterDriverCreateError");
-        }
-
-        const instance = yield* AcpRegistryDriver.create({
-          instanceId,
-          displayName: identity.displayName,
-          enabled: true,
-          environment: [],
-          config: decodeSettings({ agentId: "test-agent" }),
-        }).pipe(
-          Effect.provideService(ProviderHost.ProviderHost, customHost),
-          Effect.provideService(HostProcess.Environment, hostEnv),
-          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
-        );
-
-        yield* instance.snapshot.refresh;
-        const failedSnapshot = yield* instance.snapshot.getSnapshot;
-        expect(failedSnapshot.status).toBe("error");
-        expect(failedSnapshot.installed).toBe(false);
-        expect(inspectedEnvs.some((env) => env?.SECRET_API_KEY !== undefined)).toBe(false);
-        expect(inspectedEnvs).toEqual([]);
-        expect(resolvedEnvs).toEqual([]);
-
-        const listResult = yield* instance
-          .acpSessionManagement!.listSessions({ cwd: process.cwd() })
-          .pipe(Effect.result);
-        expect(listResult._tag).toBe("Failure");
-        if (listResult._tag === "Failure") {
-          expect(listResult.failure.reason).toBe("probe_failed");
-        }
-        expect(resolvedEnvs).toEqual([]);
-
-        failReads = false;
-        allowReady = false;
-        stored = new TextEncoder().encode("{corrupt json");
-        yield* instance.snapshot.refresh;
-        const corruptSnapshot = yield* instance.snapshot.getSnapshot;
-        expect(corruptSnapshot.status).toBe("error");
-        expect(corruptSnapshot.installed).toBe(false);
-        expect(inspectedEnvs).toEqual([]);
-        expect(resolvedEnvs).toEqual([]);
-
-        yield* instance.auth!.logout(Effect.void);
-        expect(stored).toBeUndefined();
-        expect(resolvedEnvs).toEqual([]);
-        expect((yield* instance.snapshot.getSnapshot).status).toBe("warning");
-
-        stored = new TextEncoder().encode("{corrupt json");
-        yield* instance.acpSessionManagement!.logout(process.cwd());
-        expect(stored).toBeUndefined();
-        expect(resolvedEnvs).toEqual([]);
       }),
   );
 });

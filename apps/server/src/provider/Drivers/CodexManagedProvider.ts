@@ -148,28 +148,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
               operation: "models",
               detail: "The ChatGPT connection changed while checking Codex. Retry.",
             });
-          const fetchModels = (accessToken: string) =>
-            chatGptModels(accessToken, draft.models).pipe(
-              Effect.provideService(HttpClient.HttpClient, http),
-            );
-          const models = yield* fetchModels(credentials.accessToken).pipe(
-            Effect.catchIf(
-              (error) => error._tag === "ChatGptCatalogError" && error.status === 401,
-              () =>
-                Effect.gen(function* () {
-                  const renewed = yield* runtime.auth.refresh({
-                    expectedProfileKey: effective.revision,
-                    staleAccessToken: credentials.accessToken,
-                  });
-                  if ((yield* runtime.auth.profileKey(renewed)) !== effective.revision)
-                    return yield* new ProviderSetupError({
-                      instanceId,
-                      operation: "models",
-                      detail: "The ChatGPT connection changed while checking Codex. Retry.",
-                    });
-                  return yield* fetchModels(renewed.accessToken);
-                }),
-            ),
+          const models = yield* chatGptModels(credentials.accessToken, draft.models).pipe(
+            Effect.provideService(HttpClient.HttpClient, http),
           );
           return { ...draft, models };
         }),

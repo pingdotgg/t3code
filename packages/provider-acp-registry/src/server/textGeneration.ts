@@ -1,4 +1,4 @@
-import { TextGenerationError, type ProviderSetupError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -22,9 +22,7 @@ const TIMEOUT = "3 minutes";
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
-  input: Omit<AcpRegistryConfigurationProbeInput, "cwd"> & {
-    readonly getEnvironment?: Effect.Effect<NodeJS.ProcessEnv, ProviderSetupError>;
-  },
+  input: Omit<AcpRegistryConfigurationProbeInput, "cwd">,
 ) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -33,8 +31,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
   const run: TextGenerationOperations.Runner = Effect.fn("AcpRegistryTextGeneration.run")(
     function* (request) {
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
-      const environment = input.getEnvironment ? yield* input.getEnvironment : input.environment;
-      const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, environment, cwd });
+      const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, cwd });
       // ACP replaces and clears messages by ID, so each message keeps its own text.
       const messages = yield* Ref.make(new Map<string, string>());
       const setMessage = (messageId: string, next: (text: string) => string) =>

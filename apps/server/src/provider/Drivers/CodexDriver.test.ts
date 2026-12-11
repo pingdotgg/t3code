@@ -131,18 +131,13 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 it.layer(layerTest)("CodexDriver", (it) => {
-  const checkManagedAccount = (
-    replacementTiming: "unchanged" | "during-probe" | "during-catalog-401",
-  ) =>
+  const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
       const credentials = new Map<string, Uint8Array>();
       const catalogTokens: Array<string | undefined> = [];
-      let tokenExchangeRequests = 0;
       const probeEntered = yield* Deferred.make<void>();
       const resumeProbe = yield* Deferred.make<void>();
-      const catalogEntered = yield* Deferred.make<void>();
-      const resumeCatalog = yield* Deferred.make<void>();
       const secrets = ServerSecretStore.ServerSecretStore.of({
         get: (key) => Effect.sync(() => Option.fromUndefinedOr(credentials.get(key))),
         set: (key, value) =>
@@ -273,27 +268,12 @@ it.layer(layerTest)("CodexDriver", (it) => {
           yield* replaceAccount;
           yield* Deferred.succeed(resumeProbe, undefined);
         }
-        if (replacementTiming === "during-catalog-401") {
-          yield* Deferred.await(catalogEntered);
-          yield* replaceAccount;
-          yield* Deferred.succeed(resumeCatalog, undefined);
-        }
         const restored = yield* Fiber.join(refresh);
         if (replacementTiming === "during-probe") {
           expect(catalogTokens).toEqual([]);
           expect(restored.models).toEqual([]);
           expect(restored.auth.email).toBe("replacement@example.test");
           expect(restored.auth.profileId).toBe("oaiapp_replacement");
-          return;
-        }
-        if (replacementTiming === "during-catalog-401") {
-          expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
-          expect(tokenExchangeRequests).toBe(0);
-          expect(restored.models).toEqual([]);
-          expect(restored.auth.email).toBe("replacement@example.test");
-          expect(restored.auth.profileId).toBe("oaiapp_replacement");
-          const savedAfter = Option.getOrThrow(yield* store.get);
-          expect(new TextDecoder().decode(savedAfter)).toContain("replacement-refresh");
           return;
         }
         expect(catalogTokens).toEqual(["Bearer dummy-owned-access"]);
@@ -350,27 +330,14 @@ it.layer(layerTest)("CodexDriver", (it) => {
         Effect.provideService(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
-            Effect.gen(function* () {
+            Effect.sync(() => {
               expect([
                 "https://auth.openai.com/.well-known/openid-configuration",
-                "https://auth.openai.com/api/accounts/oauth/token",
                 "https://auth.openai.com/revoke",
                 "https://api.openai.com/v1/models",
               ]).toContain(request.url);
-              if (request.url.endsWith("/oauth/token")) {
-                tokenExchangeRequests += 1;
-                return HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({ error: "invalid_grant" }, { status: 400 }),
-                );
-              }
               if (request.url.endsWith("/models")) {
                 catalogTokens.push(request.headers.authorization);
-                if (replacementTiming === "during-catalog-401") {
-                  yield* Deferred.succeed(catalogEntered, undefined);
-                  yield* Deferred.await(resumeCatalog);
-                  return HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }));
-                }
                 return HttpClientResponse.fromWeb(request, Response.json({ models: [] }));
               }
               return HttpClientResponse.fromWeb(
@@ -392,7 +359,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.scoped);
   // regression: a sign-in that replaces the account mid-probe must not label the old
   // account's catalog with the new identity.
-  it.effect.each(["unchanged", "during-probe", "during-catalog-401"] as const)(
+  it.effect.each(["unchanged", "during-probe"] as const)(
     "managed catalog keeps its account label and token together: %s",
     checkManagedAccount,
   );

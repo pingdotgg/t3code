@@ -27,13 +27,11 @@ const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
 export function AddCodexAccountDialog({
   environmentId,
   onClose,
-  onDismiss,
   renderSetup,
   onAccountCreated,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onClose: () => void;
-  readonly onDismiss?: ((instanceId: ProviderInstanceId) => void) | undefined;
   // Told when the account is created; the dialog then runs its own sign-in.
   readonly onAccountCreated?:
     | ((instanceId: ProviderInstanceId, displayName: string) => void)
@@ -84,16 +82,11 @@ export function AddCodexAccountDialog({
     setPending(false);
   };
 
-  const handleDismiss = () => {
-    if (instanceId && !connected) onDismiss?.(instanceId);
-    onClose();
-  };
-
   return (
     <Dialog
       open={!connected}
       onOpenChange={(open) => {
-        if (!open) handleDismiss();
+        if (!open) onClose();
       }}
       onOpenChangeComplete={(open) => {
         if (!open && connected) onClose();
@@ -139,7 +132,7 @@ export function AddCodexAccountDialog({
         </WizardPanel>
         <WizardFooter>
           {instanceId ? (
-            <Button variant="outline" onClick={handleDismiss}>
+            <Button variant="outline" onClick={onClose}>
               <T>Finish later</T>
             </Button>
           ) : (

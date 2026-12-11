@@ -441,7 +441,6 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
-      // Raw JSON 401/UNAUTHENTICATED bodies without an API_ERROR/STATUS_ERROR prefix still classify as auth errors.
       for (const payload of [
         errorPayload('{"error":{"code":401,"message":"Invalid credentials"}}'),
         errorPayload('{"error":{"status":"UNAUTHENTICATED","message":"Invalid credentials"}}'),
@@ -453,8 +452,7 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
           reusable({
             class: "permission_error",
-            message:
-              "Your Antigravity sign-in expired or could not be refreshed. Sign in again in Settings, then retry this turn.",
+            message: "Your Antigravity sign-in expired. Sign in again in Settings, then retry this turn.",
             code: "UNAUTHENTICATED",
             retryable: false,
           }),
