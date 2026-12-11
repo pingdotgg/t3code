@@ -66,11 +66,13 @@ export class ProviderRegistry extends Context.Service<
 
     readonly refresh: (
       provider?: ProviderDriverKind,
+      options?: { readonly retryUnavailable?: boolean },
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Unknown instance ids return the cached list without error. */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
+      options?: { readonly retryUnavailable?: boolean },
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
@@ -939,17 +941,35 @@ export const layer = Layer.effect(
       }
     });
 
-    const refresh = Effect.fn("refresh")(function* (provider?: ProviderDriverKind) {
+    const refresh = Effect.fn("refresh")(function* (
+      provider?: ProviderDriverKind,
+      options?: { readonly retryUnavailable?: boolean },
+    ) {
       if (provider === undefined) {
-        return yield* refreshAll();
+        const recovered =
+          options?.retryUnavailable === true
+            ? yield* instanceRegistryMutator.retryUnavailable()
+            : [];
+        const providers = yield* refreshAll();
+        if (recovered.length === 0) return providers;
+        // A shared pass already in flight may have missed newly recovered instances, so probe each.
+        yield* Effect.forEach(recovered, (id) => refreshInstance(id), {
+          concurrency: "unbounded",
+          discard: true,
+        });
+        return yield* Ref.get(providersRef);
       }
-      return yield* refreshInstance(defaultInstanceIdForDriver(provider));
+      return yield* refreshInstance(defaultInstanceIdForDriver(provider), options);
     });
 
     const refreshInstance = Effect.fn("refreshInstance")(function* (
       instanceId: ProviderInstanceId,
+      options?: { readonly retryUnavailable?: boolean },
     ) {
       yield* refreshHostPath;
+      if (options?.retryUnavailable === true) {
+        yield* instanceRegistryMutator.retryUnavailable(instanceId);
+      }
       yield* syncLiveSourcesAndContinue;
       const instance = (yield* Ref.get(liveSubsRef)).get(instanceId);
       if (!instance) {
@@ -962,7 +982,19 @@ export const layer = Layer.effect(
       instanceId?: ProviderInstanceId,
     ) {
       yield* instanceRegistryMutator.reloadSecrets(instanceId);
-      return yield* instanceId === undefined ? refresh() : refreshInstance(instanceId);
+      const recovered = yield* instanceRegistryMutator.retryUnavailable(instanceId, {
+        excludeSecretBacked: true,
+      });
+      if (instanceId !== undefined) {
+        return yield* refreshInstance(instanceId);
+      }
+      const providers = yield* refresh();
+      if (recovered.length === 0) return providers;
+      yield* Effect.forEach(recovered, (id) => refreshInstance(id), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      return yield* Ref.get(providersRef);
     });
 
     // Only instances whose CLI was not found are rebuilt; installed ones may have live sessions.
@@ -999,7 +1031,7 @@ export const layer = Layer.effect(
       value: string,
     ) {
       const instanceIds = yield* instanceRegistryMutator.applySecret(reference, value);
-      yield* Effect.forEach(instanceIds, refreshInstance, { discard: true });
+      yield* Effect.forEach(instanceIds, (id) => refreshInstance(id), { discard: true });
       return yield* Ref.get(providersRef);
     });
 
@@ -1622,10 +1654,12 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
-      refresh: (provider?: ProviderDriverKind) =>
-        refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
-      refreshInstance: (instanceId: ProviderInstanceId) =>
-        refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refresh: (provider?: ProviderDriverKind, options?: { readonly retryUnavailable?: boolean }) =>
+        refresh(provider, options).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refreshInstance: (
+        instanceId: ProviderInstanceId,
+        options?: { readonly retryUnavailable?: boolean },
+      ) => refreshInstance(instanceId, options).pipe(Effect.catchCause(recoverRefreshFailure)),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
         reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(

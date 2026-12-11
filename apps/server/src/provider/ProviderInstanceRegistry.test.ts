@@ -1026,3 +1026,109 @@ describe("ProviderInstanceRegistry secret environment", () => {
     });
   });
 });
+
+describe("ProviderInstanceRegistry retryUnavailable", () => {
+  const driverKind = ProviderDriverKind.make("fake");
+  const liveId = ProviderInstanceId.make("live-one");
+  const brokenA = ProviderInstanceId.make("broken-a");
+  const brokenB = ProviderInstanceId.make("broken-b");
+  const parkedId = ProviderInstanceId.make("parked-secret");
+  const secret: SecretReference = {
+    provider: SecretProviderId.make("personal"),
+    reference: "op://Private/Vault/key",
+  };
+
+  it.effect(
+    "retries only targeted non-parked unavailable instances without disrupting live or parked ones",
+    () =>
+      Effect.gen(function* () {
+        const failingIds = new Set<ProviderInstanceId>([brokenA, brokenB]);
+        const createAttempts: Array<ProviderInstanceId> = [];
+        const secretReads: Array<ReadonlyArray<string>> = [];
+
+        const driver: AnyProviderDriver = {
+          driverKind,
+          metadata: { displayName: "Fake" },
+          configSchema: Schema.Unknown,
+          defaultConfig: () => ({}),
+          create: (input) =>
+            Effect.gen(function* () {
+              createAttempts.push(input.instanceId);
+              if (failingIds.has(input.instanceId)) {
+                return yield* new ProviderDriverError({
+                  driver: driverKind,
+                  instanceId: input.instanceId,
+                  detail: `failed to create ${input.instanceId}`,
+                });
+              }
+              return { instanceId: input.instanceId, enabled: input.enabled } as ProviderInstance;
+            }),
+        };
+
+        const resolver = Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) =>
+            Effect.sync(() => {
+              secretReads.push(references.map((ref) => ref.reference));
+              return references.map(() => undefined);
+            }),
+          invalidate: () => Effect.void,
+        });
+
+        const configMap: ProviderInstanceConfigMap = {
+          [liveId]: { driver: driverKind, config: {} },
+          [brokenA]: { driver: driverKind, config: {} },
+          [brokenB]: { driver: driverKind, config: {} },
+          [parkedId]: {
+            driver: driverKind,
+            config: {},
+            environment: [{ name: "API_KEY", value: secret, sensitive: true }],
+          },
+        };
+
+        const { registry, mutator } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap,
+        }).pipe(Effect.provide(resolver));
+
+        // Wait for startup background secret read to park parkedId as secretsUnreadable.
+        const changes = yield* registry.subscribeChanges;
+        yield* PubSub.take(changes);
+
+        expect((yield* registry.listInstances).map((i) => i.instanceId)).toEqual([liveId]);
+        expect((yield* registry.listUnavailable).map((u) => u.instanceId)).toEqual([
+          brokenA,
+          brokenB,
+          parkedId,
+        ]);
+
+        const readsBeforeRetry = secretReads.length;
+        createAttempts.length = 0;
+
+        // Fix both underlying failures, then retry only brokenA.
+        failingIds.clear();
+        yield* mutator.retryUnavailable(brokenA);
+
+        expect(createAttempts).toEqual([brokenA]);
+        expect(secretReads).toHaveLength(readsBeforeRetry);
+        expect((yield* registry.listInstances).map((i) => i.instanceId)).toEqual([liveId, brokenA]);
+        expect((yield* registry.listUnavailable).map((u) => u.instanceId)).toEqual([
+          brokenB,
+          parkedId,
+        ]);
+
+        // Retrying all unavailable instances recovers brokenB and leaves parkedId parked.
+        createAttempts.length = 0;
+        yield* mutator.retryUnavailable();
+
+        expect(createAttempts).toEqual([brokenB]);
+        expect(secretReads).toHaveLength(readsBeforeRetry);
+        expect((yield* registry.listInstances).map((i) => i.instanceId)).toEqual([
+          liveId,
+          brokenA,
+          brokenB,
+        ]);
+        expect((yield* registry.listUnavailable).map((u) => u.instanceId)).toEqual([parkedId]);
+      }),
+  );
+});

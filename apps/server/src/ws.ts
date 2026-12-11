@@ -3395,8 +3395,8 @@ export const layerWsRpc = (
               : input.reloadSecrets === true
                 ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
                 : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
+                  ? providerRegistry.refreshInstance(input.instanceId, { retryUnavailable: true })
+                  : providerRegistry.refresh(undefined, { retryUnavailable: true });
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
               for (const instance of instances) {
