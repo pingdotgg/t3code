@@ -80,7 +80,7 @@ export function SourceControlAccountSettings({
   });
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const groups = groupHostAccounts(auth.accounts ?? []);
+  const groups = groupHostAccounts(auth.accounts ?? [], hosts);
 
   const save = async (
     host: string,

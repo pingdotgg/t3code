@@ -13,8 +13,13 @@ export interface HostAccountGroup {
 
 export function groupHostAccounts(
   accounts: ReadonlyArray<DiscoveredAccount>,
+  choices: HostCredentialSettings["hosts"],
 ): ReadonlyArray<HostAccountGroup> {
-  const hosts = [...new Set(accounts.map((entry) => entry.host))];
+  // A turned-off host stays listed after its CLI login goes, or nothing could turn it back on.
+  const disabled = Object.entries(choices).flatMap(([host, choice]) =>
+    choice.enabled ? [] : [host],
+  );
+  const hosts = [...new Set([...accounts.map((entry) => entry.host), ...disabled])];
   return hosts.map((host) => {
     const entries = accounts.filter((entry) => entry.host === host);
     const stored = entries.filter((entry) => entry.environmentVariable === undefined);
