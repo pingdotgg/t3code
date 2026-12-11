@@ -1968,7 +1968,11 @@ const make = Effect.gen(function* () {
       requestedModel ??
       (instanceId === inheritedSelection.instanceId
         ? inheritedSelection.model
-        : yield* instanceDefaultModel(provider));
+        : input.skipProjectEnablementFilter === true
+          ? // A retry only replays its receipt, so settings must not refuse it here either.
+            ((yield* instanceDefaultModel(provider).pipe(Effect.orElseSucceed(() => undefined))) ??
+            provider.models[0]?.slug)
+          : yield* instanceDefaultModel(provider));
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
