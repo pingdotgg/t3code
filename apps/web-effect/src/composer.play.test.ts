@@ -1087,8 +1087,34 @@ it.effect(
       );
 
       yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Discard" }));
       yield* expectDraft(play, "");
     }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("Escape asks before discarding a citation comment, as apps/web (#51578)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const inbox = yield* PreviewComposerInbox;
+    yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+    yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+    const comment = HtmlLocator.label("Comment on selected text");
+    yield* play.type(comment, "Why here?");
+    yield* play.keydown(comment, "Escape");
+    yield* play.expect(Locator.text("Discard your comment?")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Keep editing" })).toBeFocused();
+
+    // Escape again keeps editing; the comment is still there.
+    yield* play.keydown(HtmlLocator.role("button", { name: "Keep editing" }), "Escape");
+    yield* play.expect(Locator.text("Discard your comment?")).toBeAbsent();
+    yield* play.expect(comment).toHaveValue("Why here?");
+    yield* play.expect(comment).toBeFocused();
+
+    yield* play.keydown(comment, "Escape");
+    yield* play.click(HtmlLocator.role("button", { name: "Discard" }));
+    yield* play.expect(comment).toBeAbsent();
+    yield* expectDraft(play, "");
+  }).pipe(Effect.provide(composerLayers({}))),
 );
 
 const commentMic = Locator.inside(

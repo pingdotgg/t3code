@@ -603,6 +603,8 @@ export const ComposerModel = Schema.Struct({
       ),
       /** Opened by a fresh Cite, so it shows under the quoted text while that is on screen. */
       atSource: Schema.Boolean,
+      /** Escape or Cancel on a changed comment asks "Discard your comment?" first. */
+      confirmingDiscard: Schema.Boolean,
     }),
   ),
   /** The quote whose chip the prompt editor has marked for the comment editor to anchor to. */
@@ -886,7 +888,12 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ChangedCitationComment: { draft: Schema.String },
   /** Enter saves the comment; Command/Ctrl+Enter saves it and sends. */
   SubmittedCitationComment: { send: Schema.Boolean },
+  /** Escape or Cancel: closes an unchanged comment, and asks before discarding a changed one. */
   CancelledCitationComment: {},
+  PressedDiscardCitationComment: {},
+  PressedKeepEditingCitationComment: {},
+  PressedCitationCommentField: {},
+  FocusedCitationCommentField: {},
   /** The comment popover closed some other way, such as a press outside it. */
   DismissedCitationComment: {},
   /** The quoted response left the timeline (a virtualized row unloaded, or it changed). */

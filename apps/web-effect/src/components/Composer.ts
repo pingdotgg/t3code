@@ -232,6 +232,7 @@ import {
   insertContextReference,
   atomicReferenceDeletion,
   citationAt,
+  citationCommentChanged,
   citationCommentDismissal,
   insertCitation,
   pullRequestLink,
@@ -249,7 +250,11 @@ import {
   type ComposerMenuItem,
   type PullRequestListProblem,
 } from "../domain/composer/composerLogic.ts";
-import { CitationCommentPopover, CitationCommentRef } from "./composer/ComposerCitations.ts";
+import {
+  CitationCommentPopover,
+  CitationCommentRef,
+  CitationKeepEditingRef,
+} from "./composer/ComposerCitations.ts";
 import { HeldSendFailures, HeldUpload, type HeldSendFailure } from "./composer/heldSends.ts";
 import { PendingFileDrops } from "./composer/pendingFileDrops.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
@@ -5314,6 +5319,37 @@ const revokeQuestionPreviews = (entries: ReadonlyArray<QuestionAttachment>) =>
       : [],
   );
 
+/** Takes the comment editor away; a fresh Cite's quote goes with it. */
+const discardCitationComment = ($: ComposerStep) => {
+  const open = $.model.citationComment;
+  if (open === null) return $.model;
+  const removed =
+    open.removeOnCancel === null
+      ? null
+      : withoutCitation($.model.draft, open.start, open.removeOnCancel);
+  if (removed !== null) {
+    return writeDraft($, removed.text, removed.cursor, { placeCaret: true }).evolve({
+      citationComment: null,
+    });
+  }
+  const match = citationAt($.model.draft, open.start);
+  const persist = persistAttachments($, $.model.attachments);
+  const step = $.evolve({ citationComment: null }).run(...(persist === null ? [] : [persist]));
+  return match === null
+    ? step
+    : step.evolve({ cursor: caretAfter($.model.draft, match.end) }).run(focusPrompt());
+};
+
+/** Leaves "Discard your comment?" for the field, where its caret and selection still are. */
+const keepEditingCitationComment = ($: ComposerStep) => {
+  const open = $.model.citationComment;
+  return open === null
+    ? $.model
+    : $.evolve({ citationComment: { ...open, confirmingDiscard: false } }).run(
+        HtmlCommand.focus(CitationCommentRef, silent),
+      );
+};
+
 /** apps/web's AssistantCitationChip save: the quote carries the comment and the caret returns after it. */
 const saveCitationComment = ($: ComposerStep) => {
   const open = $.model.citationComment;
@@ -9121,6 +9157,7 @@ export const ComposerNoDeps = ComposerDef.make({
           draft: "",
           removeOnCancel: next.spaces,
           atSource: true,
+          confirmingDiscard: false,
         },
       });
     },
@@ -9135,6 +9172,7 @@ export const ComposerNoDeps = ComposerDef.make({
               draft: match.citation.comment ?? "",
               removeOnCancel: null,
               atSource: false,
+              confirmingDiscard: false,
             },
           });
     },
@@ -9149,7 +9187,7 @@ export const ComposerNoDeps = ComposerDef.make({
           ? (withCitationComment($.model.draft, open.start, draft)?.text ?? $.model.draft)
           : $.model.draft;
       const persist = persistAttachments($, $.model.attachments, text);
-      const step = $.evolve({ citationComment: { ...open, draft } });
+      const step = $.evolve({ citationComment: { ...open, draft, confirmingDiscard: false } });
       return persist === null ? step : step.run(persist);
     },
     SubmittedCitationComment: ($, { send }) => {
@@ -9166,22 +9204,27 @@ export const ComposerNoDeps = ComposerDef.make({
     CancelledCitationComment: ($) => {
       const open = $.model.citationComment;
       if (open === null) return $.model;
-      const removed =
-        open.removeOnCancel === null
-          ? null
-          : withoutCitation($.model.draft, open.start, open.removeOnCancel);
-      if (removed !== null) {
-        return writeDraft($, removed.text, removed.cursor, { placeCaret: true }).evolve({
-          citationComment: null,
-        });
-      }
-      const match = citationAt($.model.draft, open.start);
-      const persist = persistAttachments($, $.model.attachments);
-      const step = $.evolve({ citationComment: null }).run(...(persist === null ? [] : [persist]));
-      return match === null
-        ? step
-        : step.evolve({ cursor: caretAfter($.model.draft, match.end) }).run(focusPrompt());
+      if (open.confirmingDiscard) return keepEditingCitationComment($);
+      const saved = citationAt($.model.draft, open.start)?.citation.comment;
+      return citationCommentChanged(open.draft, saved)
+        ? $.evolve({ citationComment: { ...open, confirmingDiscard: true } }).run(
+            HtmlCommand.focus(CitationKeepEditingRef, silent),
+          )
+        : discardCitationComment($);
     },
+    PressedDiscardCitationComment: ($) => discardCitationComment($),
+    PressedKeepEditingCitationComment: ($) => keepEditingCitationComment($),
+    PressedCitationCommentField: ($) => {
+      const open = $.model.citationComment;
+      return open === null || !open.confirmingDiscard
+        ? $.model
+        : $.evolve({ citationComment: { ...open, confirmingDiscard: false } });
+    },
+    // Dictation refocuses the field when it lands; the question keeps focus so Enter cannot save.
+    FocusedCitationCommentField: ($) =>
+      $.model.citationComment?.confirmingDiscard === true
+        ? $.run(HtmlCommand.focus(CitationKeepEditingRef, silent))
+        : $.model,
     DismissedCitationComment: ($) => {
       const open = $.model.citationComment;
       if (open === null) return $.model;

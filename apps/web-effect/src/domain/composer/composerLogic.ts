@@ -924,11 +924,16 @@ export function withoutCitation(
  * apps/web's resolveAssistantCitationCommentDismissal for a press outside the editor: an
  * unchanged comment just closes, a changed one is saved, and one too long keeps it open.
  */
+/** Whether a comment draft differs from the saved comment; whitespace at either end does not count. */
+export function citationCommentChanged(draft: string, savedComment: string | undefined) {
+  return draft.trim() !== (savedComment ?? "").trim();
+}
+
 export function citationCommentDismissal(
   draft: string,
   savedComment: string | undefined,
 ): "close" | "commit" | "keep-open" {
-  if (draft.trim() === (savedComment ?? "").trim()) return "close";
+  if (!citationCommentChanged(draft, savedComment)) return "close";
   if (draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH) return "keep-open";
   return "commit";
 }

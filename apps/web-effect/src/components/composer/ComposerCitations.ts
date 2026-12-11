@@ -29,6 +29,8 @@ type H = Html.H<ComposerMessage>;
 
 /** The comment field, which takes focus with the caret at its end when its popover opens. */
 export const CitationCommentRef = Html.ref("ComposerCitationComment", "textarea");
+/** "Keep editing", which takes focus while the editor asks whether to discard the comment. */
+export const CitationKeepEditingRef = Html.ref("ComposerCitationKeepEditing", "button");
 
 /** The composer's dictation, which the comment editor can take, as apps/web's text fields do. */
 export interface CommentVoice {
@@ -45,11 +47,24 @@ export interface CommentVoice {
   readonly noDestination: boolean;
 }
 
-const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
+const commentEditor = (
+  h: H,
+  m: M,
+  draft: string,
+  confirmingDiscard: boolean,
+  speech: CommentVoice,
+) => {
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const failed = speech.dictatingHere && speech.voice === "failed" ? speech.error : null;
   const recording = speech.dictatingHere && speech.voice !== "idle" && failed === null;
   const voiceLabel = m(msg("Start voice input"));
+  // Handled in the editor, so the popover's own Escape, which would drop the comment, stays out.
+  const escape = (press: Html.KeyPayload) =>
+    press.key !== "Escape" || press.composing
+      ? undefined
+      : recording && !confirmingDiscard
+        ? ComposerMessage.CancelledVoice()
+        : ComposerMessage.CancelledCitationComment();
   return h.div.attr("data-citation-comment-editor", "true").children(
     h.textarea
       .attr("aria-label", m(msg("Comment on selected text")))
@@ -72,12 +87,14 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
       .attr("readonly", recording ? "" : undefined)
       .value(draft)
       .on("input", ({ value }) => ComposerMessage.ChangedCitationComment({ draft: value }))
+      .on("pointerdown", () => ComposerMessage.PressedCitationCommentField())
+      .on("focus", () => ComposerMessage.FocusedCitationCommentField())
       .on(
         "keydown",
         (press) =>
           press.key === "Enter" && !press.shift && !press.alt && !press.composing
             ? ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
-            : undefined,
+            : escape(press),
         { preventDefault: true },
       ),
     tooLong &&
@@ -127,29 +144,52 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
           )
           .on("pointerdown", () => undefined, { preventDefault: "always" })
           .children(LucideIcon(h, Mic, { size: 16 })),
+      confirmingDiscard &&
+        h.p
+          .attr("role", "status")
+          .class("order-first me-auto text-xs text-muted-foreground")
+          .children(m(msg("Discard your comment?"))),
+      confirmingDiscard &&
+        h.div.class("flex flex-wrap justify-end gap-2").children(
+          Button(h, {
+            variant: "destructive-outline",
+            size: "xs",
+            onPress: ComposerMessage.PressedDiscardCitationComment(),
+          })
+            .on("keydown", escape, { preventDefault: true })
+            .children(m(msg("Discard"))),
+          Button(h, {
+            size: "xs",
+            onPress: ComposerMessage.PressedKeepEditingCitationComment(),
+          })
+            .ref(CitationKeepEditingRef)
+            .on("keydown", escape, { preventDefault: true })
+            .children(m(msg("Keep editing"))),
+        ),
       // Wrap as a pair so Save never lands alone on a new row under Cancel.
-      h.div.class("flex gap-2").children(
-        Button(h, {
-          variant: "outline",
-          size: "xs",
-          onPress: ComposerMessage.CancelledCitationComment(),
-        })
-          // Escape cancels; keep Tab from the comment on Save so Enter cannot discard a new citation.
-          .attr("tabindex", "-1")
-          .on("pointerdown", () => undefined, { preventDefault: "always" })
-          .children(m(msg("Cancel"))),
-        Button(h, {
-          size: "xs",
-          disabled: tooLong,
-          onPress: ComposerMessage.SubmittedCitationComment({ send: false }),
-        })
-          .on("pointerdown", () => undefined, { preventDefault: "always" })
-          .children(
-            tooLong
-              ? m(msg("Shorten comment"))
-              : m(msg({ context: "verb, saves the comment" })`Save`),
-          ),
-      ),
+      !confirmingDiscard &&
+        h.div.class("flex gap-2").children(
+          Button(h, {
+            variant: "outline",
+            size: "xs",
+            onPress: ComposerMessage.CancelledCitationComment(),
+          })
+            // Escape cancels; keep Tab from the comment on Save so Enter cannot discard a new citation.
+            .attr("tabindex", "-1")
+            .on("pointerdown", () => undefined, { preventDefault: "always" })
+            .children(m(msg("Cancel"))),
+          Button(h, {
+            size: "xs",
+            disabled: tooLong,
+            onPress: ComposerMessage.SubmittedCitationComment({ send: false }),
+          })
+            .on("pointerdown", () => undefined, { preventDefault: "always" })
+            .children(
+              tooLong
+                ? m(msg("Shorten comment"))
+                : m(msg({ context: "verb, saves the comment" })`Save`),
+            ),
+        ),
     ),
   );
 };
@@ -322,7 +362,7 @@ export const CitationCommentPopover = (
         Popover.Content(h, popover, {
           padding: "none",
           popupClass: "w-80 px-3 py-2",
-          children: [commentEditor(h, m, open.draft, speech)],
+          children: [commentEditor(h, m, open.draft, open.confirmingDiscard, speech)],
         }),
       ),
   });
