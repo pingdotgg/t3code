@@ -1026,12 +1026,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           upgrade(Redacted.value(media.ticket), "browser-host"),
         );
         expect(mediaOnBrowserHost._tag).toBe("ServerAuthInvalidCredentialError");
+        // Nothing but that ticket opens it: not the session's token, nor a ticket for any route.
+        const tokenOnBrowserHost = yield* Effect.flip(
+          serverAuth.authenticateWebSocketUpgrade(
+            {
+              method: "GET",
+              url: "/ws",
+              cookies: {},
+              headers: { host, authorization: `DPoP ${exchanged.access_token}` },
+            } as never,
+            "browser-host",
+          ),
+        );
+        expect(tokenOnBrowserHost._tag).toBe("ServerAuthMissingCredentialError");
 
         // Clients that predate ticket binding still connect with the unbound ticket they mint.
         const legacy = yield* serverAuth.issueWebSocketTicket(session);
         expect((yield* upgrade(Redacted.value(legacy.ticket), "rpc")).sessionId).toBe(
           session.sessionId,
         );
+        const legacyOnBrowserHost = yield* Effect.flip(
+          upgrade(Redacted.value(legacy.ticket), "browser-host"),
+        );
+        expect(legacyOnBrowserHost._tag).toBe("ServerAuthInvalidCredentialError");
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),

@@ -233,23 +233,27 @@ it.effect(
         "open",
       ]);
 
-      // Picking one binds the thread, so later calls follow it without naming it again.
+      // Picking one binds the thread, so later calls follow it without naming it again. The
+      // user's browser takes a plain URL, whichever way the agent wrote the page.
       yield* callTool("preview_open", { url, browserHostId: "chrome-mac" });
-      yield* callTool("preview_navigate", { url: `${url}/next` });
+      yield* callTool("preview_navigate", { target: { kind: "url", url: `${url}/next` } });
       expect(operations(chrome)).toEqual(["open", "navigate"]);
+      expect(chrome[1]?.input).toEqual({ url: `${url}/next` });
       expect(yield* broker.getThreadBinding(threadId)).toBe("chrome-mac");
 
-      // "builtin" overrides both the binding and the preference.
+      // "builtin" overrides both the binding and the preference, and the thread stays there:
+      // the preferred browser is for a thread that has not chosen.
       yield* callTool("preview_open", { url, browserHostId: "builtin" });
-      expect(operations(builtIn)).toEqual(["open", "open"]);
+      yield* callTool("preview_open", { url });
+      expect(operations(builtIn)).toEqual(["open", "open", "open"]);
       expect(operations(chrome)).toEqual(["open", "navigate"]);
-      expect(yield* broker.getThreadBinding(threadId)).toBeNull();
+      expect(yield* broker.listThreadBindings).toEqual([]);
 
       // A thread bound to a browser that went away names it instead of quietly using built-in.
       yield* broker.bindThread(threadId, "chrome-offline");
       const offline = yield* callTool("preview_navigate", { url }).pipe(Effect.flip);
       expect(offline.message).toContain("chrome-offline");
-      expect(operations(builtIn)).toEqual(["open", "open"]);
+      expect(operations(builtIn)).toEqual(["open", "open", "open"]);
       expect(work).toEqual([]);
     }).pipe(withThreadRun({})),
 );
@@ -307,6 +311,14 @@ it.effect.each([
       expect(opened).toMatchObject({ _tag: "Failure", failure: { code: "capability_denied" } });
       expect(chrome).toEqual([]);
       expect(operations(builtIn)).not.toContain("open");
+
+      // It may use the built-in preview for a call, which leaves the user's choice for the
+      // thread as it was.
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      yield* broker.bindThread(threadId, "chrome-mac");
+      yield* callTool("preview_open", { url: "https://example.com", browserHostId: "builtin" });
+      expect(operations(builtIn)).toContain("open");
+      expect(yield* broker.getThreadBinding(threadId)).toBe("chrome-mac");
     }
   }).pipe(
     withThreadRun({
