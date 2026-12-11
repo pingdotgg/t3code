@@ -9,8 +9,10 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -60,6 +62,10 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const OAuthTokenFile = Schema.Struct({
+  id_token_email: Schema.optional(Schema.String),
+});
+const decodeOAuthTokenFile = Schema.decodeUnknownOption(Schema.fromJsonString(OAuthTokenFile));
 
 const WINDOWS: Record<
   string,
@@ -73,6 +79,7 @@ const WINDOWS: Record<
 function antigravityUsageOutputToLimits(
   stdout: string,
   checkedAt: string,
+  credentialFingerprint?: string,
 ): ServerProviderUsageLimits {
   const decoded = decodeUsageOutput(stdout.trim());
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
@@ -105,7 +112,11 @@ function antigravityUsageOutputToLimits(
     }
   }
   return windows.length > 0
-    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
+    ? {
+        checkedAt,
+        windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows),
+        ...(credentialFingerprint ? { credentialFingerprint } : {}),
+      }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -127,6 +138,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const digest = yield* Digest.Digest;
   const caBundlePath = yield* resolveAntigravityCaBundle(
     yield* HostProcess.Platform,
     input.environment,
@@ -170,10 +182,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+    let credentialFingerprint: string | undefined;
     if (hasToken) {
       // Copy each time so the read follows the instance's current sign-in, not an older account.
       yield* fs.copyFile(tokenPath, usageTokenPath);
       yield* fs.chmod(usageTokenPath, 0o600);
+      const tokenText = yield* fs
+        .readFileString(tokenPath)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const email =
+        tokenText === undefined
+          ? undefined
+          : Option.getOrUndefined(decodeOAuthTokenFile(tokenText))
+              ?.id_token_email?.trim()
+              .toLowerCase();
+      if (email) {
+        credentialFingerprint = yield* digest
+          .digest(Digest.sha256, new TextEncoder().encode(`antigravity\0${email}`))
+          .pipe(Effect.map(Hex.encode), Effect.orDie);
+      }
     }
     // No token file means the CLI keeps the sign-in itself (the 1.5 CLI prefers an unlocked macOS
     // Keychain), so it reads from the real home. A signed-out CLI answers "Please sign in".
@@ -202,7 +229,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      return antigravityUsageOutputToLimits(stdout.text, checkedAt, credentialFingerprint);
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,

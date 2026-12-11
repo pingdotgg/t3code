@@ -339,6 +339,118 @@ describe("pools", () => {
     expect(collectLimitAccounts(input)).toHaveLength(1);
   });
 
+  it("merges Antigravity limits for the same Google account across machines", () => {
+    const agy = ProviderDriverKind.make("antigravity");
+    const planAWindow = {
+      id: "gemini-weekly",
+      kind: "weekly" as const,
+      label: "Gemini Models · Weekly",
+      usedPercent: 99,
+      resetsAt: "2026-12-12T22:05:38.000Z",
+      windowDurationMins: 7 * 24 * 60,
+    };
+    const planBWindow = {
+      id: "gemini-weekly",
+      kind: "weekly" as const,
+      label: "Gemini Models · Weekly",
+      usedPercent: 12,
+      resetsAt: "2026-12-16T16:09:13.000Z",
+      windowDurationMins: 7 * 24 * 60,
+    };
+    const makeAgy = (
+      id: string,
+      displayName: string,
+      win: typeof planAWindow,
+      extra?: { readonly credentialFingerprint?: string; readonly checkedAt?: string },
+    ) =>
+      provider({
+        driver: agy,
+        instanceId: ProviderInstanceId.make(id),
+        displayName,
+        auth: { status: "authenticated" },
+        usageLimits: {
+          checkedAt: extra?.checkedAt ?? checkedAt,
+          ...(extra?.credentialFingerprint
+            ? { credentialFingerprint: extra.credentialFingerprint }
+            : {}),
+          windows: [win],
+        },
+      });
+
+    // 2 plans × 3 linked machines, with mixed servers (one sends credentialFingerprint, two don't).
+    const input = new Map([
+      [
+        EnvironmentId.make("env-mbp"),
+        {
+          entry: { target: { label: "MacBook Pro" } },
+          serverConfig: {
+            providers: [
+              makeAgy("antigravity_google_ai_ultra", "google ai ultra", planAWindow, {
+                credentialFingerprint: "fp-plan-a",
+              }),
+              makeAgy("antigravity", "Gemini 2", planBWindow),
+            ],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-mini"),
+        {
+          entry: { target: { label: "Mac Mini" } },
+          serverConfig: {
+            providers: [
+              makeAgy("antigravity", "Antigravity", planAWindow),
+              makeAgy("antigravity_agy2", "agy2", planBWindow),
+            ],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-beelink"),
+        {
+          entry: { target: { label: "Beelink" } },
+          serverConfig: {
+            providers: [
+              makeAgy("antigravity_gemini_ultra", "gemini ultra", planAWindow),
+              makeAgy("antigravity_agy", "AGY", planBWindow),
+            ],
+          },
+        },
+      ],
+    ]);
+
+    const accounts = collectLimitAccounts(input);
+    expect(accounts).toHaveLength(2);
+    expect(accounts[0]?.environments.map((env) => env.label)).toEqual([
+      "MacBook Pro",
+      "Mac Mini",
+      "Beelink",
+    ]);
+    expect(accounts[1]?.environments.map((env) => env.label)).toEqual([
+      "MacBook Pro",
+      "Mac Mini",
+      "Beelink",
+    ]);
+    const pool = collectLimitPools(accounts, Date.parse("2026-12-10T01:00:00.000Z"))[0];
+    expect(pool?.accounts).toHaveLength(2);
+    expect(pool?.windows[0]?.members).toHaveLength(2);
+    expect(pool?.windows[0]?.resets[0]?.restoresPercent).toBe(50);
+
+    // Untouched accounts without resetsAt or fingerprint stay distinct.
+    const untouchedA = makeAgy("agy-a", "A", { ...planAWindow, resetsAt: undefined as never });
+    const untouchedB = makeAgy("agy-b", "B", { ...planBWindow, resetsAt: undefined as never });
+    const untouchedInput = new Map([
+      [
+        EnvironmentId.make("env-mbp"),
+        {
+          entry: { target: { label: "MacBook Pro" } },
+          serverConfig: { providers: [untouchedA, untouchedB] },
+        },
+      ],
+    ]);
+    expect(collectLimitAccounts(untouchedInput)).toHaveLength(2);
+  });
+
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
     const native = provider({
       driver: claude,

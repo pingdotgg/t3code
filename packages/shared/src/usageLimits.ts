@@ -232,6 +232,21 @@ function accountKey(
     : null;
 }
 
+function antigravityWeeklyResetKey(
+  driver: ServerProvider["driver"],
+  limits?: ServerProviderUsageLimits,
+): string | null {
+  if (driver !== "antigravity" || !limits) return null;
+  const weekly = limits.windows.find(
+    (window) =>
+      window.kind === "weekly" &&
+      antigravityWindowGroup(window).rank === 0 &&
+      typeof window.resetsAt === "string" &&
+      window.resetsAt.trim().length > 0,
+  );
+  return weekly?.resetsAt ? `${driver}:weekly-reset:${weekly.resetsAt.trim()}` : null;
+}
+
 interface AccountReport {
   readonly driver: ServerProvider["driver"];
   readonly email?: string | undefined;
@@ -249,19 +264,37 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
+  // Maps an Antigravity weekly reset timestamp to an explicit email/fingerprint key when another
+  // environment reports the same account with identity metadata.
+  const antigravityResetKeys = new Map<string, Set<string>>();
   for (const report of reports) {
     const key = accountKey(report.driver, report.email, report.usageLimits);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
+    if (key) {
+      const resetKey = antigravityWeeklyResetKey(report.driver, report.usageLimits);
+      if (resetKey) {
+        antigravityResetKeys.set(
+          resetKey,
+          (antigravityResetKeys.get(resetKey) ?? new Set()).add(key),
+        );
+      }
+    }
   }
   return (report: AccountReport): string | null => {
     const key = accountKey(report.driver, report.email, report.usageLimits);
-    if (!key) return null;
-    if (report.workspaceId) return `${key}:${report.workspaceId}`;
-    const known = workspaces.get(key);
-    if (!known) return key;
-    return known.size === 1 ? `${key}:${[...known][0]}` : null;
+    if (key) {
+      if (report.workspaceId) return `${key}:${report.workspaceId}`;
+      const known = workspaces.get(key);
+      if (!known) return key;
+      return known.size === 1 ? `${key}:${[...known][0]}` : null;
+    }
+    const resetKey = antigravityWeeklyResetKey(report.driver, report.usageLimits);
+    if (!resetKey) return null;
+    const known = antigravityResetKeys.get(resetKey);
+    if (known && known.size === 1) return [...known][0]!;
+    return resetKey;
   };
 }
 
