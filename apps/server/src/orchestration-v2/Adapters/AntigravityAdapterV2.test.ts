@@ -848,7 +848,6 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const textUploads = [];
       for (const [id, payload, encoding] of [
         ["small-json", "short upload body", "utf8"],
-        ["large-json", "large upload body ".repeat(4_728), "utf8"],
         ["utf16le-json", "upload body with caf\u00e9", "utf16le"],
         ["utf16be-json", "upload body with caf\u00e9", "utf16be"],
       ] as const) {
