@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
-  connectRemoval,
   hasRelayRoute,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
@@ -10,7 +9,6 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useState } from "react";
 
-import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -108,14 +106,6 @@ export function useEnvironmentHttpBaseUrl(environmentId: EnvironmentId | null): 
 
 export function useRelayEnvironmentDiscovery(): Discovery.RelayEnvironmentDiscoveryState {
   return useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-}
-
-/** What Remove does for a saved environment; a build without T3 Connect only removes locally. */
-export function environmentRemoval(
-  environment: EnvironmentPresentation,
-  discovery: Discovery.RelayEnvironmentDiscoveryState,
-) {
-  return hasCloudPublicConfig() ? connectRemoval(environment.entry, discovery) : "local";
 }
 
 /**

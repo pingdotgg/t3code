@@ -23367,13 +23367,7 @@
   ],
   "906ff163a619191c": "Utiliser plutôt un code d’appairage",
   "80fa6f533268c3d4": [["label"], " a été retiré de T3 Connect"],
-  "af5d168b661e0cc5": "Rien n’a été retiré",
-  "a22a69524d347019": [
-    ["label"],
-    " a été de nouveau lié à T3 Connect après le chargement de cette liste."
-  ],
   "f960d1109854dc04": ["Impossible de retirer ", ["label"], " de T3 Connect"],
-  "f2e0a94008d83874": "Rien n’a changé sur cet appareil.",
   "de76b2dd9e6dd678": "Retirer de T3 Connect",
   "bf30207e8782e190": [
     "Retirer ",
@@ -23383,7 +23377,11 @@
     },
     " de T3 Connect ?"
   ],
-  "6a6e78ed8e52e30b": "Cela le retire de tous les appareils de votre compte T3 Connect. Les autres routes vers lui sur cet appareil sont conservées.",
   "1b3a43c4aa01dc3b": "Retirer de T3 Connect…",
-  "02c06fa7379d914b": "Le retrait nécessite votre compte T3 Connect"
+  "02c06fa7379d914b": "Le retrait nécessite votre compte T3 Connect",
+  "60da0df24ed5ec8e": "Cet environnement est sur votre compte T3 Connect. Retirez-le de T3 Connect.",
+  "2b6d1073befa289f": "Cette liste n’était plus à jour",
+  "ec84504f45b237d4": [["label"], " a déjà été retiré ou lié à nouveau."],
+  "01a9e24e85cacf1b": "Vérifiez la liste et réessayez s’il y figure encore.",
+  "5cc5abc61ae2f506": "Cela le retire de tous les appareils de votre compte T3 Connect. Les routes trouvées ou appairées via T3 Connect partent avec lui. Les autres routes de cet appareil sont conservées."
 }

@@ -368,12 +368,17 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         listed.every((environment) => known.has(environment.environmentId))
       ) {
         // A refresh already holding the lock checks every status itself; one queued behind
-        // this recheck publishes after it, so a late reply never overwrites newer state.
+        // this recheck publishes after it, so a late reply never overwrites newer state. The
+        // confirmed listing is published again, even an empty one, so a failed detach retries.
         return yield* refreshLock.withPermitsIfAvailable(1)(
-          Effect.forEach(
-            listed,
-            (environment) => refreshStatus(generation, clerkToken, environment),
-            { concurrency: "unbounded", discard: true },
+          SubscriptionRef.update(state, (latest) => ({ ...latest })).pipe(
+            Effect.andThen(
+              Effect.forEach(
+                listed,
+                (environment) => refreshStatus(generation, clerkToken, environment),
+                { concurrency: "unbounded", discard: true },
+              ),
+            ),
           ),
         );
       }

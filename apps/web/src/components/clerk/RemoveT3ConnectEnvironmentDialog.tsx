@@ -66,16 +66,17 @@ export function RemoveT3ConnectEnvironmentDialog({
     setPending(false);
     if (isAtomCommandInterrupted(result)) return;
     onClose();
+    // A failed request may still have removed it, so both lists reload either way.
+    void refreshDiscovery();
+    refreshManagedTunnelUsage();
     if (result._tag === "Success") {
-      void refreshDiscovery();
-      refreshManagedTunnelUsage();
       toastManager.add(
         result.value
           ? { type: "success", title: gt`Removed ${{ label }} from T3 Connect` }
           : {
               type: "warning",
-              title: gt`Nothing was removed`,
-              description: gt`${{ label }} was linked to T3 Connect again after this list loaded.`,
+              title: gt`This list was out of date`,
+              description: gt`${{ label }} was already removed or linked again.`,
             },
       );
       return;
@@ -89,7 +90,7 @@ export function RemoveT3ConnectEnvironmentDialog({
         description:
           relayFailureReason(cause) ??
           thrownErrorMessage(cause, m) ??
-          gt`Nothing changed on this device.`,
+          gt`Check the list and try again if it is still there.`,
         ...(traceId
           ? {
               actionProps: {
@@ -120,8 +121,8 @@ export function RemoveT3ConnectEnvironmentDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             <T>
-              This removes it from every device on your T3 Connect account. Other routes to it on
-              this device stay.
+              This removes it from every device on your T3 Connect account. Routes found or paired
+              through T3 Connect go with it. Other routes on this device stay.
             </T>
           </AlertDialogDescription>
         </AlertDialogHeader>

@@ -231,8 +231,8 @@ export function T3ConnectUserProfilePage() {
       void refreshRelayEnvironments();
       toastManager.add({
         type: "warning",
-        title: gt`Nothing was removed`,
-        description: gt`${{ label: environment.label }} was linked to T3 Connect again after this list loaded.`,
+        title: gt`This list was out of date`,
+        description: gt`${{ label: environment.label }} was already removed or linked again.`,
       });
       return;
     }
@@ -255,6 +255,7 @@ export function T3ConnectUserProfilePage() {
 
     // The relay may have removed it before failing.
     environmentsState.refresh();
+    void refreshRelayEnvironments();
     const cause = squashAtomCommandFailure(result);
     const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);

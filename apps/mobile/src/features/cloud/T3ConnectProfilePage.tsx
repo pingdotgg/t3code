@@ -99,8 +99,8 @@ export function T3ConnectProfilePage() {
       environmentsState.refresh();
       void refreshRelayEnvironments();
       Dialog.alert(
-        gt`Nothing was removed`,
-        gt`${{ name: environment.label }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
+        gt`This list was out of date`,
+        gt`${{ name: environment.label }} was already removed or linked again.`,
       );
       return;
     }
@@ -116,6 +116,9 @@ export function T3ConnectProfilePage() {
     }
     if (isAtomCommandInterrupted(result)) return;
 
+    // The relay may have removed it before failing.
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error

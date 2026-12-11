@@ -20,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import {
   connectionRoutes,
+  connectRemoval,
   hasConnectOwnedRoute,
   hasSavedBearerRoute,
   connectionErrorText,
@@ -69,11 +70,7 @@ import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "..
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
-import {
-  environmentRemoval,
-  type EnvironmentPresentation,
-  useRelayEnvironmentDiscovery,
-} from "~/state/environments";
+import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -216,7 +213,7 @@ export function SavedBackendListRow({
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
   const relayDiscovery = useRelayEnvironmentDiscovery();
-  const removal = environmentRemoval(environment, relayDiscovery);
+  const removal = connectRemoval(environment.entry, relayDiscovery);
   const discoveredDescriptor = Option.getOrNull(
     relayDiscovery.environments.get(environmentId)?.status ?? Option.none(),
   )?.descriptor;

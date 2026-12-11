@@ -14094,21 +14094,19 @@
   ],
   "9e36adf4dc5897ed": "Desativar",
   "9c8c6811368395d5": ["Remover ", ["name"], " do ", ["connect"], "?"],
-  "a9321bd2ffb93bfd": [
-    "Isso o remove de todos os dispositivos da sua conta do ",
-    ["connect"],
-    ". As outras rotas até ele neste dispositivo continuam."
-  ],
   "c58aa238eb28e2e4": "Remover deste dispositivo",
   "8fc22e8afc5e7338": ["Remover do ", ["connect"]],
-  "af5d168b661e0cc5": "Nada foi removido",
-  "3ec3507fe3c702b2": [
-    ["name"],
-    " foi vinculado ao ",
-    ["connect"],
-    " novamente depois que esta lista foi carregada."
-  ],
   "08188a216e5794db": ["Não foi possível remover ", ["name"], " do ", ["connect"]],
-  "f2e0a94008d83874": "Nada mudou neste dispositivo.",
-  "1ffd2114f5398807": "A sessão do T3 Connect não está disponível."
+  "1ffd2114f5398807": "A sessão do T3 Connect não está disponível.",
+  "86f0b1e63c274dbe": [
+    "Isso o remove de todos os dispositivos da sua conta do ",
+    ["connect"],
+    ". As rotas encontradas ou pareadas pelo ",
+    ["connect"],
+    " saem junto. As outras rotas neste dispositivo continuam."
+  ],
+  "2b6d1073befa289f": "Esta lista estava desatualizada",
+  "3b03142d5804217a": [["name"], " já foi removido ou vinculado novamente."],
+  "01a9e24e85cacf1b": "Confira a lista e tente de novo se ainda estiver lá.",
+  "60da0df24ed5ec8e": "Este ambiente está na sua conta do T3 Connect. Remova-o do T3 Connect."
 }

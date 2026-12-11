@@ -23101,10 +23101,7 @@
   ],
   "906ff163a619191c": "Använd en parkopplingskod i stället",
   "80fa6f533268c3d4": [["label"], " togs bort från T3 Connect"],
-  "af5d168b661e0cc5": "Inget togs bort",
-  "a22a69524d347019": [["label"], " länkades till T3 Connect igen efter att listan lästes in."],
   "f960d1109854dc04": ["Det gick inte att ta bort ", ["label"], " från T3 Connect"],
-  "f2e0a94008d83874": "Inget ändrades på den här enheten.",
   "de76b2dd9e6dd678": "Ta bort från T3 Connect",
   "bf30207e8782e190": [
     "Ta bort ",
@@ -23114,7 +23111,11 @@
     },
     " från T3 Connect?"
   ],
-  "6a6e78ed8e52e30b": "Det tas bort från alla enheter på ditt T3 Connect-konto. Andra vägar dit på den här enheten finns kvar.",
   "1b3a43c4aa01dc3b": "Ta bort från T3 Connect…",
-  "02c06fa7379d914b": "Borttagning kräver ditt T3 Connect-konto"
+  "02c06fa7379d914b": "Borttagning kräver ditt T3 Connect-konto",
+  "60da0df24ed5ec8e": "Den här miljön finns på ditt T3 Connect-konto. Ta bort den från T3 Connect.",
+  "2b6d1073befa289f": "Listan var inaktuell",
+  "ec84504f45b237d4": [["label"], " har redan tagits bort eller länkats igen."],
+  "01a9e24e85cacf1b": "Kontrollera listan och försök igen om den fortfarande finns där.",
+  "5cc5abc61ae2f506": "Det tas bort från alla enheter på ditt T3 Connect-konto. Vägar som hittats eller parkopplats via T3 Connect tas bort med den. Andra vägar på den här enheten finns kvar."
 }

@@ -22960,10 +22960,7 @@
   ],
   "906ff163a619191c": "Use a pairing code instead",
   "80fa6f533268c3d4": ["Removed ", ["label"], " from T3 Connect"],
-  "af5d168b661e0cc5": "Nothing was removed",
-  "a22a69524d347019": [["label"], " was linked to T3 Connect again after this list loaded."],
   "f960d1109854dc04": ["Could not remove ", ["label"], " from T3 Connect"],
-  "f2e0a94008d83874": "Nothing changed on this device.",
   "de76b2dd9e6dd678": "Remove from T3 Connect",
   "bf30207e8782e190": [
     "Remove ",
@@ -22973,7 +22970,11 @@
     },
     " from T3 Connect?"
   ],
-  "6a6e78ed8e52e30b": "This removes it from every device on your T3 Connect account. Other routes to it on this device stay.",
   "1b3a43c4aa01dc3b": "Remove from T3 Connect…",
-  "02c06fa7379d914b": "Remove needs your T3 Connect account"
+  "02c06fa7379d914b": "Remove needs your T3 Connect account",
+  "60da0df24ed5ec8e": "This environment is on your T3 Connect account. Remove it from T3 Connect.",
+  "2b6d1073befa289f": "This list was out of date",
+  "ec84504f45b237d4": [["label"], " was already removed or linked again."],
+  "01a9e24e85cacf1b": "Check the list and try again if it is still there.",
+  "5cc5abc61ae2f506": "This removes it from every device on your T3 Connect account. Routes found or paired through T3 Connect go with it. Other routes on this device stay."
 }

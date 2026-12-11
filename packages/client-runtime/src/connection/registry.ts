@@ -135,6 +135,10 @@ export class EnvironmentRegistry extends Context.Service<
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
+    /**
+     * Forgets the environment on this device. Fails for one with a T3 Connect route: that is
+     * removed from the account, and the route goes with the next listing.
+     */
     readonly remove: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<
@@ -1014,7 +1018,21 @@ export const make = Effect.gen(function* () {
   });
 
   const remove = Effect.fn("EnvironmentRegistry.remove")(function* (environmentId: EnvironmentId) {
-    return yield* withLeaseLock(environmentId, removeLocked(environmentId));
+    return yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        // Checked under the lock, so a T3 Connect route saved meanwhile is never removed with it.
+        if (hasConnectOwnedRoute(yield* userEntry(environmentId))) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(
+              msg("This environment is on your T3 Connect account. Remove it from T3 Connect."),
+            ),
+          });
+        }
+        yield* removeLocked(environmentId);
+      }),
+    );
   });
 
   const disconnectSsh = (environmentId: EnvironmentId, profile: SshConnectionProfile) =>

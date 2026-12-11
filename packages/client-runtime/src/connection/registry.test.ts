@@ -881,16 +881,19 @@ describe("EnvironmentRegistry", () => {
           expect(connectionRoutes((yield* entry(BEARER_TARGET.environmentId))!)).toHaveLength(1);
           expect(yield* entry(second)).toBeUndefined();
 
-          yield* registry.remove(first);
-          yield* list(discovered(first), discovered(second));
+          // Only an environment without a T3 Connect route can be removed on this device.
+          expect(yield* Effect.flip(registry.remove(first))).toBeInstanceOf(ConnectionBlockedError);
+          expect(yield* entry(first)).toBeDefined();
+          yield* registry.remove(BEARER_TARGET.environmentId);
+          yield* list(discovered(BEARER_TARGET.environmentId), discovered(second));
           yield* saved(second);
-          expect(yield* entry(first)).toBeUndefined();
+          expect(yield* entry(BEARER_TARGET.environmentId)).toBeUndefined();
 
           yield* registry.removeRelayEnvironments();
           // The listing from before the sign-out is still in memory and must not save again.
           yield* SubscriptionRef.update(state, (current) => ({ ...current }));
-          yield* list(discovered(first));
-          yield* saved(first);
+          yield* list(discovered(BEARER_TARGET.environmentId));
+          yield* saved(BEARER_TARGET.environmentId);
           expect(yield* entry(second)).toBeUndefined();
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
@@ -911,6 +914,7 @@ describe("EnvironmentRegistry", () => {
         const [keptTwin, droppedTwin] = [twin("twin-kept"), twin("twin-dropped")];
         // Holds route saves, and with them the environment's lock, while armed.
         const holdRouteSaves = yield* Ref.make(false);
+        const routeSaveHeld = yield* Deferred.make<void>();
         const routeSavesReleased = yield* Deferred.make<void>();
         const harness = yield* makeHarness(
           [connectOnly, BEARER_TARGET, withDirect, keptTwin, droppedTwin],
@@ -920,7 +924,13 @@ describe("EnvironmentRegistry", () => {
             initialDisabled: [BEARER_TARGET.environmentId],
             initialPinned: [BEARER_TARGET.environmentId],
             beforeSetRoutes: Ref.get(holdRouteSaves).pipe(
-              Effect.flatMap((hold) => (hold ? Deferred.await(routeSavesReleased) : Effect.void)),
+              Effect.flatMap((hold) =>
+                hold
+                  ? Deferred.succeed(routeSaveHeld, undefined).pipe(
+                      Effect.andThen(Deferred.await(routeSavesReleased)),
+                    )
+                  : Effect.void,
+              ),
             ),
           },
         );
@@ -1052,6 +1062,7 @@ describe("EnvironmentRegistry", () => {
               directRoutes.map((route) => connectionRouteId(route.target)).toReversed(),
             )
             .pipe(Effect.forkScoped);
+          yield* Deferred.await(routeSaveHeld);
           yield* startListing;
           yield* listed([connectOnly.environmentId, keptTwin.environmentId]);
           // Dropping the other unlisted environment shows the detach is running.
@@ -2080,8 +2091,9 @@ describe("EnvironmentRegistry routes", () => {
             generation: yield* registry.relayGeneration,
             routeId: yield* discoverLan,
           };
-          if (change === "removed") yield* registry.remove(LAN_TARGET.environmentId);
-          else yield* registry.register(lanRegistration());
+          if (change === "removed") {
+            yield* registry.removeRoute(LAN_TARGET.environmentId, directPairing.routeId);
+          } else yield* registry.register(lanRegistration());
 
           const late = lanRegistration(
             LAN_TARGET,

@@ -15195,21 +15195,19 @@
   ],
   "9e36adf4dc5897ed": "Wyłącz",
   "9c8c6811368395d5": ["Usunąć ", ["name"], " z ", ["connect"], "?"],
-  "a9321bd2ffb93bfd": [
-    "Spowoduje to usunięcie go ze wszystkich urządzeń na Twoim koncie ",
-    ["connect"],
-    ". Inne trasy do niego na tym urządzeniu pozostaną."
-  ],
   "c58aa238eb28e2e4": "Usuń z tego urządzenia",
   "8fc22e8afc5e7338": ["Usuń z ", ["connect"]],
-  "af5d168b661e0cc5": "Nic nie zostało usunięte",
-  "3ec3507fe3c702b2": [
-    ["name"],
-    " zostało ponownie połączone z ",
-    ["connect"],
-    " po wczytaniu tej listy."
-  ],
   "08188a216e5794db": ["Nie można usunąć ", ["name"], " z ", ["connect"]],
-  "f2e0a94008d83874": "Na tym urządzeniu nic się nie zmieniło.",
-  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna."
+  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
+  "86f0b1e63c274dbe": [
+    "Spowoduje to usunięcie go ze wszystkich urządzeń na Twoim koncie ",
+    ["connect"],
+    ". Trasy znalezione lub sparowane przez ",
+    ["connect"],
+    " zostaną usunięte razem z nim. Inne trasy na tym urządzeniu pozostaną."
+  ],
+  "2b6d1073befa289f": "Ta lista była nieaktualna",
+  "3b03142d5804217a": [["name"], " zostało już usunięte lub ponownie połączone."],
+  "01a9e24e85cacf1b": "Sprawdź listę i spróbuj ponownie, jeśli nadal tam jest.",
+  "60da0df24ed5ec8e": "To środowisko jest na Twoim koncie T3 Connect. Usuń je z T3 Connect."
 }

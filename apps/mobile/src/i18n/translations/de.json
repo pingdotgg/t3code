@@ -14149,21 +14149,19 @@
   ],
   "9e36adf4dc5897ed": "Ausschalten",
   "9c8c6811368395d5": [["name"], " aus ", ["connect"], " entfernen?"],
-  "a9321bd2ffb93bfd": [
-    "Dadurch wird es von jedem Gerät deines ",
-    ["connect"],
-    "-Kontos entfernt. Andere Routen dorthin auf diesem Gerät bleiben bestehen."
-  ],
   "c58aa238eb28e2e4": "Von diesem Gerät entfernen",
   "8fc22e8afc5e7338": ["Aus ", ["connect"], " entfernen"],
-  "af5d168b661e0cc5": "Nichts wurde entfernt",
-  "3ec3507fe3c702b2": [
-    ["name"],
-    " wurde erneut mit ",
-    ["connect"],
-    " verknüpft, nachdem diese Liste geladen wurde."
-  ],
   "08188a216e5794db": [["name"], " konnte nicht aus ", ["connect"], " entfernt werden"],
-  "f2e0a94008d83874": "Auf diesem Gerät hat sich nichts geändert.",
-  "1ffd2114f5398807": "Die T3-Connect-Sitzung ist nicht verfügbar."
+  "1ffd2114f5398807": "Die T3-Connect-Sitzung ist nicht verfügbar.",
+  "86f0b1e63c274dbe": [
+    "Dadurch wird es von jedem Gerät deines ",
+    ["connect"],
+    "-Kontos entfernt. Routen, die über ",
+    ["connect"],
+    " gefunden oder gekoppelt wurden, werden mit entfernt. Andere Routen auf diesem Gerät bleiben bestehen."
+  ],
+  "2b6d1073befa289f": "Diese Liste war veraltet",
+  "3b03142d5804217a": [["name"], " wurde bereits entfernt oder erneut verknüpft."],
+  "01a9e24e85cacf1b": "Prüfe die Liste und versuche es erneut, wenn es noch da ist.",
+  "60da0df24ed5ec8e": "Diese Umgebung gehört zu deinem T3-Connect-Konto. Entferne sie aus T3 Connect."
 }

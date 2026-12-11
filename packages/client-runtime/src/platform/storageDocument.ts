@@ -172,11 +172,18 @@ export function removeConnectionFromCatalog(
   options?: { readonly preservePin?: boolean; readonly detach?: boolean },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
-  const removed = (next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId);
   const detach = options?.detach === true;
   return {
     ...next,
-    removedEnvironmentIds: detach ? removed : [...removed, environmentId],
+    // A detach keeps any removal record another tab wrote; it never writes one itself.
+    ...(detach
+      ? {}
+      : {
+          removedEnvironmentIds: [
+            ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
+            environmentId,
+          ],
+        }),
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,

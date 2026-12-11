@@ -260,10 +260,8 @@ function T3ConnectProfilePage() {
         undefined,
       );
       await showAlert(
-        mNow(msg("Nothing was removed")),
-        mNow(
-          msg`${{ name: environment.label }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
-        ),
+        mNow(msg("This list was out of date")),
+        mNow(msg`${{ name: environment.label }} was already removed or linked again.`),
         [{ title: mNow(msg("OK")), style: "cancel" }],
       );
       return;
@@ -283,6 +281,9 @@ function T3ConnectProfilePage() {
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
+    // The relay may have removed it before failing.
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error

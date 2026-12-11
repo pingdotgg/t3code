@@ -13956,21 +13956,19 @@
   ],
   "9e36adf4dc5897ed": "Stäng av",
   "9c8c6811368395d5": ["Ta bort ", ["name"], " från ", ["connect"], "?"],
-  "a9321bd2ffb93bfd": [
-    "Det tas bort från alla enheter på ditt ",
-    ["connect"],
-    "-konto. Andra vägar dit på den här enheten finns kvar."
-  ],
   "c58aa238eb28e2e4": "Ta bort från den här enheten",
   "8fc22e8afc5e7338": ["Ta bort från ", ["connect"]],
-  "af5d168b661e0cc5": "Inget togs bort",
-  "3ec3507fe3c702b2": [
-    ["name"],
-    " länkades till ",
-    ["connect"],
-    " igen efter att listan lästes in."
-  ],
   "08188a216e5794db": ["Det gick inte att ta bort ", ["name"], " från ", ["connect"]],
-  "f2e0a94008d83874": "Inget ändrades på den här enheten.",
-  "1ffd2114f5398807": "T3 Connect-sessionen är inte tillgänglig."
+  "1ffd2114f5398807": "T3 Connect-sessionen är inte tillgänglig.",
+  "86f0b1e63c274dbe": [
+    "Det tas bort från alla enheter på ditt ",
+    ["connect"],
+    "-konto. Vägar som hittats eller parkopplats via ",
+    ["connect"],
+    " tas bort med den. Andra vägar på den här enheten finns kvar."
+  ],
+  "2b6d1073befa289f": "Listan var inaktuell",
+  "3b03142d5804217a": [["name"], " har redan tagits bort eller länkats igen."],
+  "01a9e24e85cacf1b": "Kontrollera listan och försök igen om den fortfarande finns där.",
+  "60da0df24ed5ec8e": "Den här miljön finns på ditt T3 Connect-konto. Ta bort den från T3 Connect."
 }

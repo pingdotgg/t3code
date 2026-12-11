@@ -13891,16 +13891,19 @@
   ],
   "9e36adf4dc5897ed": "Switch off",
   "9c8c6811368395d5": ["Remove ", ["name"], " from ", ["connect"], "?"],
-  "a9321bd2ffb93bfd": [
-    "This removes it from every device on your ",
-    ["connect"],
-    " account. Other routes to it on this device stay."
-  ],
   "c58aa238eb28e2e4": "Remove from this device",
   "8fc22e8afc5e7338": ["Remove from ", ["connect"]],
-  "af5d168b661e0cc5": "Nothing was removed",
-  "3ec3507fe3c702b2": [["name"], " was linked to ", ["connect"], " again after this list loaded."],
   "08188a216e5794db": ["Could not remove ", ["name"], " from ", ["connect"]],
-  "f2e0a94008d83874": "Nothing changed on this device.",
-  "1ffd2114f5398807": "The T3 Connect session is unavailable."
+  "1ffd2114f5398807": "The T3 Connect session is unavailable.",
+  "86f0b1e63c274dbe": [
+    "This removes it from every device on your ",
+    ["connect"],
+    " account. Routes found or paired through ",
+    ["connect"],
+    " go with it. Other routes on this device stay."
+  ],
+  "2b6d1073befa289f": "This list was out of date",
+  "3b03142d5804217a": [["name"], " was already removed or linked again."],
+  "01a9e24e85cacf1b": "Check the list and try again if it is still there.",
+  "60da0df24ed5ec8e": "This environment is on your T3 Connect account. Remove it from T3 Connect."
 }

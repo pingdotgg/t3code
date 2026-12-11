@@ -13,7 +13,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
-import { hasCloudPublicConfig } from "../features/cloud/publicConfig";
 import { deregisterManagedRelayEnvironmentCommand } from "../features/cloud/managedRelayState";
 import { m } from "../i18n/messages";
 import { useConnectionController } from "../features/connection/useConnectionController";
@@ -51,14 +50,13 @@ async function removeFromT3Connect(target: {
     { reportFailure: false },
   );
   if (isAtomCommandInterrupted(result)) return;
+  // A failed request may still have removed it, so the list reloads either way.
+  void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
   if (AsyncResult.isSuccess(result)) {
-    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     if (!result.value) {
       Dialog.alert(
-        m(msg("Nothing was removed")),
-        m(
-          msg`${{ name: label }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
-        ),
+        m(msg("This list was out of date")),
+        m(msg`${{ name: label }} was already removed or linked again.`),
       );
     }
     return;
@@ -66,7 +64,7 @@ async function removeFromT3Connect(target: {
   Dialog.alert(
     m(msg`Could not remove ${{ name: label }} from ${{ connect: "T3 Connect" }}`),
     errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-      m(msg("Nothing changed on this device.")),
+      m(msg("Check the list and try again if it is still there.")),
   );
 }
 
@@ -235,8 +233,7 @@ export function useRemoteConnections() {
       .get(environmentCatalog.catalogValueAtom)
       .entries.get(environmentId);
     const discovery = appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom);
-    const removal =
-      entry === undefined || !hasCloudPublicConfig() ? "local" : connectRemoval(entry, discovery);
+    const removal = entry === undefined ? "local" : connectRemoval(entry, discovery);
     const label = environment.environmentLabel;
     const cancel = { text: m(msg("Cancel")), style: "cancel" } as const;
     // Captured now, so a refresh while the alert is open cannot retarget the confirmation.
@@ -265,15 +262,8 @@ export function useRemoteConnections() {
     const remove = {
       text: m(msg("Remove")),
       style: "destructive",
-      onPress: () => {
-        // A T3 Connect route saved while the alert was open makes this a local removal no longer.
-        const current = appAtomRegistry
-          .get(environmentCatalog.catalogValueAtom)
-          .entries.get(environmentId);
-        if (current !== undefined && hasCloudPublicConfig() && hasConnectOwnedRoute(current))
-          return;
-        void controller.removeEnvironment(environmentId);
-      },
+      // The registry refuses it for an environment that gained a T3 Connect route meanwhile.
+      onPress: () => void controller.removeEnvironment(environmentId),
     } as const;
     if (removal === "account" && accountId !== undefined && linkedAt !== undefined) {
       const removeFromAccount = {
@@ -284,7 +274,7 @@ export function useRemoteConnections() {
       Dialog.alert(
         m(msg`Remove ${{ name: label }} from ${{ connect: "T3 Connect" }}?`),
         m(
-          msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Other routes to it on this device stay.`,
+          msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Routes found or paired through ${{ connect: "T3 Connect" }} go with it. Other routes on this device stay.`,
         ),
         // A machine saved over its own route can also be forgotten here, as before.
         entry !== undefined && !hasConnectOwnedRoute(entry)

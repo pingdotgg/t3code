@@ -1,6 +1,7 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { connectRemoval } from "@t3tools/client-runtime/connection";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
@@ -119,7 +120,6 @@ import {
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import {
-  environmentRemoval,
   type EnvironmentPresentation,
   useEnvironment,
   useEnvironments,
@@ -797,7 +797,7 @@ function ConnectionsSettingsContent({
     environment: EnvironmentPresentation,
     from: "account" | "device",
   ) => {
-    const removal = environmentRemoval(environment, relayDiscovery);
+    const removal = connectRemoval(environment.entry, relayDiscovery);
     if (removal === "unknown") return;
     if (from === "account") {
       const listed = relayDiscovery.environments.get(environment.environmentId)?.environment;

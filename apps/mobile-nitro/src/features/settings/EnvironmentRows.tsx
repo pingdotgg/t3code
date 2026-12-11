@@ -108,10 +108,8 @@ export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boole
  * environment. Removing it from T3 Connect resolves `false`: this device drops its T3 Connect
  * route once the refreshed listing no longer has it.
  */
-// A T3 Connect route saved while the alert was open makes this a local removal no longer.
+// The registry refuses it for an environment that gained a T3 Connect route meanwhile.
 async function removeLocally(environmentId: EnvironmentId): Promise<boolean> {
-  const current = appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId));
-  if (current === null || hasConnectOwnedRoute(current.entry)) return false;
   const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
   return result._tag === "Success";
 }
@@ -149,7 +147,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     const choice = await showAlert(
       mNow(msg`Remove ${{ name }} from ${{ connect: "T3 Connect" }}?`),
       mNow(
-        msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Other routes to it on this device stay.`,
+        msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Routes found or paired through ${{ connect: "T3 Connect" }} go with it. Other routes on this device stay.`,
       ),
       [
         cancel,
@@ -166,28 +164,23 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
       environmentId,
       linkedAt,
     });
+    if (isAtomCommandInterrupted(result)) return false;
+    // A failed request may still have removed it, so the list reloads either way.
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     if (result._tag === "Success") {
-      void runAtomCommand(
-        appAtomRegistry,
-        relayEnvironmentDiscovery.refreshAfterMutation,
-        undefined,
-      );
       if (!result.value) {
         await showAlert(
-          mNow(msg("Nothing was removed")),
-          mNow(
-            msg`${{ name }} was linked to ${{ connect: "T3 Connect" }} again after this list loaded.`,
-          ),
+          mNow(msg("This list was out of date")),
+          mNow(msg`${{ name }} was already removed or linked again.`),
           [{ title: mNow(msg("OK")), style: "cancel" }],
         );
       }
       return false;
     }
-    if (isAtomCommandInterrupted(result)) return false;
     await showAlert(
       mNow(msg`Could not remove ${{ name }} from ${{ connect: "T3 Connect" }}`),
       errorDisplayMessage(squashAtomCommandFailure(result)) ??
-        mNow(msg("Nothing changed on this device.")),
+        mNow(msg("Check the list and try again if it is still there.")),
       [{ title: mNow(msg("OK")), style: "cancel" }],
     );
     return false;

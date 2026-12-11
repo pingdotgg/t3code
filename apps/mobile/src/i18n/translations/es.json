@@ -14118,21 +14118,19 @@
   ],
   "9e36adf4dc5897ed": "Desactivar",
   "9c8c6811368395d5": ["¿Quitar ", ["name"], " de ", ["connect"], "?"],
-  "a9321bd2ffb93bfd": [
-    "Esto lo quita de todos los dispositivos de tu cuenta de ",
-    ["connect"],
-    ". Las demás rutas hacia él en este dispositivo se mantienen."
-  ],
   "c58aa238eb28e2e4": "Quitar de este dispositivo",
   "8fc22e8afc5e7338": ["Quitar de ", ["connect"]],
-  "af5d168b661e0cc5": "No se quitó nada",
-  "3ec3507fe3c702b2": [
-    ["name"],
-    " se vinculó de nuevo a ",
-    ["connect"],
-    " después de cargar esta lista."
-  ],
   "08188a216e5794db": ["No se pudo quitar ", ["name"], " de ", ["connect"]],
-  "f2e0a94008d83874": "No cambió nada en este dispositivo.",
-  "1ffd2114f5398807": "La sesión de T3 Connect no está disponible."
+  "1ffd2114f5398807": "La sesión de T3 Connect no está disponible.",
+  "86f0b1e63c274dbe": [
+    "Esto lo quita de todos los dispositivos de tu cuenta de ",
+    ["connect"],
+    ". Las rutas encontradas o emparejadas a través de ",
+    ["connect"],
+    " se quitan con él. Las demás rutas de este dispositivo se mantienen."
+  ],
+  "2b6d1073befa289f": "Esta lista estaba desactualizada",
+  "3b03142d5804217a": [["name"], " ya se quitó o se vinculó de nuevo."],
+  "01a9e24e85cacf1b": "Revisa la lista y vuelve a intentarlo si sigue ahí.",
+  "60da0df24ed5ec8e": "Este entorno está en tu cuenta de T3 Connect. Quítalo de T3 Connect."
 }

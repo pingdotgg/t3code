@@ -14159,21 +14159,19 @@
   ],
   "9e36adf4dc5897ed": "Désactiver",
   "9c8c6811368395d5": ["Retirer ", ["name"], " de ", ["connect"], " ?"],
-  "a9321bd2ffb93bfd": [
-    "Cela le retire de tous les appareils de votre compte ",
-    ["connect"],
-    ". Les autres routes vers lui sur cet appareil sont conservées."
-  ],
   "c58aa238eb28e2e4": "Retirer de cet appareil",
   "8fc22e8afc5e7338": ["Retirer de ", ["connect"]],
-  "af5d168b661e0cc5": "Rien n’a été retiré",
-  "3ec3507fe3c702b2": [
-    ["name"],
-    " a été de nouveau lié à ",
-    ["connect"],
-    " après le chargement de cette liste."
-  ],
   "08188a216e5794db": ["Impossible de retirer ", ["name"], " de ", ["connect"]],
-  "f2e0a94008d83874": "Rien n’a changé sur cet appareil.",
-  "1ffd2114f5398807": "La session T3 Connect est indisponible."
+  "1ffd2114f5398807": "La session T3 Connect est indisponible.",
+  "86f0b1e63c274dbe": [
+    "Cela le retire de tous les appareils de votre compte ",
+    ["connect"],
+    ". Les routes trouvées ou appairées via ",
+    ["connect"],
+    " partent avec lui. Les autres routes de cet appareil sont conservées."
+  ],
+  "2b6d1073befa289f": "Cette liste n’était plus à jour",
+  "3b03142d5804217a": [["name"], " a déjà été retiré ou lié à nouveau."],
+  "01a9e24e85cacf1b": "Vérifiez la liste et réessayez s’il y figure encore.",
+  "60da0df24ed5ec8e": "Cet environnement est sur votre compte T3 Connect. Retirez-le de T3 Connect."
 }
