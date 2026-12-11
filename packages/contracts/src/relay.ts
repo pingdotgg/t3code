@@ -46,6 +46,7 @@ export const RelayAgentAwarenessPhase = Schema.Literals([
 export type RelayAgentAwarenessPhase = typeof RelayAgentAwarenessPhase.Type;
 
 export const RelayAgentAwarenessPreferences = Schema.Struct({
+  mutedThreadKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   liveActivitiesEnabled: Schema.Boolean,
   notificationsEnabled: Schema.Boolean,
   notifyOnApproval: Schema.Boolean,
@@ -1112,7 +1113,10 @@ export const RelayAgentActivitySnapshotEndpoint = HttpApiEndpoint.get(
   "getAgentActivitySnapshot",
   "/v1/mobile/agent-activity",
   {
-    headers: RelayDpopRequestHeaders,
+    headers: Schema.Struct({
+      ...RelayDpopRequestHeaders.fields,
+      "x-t3-device-id": Schema.optionalKey(TrimmedNonEmptyString),
+    }),
     success: RelayAgentActivitySnapshotResponse,
     error: RelayAuthAndInternalErrors,
   },

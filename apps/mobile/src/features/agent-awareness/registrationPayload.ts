@@ -47,6 +47,9 @@ export function makeRelayDeviceRegistrationRequest(
     ...(input.pushToken ? { pushToken: input.pushToken } : {}),
     ...(input.pushToStartToken ? { pushToStartToken: input.pushToStartToken } : {}),
     preferences: {
+      ...(input.preferences.mutedThreadKeys?.length
+        ? { mutedThreadKeys: input.preferences.mutedThreadKeys }
+        : {}),
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
       notifyOnApproval: true,

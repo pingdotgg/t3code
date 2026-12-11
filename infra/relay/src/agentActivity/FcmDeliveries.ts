@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import {
   RelayAgentActivityState,
   RelayAgentActivityAggregateState,
-  RelayAgentAwarenessPreferences,
+  type RelayAgentAwarenessPreferences,
   type RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
 import * as Digest from "effect/crypto/Digest";
@@ -23,9 +23,10 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import { isMutedForDevice, makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
+  parsePreferences,
   alertForActivityRows,
   attentionTransitionRows,
   terminalTransitionRows,
@@ -42,9 +43,6 @@ export const FcmDeliveryJob = Schema.Struct({
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodeJob = Schema.decodeUnknownEffect(FcmDeliveryJob);
-const decodePreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentAwarenessPreferences),
-);
 const decodePreviousActivity = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateState),
 );
@@ -196,14 +194,15 @@ const make = Effect.gen(function* () {
           device.push_token === job.token,
       );
       if (!target) return;
-      const preferences = decodePreferences(target.preferences_json);
-      if (Option.isNone(preferences)) return;
+      const preferences = parsePreferences(target.preferences_json);
+      if (preferences === null) return;
 
       // Re-read at consumption to honor current links, tokens, preferences, and thread states.
-      const states = preferences.value.liveActivitiesEnabled
+      const states = preferences.liveActivitiesEnabled
         ? yield* rows.listForUser({ userId: job.userId })
         : [];
       const aggregate = makeAggregateState({
+        mutedThreadKeys: preferences.mutedThreadKeys,
         activeStates: states,
         terminalState: null,
         nowMs: now.epochMilliseconds,
@@ -217,8 +216,15 @@ const make = Effect.gen(function* () {
           : null;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
-      let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
-      if (job.state && preferences.value.notificationsEnabled) {
+      let acknowledgeAggregate =
+        (job.state !== null && !isMutedForDevice(preferences.mutedThreadKeys, job.state)) ||
+        job.replay === true ||
+        aggregate === null;
+      if (
+        job.state &&
+        !isMutedForDevice(preferences.mutedThreadKeys, job.state) &&
+        preferences.notificationsEnabled
+      ) {
         const state = yield* rows.getForUserThread({
           userId: job.userId,
           environmentId: job.state.environmentId,
@@ -242,10 +248,10 @@ const make = Effect.gen(function* () {
         const deliveryUser = deliveryUsers.find((user) => user.userId === job.userId);
         // Notification-only jobs must not acknowledge another environment's pending card transitions.
         acknowledgeAggregate =
-          deliveryUser?.liveActivitiesEnabled === true || !preferences.value.liveActivitiesEnabled;
+          deliveryUser?.liveActivitiesEnabled === true || !preferences.liveActivitiesEnabled;
         if (
           deliveryUser?.liveActivitiesEnabled &&
-          preferences.value.liveActivitiesEnabled &&
+          preferences.liveActivitiesEnabled &&
           previousAggregate &&
           aggregate
         ) {
@@ -273,7 +279,7 @@ const make = Effect.gen(function* () {
                 allowedEnvironments.has(row.environmentId),
               ),
             },
-            preferences: preferences.value,
+            preferences: preferences,
             nowMs: now.epochMilliseconds,
           });
         } else if (
@@ -282,10 +288,10 @@ const make = Effect.gen(function* () {
           state.updatedAt === job.state.updatedAt &&
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
-          alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          alert = androidAlertForState(state, preferences, now.epochMilliseconds);
         }
       }
-      const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
+      const displayedAggregate = preferences.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
       if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
       const data: Record<string, string> = {
@@ -331,7 +337,7 @@ const make = Effect.gen(function* () {
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          aggregate: preferences.liveActivitiesEnabled ? aggregate : null,
           deliveredAt: DateTime.formatIso(now),
         });
       }

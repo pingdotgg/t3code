@@ -943,6 +943,7 @@ export function Composer(props: {
             )
         : undefined;
       armLiveActivityForLocalWork({
+        threadId: props.threadRef.threadId,
         environmentId: props.threadRef.environmentId,
         threadTitle: shell?.title || reviewComments.text.split("\n")[0]?.slice(0, 60) || "",
         projectTitle: project?.title ?? "",

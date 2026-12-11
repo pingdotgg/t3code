@@ -1,3 +1,4 @@
+import { isThreadMutedOnDevice, setDeviceThreadMuted } from "~/hooks/useSettings";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -160,6 +161,7 @@ export function useThreadActionMenu(input: {
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       isMuted: thread.mutedAt != null,
+      isDeviceMuted: isThreadMutedOnDevice(threadRef.environmentId, threadRef.threadId),
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -288,6 +290,14 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "device-mute":
+        case "device-unmute":
+          await setDeviceThreadMuted(
+            threadRef.environmentId,
+            threadRef.threadId,
+            action === "device-mute",
           );
           return;
         case "mute":

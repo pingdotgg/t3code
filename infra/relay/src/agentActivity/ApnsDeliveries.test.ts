@@ -380,6 +380,32 @@ describe("ApnsDeliveries", () => {
     },
   );
 
+  it.effect("queues a thread alert only for the device that allows it", () => {
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      for (const deviceId of ["phone", "tablet"]) {
+        yield* deliveries.sendForTarget({
+          target: {
+            ...target,
+            device_id: deviceId,
+            push_token: deviceId,
+            activity_push_token: null,
+            preferences_json: JSON.stringify({
+              ...JSON.parse(enabledPreferences),
+              mutedThreadKeys:
+                deviceId === "phone" ? [JSON.stringify([state.environmentId, state.threadId])] : [],
+            }),
+          },
+          aggregate: null,
+          state: { ...state, phase: "waiting_for_input" },
+          nowMs: 5000,
+        });
+      }
+      expect(queuedJobs.map((job) => job.payload.target.deviceId)).toEqual(["tablet"]);
+    }).pipe(Effect.provide(layerFor({ attempts: [], queuedJobs })));
+  });
+
   it.effect("does not queue alert pushes when notification permission is disabled", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
     const queuedJobs: Array<SignedApnsDeliveryJob> = [];

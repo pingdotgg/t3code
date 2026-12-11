@@ -5592,6 +5592,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             mutedAt: command.muted ? now : null,
+            unmutedAt: command.muted ? (thread.unmutedAt ?? null) : now,
           };
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;

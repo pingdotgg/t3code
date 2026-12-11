@@ -1010,6 +1010,7 @@ it.effect("mutes and unmutes a thread without marking it active", () =>
     const created = yield* projections.getThreadShell(threadId);
     assert.ok(created);
     let mutedAt: DateTime.Utc | null = null;
+    let unmutedAt: DateTime.Utc | null = null;
     for (const [index, muted] of [true, true, false, false].entries()) {
       yield* TestClock.adjust("1 second");
       const result = yield* orchestrator.dispatch({
@@ -1023,12 +1024,30 @@ it.effect("mutes and unmutes a thread without marking it active", () =>
       const shell = yield* projections.getThreadShell(threadId);
       assert.ok(shell);
       assert.equal(shell.mutedAt != null, muted);
-      if (index === 0) mutedAt = shell.mutedAt ?? null;
+      if (index === 0) {
+        mutedAt = shell.mutedAt ?? null;
+        const catchUp = yield* projections.getAgentAwarenessSnapshot(undefined, {
+          completedAfter: DateTime.formatIso(yield* DateTime.now),
+        });
+        assert.ok(catchUp.threads.some((candidate) => candidate.id === threadId));
+      }
+      if (index === 2) unmutedAt = yield* DateTime.now;
+      assert.deepEqual(shell.unmutedAt ?? null, unmutedAt);
       if (index === 1) assert.deepEqual(shell.mutedAt, mutedAt);
       assert.deepEqual(shell.updatedAt, created.updatedAt);
       const projection = yield* projections.getThreadProjection(threadId);
       assert.equal(projection.thread.mutedAt != null, muted);
     }
+    const live = yield* projections.getThread(threadId);
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("stale-mute-payload"),
+      type: "thread.mute-set",
+      threadId,
+      occurredAt: now,
+      payload: { ...live, title: "Stale title", mutedAt: now },
+    });
+    assert.equal((yield* projections.getThread(threadId)).title, live.title);
   }).pipe(Effect.provide(layerTest)),
 );
 

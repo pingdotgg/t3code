@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import { msg } from "gt-react";
 import { m } from "../i18n/messages";
 import {
@@ -156,6 +157,9 @@ export function startThreadNotifications(
       const ref = parseThreadKey(key);
       const state = watched.get(ref.environmentId)?.previous.get(ref.threadId);
       return (
+        getClientSettings().mutedThreadKeys?.includes(
+          deviceThreadKey(ref.environmentId, ref.threadId),
+        ) ||
         hidden.has(key) ||
         (live !== null && !live.has(key)) ||
         (scopedProjectKeys !== null && (!state || !inProjectScope(ref.environmentId, state.thread)))
@@ -183,6 +187,7 @@ export function startThreadNotifications(
   ) => {
     const { thread, status } = state;
     if (
+      getClientSettings().mutedThreadKeys?.includes(deviceThreadKey(environmentId, thread.id)) ||
       !inProjectScope(environmentId, thread) ||
       registry
         .get(environmentThreadShells.hiddenThreadKeysAtom)
@@ -366,9 +371,18 @@ export function startThreadNotifications(
     const now = Date.now();
     for (const [prior, state] of changed) {
       entry.gate.observe(state.thread.id, prior, state, {
-        archived: state.thread.archivedAt !== null || state.raw.mutedAt != null,
+        archived:
+          state.thread.archivedAt !== null ||
+          state.raw.mutedAt != null ||
+          getClientSettings().mutedThreadKeys?.includes(
+            deviceThreadKey(environmentId, state.thread.id),
+          ) === true,
         quiet:
-          state.raw.latestRunStopRequested === true || !inProjectScope(environmentId, state.thread),
+          (state.completedAt !== null &&
+            state.raw.unmutedAt != null &&
+            state.completedAt <= state.raw.unmutedAt.epochMilliseconds) ||
+          state.raw.latestRunStopRequested === true ||
+          !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
     }

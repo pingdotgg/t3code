@@ -221,6 +221,25 @@ describe("Android delivery routing", () => {
     deepLink: "/threads/env/second-thread",
   };
 
+  it.effect("checks the current device mute before delivering a queued Android alert", () => {
+    const h = harness();
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      const waiting = { ...state, phase: "waiting_for_input" as const };
+      h.current.state = waiting;
+      const job = { ...h.job, state: waiting };
+      h.current.target.preferences_json = encodeJson({
+        ...preferences,
+        mutedThreadKeys: [JSON.stringify([state.environmentId, state.threadId])],
+      });
+      yield* delivery.process(job);
+      expect(h.sent).toEqual([]);
+      h.current.target.preferences_json = encodeJson(preferences);
+      yield* delivery.process(job);
+      expect(h.sent.map((message) => message.alert)).toEqual([true]);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect.each([
     {
       firstPhase: "waiting_for_approval",

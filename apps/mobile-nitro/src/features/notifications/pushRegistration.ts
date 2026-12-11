@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 // @effect-diagnostics globalTimers:off - Live Activity reconciliation and token waits run outside Effect.
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -84,7 +85,9 @@ const readAgentActivitySnapshotCommand = createRuntimeCommand(connectionAtomRunt
   label: "nitro:push:agent-activity-snapshot",
   execute: (input: { readonly clerkToken: string }) =>
     ManagedRelay.ManagedRelayClient.pipe(
-      Effect.flatMap((client) => client.getAgentActivitySnapshot(input)),
+      Effect.flatMap((client) =>
+        client.getAgentActivitySnapshot({ ...input, deviceId: loadOrCreateDeviceId() }),
+      ),
     ),
 });
 
@@ -159,6 +162,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
   // Android FCM data delivery is independent of notification permission; iOS requires permission.
   const pushToken = permission === "granted" || isAndroid ? await readPushToken() : null;
   const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
+  const mutedThreadKeys = readPreferences().mutedThreadKeys;
   const payload: RelayDeviceRegistrationRequest = isAndroid
     ? {
         deviceId,
@@ -170,6 +174,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
         bundleId: build.bundleId,
         ...(pushToken ? { pushToken } : {}),
         preferences: {
+          ...(mutedThreadKeys?.length ? { mutedThreadKeys } : {}),
           liveActivitiesEnabled: liveActivitiesEnabled && permission === "granted",
           notificationsEnabled: permission === "granted",
           notifyOnApproval: true,
@@ -189,6 +194,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<void> {
         apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
         ...(pushToken ? { pushToken } : {}),
         preferences: {
+          ...(mutedThreadKeys?.length ? { mutedThreadKeys } : {}),
           liveActivitiesEnabled,
           notificationsEnabled: permission === "granted",
           notifyOnApproval: true,
@@ -382,11 +388,19 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
  * `armAgentAwarenessLiveActivityForLocalWork`. Never blocks send.
  */
 export function armLiveActivityForLocalWork(input: {
+  readonly threadId?: string;
   readonly environmentId: EnvironmentId;
   readonly threadTitle: string;
   readonly projectTitle: string;
 }): void {
   if (Platform.OS !== "ios" || session === null || !isLiveActivitiesEnabled()) return;
+  if (
+    input.threadId &&
+    readPreferences().mutedThreadKeys?.includes(
+      deviceThreadKey(input.environmentId, input.threadId),
+    )
+  )
+    return;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
   if (config?.environment.capabilities.agentActivityPublishing === false) return;
 

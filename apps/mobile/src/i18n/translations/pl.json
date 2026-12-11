@@ -782,8 +782,10 @@
   "37217296b2d03faf": "Przenieś do projektu…",
   "08a29ac62ed7b44d": "Odepnij",
   "a0e3354bdf2fe7d5": "Przypnij",
-  "83f4910b9deaae96": "Włącz ponownie powiadomienia",
-  "b9d2f18d8979851f": "Wycisz powiadomienia",
+  "fb0807d38df9e571": "Wyłącz wyciszenie na tym urządzeniu",
+  "c0a772f68a669c59": "Wycisz na tym urządzeniu",
+  "75147d5db28020e5": "Wyłącz wyciszenie na wszystkich urządzeniach",
+  "fc617f15136ec5e0": "Wycisz na wszystkich urządzeniach",
   "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "14d96e3d6fdce978": "Nigdy",
@@ -14018,6 +14020,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Nie udało się zaktualizować powiadomień",
+  "b1eb9aebae44ce04": "Preferencję zapisano na tym urządzeniu. Połącz się ponownie, aby zsynchronizować powiadomienia push.",
   "44cce1ae2a0c6181": "Uporządkuj wątki…",
   "76381aba1fa60acd": "Spróbuj skopiować ten wątek ponownie.",
   "3f2c947ba5cd21d9": "Otwiera wątek. Przesuń w lewo, aby zarchiwizować.",

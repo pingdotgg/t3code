@@ -1,3 +1,4 @@
+import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMute";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useRef, useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
@@ -287,6 +288,23 @@ function splitPatch(patch: UnifiedSettingsPatch): {
     serverPatch: serverPatch as ServerSettingsPatch,
     clientPatch: clientPatch as ClientSettingsPatch,
   };
+}
+
+export function isThreadMutedOnDevice(environmentId: string, threadId: string): boolean {
+  return (
+    getClientSettings().mutedThreadKeys?.includes(deviceThreadKey(environmentId, threadId)) === true
+  );
+}
+
+export function setDeviceThreadMuted(environmentId: string, threadId: string, muted: boolean) {
+  return persistClientSettingsUpdate((current) => ({
+    ...current,
+    mutedThreadKeys: withThreadMute(
+      current.mutedThreadKeys,
+      deviceThreadKey(environmentId, threadId),
+      muted,
+    ),
+  }));
 }
 
 export function getClientSettings(): ClientSettings {

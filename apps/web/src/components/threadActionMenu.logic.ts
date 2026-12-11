@@ -18,6 +18,8 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "device-mute"
+  | "device-unmute"
   | "mute"
   | "unmute"
   | "snooze"
@@ -124,6 +126,7 @@ export interface ThreadActionMenuState {
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isMuted: boolean;
+  readonly isDeviceMuted?: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -154,6 +157,8 @@ export interface ThreadActionMenuState {
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
+    "device-mute",
+    "device-unmute",
     "popout",
     "new-thread-on-branch",
     "project-settings",
@@ -398,11 +403,26 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.isMuted
+      ? []
+      : [
+          state.isDeviceMuted
+            ? {
+                id: "device-unmute" as const,
+                label: resolve(msg("Unmute on this device")),
+                icon: "bell",
+              }
+            : {
+                id: "device-mute" as const,
+                label: resolve(msg("Mute on this device")),
+                icon: "bell-off",
+              },
+        ]),
     ...(state.supports.mute
       ? [
           state.isMuted
-            ? { id: "unmute" as const, label: resolve(msg("Unmute notifications")), icon: "bell" }
-            : { id: "mute" as const, label: resolve(msg("Mute notifications")), icon: "bell-off" },
+            ? { id: "unmute" as const, label: resolve(msg("Unmute on all devices")), icon: "bell" }
+            : { id: "mute" as const, label: resolve(msg("Mute on all devices")), icon: "bell-off" },
         ]
       : []),
     {

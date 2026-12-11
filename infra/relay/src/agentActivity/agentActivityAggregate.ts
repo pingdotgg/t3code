@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
@@ -84,20 +85,34 @@ export function aggregateExpiresAt(aggregate: RelayAgentActivityAggregateState):
   );
 }
 
+export function isMutedForDevice(
+  keys: ReadonlyArray<string> | undefined,
+  row: { readonly environmentId: string; readonly threadId: string },
+): boolean {
+  return keys?.includes(deviceThreadKey(row.environmentId, row.threadId)) === true;
+}
+
 export function makeAggregateState(input: {
+  readonly mutedThreadKeys?: ReadonlyArray<string> | undefined;
   readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
   readonly terminalState: RelayAgentActivityState | null;
   readonly nowMs: number;
 }): RelayAgentActivityAggregateState | null {
-  const activeStates = input.activeStates.filter(
+  const visibleStates = input.activeStates.filter(
+    (row) => !isMutedForDevice(input.mutedThreadKeys, row),
+  );
+  const activeStates = visibleStates.filter(
     (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
   );
   if (activeStates.length === 0) {
-    if (input.terminalState !== null) {
+    if (
+      input.terminalState !== null &&
+      !isMutedForDevice(input.mutedThreadKeys, input.terminalState)
+    ) {
       return terminalAggregateState(input.terminalState);
     }
     // Alerts compare with the delivered aggregate; replays must repaint without buzzing.
-    const recentTerminal = input.activeStates
+    const recentTerminal = visibleStates
       .filter((state) => isRecentTerminalState(state, input.nowMs))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const newest = recentTerminal[0];
@@ -112,7 +127,7 @@ export function makeAggregateState(input: {
       activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
     });
   }
-  const recentTerminalStates = input.activeStates
+  const recentTerminalStates = visibleStates
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const displayedStates = [

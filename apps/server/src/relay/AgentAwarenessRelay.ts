@@ -431,7 +431,8 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   const projectById = new Map(input.projects.map((project) => [project.id, project]));
   return input.threads
     .filter((thread) => {
-      if (thread.mutedAt != null) return false;
+      // A restart may interrupt the pending withdrawal while the relay still has a live card.
+      if (thread.mutedAt != null) return true;
       // Publishing a waiting subagent republishes its top-level thread.
       if (subagentUserWait(thread) !== null) return true;
       const project = projectById.get(thread.projectId);
@@ -689,7 +690,9 @@ export const make = Effect.gen(function* () {
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    if (snapshot.state?.phase === "running") unmutedAtByThread.delete(threadId);
+    if (isHeartbeatPhase(snapshot.state?.phase) || isWaitingPhase(snapshot.state?.phase)) {
+      unmutedAtByThread.delete(threadId);
+    }
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") {
       // Startup has no publish history, and unmuting follows a withdrawal. Only

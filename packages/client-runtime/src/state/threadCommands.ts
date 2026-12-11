@@ -711,6 +711,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setMuted: optimistic.wrap(commands.setMuted, (thread, input, now) => ({
       ...thread,
       mutedAt: input.muted ? (thread.mutedAt ?? now) : null,
+      unmutedAt: !input.muted && thread.mutedAt != null ? now : (thread.unmutedAt ?? null),
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,

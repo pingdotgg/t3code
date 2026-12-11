@@ -710,8 +710,10 @@
   "37217296b2d03faf": "Mover a un proyecto…",
   "08a29ac62ed7b44d": "Desfijar",
   "a0e3354bdf2fe7d5": "Fijar",
-  "83f4910b9deaae96": "Reactivar notificaciones",
-  "b9d2f18d8979851f": "Silenciar notificaciones",
+  "fb0807d38df9e571": "Reactivar en este dispositivo",
+  "c0a772f68a669c59": "Silenciar en este dispositivo",
+  "75147d5db28020e5": "Reactivar en todos los dispositivos",
+  "fc617f15136ec5e0": "Silenciar en todos los dispositivos",
   "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "14d96e3d6fdce978": "Nunca",
@@ -12975,6 +12977,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "No se pudieron actualizar las notificaciones",
+  "b1eb9aebae44ce04": "La preferencia se guardó en este dispositivo. Vuelve a conectarte para sincronizar las notificaciones push.",
   "44cce1ae2a0c6181": "Organizar hilos…",
   "76381aba1fa60acd": "Prueba a copiar este hilo de nuevo.",
   "3f2c947ba5cd21d9": "Abre el hilo. Desliza a la izquierda para archivarlo.",

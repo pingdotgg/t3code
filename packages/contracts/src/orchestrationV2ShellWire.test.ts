@@ -125,6 +125,7 @@ function makeFullThreadShell(
     pinnedAt: null,
     autoSettleDisabledAt: null,
     mutedAt: null,
+    unmutedAt: null,
     pinOrderKey: null,
     lastVisitedAt: null,
     opens: null,

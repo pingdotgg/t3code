@@ -710,8 +710,10 @@
   "37217296b2d03faf": "Mover para projeto…",
   "08a29ac62ed7b44d": "Desafixar",
   "a0e3354bdf2fe7d5": "Fixar",
-  "83f4910b9deaae96": "Reativar notificações",
-  "b9d2f18d8979851f": "Silenciar notificações",
+  "fb0807d38df9e571": "Reativar neste dispositivo",
+  "c0a772f68a669c59": "Silenciar neste dispositivo",
+  "75147d5db28020e5": "Reativar em todos os dispositivos",
+  "fc617f15136ec5e0": "Silenciar em todos os dispositivos",
   "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "14d96e3d6fdce978": "Nunca",
@@ -12964,6 +12966,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Não foi possível atualizar as notificações",
+  "b1eb9aebae44ce04": "A preferência foi salva neste dispositivo. Reconecte para sincronizar as notificações push.",
   "44cce1ae2a0c6181": "Organizar threads…",
   "76381aba1fa60acd": "Tente copiar esta thread novamente.",
   "3f2c947ba5cd21d9": "Abre a thread. Deslize para a esquerda para arquivar.",

@@ -1,3 +1,4 @@
+import { deviceThreadKey } from "@t3tools/shared/deviceThreadMute";
 import { type LiveActivity } from "expo-widgets";
 import {
   configureAndroidAgentNotifications,
@@ -385,6 +386,7 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
     body.preferences.notifyOnInput,
     body.preferences.notifyOnCompletion,
     body.preferences.notifyOnFailure,
+    JSON.stringify(body.preferences.mutedThreadKeys ?? []),
   ].join("|");
 }
 
@@ -500,6 +502,7 @@ function environmentPublishesAgentActivity(environmentId: EnvironmentId): boolea
 }
 
 export function armAgentAwarenessLiveActivityForLocalWork(input: {
+  readonly threadId?: string;
   readonly environmentId: EnvironmentId;
   readonly threadTitle: string;
   readonly projectTitle: string;
@@ -513,7 +516,13 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
   void loadPreferences()
     .catch(() => null)
     .then((preferences) => {
-      if (preferences?.liveActivitiesEnabled === false) {
+      if (
+        preferences?.liveActivitiesEnabled === false ||
+        (input.threadId &&
+          preferences?.mutedThreadKeys?.includes(
+            deviceThreadKey(input.environmentId, input.threadId),
+          ))
+      ) {
         return;
       }
       armAgentAwarenessLiveActivityForLocalWorkNow(input);
@@ -567,7 +576,7 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
 const readAgentActivitySnapshot: () => Effect.Effect<
   RelayAgentActivitySnapshotResponse | null,
   never,
-  ManagedRelay.ManagedRelayClient
+  ManagedRelay.ManagedRelayClient | MobileStorage.MobileStorage
 > = Effect.fn("remoteRegistration.readAgentActivitySnapshot")(
   function* () {
     if (!readRelayConfig()) return null;
@@ -576,7 +585,12 @@ const readAgentActivitySnapshot: () => Effect.Effect<
       return null;
     }
     const client = yield* ManagedRelay.ManagedRelayClient;
-    return yield* client.getAgentActivitySnapshot({ clerkToken: token });
+    const storage = yield* MobileStorage.MobileStorage;
+    const deviceId = yield* storage.loadAgentAwarenessDeviceId;
+    return yield* client.getAgentActivitySnapshot({
+      clerkToken: token,
+      ...(deviceId ? { deviceId } : {}),
+    });
   },
   Effect.catch((error) =>
     Effect.sync(() => {

@@ -157,7 +157,7 @@ describe("startup agent activity", () => {
         shell({ id: ThreadId.make("muted"), mutedAt: DateTime.makeUnsafe(NOW) }),
       ],
     });
-    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
+    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed, ThreadId.make("muted")]);
   });
 });
 
@@ -921,25 +921,37 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("alerts when background work restored after unmute finishes", () =>
-    Effect.gen(function* () {
-      const { relay, currentShell, publications, deliverMuteSet } = yield* makeMuteRelay();
-      const finishedAt = yield* DateTime.now;
-      yield* TestClock.adjust("1 second");
-      const waiting = shell({
-        status: "completed",
-        latestRunCompletedAt: finishedAt,
-        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
-      });
-      yield* Ref.set(currentShell, waiting);
-      yield* deliverMuteSet(null, yield* DateTime.now);
-      assert.equal(publications.at(-1)?.state?.phase, "running");
-      yield* Ref.set(currentShell, { ...waiting, pendingBackgroundTasks: [] });
-      yield* relay.publishThread(THREAD_ID);
-      yield* TestClock.adjust("5 seconds");
-      yield* relay.drain;
-      assert.equal(publications.at(-1)?.state?.phase, "completed");
-    }),
+  it.effect.each([false, true])(
+    "alerts when restored background work finishes (needsUserAction=%s)",
+    (needsUserAction) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications, deliverMuteSet } = yield* makeMuteRelay();
+        const finishedAt = yield* DateTime.now;
+        yield* TestClock.adjust("1 second");
+        const waiting = shell({
+          status: "completed",
+          latestRunCompletedAt: finishedAt,
+          pendingBackgroundTasks: [
+            {
+              taskId: "watch",
+              kind: "monitor",
+              awaited: true,
+              ...(needsUserAction ? { needsUserAction: true as const } : {}),
+            },
+          ],
+        });
+        yield* Ref.set(currentShell, waiting);
+        yield* deliverMuteSet(null, yield* DateTime.now);
+        assert.equal(
+          publications.at(-1)?.state?.phase,
+          needsUserAction ? "waiting_for_input" : "running",
+        );
+        yield* Ref.set(currentShell, { ...waiting, pendingBackgroundTasks: [] });
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.equal(publications.at(-1)?.state?.phase, "completed");
+      }),
   );
 
   it.effect("clears a stale live card when unmuted before withdrawal confirms", () =>

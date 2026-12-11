@@ -701,8 +701,10 @@
   "37217296b2d03faf": "Move to project…",
   "08a29ac62ed7b44d": "Unpin",
   "a0e3354bdf2fe7d5": "Pin",
-  "83f4910b9deaae96": "Unmute notifications",
-  "b9d2f18d8979851f": "Mute notifications",
+  "fb0807d38df9e571": "Unmute on this device",
+  "c0a772f68a669c59": "Mute on this device",
+  "75147d5db28020e5": "Unmute on all devices",
+  "fc617f15136ec5e0": "Mute on all devices",
   "662e3aee2fab6995": "Auto-settle behavior",
   "b342eb56e62beedd": "Follow settings",
   "14d96e3d6fdce978": "Never",
@@ -12765,6 +12767,8 @@
       }
     ]
   ],
+  "0d4b4bcfab78fbb9": "Failed to update notifications",
+  "b1eb9aebae44ce04": "The preference was saved on this device. Reconnect to sync push notifications.",
   "44cce1ae2a0c6181": "Arrange threads…",
   "76381aba1fa60acd": "Try copying this thread again.",
   "3f2c947ba5cd21d9": "Opens the thread. Swipe left to archive.",

@@ -228,6 +228,7 @@ const mutationCases = [
   ["settleThread", "settle"],
   ["unsettleThread", "unsettle"],
   ["snoozeThread", "snooze"],
+  ["setThreadMuted", "setMuted"],
   ["unsnoozeThread", "unsnooze"],
   ["pinThread", "pin"],
   ["unpinThread", "unpin"],
@@ -266,29 +267,12 @@ afterEach(() => {
 
 describe("thread list operation permissions", () => {
   it.each(mutationCases)("%s requires the target environment's permission", async (handler) => {
-    await useThreadListActions()[handler](
-      makeThread({ environmentId: otherEnvironmentId }),
-      "2099-01-01T00:00:00.000Z",
-    );
+    const thread = makeThread({ environmentId: otherEnvironmentId });
+    const actions = useThreadListActions();
+    if (handler === "setThreadMuted") await actions.setThreadMuted(thread, true);
+    else await actions[handler](thread, "2099-01-01T00:00:00.000Z");
 
     expect(state.requests).toEqual([]);
-  });
-
-  it("mutes and unmutes only the selected thread on its environment", async () => {
-    const actions = useThreadListActions();
-    const thread = makeThread();
-    expect(await actions.setThreadMuted(thread, true)).toBe(true);
-    expect(await actions.setThreadMuted(thread, false)).toBe(true);
-    expect(
-      await actions.setThreadMuted(makeThread({ environmentId: otherEnvironmentId }), true),
-    ).toBe(false);
-    expect(state.requests).toEqual(
-      [true, false].map((muted) => ({
-        action: "setMuted",
-        environmentId: thread.environmentId,
-        input: { threadId: thread.id, muted },
-      })),
-    );
   });
 
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {

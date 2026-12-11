@@ -1,13 +1,11 @@
 import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
-  RelayAgentAwarenessPreferences,
   RelayDeliveryKind,
   RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
 import {
   RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema,
-  RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
 import * as Arr from "effect/Array";
@@ -27,7 +25,7 @@ import {
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import { isMutedForDevice, makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -47,6 +45,7 @@ import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import { withSpanAttributes } from "../observability.ts";
 
 import {
+  parsePreferences,
   alertForAttentionTransition,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
@@ -130,9 +129,6 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
 const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
 );
-const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentAwarenessPreferencesSchema),
-);
 const decodeSignedApnsDeliveryJob = Schema.decodeUnknownEffect(SignedApnsDeliveryJob);
 const decodeSignedApnsDeliveryJobOption = Schema.decodeUnknownOption(SignedApnsDeliveryJob);
 
@@ -141,10 +137,6 @@ function parseAggregate(value: string | null): RelayAgentActivityAggregateState 
     return null;
   }
   return Option.getOrNull(decodeRelayAgentActivityAggregateStateJson(value));
-}
-
-function parsePreferences(value: string): RelayAgentAwarenessPreferences | null {
-  return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
 }
 
 function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): boolean {
@@ -201,6 +193,7 @@ function notificationForState(input: {
     return null;
   }
   const preferences = parsePreferences(input.target.preferences_json);
+  if (isMutedForDevice(preferences?.mutedThreadKeys, state)) return null;
   if (!shouldAlertForActivity({ ...state, preferences, nowMs: input.nowMs })) return null;
   return notificationForActivity({ ...state, status: statusForPhase(state.phase) });
 }
@@ -514,12 +507,16 @@ const make = Effect.gen(function* () {
   const apns = yield* Apns.ApnsClient;
   const activityRows = yield* AgentActivityRows.AgentActivityRows;
 
-  const userHasContentToShow = Effect.fnUntraced(function* (userId: string) {
+  const userHasContentToShow = Effect.fnUntraced(function* (
+    userId: string,
+    mutedThreadKeys?: ReadonlyArray<string>,
+  ) {
     const now = yield* DateTime.now;
     return yield* activityRows.listForUser({ userId }).pipe(
       Effect.map(
         (activeStates) =>
           makeAggregateState({
+            mutedThreadKeys,
             activeStates,
             terminalState: null,
             nowMs: now.epochMilliseconds,
@@ -688,8 +685,8 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const preferences = parsePreferences(currentTarget.preferences_json);
     if (alert) {
-      const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         !preferences?.notificationsEnabled || !aggregate
@@ -709,10 +706,11 @@ const make = Effect.gen(function* () {
     }
     if (
       aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
-        userId: input.target.user_id,
-        aggregate,
-      }))
+      (aggregate.activities.some((row) => isMutedForDevice(preferences?.mutedThreadKeys, row)) ||
+        !(yield* aggregateRowsAreCurrent({
+          userId: input.target.user_id,
+          aggregate,
+        })))
     ) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -725,8 +723,8 @@ const make = Effect.gen(function* () {
     if (
       input.kind === "live_activity_end" &&
       aggregate === null &&
-      parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
-      (yield* userHasContentToShow(input.target.user_id))
+      preferences?.liveActivitiesEnabled !== false &&
+      (yield* userHasContentToShow(input.target.user_id, preferences?.mutedThreadKeys))
     ) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -881,7 +879,7 @@ const make = Effect.gen(function* () {
             nowMs: now.epochMilliseconds,
           })
         : preferences?.notificationsEnabled === true;
-    if (!alertAllowed) {
+    if (!alertAllowed || isMutedForDevice(preferences?.mutedThreadKeys, notification)) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
         apnsReason: "Notification is disabled or no longer fresh.",

@@ -1,3 +1,6 @@
+import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMute";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
+import { refreshPushRegistration } from "../notifications/pushRegistration.ts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -1213,6 +1216,17 @@ function ThreadListRowView(props: ThreadRowData) {
         return Actions.settleThread(thread);
       case "unsettle":
         return Actions.unsettleThread(thread);
+      case "device-mute":
+      case "device-unmute":
+        return savePreferences({
+          mutedThreadKeys: withThreadMute(
+            readPreferences().mutedThreadKeys,
+            deviceThreadKey(thread.environmentId, thread.id),
+            id === "device-mute",
+          ),
+        })
+          .then(refreshPushRegistration)
+          .then(() => true);
       case "mute":
       case "unmute":
         return Actions.setThreadMuted(thread, id === "mute");
@@ -1813,11 +1827,22 @@ function threadRowMenu(input: {
           : { id: "pin", title: m(msg({ context: "verb, thread action" })`Pin`), image: "pin" },
       ]
     : [];
+  const deviceMuted = readPreferences().mutedThreadKeys?.includes(
+    deviceThreadKey(thread.environmentId, thread.id),
+  );
+  const deviceMute: RowMenuAction[] =
+    thread.mutedAt != null
+      ? []
+      : [
+          deviceMuted
+            ? { id: "device-unmute", title: m(msg("Unmute on this device")), image: "bell" }
+            : { id: "device-mute", title: m(msg("Mute on this device")), image: "bell.slash" },
+        ];
   const mute: RowMenuAction[] = context.muteSupported
     ? [
         thread.mutedAt != null
-          ? { id: "unmute", title: m(msg("Unmute notifications")), image: "bell" }
-          : { id: "mute", title: m(msg("Mute notifications")), image: "bell.slash" },
+          ? { id: "unmute", title: m(msg("Unmute on all devices")), image: "bell" }
+          : { id: "mute", title: m(msg("Mute on all devices")), image: "bell.slash" },
       ]
     : [];
   const autoSettle: RowMenuAction[] = context.autoSettleOptOutSupported
@@ -1880,7 +1905,7 @@ function threadRowMenu(input: {
       direct: [...direct, { id: "unsnooze", title: m(msg("Wake thread")), image: "clock" }],
       reorder: [],
       pin: [],
-      secondary: [...title, ...autoSettle, ...mute, ARCHIVE, DELETE],
+      secondary: [...title, ...autoSettle, ...deviceMute, ...mute, ARCHIVE, DELETE],
     });
   }
   if (!context.settlementSupported) {
@@ -1898,7 +1923,7 @@ function threadRowMenu(input: {
       ],
       reorder: reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
       pin,
-      secondary: [...title, ...autoSettle, ...mute, ARCHIVE, DELETE],
+      secondary: [...title, ...autoSettle, ...deviceMute, ...mute, ARCHIVE, DELETE],
     });
   }
   const snooze = input.snoozeSecondary
@@ -1922,7 +1947,7 @@ function threadRowMenu(input: {
     ],
     reorder,
     pin,
-    secondary: [...title, ...autoSettle, ...mute, ARCHIVE, DELETE],
+    secondary: [...title, ...autoSettle, ...deviceMute, ...mute, ARCHIVE, DELETE],
   });
   // The snooze submenu lists the same choices as the swipe's.
   return entries.map((entry) =>

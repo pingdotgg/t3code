@@ -1,3 +1,4 @@
+import { isThreadMutedOnDevice, setDeviceThreadMuted } from "~/hooks/useSettings";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
@@ -3125,6 +3126,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               isSettled,
               autoSettleEnabled: thread.autoSettleDisabledAt == null,
               isMuted: thread.mutedAt != null,
+              isDeviceMuted: isThreadMutedOnDevice(threadRef.environmentId, threadRef.threadId),
               isSnoozed,
               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
               isRegeneratingTitle,
@@ -3284,6 +3286,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
+          case "device-mute":
+          case "device-unmute":
+            await setDeviceThreadMuted(
+              threadRef.environmentId,
+              threadRef.threadId,
+              clicked.value === "device-mute",
+            );
+            return;
           case "mute":
           case "unmute": {
             const result = await setThreadMuted(threadRef, clicked.value === "mute");

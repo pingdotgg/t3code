@@ -1,3 +1,8 @@
+import { deviceThreadKey, withThreadMute } from "@t3tools/shared/deviceThreadMute";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { runtime } from "../../lib/runtime";
+import { updateAgentAwarenessRegistrationPreferences } from "../agent-awareness/remoteRegistration";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
@@ -1367,6 +1372,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     (enabled: boolean) => onSetThreadAutoSettle(thread, enabled),
     [onSetThreadAutoSettle, thread],
   );
+  const deviceKey = deviceThreadKey(thread.environmentId, thread.id);
+  const deviceMuted = useAtomValue(
+    mobilePreferencesAtom,
+    (result) =>
+      AsyncResult.isSuccess(result) && result.value.mutedThreadKeys?.includes(deviceKey) === true,
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const handleDeviceMute = useCallback(
+    async (muted: boolean) => {
+      const result = await savePreferences({
+        transform: (current) => ({
+          mutedThreadKeys: withThreadMute(current.mutedThreadKeys, deviceKey, muted),
+        }),
+      });
+      if (result._tag === "Success") {
+        try {
+          await runtime.runPromise(updateAgentAwarenessRegistrationPreferences({}));
+        } catch {
+          Dialog.alert(
+            gt`Failed to update notifications`,
+            gt`The preference was saved on this device. Reconnect to sync push notifications.`,
+          );
+        }
+      }
+    },
+    [deviceKey, savePreferences, gt],
+  );
   const handleSetMuted = useCallback(
     (muted: boolean) => onSetThreadMuted(thread, muted),
     [onSetThreadMuted, thread],
@@ -1477,17 +1509,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             } satisfies MenuAction,
           ]
         : []),
+      ...(thread.mutedAt != null
+        ? []
+        : [
+            deviceMuted
+              ? { id: "device-unmute", title: gt`Unmute on this device`, image: "bell" }
+              : { id: "device-mute", title: gt`Mute on this device`, image: "bell.slash" },
+          ]),
       ...(props.muteSupported
         ? [
             thread.mutedAt != null
-              ? { id: "unmute", title: gt`Unmute notifications`, image: "bell" }
-              : { id: "mute", title: gt`Mute notifications`, image: "bell.slash" },
+              ? { id: "unmute", title: gt`Unmute on all devices`, image: "bell" }
+              : { id: "mute", title: gt`Mute on all devices`, image: "bell.slash" },
           ]
         : []),
     ],
     [
       gt,
       props.autoSettleOptOutSupported,
+      deviceMuted,
       props.muteSupported,
       thread.autoSettleDisabledAt,
       thread.mutedAt,
@@ -1693,6 +1733,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (nativeEvent.event === "device-mute" || nativeEvent.event === "device-unmute")
+        void handleDeviceMute(nativeEvent.event === "device-mute");
       if (nativeEvent.event === "mute") handleSetMuted(true);
       if (nativeEvent.event === "unmute") handleSetMuted(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -1778,6 +1820,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      handleDeviceMute,
       handleSetMuted,
       handleUnpin,
       handleUnsettle,

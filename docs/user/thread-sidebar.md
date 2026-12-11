@@ -88,7 +88,7 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 
 ### Mute notifications
 
-Open the thread menu and choose **Mute notifications** to silence its alerts on every device. The thread stays visible and keeps running. Choose **Unmute notifications** in the same menu to resume alerts.
+Open the thread menu and choose **Mute on this device** to silence its alerts here, or **Mute on all devices** to silence it everywhere. The thread stays visible and keeps running. Each device remembers its own choice. After **Unmute on all devices**, a device you previously silenced still offers **Unmute on this device**.
 
 ### Snooze options
 

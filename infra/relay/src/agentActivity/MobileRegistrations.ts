@@ -1,3 +1,4 @@
+import { parsePreferences } from "./agentActivityAlerts.ts";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import type {
   RelayAgentActivitySnapshotResponse,
@@ -18,7 +19,8 @@ export type MobileRegistrationError =
   | Devices.DeviceRegistrationPersistenceError
   | Devices.DeviceUnregistrationPersistenceError
   | LiveActivities.LiveActivityRegistrationPersistenceError
-  | AgentActivityRows.AgentActivityRowListPersistenceError;
+  | AgentActivityRows.AgentActivityRowListPersistenceError
+  | LiveActivities.LiveActivityTargetListPersistenceError;
 
 export class MobileRegistrations extends Context.Service<
   MobileRegistrations,
@@ -39,6 +41,7 @@ export class MobileRegistrations extends Context.Service<
       readonly deviceId: string;
     }) => Effect.Effect<{ readonly ok: true }, MobileRegistrationError>;
     readonly getAgentActivitySnapshot: (input: {
+      readonly deviceId?: string | undefined;
       readonly userId: string;
     }) => Effect.Effect<RelayAgentActivitySnapshotResponse, MobileRegistrationError>;
   }
@@ -96,11 +99,19 @@ const make = Effect.gen(function* () {
     ),
     getAgentActivitySnapshot: Effect.fn("relay.mobile_registrations.get_agent_activity_snapshot")(
       function* (input) {
+        const target = input.deviceId
+          ? (yield* liveActivities.listTargets({ userId: input.userId })).find(
+              (row) => row.device_id === input.deviceId,
+            )
+          : undefined;
         const activeStates = yield* rows.listForUser({ userId: input.userId });
         const now = yield* DateTime.now;
         return {
           aggregate: makeAggregateState({
             activeStates,
+            mutedThreadKeys: target
+              ? parsePreferences(target.preferences_json)?.mutedThreadKeys
+              : undefined,
             terminalState: null,
             nowMs: now.epochMilliseconds,
           }),
