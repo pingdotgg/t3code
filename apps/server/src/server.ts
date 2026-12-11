@@ -8,7 +8,6 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as BootServiceControl from "./bootServiceControl/BootServiceControl.ts";
 import * as BootService from "./cloud/bootService.ts";
-import packageJson from "../package.json" with { type: "json" };
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
@@ -159,7 +158,6 @@ import * as CliSessionHandOff from "./cliSessions/CliSessionHandOff.ts";
 import * as CliSessionSync from "./cliSessions/CliSessionSync.ts";
 import * as CodexSessionSync from "./codexSessions/CodexSessionSync.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
