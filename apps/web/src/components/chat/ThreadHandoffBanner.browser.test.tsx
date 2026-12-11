@@ -307,7 +307,8 @@ it("remembers each dismissal independently across threads and environments until
   await using screen = await render(env.view(original));
 
   await screen.getByRole("button", { name: "Dismiss", exact: true }).click();
-  await expect.element(screen.locator.locator(bannerSelector)).not.toBeInTheDocument();
+  await expect.element(screen.getByText(movedTitle, { exact: true })).not.toBeInTheDocument();
+  expect(screen.container.querySelector(bannerSelector)).toBeNull();
 
   await screen.rerender(env.view(otherThread));
   await expect.element(screen.getByText(movedTitle, { exact: true })).toBeVisible();
