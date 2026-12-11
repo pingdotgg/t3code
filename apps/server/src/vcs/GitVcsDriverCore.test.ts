@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
+// oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -7882,6 +7882,56 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isTrue(NodeFS.lstatSync(link).isSymbolicLink());
         assert.deepEqual(NodeFS.readdirSync(pathService.dirname(worktreePath)), ["linked"]);
       }),
+    );
+
+    // A read-only folder stops the delete partway, as a dev server writing into it does.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "loses nothing in a worktree whose folder cannot be fully deleted",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, ".gitignore", ".env.local\nnode_modules/\nbuild/\n");
+          yield* git(cwd, ["add", ".gitignore"]);
+          yield* git(cwd, ["commit", "-m", "ignore local data"]);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "busy");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/busy",
+          });
+          yield* writeTextFile(worktreePath, ".env.local", "SECRET=1\n");
+          yield* writeTextFile(worktreePath, "node_modules/pkg/index.js", "x\n");
+          // Many siblings, so some are listed before the blocked folder whatever the order.
+          for (let index = 0; index < 32; index++)
+            yield* writeTextFile(worktreePath, `node_modules/pkg${index}/index.js`, "x\n");
+          const blocked = pathService.join(worktreePath, "build");
+          yield* writeTextFile(worktreePath, "build/out.txt", "output\n");
+          NodeFS.chmodSync(blocked, 0o555);
+          const before = NodeFS.readdirSync(worktreePath).toSorted();
+          const nodeModulesBefore = NodeFS.readdirSync(
+            pathService.join(worktreePath, "node_modules"),
+          ).toSorted();
+
+          // Storage cleanup's default: ignored files do not count as local changes.
+          const result = yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath }));
+          NodeFS.chmodSync(blocked, 0o755);
+
+          assert.isTrue(Result.isFailure(result));
+          assert.deepEqual(NodeFS.readdirSync(worktreePath).toSorted(), before);
+          assert.deepEqual(
+            NodeFS.readdirSync(pathService.join(worktreePath, "node_modules")).toSorted(),
+            nodeModulesBefore,
+          );
+          assert.equal(
+            NodeFS.readFileSync(pathService.join(worktreePath, ".env.local"), "utf8"),
+            "SECRET=1\n",
+          );
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>
