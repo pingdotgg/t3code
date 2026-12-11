@@ -123,6 +123,8 @@ export class EnvironmentLinks extends Context.Service<
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
+      /** The active link this registration refreshes. Fails when it was revoked meanwhile. */
+      readonly observedLinkedAt?: string | undefined;
     }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
@@ -224,7 +226,7 @@ const make = Effect.gen(function* () {
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
-            yield* db
+            const saved = yield* db
               .insert(relayEnvironmentLinks)
               .values({
                 userId: input.userId,
@@ -262,7 +264,21 @@ const make = Effect.gen(function* () {
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
+                ...(input.observedLinkedAt === undefined
+                  ? {}
+                  : {
+                      setWhere: sql`${relayEnvironmentLinks.revokedAt} IS NULL AND ${relayEnvironmentLinks.createdAt} = ${input.observedLinkedAt}`,
+                    }),
+              })
+              .returning({ environmentId: relayEnvironmentLinks.environmentId });
+            // A refresh that saves after the account removed its link must not restore it.
+            if (saved.length === 0) {
+              return yield* new EnvironmentLinkUpsertPersistenceError({
+                userId: input.userId,
+                environmentId,
+                cause: "the link was revoked while it was refreshed",
               });
+            }
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now })

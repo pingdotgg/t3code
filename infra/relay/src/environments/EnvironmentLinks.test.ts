@@ -71,58 +71,75 @@ describe("EnvironmentLinks", () => {
     );
   });
 
-  it.effect("gives a registration made after a revocation its own linkedAt", () =>
-    Effect.gen(function* () {
-      const { db, layer } = yield* makePgliteRelayDb;
-      const relayDb = yield* Effect.service(RelayDb.RelayDb).pipe(Effect.provide(layer));
-      // PGlite has one connection, so the upsert's transaction runs on it directly.
-      const withTransaction = new Proxy(relayDb, {
-        get: (target, key) =>
-          key === "$client"
-            ? { withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect }
-            : Reflect.get(target, key),
-      });
-      const links = yield* Effect.service(EnvironmentLinks.EnvironmentLinks).pipe(
-        Effect.provide(
-          EnvironmentLinks.layer.pipe(
-            Layer.provide(Layer.succeed(RelayDb.RelayDb, withTransaction)),
+  it.effect(
+    "a refresh never restores a revoked link; a new registration gets its own linkedAt",
+    () =>
+      Effect.gen(function* () {
+        const { db, layer } = yield* makePgliteRelayDb;
+        const relayDb = yield* Effect.service(RelayDb.RelayDb).pipe(Effect.provide(layer));
+        // PGlite has one connection, so the upsert's transaction runs on it directly.
+        const withTransaction = new Proxy(relayDb, {
+          get: (target, key) =>
+            key === "$client"
+              ? { withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect }
+              : Reflect.get(target, key),
+        });
+        const links = yield* Effect.service(EnvironmentLinks.EnvironmentLinks).pipe(
+          Effect.provide(
+            EnvironmentLinks.layer.pipe(
+              Layer.provide(Layer.succeed(RelayDb.RelayDb, withTransaction)),
+            ),
           ),
-        ),
-      );
-      const linkAt = (iso: string) =>
-        TestClock.setTime(Date.parse(iso)).pipe(
-          Effect.andThen(
-            links.upsert({
-              userId: "user-1",
-              request: {
-                proof: "proof",
-                notificationsEnabled: true,
-                liveActivitiesEnabled: true,
-                managedTunnelsEnabled: true,
-              },
-              proof: {
-                environmentId: "env-1",
-                environmentPublicKey: "key-1",
-                descriptor: { label: "Env 1" },
-              } as unknown as Parameters<typeof links.upsert>[0]["proof"],
-              endpoint: {
-                httpBaseUrl: "https://env-1.example.test",
-                wsBaseUrl: "wss://env-1.example.test",
-                providerKind: "cloudflare_tunnel",
-              },
-            }),
-          ),
-          Effect.andThen(Effect.promise(() => db.select().from(relayEnvironmentLinks))),
-          Effect.map((rows) => rows.map((row) => row.createdAt)),
+        );
+        const linkAt = (iso: string, observedLinkedAt?: string) =>
+          TestClock.setTime(Date.parse(iso)).pipe(
+            Effect.andThen(
+              links.upsert({
+                userId: "user-1",
+                request: {
+                  proof: "proof",
+                  notificationsEnabled: true,
+                  liveActivitiesEnabled: true,
+                  managedTunnelsEnabled: true,
+                },
+                proof: {
+                  environmentId: "env-1",
+                  environmentPublicKey: "key-1",
+                  descriptor: { label: "Env 1" },
+                } as unknown as Parameters<typeof links.upsert>[0]["proof"],
+                endpoint: {
+                  httpBaseUrl: "https://env-1.example.test",
+                  wsBaseUrl: "wss://env-1.example.test",
+                  providerKind: "cloudflare_tunnel",
+                },
+                observedLinkedAt,
+              }),
+            ),
+            Effect.andThen(Effect.promise(() => db.select().from(relayEnvironmentLinks))),
+            Effect.map((rows) => rows.map((row) => [row.createdAt, row.revokedAt])),
+          );
+        const revoke = Effect.promise(() =>
+          db.update(relayEnvironmentLinks).set({ revokedAt: "2026-06-02T12:00:00.000Z" }),
         );
 
-      expect(yield* linkAt("2026-06-01T00:00:00.000Z")).toEqual(["2026-06-01T00:00:00.000Z"]);
-      expect(yield* linkAt("2026-06-02T00:00:00.000Z")).toEqual(["2026-06-01T00:00:00.000Z"]);
-      yield* Effect.promise(() =>
-        db.update(relayEnvironmentLinks).set({ revokedAt: "2026-06-02T12:00:00.000Z" }),
-      );
-      expect(yield* linkAt("2026-06-03T00:00:00.000Z")).toEqual(["2026-06-03T00:00:00.000Z"]);
-    }),
+        const first = "2026-06-01T00:00:00.000Z";
+        expect(yield* linkAt(first)).toEqual([[first, null]]);
+        // A refresh of the still-active link keeps its linkedAt.
+        expect(yield* linkAt("2026-06-02T00:00:00.000Z", first)).toEqual([[first, null]]);
+        // A refresh that saves after the account removed the link it read is refused.
+        yield* revoke;
+        const refused = yield* Effect.flip(linkAt("2026-06-02T13:00:00.000Z", first));
+        expect(refused).toBeInstanceOf(EnvironmentLinks.EnvironmentLinkUpsertPersistenceError);
+        expect(
+          yield* Effect.promise(() => db.select().from(relayEnvironmentLinks)).pipe(
+            Effect.map((rows) => rows.map((row) => [row.createdAt, row.revokedAt])),
+          ),
+        ).toEqual([[first, "2026-06-02T12:00:00.000Z"]]);
+        // A registration that read no active link, such as linking again, gets a new linkedAt.
+        expect(yield* linkAt("2026-06-03T00:00:00.000Z")).toEqual([
+          ["2026-06-03T00:00:00.000Z", null],
+        ]);
+      }),
   );
 
   it.effect(
