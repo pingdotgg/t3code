@@ -1,0 +1,68 @@
+import {
+  EnvironmentId,
+  ExternalBrowserOriginDecision,
+  ExternalBrowserOriginApproval,
+  ExternalBrowserTabSummary,
+  PreviewTabId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+
+/** The name of the `runtime.Port` the popup opens to the service worker. */
+export const POPUP_PORT_NAME = "t3-popup";
+
+export const PopupConnection = Schema.Literals(["connecting", "connected", "offline", "revoked"]);
+export type PopupConnection = typeof PopupConnection.Type;
+
+const { clientId: _clientId, ...originApprovalFields } = ExternalBrowserOriginApproval.fields;
+export const PopupOriginApproval = Schema.Struct(originApprovalFields);
+export type PopupOriginApproval = typeof PopupOriginApproval.Type;
+
+export const PopupEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  enabled: Schema.Boolean,
+  connection: PopupConnection,
+  tabs: Schema.Array(ExternalBrowserTabSummary),
+  pendingApprovals: Schema.Array(PopupOriginApproval),
+});
+export type PopupEnvironment = typeof PopupEnvironment.Type;
+
+/** Everything the popup draws. The service worker owns it and sends each change. */
+export const PopupSnapshot = Schema.Struct({
+  environments: Schema.Array(PopupEnvironment),
+});
+export type PopupSnapshot = typeof PopupSnapshot.Type;
+
+/** A request the service worker refused, with a sentence the popup shows as is. */
+export class PopupRequestError extends Schema.TaggedError<PopupRequestError>()(
+  "PopupRequestError",
+  { message: Schema.String },
+) {}
+
+const environmentTarget = { environmentId: EnvironmentId };
+const tabTarget = { tabId: PreviewTabId };
+
+export const PopupRpcs = RpcGroup.make(
+  Rpc.make("Snapshot", { payload: Schema.Struct({}), success: PopupSnapshot, stream: true }),
+  Rpc.make("PairFromLink", {
+    payload: Schema.Struct({ link: Schema.String }),
+    error: PopupRequestError,
+  }),
+  /** Pairs with the T3 Code page in the window's active tab, which only a click in the popup may read. */
+  Rpc.make("PairFromActiveTab", { payload: Schema.Struct({}), error: PopupRequestError }),
+  Rpc.make("SetEnvironmentEnabled", {
+    payload: Schema.Struct({ ...environmentTarget, enabled: Schema.Boolean }),
+  }),
+  Rpc.make("RemoveEnvironment", { payload: Schema.Struct(environmentTarget) }),
+  Rpc.make("DecideOrigin", {
+    payload: Schema.Struct({
+      approvalId: TrimmedNonEmptyString,
+      decision: ExternalBrowserOriginDecision,
+    }),
+  }),
+  Rpc.make("FocusAgentTab", { payload: Schema.Struct(tabTarget) }),
+  Rpc.make("CloseAgentTab", { payload: Schema.Struct(tabTarget) }),
+);
