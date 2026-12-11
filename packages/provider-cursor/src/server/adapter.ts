@@ -360,8 +360,9 @@ export function makeCursorAgentOptions(input: {
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
-      // Every workspace folder, inside `cwd` too: the SDK loads each one's AGENTS.md and
-      // .cursor/rules only when it is a workspace dir.
+      // Every workspace folder, inside `cwd` too: the SDK reads a folder's AGENTS.md and
+      // .cursor/rules only from workspace dirs. Cursor applies those of a folder inside `cwd`
+      // as nested rules, once the agent works in that folder, not from the first turn.
       ...(input.runtimePolicy.workspace === undefined
         ? {}
         : {
