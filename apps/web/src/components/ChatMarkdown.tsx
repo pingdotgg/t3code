@@ -134,6 +134,12 @@ import { useDiffThemeName } from "../lib/diffRendering";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
+import {
+  selectCodeshapeEnabled,
+  useCodeshapeStore,
+  type CodeshapeScope,
+} from "../state/codeshapeStore";
+import { CodeshapeProse } from "./chat/CodeshapeProse";
 import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
@@ -257,6 +263,7 @@ interface ChatMarkdownProps {
   previewMarkdownFences?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
+  codeshapeScope?: CodeshapeScope;
   text: string;
   cwd: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
@@ -592,6 +599,7 @@ function useChatMarkdownState(
   {
     text,
     inline = false,
+    codeshapeScope = "chat",
     cwd,
     agentDirectories,
     threadRef,
@@ -1131,10 +1139,14 @@ function useChatMarkdownState(
     );
   };
 
+  const codeshapeEnabled =
+    useCodeshapeStore((state) => selectCodeshapeEnabled(state, codeshapeScope)) && !inline;
+
   const componentState = {
     agentDirectories,
     canOperateHost,
     canOperatePreview,
+    codeshapeEnabled,
     cwd,
     diffThemeName,
     environmentId,
@@ -1263,8 +1275,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     return <div {...props}>{children}</div>;
   },
-  p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+  p: function MarkdownParagraph({ node, children, ...props }) {
+    const { codeshapeEnabled, skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    if (codeshapeEnabled && node && canCodeshapeHastElement(node)) {
+      if (hastPlainTextDeep(node).trim().length > 0) {
+        return (
+          <p {...props}>
+            <CodeshapeProse node={node} as="span" />
+          </p>
+        );
+      }
+    }
     return (
       <p {...props}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
@@ -1308,9 +1329,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { codeshapeEnabled, skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
+    if (codeshapeEnabled && !isTaskItem && node && canCodeshapeHastElement(node)) {
+      if (hastPlainTextDeep(node).trim().length > 0) {
+        return (
+          <li {...props}>
+            <CodeshapeProse node={node} as="span" />
+          </li>
+        );
+      }
+    }
     return (
       <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
         {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
@@ -2158,6 +2188,31 @@ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProvider
   );
 }
 
+function canCodeshapeHastElement(node: HastElement): boolean {
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    const tag = child.tagName;
+    if (
+      tag === "img" ||
+      tag === "video" ||
+      tag === "audio" ||
+      tag === "input" ||
+      tag === "button" ||
+      tag === "svg" ||
+      tag === "ul" ||
+      tag === "ol" ||
+      tag === "pre" ||
+      tag === "table" ||
+      tag === "blockquote" ||
+      child.properties.dataMarkdownMath != null
+    ) {
+      return false;
+    }
+    if (!canCodeshapeHastElement(child)) return false;
+  }
+  return true;
+}
+
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
 
 const markdownIslandOptionsByState = new WeakMap<
@@ -2170,6 +2225,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const cached = markdownIslandOptionsByState.get(state);
   if (cached) return cached;
   const {
+    codeshapeEnabled,
     cwd,
     headingLevelOffset,
     imageBaseDir,
@@ -2179,7 +2235,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
-    variant: String(headingLevelOffset),
+    variant: `${headingLevelOffset}:${codeshapeEnabled ? "cs" : ""}`,
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
@@ -2203,8 +2259,12 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           );
         }
         case "p":
+          return codeshapeEnabled || hastTextHasChip(node, skills);
         case "li":
-          return hastTextHasChip(node, skills);
+          return (
+            (codeshapeEnabled && !hastClassName(node)?.includes("task-list-item")) ||
+            hastTextHasChip(node, skills)
+          );
         default:
           return false;
       }

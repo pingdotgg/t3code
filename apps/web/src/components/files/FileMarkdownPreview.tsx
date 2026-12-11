@@ -29,6 +29,7 @@ export function FileMarkdownPreview(props: {
 
   return (
     <ChatMarkdown
+      codeshapeScope="markdown"
       text={maskMarkdownFrontmatter(props.text)}
       cwd={props.cwd}
       imageBaseDir={imageBaseDir}
