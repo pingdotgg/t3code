@@ -147,9 +147,14 @@ export const satisfiesSemverRange: (rawVersion: string, range: string) => boolea
   function satisfiesSemverRange(rawVersion, range) {
     const normalizedVersion = String(rawVersion).trim().replace(/^v/, "");
     const versionMatch = normalizedVersion.match(
-      /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
+      /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
     );
     if (!versionMatch) {
+      return false;
+    }
+    // npm-style ranges match a prerelease only when the range names one with the same
+    // major.minor.patch (semver 2.0.0 section 11.4); this grammar never names one.
+    if (versionMatch[4] !== undefined) {
       return false;
     }
 
