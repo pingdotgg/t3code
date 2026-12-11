@@ -77,13 +77,15 @@ export function ClaudeAccount(props: {
   const name = provider.displayName ?? "Claude";
   const status = !provider.enabled
     ? m(msg("Turned off"))
-    : provider.auth.status === "authenticated"
-      ? m(msg("Signed in"))
-      : provider.auth.status === "unauthenticated"
-        ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
+    : provider.availability === "unavailable"
+      ? (provider.unavailableReason ?? null)
+      : provider.auth.status === "authenticated"
+        ? m(msg("Signed in"))
+        : provider.auth.status === "unauthenticated"
+          ? m(msg("Not signed in"))
+          : !provider.installed
+            ? m(msg("Not installed"))
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(

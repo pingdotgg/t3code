@@ -44,6 +44,23 @@ describe("getProviderSummary", () => {
       detail: "Run codex login.",
     });
   });
+
+  it("reports an instance that failed to start as unavailable, not missing", () => {
+    expect(
+      getProviderSummary({
+        ...provider,
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+        availability: "unavailable",
+        unavailableReason: "Invalid config for instance 'codex_2'.",
+        message: "Invalid config for instance 'codex_2'.",
+      }),
+    ).toEqual({
+      headline: "Unavailable",
+      detail: "Invalid config for instance 'codex_2'.",
+    });
+  });
 });
 
 it("does not suggest copying a command that installs an incompatible latest version", () => {

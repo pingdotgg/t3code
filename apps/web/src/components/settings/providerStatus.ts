@@ -76,6 +76,16 @@ export function getProviderSummary(
         resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
     };
   }
+  // No driver ran, so installation and auth are placeholders.
+  if (provider.availability === "unavailable") {
+    return {
+      headline: resolve(msg({ context: "provider status" })`Unavailable`),
+      detail:
+        provider.unavailableReason ??
+        provider.message ??
+        resolve(msg("The provider failed its startup checks.")),
+    };
+  }
   if (!provider.installed) {
     return {
       headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
