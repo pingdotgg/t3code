@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off globalDate:off - Plain promise code driving JSZip, outside an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Plain promise code driving JSZip, outside an Effect runtime.
 import type JSZipType from "jszip";
 // Use JSZip's browser bundle so neutral-platform bundlers (Nitro/Rolldown) skip Node readable-stream.
 // @ts-expect-error -- jszip does not ship declaration files for its dist subpath
