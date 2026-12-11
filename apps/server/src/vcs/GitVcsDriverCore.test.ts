@@ -7927,6 +7927,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }).pipe(Effect.scoped),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "a worktree delete racing a writer inside it leaves no half-deleted checkout",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const pathService = yield* Path.Path;
+          const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "linked");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/racing",
+          });
+          yield* writeTextFile(worktreePath, ".env.local", "SECRET=1\n");
+          // Relative writes follow the folder when it moves, like a dev server's cache.
+          const writer = NodeChildProcess.spawn(
+            "sh",
+            [
+              "-c",
+              'echo ready; i=0; while :; do mkdir -p zz/cache; : > "zz/cache/$i"; i=$((i+1)); done',
+            ],
+            { cwd: worktreePath, stdio: ["ignore", "pipe", "ignore"] },
+          );
+          yield* Effect.addFinalizer(() => Effect.sync(() => writer.kill("SIGKILL")));
+          yield* Effect.promise(
+            () => new Promise((resolve) => writer.stdout.once("data", resolve)),
+          );
+
+          yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath, force: true }));
+
+          assert.isFalse(NodeFS.existsSync(worktreePath));
+          assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("removes a worktree when called from inside it", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

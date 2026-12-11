@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
@@ -58,6 +60,7 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
  */
 const removeWorktreeFolder = Effect.fn("WorktreeRemoval.removeWorktreeFolder")(function* (
   worktreePath: string,
+  aside: string,
 ) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -70,7 +73,12 @@ const removeWorktreeFolder = Effect.fn("WorktreeRemoval.removeWorktreeFolder")(f
   const child = yield* spawner.spawn(
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
-      [...((yield* HostProcess.IsExecutable) ? [] : [entry]), "__remove-worktree", worktreePath],
+      [
+        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
+        "__remove-worktree",
+        worktreePath,
+        aside,
+      ],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
         stdin: "ignore",
@@ -87,6 +95,21 @@ const removeWorktreeFolder = Effect.fn("WorktreeRemoval.removeWorktreeFolder")(f
     ? undefined
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
+
+// The worker's last stderr line names what blocked it; the raw output stays in `cause`.
+const decodeBlocker = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      code: Schema.String.check(Schema.isPattern(/^E[A-Z0-9]{1,30}$/)),
+      path: Schema.String,
+    }),
+  ),
+);
+const blockedBy = (stderr: string) =>
+  Option.match(decodeBlocker(stderr.slice(stderr.lastIndexOf("\n") + 1)), {
+    onNone: () => "",
+    onSome: ({ code, path }) => `: ${code} on '${path}'`,
+  });
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
@@ -279,18 +302,23 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
-  const failedToDelete = (reason: string, cause?: unknown) =>
-    refuse(`failed to delete '${worktreePath}': ${reason}`, cause);
-  const folderFailure = yield* removeWorktreeFolder(worktreePath).pipe(
-    Effect.mapError((cause) => failedToDelete(cause.message, cause)),
+  const aside = `${worktreePath}.removing-${(yield* Random.nextIntBetween(0, 2 ** 31)).toString(36)}`;
+  const failedToDelete = (blocker: string, cause: unknown) =>
+    refuse(`failed to delete '${worktreePath}'${blocker}`, cause);
+  const folderFailure = yield* removeWorktreeFolder(worktreePath, aside).pipe(
+    Effect.mapError((cause) => failedToDelete("", cause)),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
-    Effect.catchDefect((cause) => Effect.fail(failedToDelete(String(cause), cause))),
+    Effect.catchDefect((cause) => Effect.fail(failedToDelete("", cause))),
   );
-  if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
+  // Before the worker moves the folder aside, a failure has changed nothing. A doubt counts
+  // as not moved: Git would otherwise delete a folder still in place.
+  const movedAside = yield* fileSystem.exists(aside).pipe(Effect.orElseSucceed(() => false));
+  if (folderFailure !== undefined && !movedAside)
+    return yield* failedToDelete(blockedBy(folderFailure), folderFailure);
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.
-  return yield* input.run(
+  const result = yield* input.run(
     [
       `--git-dir=${commonDir}`,
       "worktree",
@@ -301,4 +329,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     ],
     commonDir,
   );
+  // Past the move a partial delete cannot be undone, so the worktree stays removed and the
+  // failure names the folder still holding its files.
+  if (folderFailure !== undefined)
+    return yield* refuse(
+      `removed '${worktreePath}' but failed to delete its files in '${aside}'${blockedBy(folderFailure)}`,
+      folderFailure,
+    );
+  return result;
 }, Effect.scoped);

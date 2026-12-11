@@ -20,10 +20,11 @@ export async function runCliCommand() {
   if (command === "__remove-worktree") {
     const { removeWorktreeFolder } = await import("./vcs/worktreeContentsWorker.ts");
     try {
-      await removeWorktreeFolder(process.argv[3]!);
+      await removeWorktreeFolder(process.argv[3]!, process.argv[4]!);
     } catch (error) {
-      // The server shows this line, which names the errno and the path that blocked it.
-      process.stderr.write(error instanceof Error ? error.message : String(error));
+      // The last line carries the errno and the path that blocked the delete for the server.
+      const { code, path } = (error ?? {}) as NodeJS.ErrnoException;
+      process.stderr.write(`${String(error)}\n${JSON.stringify({ code, path })}`);
       process.exitCode = 1;
     }
   } else if (command === "__document-text") {
