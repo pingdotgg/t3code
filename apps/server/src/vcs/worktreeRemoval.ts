@@ -9,7 +9,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
-import { removeEmptyDirectory } from "./removeEmptyDirectory.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STDERR_TAIL_CHARS = 2000;
@@ -57,7 +56,7 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
  * shares, so a worktree with `node_modules` would stall unrelated reads for minutes. A child
  * process deletes it on its own pool instead, and returns why it failed, if it did.
  */
-const removeContentsExceptGit = Effect.fn("WorktreeRemoval.removeContentsExceptGit")(function* (
+const removeWorktreeFolder = Effect.fn("WorktreeRemoval.removeWorktreeFolder")(function* (
   worktreePath: string,
 ) {
   const path = yield* Path.Path;
@@ -71,11 +70,7 @@ const removeContentsExceptGit = Effect.fn("WorktreeRemoval.removeContentsExceptG
   const child = yield* spawner.spawn(
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
-      [
-        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
-        "__remove-worktree-contents",
-        worktreePath,
-      ],
+      [...((yield* HostProcess.IsExecutable) ? [] : [entry]), "__remove-worktree", worktreePath],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
         stdin: "ignore",
@@ -284,30 +279,14 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
-  // A file held open can stop the delete partway, so `.git` goes last and a retry still
-  // finds the worktree. Node's recursive `rm` reports the first error while sibling
-  // deletes still run, so `.git` must not be among them.
-  const gitFileContents = yield* fileSystem
-    .readFileString(gitFile)
-    .pipe(Effect.mapError(() => notAWorktree));
-  const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const contentsFailure = yield* removeContentsExceptGit(worktreePath).pipe(
-    Effect.mapError(failedToDelete),
+  const failedToDelete = (reason: string, cause?: unknown) =>
+    refuse(`failed to delete '${worktreePath}': ${reason}`, cause);
+  const folderFailure = yield* removeWorktreeFolder(worktreePath).pipe(
+    Effect.mapError((cause) => failedToDelete(cause.message, cause)),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
-    Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
+    Effect.catchDefect((cause) => Effect.fail(failedToDelete(String(cause), cause))),
   );
-  if (contentsFailure !== undefined) return yield* failedToDelete(contentsFailure);
-  yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
-  const restoreGitFile = fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore);
-  // Files written since the child listed the folder stay, and a retry finds the worktree.
-  const emptied = yield* removeEmptyDirectory(worktreePath).pipe(
-    Effect.tapError(() => restoreGitFile),
-    Effect.mapError(failedToDelete),
-  );
-  if (!emptied) {
-    yield* restoreGitFile;
-    return yield* failedToDelete("files were written into it while it was deleted");
-  }
+  if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.

@@ -7914,6 +7914,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
 
           assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result)) assert.include(result.failure.detail, `EACCES`);
+          if (Result.isFailure(result)) assert.include(result.failure.detail, stuck);
           assert.equal(
             NodeFS.readFileSync(pathService.join(worktreePath, ".env.local"), "utf8"),
             "SECRET=1\n",

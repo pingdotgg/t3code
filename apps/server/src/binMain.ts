@@ -17,9 +17,15 @@ export async function runCliCommand() {
     await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();
   extendConnectionAttemptTimeout();
-  if (command === "__remove-worktree-contents") {
-    const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    await removeWorktreeContents(process.argv[3]!);
+  if (command === "__remove-worktree") {
+    const { removeWorktreeFolder } = await import("./vcs/worktreeContentsWorker.ts");
+    try {
+      await removeWorktreeFolder(process.argv[3]!);
+    } catch (error) {
+      // The server shows this line, which names the errno and the path that blocked it.
+      process.stderr.write(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    }
   } else if (command === "__document-text") {
     const { extractDocumentText } = await import("./provider/documentTextWorker.ts");
     try {
