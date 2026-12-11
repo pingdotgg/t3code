@@ -7,7 +7,7 @@ import {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -25,6 +25,15 @@ vi.mock("~/lib/openPullRequestLink", () => ({
   useOpenChangeRequestLink: () => links.openChangeRequestLink,
 }));
 vi.mock("~/lib/openIssueLink", () => ({ useOpenIssueLink: () => links.openIssueLink }));
+vi.mock(import("~/state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+shift+]", command: "thread.next" },
+  ]);
+  return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
+});
 
 const sizeChanged = (height: number) => ({
   jsonrpc: "2.0",
@@ -116,6 +125,37 @@ describe("HtmlRenderDocument", () => {
       issueUrl,
       threadRef.environmentId,
     );
+  });
+
+  it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Loading</p><script>
+      addEventListener("message", (event) => {
+        if (event.data?.params?.shortcuts) document.querySelector("p").textContent = "Ready";
+      });
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const forwarded = vi.fn();
+    await using screen = await render(<HtmlRenderDocument src={src} title="Keys" />);
+    const frame = screen.getByTitle("Keys");
+    (frame.element() as HTMLIFrameElement).addEventListener("keydown", (event) =>
+      forwarded(event.key),
+    );
+
+    await page.frameLocator(frame).getByText("Ready").click();
+    // JIS types "}" on the Backslash key with Shift; ctrl (2) + shift (8).
+    for (const type of ["rawKeyDown", "keyUp"] as const) {
+      await cdp().send("Input.dispatchKeyEvent", {
+        type,
+        modifiers: 10,
+        key: "}",
+        code: "Backslash",
+        windowsVirtualKeyCode: 221,
+      });
+    }
+
+    await vi.waitFor(() => expect(forwarded).toHaveBeenCalledWith("}"));
   });
 });
 
