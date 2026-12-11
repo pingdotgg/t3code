@@ -2088,7 +2088,9 @@ const make = Effect.gen(function* () {
     const open = subagents.filter(
       (task) =>
         task.origin === "app_owned" &&
-        (task.childThreadId !== null || task.remoteChild !== undefined),
+        (task.childThreadId !== null ||
+          task.remoteChild !== undefined ||
+          task.remoteLaunch !== undefined),
     );
     const listed = open
       .slice(0, MAX_LISTED_TASKS)
@@ -2119,7 +2121,12 @@ const make = Effect.gen(function* () {
         candidate.origin === "app_owned" &&
         candidate.threadId === scope.thread.threadId,
     );
-    if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
+    if (
+      task === undefined ||
+      (task.childThreadId === null &&
+        task.remoteChild === undefined &&
+        task.remoteLaunch === undefined)
+    ) {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
@@ -3472,7 +3479,7 @@ const make = Effect.gen(function* () {
           (task) =>
             task.id === input.taskId &&
             task.origin === "app_owned" &&
-            task.remoteChild !== undefined,
+            (task.remoteChild !== undefined || task.remoteLaunch !== undefined),
         );
         if (remoteTask === undefined) {
           return yield* taskNotFound(scope, input.taskId);

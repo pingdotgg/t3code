@@ -1,6 +1,7 @@
 import {
   type AgentFeedbackMode,
   type AuthMcpClientAccess,
+  CommandId,
   type EnvironmentId,
   McpCapabilityUnavailableError,
   OrchestratorMcpFailure,
@@ -12,8 +13,10 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Fiber from "effect/Fiber";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -206,6 +209,24 @@ export class McpInvocationContext extends Context.Service<
 
 export const pendingUploadOwner = (scope: McpInvocationScope): string =>
   scope.thread?.threadId ?? scope.requestNamespace;
+
+/** The namespace an outside client's retry keys are scoped to: its session. */
+export const clientRequestNamespace = (sessionId: string) => `client:${sessionId}`;
+
+/**
+ * The command a keyed `t3_thread_launch` from `namespace` runs as, which is also its thread's
+ * id. A fixed-length id, so a long key fits in the scratch folder name derived from it. A
+ * linking environment derives it too, to find the thread of a launch whose reply it lost.
+ */
+export const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
+  namespace: string,
+  key: string,
+) {
+  const crypto = yield* Digest.Digest;
+  // oxlint-disable-next-line effecttsgo/global-json-in-effect -- a JSON pair keeps the caller apart from the key.
+  const bytes = new TextEncoder().encode(JSON.stringify([namespace, key]));
+  return CommandId.make(`mcp:launch:${Hex.encode(yield* crypto.digest(Digest.sha256, bytes))}`);
+});
 
 /**
  * `McpSchema.EnabledWhen` for tools a delegated child must not see or call.

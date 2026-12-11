@@ -37,7 +37,7 @@ import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
-import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -639,7 +639,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
               Clock.currentTimeMillis,
               (client, issuedAt): McpInvocationContext.McpInvocationScope => ({
                 environmentId,
-                requestNamespace: `client:${client.sessionId}`,
+                requestNamespace: McpInvocationContext.clientRequestNamespace(client.sessionId),
                 thread: undefined,
                 client: {
                   sessionId: client.sessionId,
