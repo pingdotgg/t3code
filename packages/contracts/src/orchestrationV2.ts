@@ -54,6 +54,7 @@ import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
+import { ThreadTeam } from "./threadTeam.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
@@ -639,6 +640,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Models this thread's agent hands work to. Absent or empty: no team. */
+  team: Schema.optional(ThreadTeam),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -2706,6 +2709,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Models this thread's agent hands work to. Absent or empty: no team. */
+  team: Schema.optional(ThreadTeam),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -2794,6 +2799,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  team: OrchestrationV2ThreadShell.fields.team,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3706,6 +3712,7 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
+    team: Schema.optional(ThreadTeam),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
     /** Only the server sets this; a client's thread.create never carries one. */
@@ -3841,6 +3848,13 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+  }),
+  Schema.Struct({
+    /** Replaces the thread's team; an empty list removes it. The next turn's agent reads it. */
+    type: Schema.Literal("thread.team.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    team: ThreadTeam,
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
@@ -4662,6 +4676,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** The team a new thread starts with. Ignored for an existing thread. */
+  team: Schema.optional(ThreadTeam),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

@@ -23577,5 +23577,20 @@
   "0a21439645d60679": "Cross-Review öffnen",
   "b3c0a736de3344f5": "Jeden Agenten das gesamte Projekt auditieren lassen; Schwerpunkt optional festlegen",
   "322dc3c2dd5bf411": "Vollständiges Audit nicht gestartet",
-  "51a6709b7308dc5a": ["Der Schwerpunkt darf höchstens ", ["limit"], " Zeichen lang sein."]
+  "51a6709b7308dc5a": ["Der Schwerpunkt darf höchstens ", ["limit"], " Zeichen lang sein."],
+  "02883c38a66ac027": "Das Team konnte nicht gespeichert werden",
+  "d896c5e04ebd2340": "Team: Modelle hinzufügen, die der Agent dieses Threads leitet",
+  "905f4b4cc9e7dacb": ["Team aus ", ["count"]],
+  "bf1eaad21319e24e": "Team",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " leitet diesen Thread. Der Agent teilt deine Anfrage in Aufgaben auf, gibt sie an die Mitglieder weiter und prüft ihre Ergebnisse, bevor er dir antwortet."
+  ],
+  "f4c7ba92808e5ce8": "Leitung",
+  "7cbb077c92b90863": "Mitglieder",
+  "8b4bd7590ba9b2eb": "Kein Anbieter ist bereit. Aktiviere einen in den Einstellungen.",
+  "77cf869866e6b93f": "Füge die Modelle hinzu, an die die Leitung Arbeit abgeben kann. Jedes kann mit eigenem Konto und Aufwand laufen.",
+  "5c9f42e61e834f2e": "Mitglied entfernen",
+  "ef5bdad1dc3b9333": "Ändere die Leitung mit der Modellauswahl im Eingabefeld.",
+  "2204aec5bd4be989": "Mitglied hinzufügen"
 }

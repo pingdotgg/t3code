@@ -740,6 +740,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.active.reorder":
     case "thread.tag.set":
     case "thread.group.set":
+    case "thread.team.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -4428,6 +4429,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
+      ...(command.team === undefined || command.team.length === 0 ? {} : { team: command.team }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
       pullRequests: [],
@@ -4785,6 +4787,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pin.reorder"
           | "thread.tag.set"
           | "thread.group.set"
+          | "thread.team.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
@@ -5608,6 +5611,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, toolOverrides: command.toolOverrides };
         case "thread.group.set":
           return { ...thread, group: command.group };
+        case "thread.team.set": {
+          const { team: _previous, ...rest } = thread;
+          return command.team.length === 0 ? rest : { ...rest, team: command.team };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {
@@ -6148,6 +6155,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.tags-updated" as const;
         // Like a tag, a group is organization and not activity. Older clients decode this event.
         case "thread.group.set":
+          return "thread.tags-updated" as const;
+        // A team changes what the next turn is told, not the thread's activity.
+        case "thread.team.set":
           return "thread.tags-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
@@ -17735,6 +17745,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.active.reorder":
       case "thread.tag.set":
       case "thread.group.set":
+      case "thread.team.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":

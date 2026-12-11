@@ -44,6 +44,7 @@ import {
   restoreComposerDraft,
   startFanoutThread,
 } from "./chatViewSend";
+import { draftTeamAtom } from "../../state/threadTeam";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 
 interface MultipleModelSendInput {
@@ -164,6 +165,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
       );
+      const team = appAtomRegistry.get(draftTeamAtom(routeThreadKey));
       const starts = Promise.all(
         targets.map(async (target) => {
           const started = await startFanoutThread({
@@ -206,6 +208,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       worktreePath: null,
                       createdAt: createdAt,
                       ...(group ? { group } : {}),
+                      ...(team.length > 0 ? { team } : {}),
                     },
                     prepareWorktree: {
                       projectCwd: project.workspaceRoot,

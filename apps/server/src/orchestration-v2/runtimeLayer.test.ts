@@ -3948,6 +3948,36 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* settings.updateSettings({ threadGroupsEnabled: false });
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
 
+      // A team is what the next turn reads, not activity. An empty one removes it.
+      const team = [{ ...modelSelection, model: "gpt-5.4-mini" }];
+      const setTeam = (commandId: string, members: typeof team) =>
+        orchestrator.dispatch({
+          type: "thread.team.set",
+          commandId: CommandId.make(commandId),
+          threadId,
+          team: members,
+        });
+      yield* setTeam("lifecycle-team", team);
+      const teamShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.deepEqual(teamShell.team, team);
+      assert.equal(
+        DateTime.toEpochMillis(teamShell.updatedAt),
+        DateTime.toEpochMillis(groupedShell.updatedAt),
+      );
+      yield* setTeam("lifecycle-team-clear", []);
+      assert.isUndefined((yield* orchestrator.getThreadProjection(threadId)).thread.team);
+      yield* orchestrator.dispatch({
+        ...create,
+        commandId: CommandId.make("lifecycle-team-create"),
+        threadId: ThreadId.make("lifecycle-team-create"),
+        team,
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(ThreadId.make("lifecycle-team-create"))).thread
+          .team,
+        team,
+      );
+
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
         .dispatch({

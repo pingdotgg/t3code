@@ -19,3 +19,13 @@ K2 Code supports running parallel agents—either spawned natively by a provider
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done; you can watch it live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
+
+## Teams
+
+Give a thread a team of models, and its agent leads them: it splits your request into tasks, hands each one to the member that suits it, and checks what comes back before it answers you. A small request may need no member.
+
+- **Set it up**: Choose the team button next to the model picker in the composer (web and desktop). Add members with any provider, account, model, effort, and speed (**Fast**, where the model has it). The thread's own model leads; change the lead with the model picker.
+- **Before or after the first message**: A new thread starts with the team you set. Change or clear an existing thread's team at any time; the next turn uses it.
+- **Each task starts fresh**: A member sees only the task it is given, not your conversation or its own earlier tasks. The lead writes each task to stand alone.
+- **Same checkout**: Members work in the thread's checkout unless the lead gives them their own worktree.
+- **Leads need K2 Code's tools**: A lead whose provider can't call K2 Code's tools, such as an ACP agent without MCP support, works on its own.

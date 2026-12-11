@@ -115,6 +115,7 @@ import {
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
+import { draftTeamAtom } from "../../state/threadTeam";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -1649,6 +1650,9 @@ export function useComposerSend(input: ComposerSendInput) {
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
+      const draftTeam = isLocalDraftThread
+        ? appAtomRegistry.get(draftTeamAtom(routeThreadKey))
+        : [];
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -1664,6 +1668,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(draftTeam.length > 0 ? { team: draftTeam } : {}),
                     },
                   }
                 : {

@@ -23503,5 +23503,20 @@
   "0a21439645d60679": "Abrir revisión cruzada",
   "b3c0a736de3344f5": "Haz que cada agente audite todo el proyecto; indica en qué centrarse",
   "322dc3c2dd5bf411": "Auditoría completa no iniciada",
-  "51a6709b7308dc5a": ["Limita el enfoque a ", ["limit"], " caracteres."]
+  "51a6709b7308dc5a": ["Limita el enfoque a ", ["limit"], " caracteres."],
+  "02883c38a66ac027": "No se pudo guardar el equipo",
+  "d896c5e04ebd2340": "Equipo: añade modelos para que los dirija el agente de este hilo",
+  "905f4b4cc9e7dacb": ["Equipo de ", ["count"]],
+  "bf1eaad21319e24e": "Equipo",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " dirige este hilo. Divide tu petición en tareas, las reparte entre los miembros y revisa lo que le devuelven antes de responderte."
+  ],
+  "f4c7ba92808e5ce8": "Líder",
+  "7cbb077c92b90863": "Miembros",
+  "8b4bd7590ba9b2eb": "Ningún proveedor está listo. Activa uno en los ajustes.",
+  "77cf869866e6b93f": "Añade los modelos a los que el líder puede pasar trabajo. Cada uno puede usar su propia cuenta y esfuerzo.",
+  "5c9f42e61e834f2e": "Quitar miembro",
+  "ef5bdad1dc3b9333": "Cambia el líder con el selector de modelo del cuadro de mensaje.",
+  "2204aec5bd4be989": "Añadir miembro"
 }

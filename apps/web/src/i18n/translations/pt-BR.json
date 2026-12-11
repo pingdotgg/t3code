@@ -23512,5 +23512,20 @@
   "0a21439645d60679": "Abrir revisão cruzada",
   "b3c0a736de3344f5": "Peça a cada agente que audite o projeto inteiro; indique em que focar",
   "322dc3c2dd5bf411": "Auditoria completa não iniciada",
-  "51a6709b7308dc5a": ["Mantenha o foco em até ", ["limit"], " caracteres."]
+  "51a6709b7308dc5a": ["Mantenha o foco em até ", ["limit"], " caracteres."],
+  "02883c38a66ac027": "Não foi possível salvar a equipe",
+  "d896c5e04ebd2340": "Equipe: adicione modelos para o agente desta thread liderar",
+  "905f4b4cc9e7dacb": ["Equipe de ", ["count"]],
+  "bf1eaad21319e24e": "Equipe",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " lidera esta thread. Ele divide seu pedido em tarefas, entrega-as aos membros e revisa o que eles devolvem antes de responder a você."
+  ],
+  "f4c7ba92808e5ce8": "Líder",
+  "7cbb077c92b90863": "Membros",
+  "8b4bd7590ba9b2eb": "Nenhum provedor está pronto. Ative um nas configurações.",
+  "77cf869866e6b93f": "Adicione os modelos para os quais o líder pode passar trabalho. Cada um pode rodar com sua própria conta e esforço.",
+  "5c9f42e61e834f2e": "Remover membro",
+  "ef5bdad1dc3b9333": "Troque o líder no seletor de modelo do editor de mensagens.",
+  "2204aec5bd4be989": "Adicionar membro"
 }

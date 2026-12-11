@@ -3019,6 +3019,7 @@ export const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.team === undefined ? {} : { team: input.team }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {

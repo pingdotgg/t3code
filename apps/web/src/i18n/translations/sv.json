@@ -23345,5 +23345,20 @@
   "0a21439645d60679": "Öppna korsgranskning",
   "b3c0a736de3344f5": "Låt varje agent granska hela projektet; ange vad som ska ligga i fokus",
   "322dc3c2dd5bf411": "Fullständig granskning inte startad",
-  "51a6709b7308dc5a": ["Håll fokus under ", ["limit"], " tecken."]
+  "51a6709b7308dc5a": ["Håll fokus under ", ["limit"], " tecken."],
+  "02883c38a66ac027": "Det gick inte att spara teamet",
+  "d896c5e04ebd2340": "Team: lägg till modeller som trådens agent leder",
+  "905f4b4cc9e7dacb": ["Team om ", ["count"]],
+  "bf1eaad21319e24e": "Team",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " leder den här tråden. Den delar upp din förfrågan i uppgifter, lämnar dem till medlemmarna och granskar det de skickar tillbaka innan den svarar dig."
+  ],
+  "f4c7ba92808e5ce8": "Ledare",
+  "7cbb077c92b90863": "Medlemmar",
+  "8b4bd7590ba9b2eb": "Ingen leverantör är redo. Aktivera en i Inställningar.",
+  "77cf869866e6b93f": "Lägg till modellerna som ledaren kan lämna arbete till. Var och en kan köras med eget konto och egen ansträngning.",
+  "5c9f42e61e834f2e": "Ta bort medlem",
+  "ef5bdad1dc3b9333": "Byt ledare med modellväljaren i inmatningsfältet.",
+  "2204aec5bd4be989": "Lägg till medlem"
 }

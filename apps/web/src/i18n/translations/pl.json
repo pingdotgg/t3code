@@ -25143,5 +25143,20 @@
   "0a21439645d60679": "Otwórz przegląd krzyżowy",
   "b3c0a736de3344f5": "Niech każdy agent zaudytuje cały projekt; dodaj, na czym się skupić",
   "322dc3c2dd5bf411": "Nie rozpoczęto pełnego audytu",
-  "51a6709b7308dc5a": ["Zakres może mieć najwyżej ", ["limit"], " znaków."]
+  "51a6709b7308dc5a": ["Zakres może mieć najwyżej ", ["limit"], " znaków."],
+  "02883c38a66ac027": "Nie udało się zapisać zespołu",
+  "d896c5e04ebd2340": "Zespół: dodaj modele, którymi pokieruje agent tego wątku",
+  "905f4b4cc9e7dacb": ["Zespół (", ["count"], ")"],
+  "bf1eaad21319e24e": "Zespół",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " prowadzi ten wątek. Dzieli Twoją prośbę na zadania, przekazuje je członkom i sprawdza, co odeślą, zanim Ci odpowie."
+  ],
+  "f4c7ba92808e5ce8": "Lider",
+  "7cbb077c92b90863": "Członkowie",
+  "8b4bd7590ba9b2eb": "Żaden dostawca nie jest gotowy. Włącz jednego w Ustawieniach.",
+  "77cf869866e6b93f": "Dodaj modele, którym lider może przekazywać pracę. Każdy może działać na własnym koncie i z własnym wysiłkiem.",
+  "5c9f42e61e834f2e": "Usuń członka",
+  "ef5bdad1dc3b9333": "Zmień lidera w wyborze modelu w kompozytorze.",
+  "2204aec5bd4be989": "Dodaj członka"
 }

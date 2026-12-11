@@ -23200,5 +23200,20 @@
   "0a21439645d60679": "Open cross-review",
   "b3c0a736de3344f5": "Have every agent audit the whole project; add what to focus on",
   "322dc3c2dd5bf411": "Full audit not started",
-  "51a6709b7308dc5a": ["Keep the focus under ", ["limit"], " characters."]
+  "51a6709b7308dc5a": ["Keep the focus under ", ["limit"], " characters."],
+  "02883c38a66ac027": "Could not save the team",
+  "d896c5e04ebd2340": "Team: add models for this thread's agent to lead",
+  "905f4b4cc9e7dacb": ["Team of ", ["count"]],
+  "bf1eaad21319e24e": "Team",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " leads this thread. It splits your request into tasks, hands them to the members, and reviews what they send back before it answers you."
+  ],
+  "f4c7ba92808e5ce8": "Lead",
+  "7cbb077c92b90863": "Members",
+  "8b4bd7590ba9b2eb": "No provider is ready. Turn one on in Settings.",
+  "77cf869866e6b93f": "Add the models the lead can hand work to. Each can run on its own account and effort.",
+  "5c9f42e61e834f2e": "Remove member",
+  "ef5bdad1dc3b9333": "Change the lead with the composer's model picker.",
+  "2204aec5bd4be989": "Add member"
 }

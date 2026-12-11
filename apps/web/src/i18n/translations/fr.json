@@ -23611,5 +23611,20 @@
   "0a21439645d60679": "Ouvrir la revue croisée",
   "b3c0a736de3344f5": "Faire auditer tout le projet par chaque agent ; indiquez sur quoi se concentrer",
   "322dc3c2dd5bf411": "Audit complet non démarré",
-  "51a6709b7308dc5a": ["Limitez la priorité à ", ["limit"], " caractères."]
+  "51a6709b7308dc5a": ["Limitez la priorité à ", ["limit"], " caractères."],
+  "02883c38a66ac027": "Impossible d’enregistrer l’équipe",
+  "d896c5e04ebd2340": "Équipe : ajoutez des modèles que l’agent de ce fil dirigera",
+  "905f4b4cc9e7dacb": ["Équipe de ", ["count"]],
+  "bf1eaad21319e24e": "Équipe",
+  "62ecbd5199ae204d": [
+    ["lead"],
+    " dirige ce fil. Il découpe votre demande en tâches, les confie aux membres et examine ce qu’ils renvoient avant de vous répondre."
+  ],
+  "f4c7ba92808e5ce8": "Responsable",
+  "7cbb077c92b90863": "Membres",
+  "8b4bd7590ba9b2eb": "Aucun fournisseur n’est prêt. Activez-en un dans les paramètres.",
+  "77cf869866e6b93f": "Ajoutez les modèles auxquels le responsable peut confier du travail. Chacun peut utiliser son propre compte et son propre effort.",
+  "5c9f42e61e834f2e": "Retirer le membre",
+  "ef5bdad1dc3b9333": "Changez de responsable avec le sélecteur de modèle de la zone de saisie.",
+  "2204aec5bd4be989": "Ajouter un membre"
 }

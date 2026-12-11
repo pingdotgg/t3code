@@ -33,6 +33,7 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { ComposerTeamControl } from "./ThreadTeamControl";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -298,6 +299,15 @@ export function ComposerControlsBar(props: {
         </div>
       ) : null}
       {composerModelPicker}
+      <ComposerTeamControl
+        routeKind={routeKind}
+        routeThreadRef={routeThreadRef}
+        environmentId={environmentId}
+        lead={selectedModelSelection}
+        instanceEntries={providerInstanceEntries}
+        size={controlSize}
+        disabled={providerCatalogPending || isSendBusy}
+      />
 
       <>
         {restingBlockDefs.map((def, index) => {

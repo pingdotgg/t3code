@@ -19,6 +19,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ProviderInstanceId,
   isDeliveredProviderTurn,
   parseGoalCommand,
   RunId,
@@ -76,6 +77,7 @@ import {
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { threadTeamBrief } from "./threadTeam.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -432,6 +434,14 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const providerDisplayNames = serverSettings.getSettings.pipe(
+      Effect.map(
+        (settings) => (instanceId: ProviderInstanceId) =>
+          settings.providerInstances[instanceId]?.displayName,
+      ),
+      Effect.orElseSucceed(() => () => undefined),
+    );
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -1475,11 +1485,20 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      // A lead without MCP tools has no delegate_task to hand work over with.
+      const teamBrief =
+        slashCommand ||
+        (projection.thread.team?.length ?? 0) === 0 ||
+        !session.providerSession.capabilities.tools.supportsMcpTools
+          ? undefined
+          : threadTeamBrief(projection.thread, yield* providerDisplayNames);
+      const requestedText =
+        teamBrief === undefined ? messageText : `${messageText}\n\n${teamBrief}`;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? messageText
-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? requestedText
+          : `${requestedText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
