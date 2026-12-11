@@ -27,7 +27,8 @@ import {
   imageActionFailureText,
   SaveImage,
 } from "./imageActions.ts";
-import { SurfaceFailure } from "./previewShared.ts";
+import { DecodeImageFallback, decodableImageKind } from "./imageDecode.ts";
+import { PreviewFailure, previewFailureText, SurfaceFailure } from "./previewShared.ts";
 
 // apps/web's PreviewImageContent: the image fitted to the pane, with its size, zoom from 5 % to
 // 800 %, Fit and Actual size, and a press that opens it full screen.
@@ -97,6 +98,7 @@ export const PreviewImageMessage = UiSchema.TaggedEnum({
   MeasuredViewport: { size: Size },
   LoadedImage: { size: Size },
   FailedImage: {},
+  FailedDecodeImage: { failure: PreviewFailure },
   PressedZoomOut: {},
   PressedZoomIn: {},
   PressedFit: {},
@@ -122,6 +124,8 @@ const PreviewImageModel = Schema.Struct({
   /** Null fits the image to the pane. */
   zoom: Schema.NullOr(Schema.Number),
   failed: Schema.Boolean,
+  /** Why a HEIC or TIFF image the browser could not draw did not decode either. */
+  decodeFailure: Schema.NullOr(PreviewFailure),
   tooltip: OpenTooltip,
   /** apps/web's MediaActions menu, where the image was right-clicked. */
   menu: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
@@ -183,6 +187,7 @@ export const PreviewImageNoDeps = Html.component({
     viewport: { width: 0, height: 0 },
     zoom: null,
     failed: false,
+    decodeFailure: null,
     tooltip: null,
     menu: null,
   }),
@@ -190,6 +195,7 @@ export const PreviewImageNoDeps = Html.component({
     MeasuredViewport: ($, { size }) => $.evolve({ viewport: size }),
     LoadedImage: ($, { size }) => $.evolve({ natural: size }),
     FailedImage: ($) => $.evolve({ failed: true }),
+    FailedDecodeImage: ($, { failure }) => $.evolve({ failed: true, decodeFailure: failure }),
     PressedZoomOut: ($) => $.evolve({ zoom: zoomed($.model, 1 / ZOOM_STEP) }),
     PressedZoomIn: ($) => $.evolve({ zoom: zoomed($.model, ZOOM_STEP) }),
     PressedFit: ($) => $.evolve({ zoom: null }),
@@ -290,7 +296,16 @@ export const PreviewImageNoDeps = Html.component({
     const props = h.props;
     const locale = h.reads.i18n.locale;
     const m = messagesFor(locale);
-    if (model.failed) return SurfaceFailure(h, m, m(msg("Unable to load image.")));
+    if (model.failed) {
+      return SurfaceFailure(
+        h,
+        m,
+        model.decodeFailure === null
+          ? m(msg("Unable to load image."))
+          : previewFailureText(m, model.decodeFailure),
+      );
+    }
+    const decodable = decodableImageKind(props.name);
     const tips: Tips<PreviewImageMessage> = {
       openId: model.tooltip,
       onOpen: (id) => Msg.RequestedOpenTooltip({ id }),
@@ -400,7 +415,15 @@ export const PreviewImageNoDeps = Html.component({
                                 height: `${natural.height * scale}px`,
                               },
                         )
-                        .on("error", Msg.FailedImage()),
+                        .pipe((img) =>
+                          decodable === null
+                            ? img.on("error", Msg.FailedImage())
+                            : img.onMount(
+                                DecodeImageFallback({ src: props.src, kind: decodable }).pipe(
+                                  Mount.map((failure) => Msg.FailedDecodeImage({ failure })),
+                                ),
+                              ),
+                        ),
                     ),
                 ),
             ),
