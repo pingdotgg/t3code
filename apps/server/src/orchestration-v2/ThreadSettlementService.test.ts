@@ -203,6 +203,41 @@ describe("isAutoSettlementCandidate", () => {
 });
 
 describe("resolveAutoSettlementAt", () => {
+  it.each(
+    (["failed", "queued"] as const).flatMap((status) =>
+      (["merged", "closed", "inactivity"] as const).map((reason) => ({ status, reason })),
+    ),
+  )("keeps a $status run visible instead of settling on $reason", ({ status, reason }) => {
+    const input = {
+      thread: shell({
+        status,
+        latestRunId: RunId.make("run-1"),
+        latestRunRequestedAt: at(-4 * DAY_MS),
+        latestRunCompletedAt: status === "failed" ? at(-4 * DAY_MS) : null,
+        latestUserMessageAt: at(-4 * DAY_MS),
+        latestUserAuthoredMessageAt: at(-4 * DAY_MS),
+      }),
+      pullRequest:
+        reason === "inactivity"
+          ? null
+          : {
+              state: reason,
+              mergedAt: DateTime.formatIso(at(-1)),
+              closedAt: DateTime.formatIso(at(-1)),
+            },
+      nowMs: NOW_MS,
+      autoSettleAfterDays: reason === "inactivity" ? 3 : null,
+      autoSettleOnMerge: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...input.thread, status: "completed", latestRunCompletedAt: at(-4 * DAY_MS) },
+      }),
+    ).toEqual(at(-4 * DAY_MS));
+  });
+
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
       thread: shell({
@@ -1041,66 +1076,68 @@ describe("ThreadSettlementServiceV2 worker", () => {
       }).pipe(Effect.provide(projectionStoreSql)),
   );
 
-  it.effect("settles a finished subagent whose pinned parent never settles", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(NOW));
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = { ...appThread("pinned-parent", null), pinnedAt: DateTime.makeUnsafe(NOW) };
-      const child = {
-        ...appThread("finished-child", null),
-        lineage: {
-          rootThreadId: parent.id,
-          parentThreadId: parent.id,
-          relationshipToParent: "subagent" as const,
-        },
-      };
-      for (const thread of [parent, child]) {
+  it.effect.each(["completed", "failed"] as const)(
+    "settles a subagent with a %s run whose pinned parent never settles",
+    (status) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const parent = { ...appThread("pinned-parent", null), pinnedAt: DateTime.makeUnsafe(NOW) };
+        const child = {
+          ...appThread("finished-child", null),
+          lineage: {
+            rootThreadId: parent.id,
+            parentThreadId: parent.id,
+            relationshipToParent: "subagent" as const,
+          },
+        };
+        for (const thread of [parent, child]) {
+          yield* store.apply({
+            type: "thread.created",
+            id: EventId.make(`created:${thread.id}`),
+            threadId: thread.id,
+            occurredAt: thread.createdAt,
+            payload: thread,
+          });
+        }
+        const run: OrchestrationV2Run = {
+          id: RunId.make(`run:${child.id}`),
+          threadId: child.id,
+          ordinal: 1,
+          providerInstanceId: parent.providerInstanceId,
+          modelSelection: parent.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(`message:${child.id}`),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status,
+          requestedAt: DateTime.makeUnsafe(NOW),
+          startedAt: DateTime.makeUnsafe(NOW),
+          completedAt: DateTime.makeUnsafe(NOW),
+          checkpointId: null,
+          contextHandoffId: null,
+        };
         yield* store.apply({
-          type: "thread.created",
-          id: EventId.make(`created:${thread.id}`),
-          threadId: thread.id,
-          occurredAt: thread.createdAt,
-          payload: thread,
+          type: "run.created",
+          id: EventId.make(`created:${run.id}`),
+          threadId: child.id,
+          occurredAt: DateTime.makeUnsafe(NOW),
+          payload: run,
         });
-      }
-      const run: OrchestrationV2Run = {
-        id: RunId.make(`run:${child.id}`),
-        threadId: child.id,
-        ordinal: 1,
-        providerInstanceId: parent.providerInstanceId,
-        modelSelection: parent.modelSelection,
-        providerThreadId: null,
-        userMessageId: MessageId.make(`message:${child.id}`),
-        rootNodeId: null,
-        activeAttemptId: null,
-        status: "completed",
-        requestedAt: DateTime.makeUnsafe(NOW),
-        startedAt: DateTime.makeUnsafe(NOW),
-        completedAt: DateTime.makeUnsafe(NOW),
-        checkpointId: null,
-        contextHandoffId: null,
-      };
-      yield* store.apply({
-        type: "run.created",
-        id: EventId.make(`created:${run.id}`),
-        threadId: child.id,
-        occurredAt: DateTime.makeUnsafe(NOW),
-        payload: run,
-      });
-      const fixture = yield* makeHarness({
-        snapshot: makeSnapshot([]),
-        projections: store,
-        settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 2 },
-      });
-      yield* Effect.gen(function* () {
-        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
-        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
-        yield* service.drain;
-        expect(yield* Ref.get(fixture.commands)).toEqual([
-          expect.objectContaining({ type: "thread.auto-settle", threadId: child.id }),
-        ]);
-      }).pipe(Effect.provide(fixture.layer));
-    }).pipe(Effect.provide(projectionStoreSql)),
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          projections: store,
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: 2 },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* service.drain;
+          expect(yield* Ref.get(fixture.commands)).toEqual([
+            expect.objectContaining({ type: "thread.auto-settle", threadId: child.id }),
+          ]);
+        }).pipe(Effect.provide(fixture.layer));
+      }).pipe(Effect.provide(projectionStoreSql)),
   );
 
   it.effect(
