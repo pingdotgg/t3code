@@ -201,11 +201,12 @@ export function findForMessageMatch(
   const { snippet, messageId, quality } = match;
   // The snippet collapses paragraph breaks, which find does not search across.
   const together = quality === undefined || isMessagePhraseMatch(quality);
-  const long = messageSearchTokens(query).long.toSorted((a, b) => b.length - a.length);
+  const tokens = messageSearchTokens(query);
+  const long = tokens.long.toSorted((a, b) => b.length - a.length);
   const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
   const words = findSearchTokenRanges(snippet, word);
   const shown =
-    (messageSearchTokens(query).exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
+    (tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
     (together ? findMessagePhrase(snippet, query) : null) ??
     // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
     words.find((range) => isMessageWordAt(snippet, range)) ??
