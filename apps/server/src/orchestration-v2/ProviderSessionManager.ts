@@ -3560,6 +3560,8 @@ export const layerWithOptions = (
         },
         (effect, { threadId }) =>
           effect.pipe(
+            // A real send waits for the same session lock if speculative startup stalls.
+            Effect.timeout("5 seconds"),
             Effect.catchCauseIf(
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) => Effect.logDebug("Provider session prewarm skipped", { threadId, cause }),
