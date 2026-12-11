@@ -7,6 +7,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
 import { UiSchema } from "effect/ui";
@@ -208,6 +209,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   HandledComposerRequest: { seq: Schema.Number },
   ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
   ReceivedParentTitle: { title: Schema.String },
+  /** apps/web useProactivePanels: the thread's latest run started, or completed with a diff to show. */
+  ObservedProactiveRun: { running: Schema.Boolean, runId: RunId },
+  /** apps/web useProactivePanels: the thread's visible pull requests, offered once per set. */
+  OfferedProactivePullRequests: { key: Schema.String, links: Schema.Array(ThreadPullRequestLink) },
   /** apps/web's workspace mutation id for the thread's checkout moved, or was first seen. */
   ChangedWorkspaceRevision: { cwd: Schema.String, revision: Schema.NullOr(Schema.String) },
   RequestedFloatPreview: { tabId: Schema.String },

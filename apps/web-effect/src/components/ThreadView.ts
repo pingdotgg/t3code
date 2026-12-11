@@ -143,6 +143,14 @@ import { agentRevealedPreviews, revealAction } from "./preview/agentRevealedPrev
 import { DeviceTabTarget } from "./device/deviceTarget.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
+import { pullRequestTab } from "./panel/panelSurface.ts";
+import {
+  proactiveOfferIn,
+  proactiveRunObservations,
+  pullRequestsOffer,
+  withProactiveOffer,
+} from "./panel/proactivePanels.ts";
+import { panelStoresNow, RightPanelStore } from "./app/appCommands.ts";
 import {
   commitLinkAsk,
   LookupCommitLink,
@@ -459,6 +467,17 @@ export const ThreadViewModel = Schema.Struct({
   floatingPreviewTabId: Schema.NullOr(Schema.String),
   /** A device the agent opened, floating over the chat in place of a browser. */
   floatingDevice: Schema.NullOr(DeviceTabTarget),
+  /**
+   * apps/web's userActionRevision for the proactive diff: the run seen starting and the panel
+   * as it then was, so a panel the user changed during the run is left alone.
+   */
+  proactiveRun: Schema.NullOr(
+    Schema.Struct({
+      runId: RunId,
+      panelOpen: Schema.Boolean,
+      activeId: Schema.NullOr(Schema.String),
+    }),
+  ),
   /** The project's own icon file for the header, from the shared favicon atoms. */
   faviconUrl: Schema.NullOr(Schema.String),
   /** The parent's title for a side chat's or subagent's "Context from" divider. */
@@ -2089,6 +2108,7 @@ const ThreadViewBase = Html.component({
         linkedPrompt: null,
         floatingPreviewTabId: null,
         floatingDevice: null,
+        proactiveRun: null,
         faviconUrl: null,
         parentTitle: null,
         statusRead: null,
@@ -3051,6 +3071,72 @@ const ThreadViewBase = Html.component({
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
       // apps/web's revisioned git status: the agent may have changed the checkout since its read.
+      ObservedProactiveRun: ($, { running, runId }) => {
+        if (running) {
+          return $.evolve({
+            proactiveRun: {
+              runId,
+              panelOpen: $.props.diffPanelOpen,
+              activeId: savedPanelActiveId($.props.threadId),
+            },
+          });
+        }
+        const key = threadKeyOf($.props);
+        const store = panelStoresNow().rightPanel;
+        const settled = $.evolve({ proactiveRun: null });
+        // apps/web: a thread with pull requests offers those instead of a turn's diff.
+        if (
+          proactiveOfferIn(store, key, "proactiveDiffTurnId") === runId ||
+          pullRequestsOffer($.props.fallbackThread?.pullRequests ?? []) !== null
+        ) {
+          return settled;
+        }
+        const activeId = savedPanelActiveId($.props.threadId);
+        const observed = $.model.proactiveRun;
+        const userChanged =
+          observed?.runId === runId &&
+          (observed.panelOpen !== $.props.diffPanelOpen || observed.activeId !== activeId);
+        const reviewing =
+          $.props.diffPanelOpen &&
+          activeId !== null &&
+          (activeId === "diff" ||
+            activeId === "linked-items" ||
+            activeId.startsWith("pull-request"));
+        // The offer is recorded even when refused, so a revisit does not retry this turn.
+        const recorded = settled.run(
+          RightPanelStore.set(withProactiveOffer(store, key, "proactiveDiffTurnId", runId)),
+        );
+        return userChanged || reviewing
+          ? recorded
+          : askPanel(recorded, PanelAsk.OpenChanges(), $.props.diffPanelOpen);
+      },
+      OfferedProactivePullRequests: ($, { key: offerKey, links }) => {
+        const key = threadKeyOf($.props);
+        const store = panelStoresNow().rightPanel;
+        if (proactiveOfferIn(store, key, "proactivePullRequestsKey") === offerKey) return $;
+        const [only] = links;
+        const tabId =
+          links.length === 1 && only !== undefined
+            ? pullRequestTab(only, $.props.fallbackThread?.projectId ?? null).id
+            : "linked-items";
+        // A closed tab stays closed on a revisit: the offer is recorded even when refused.
+        const recorded = $.run(
+          RightPanelStore.set(withProactiveOffer(store, key, "proactivePullRequestsKey", offerKey)),
+        );
+        // An existing tab stays where the user left it.
+        if (savedPanelTabIds($.props.threadId).includes(tabId)) return recorded;
+        return askPanel(
+          recorded,
+          links.length === 1 && only !== undefined
+            ? PanelAsk.OpenPullRequest({
+                host: only.host,
+                repository: only.repository,
+                number: only.number,
+              })
+            : PanelAsk.OpenSurface({ kind: "pullRequests" }),
+          $.props.diffPanelOpen,
+        );
+      },
       ChangedWorkspaceRevision: ($, { cwd, revision }) => {
         const read = $.model.statusRead;
         const moved = read !== null && read.cwd === cwd && read.revision !== revision;
@@ -3521,6 +3607,7 @@ const ThreadViewBase = Html.component({
               ),
             ),
           ),
+        ...proactivePanelSubscriptions(props, queries.settings, onScreen),
         // App holds each ask until the view reports it took it, so a remount never repeats one.
         props.request != null &&
           Subscription.make(
@@ -6003,4 +6090,40 @@ function renderProviderSubagentBar(
           onPress: ThreadViewMessage.PressedOpenThread({ threadId: options.parentThreadId }),
         }).children(LucideIcon(h, ArrowUpLeft, { size: 14 }), m(msg("Open parent"))),
     );
+}
+
+/**
+ * apps/web useProactivePanels, while the thread is on screen with "Open … panels proactively" on:
+ * its runs, for a completed turn's diff, and its visible pull requests.
+ */
+function proactivePanelSubscriptions(
+  props: ThreadViewProps,
+  settings: AsyncResult.AsyncResult<ClientSettings, unknown>,
+  onScreen: boolean,
+) {
+  const enabled = Option.match(AsyncResult.value(settings), {
+    onNone: () => false,
+    onSome: (value) => value.proactivePanelsEnabled,
+  });
+  if (!enabled || !onScreen) return [];
+  const key = threadKeyOf(props);
+  const offer = pullRequestsOffer(props.fallbackThread?.pullRequests ?? []);
+  return [
+    Subscription.make(`proactive-runs:${key}`, key, () =>
+      proactiveRunObservations(props.environmentId, props.threadId).pipe(
+        Stream.map((observation) =>
+          ThreadViewMessage.ObservedProactiveRun({
+            running: observation._tag === "Running",
+            runId: observation.runId,
+          }),
+        ),
+      ),
+    ),
+    offer !== null &&
+      Subscription.make(`proactive-pull-requests:${key}`, offer.key, () =>
+        Stream.succeed(
+          ThreadViewMessage.OfferedProactivePullRequests({ key: offer.key, links: offer.links }),
+        ),
+      ),
+  ];
 }
