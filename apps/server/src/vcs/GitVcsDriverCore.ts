@@ -65,6 +65,7 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
+import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -6086,7 +6087,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const remote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
     // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
     // fetch must still run after it.
-    let fetchedUpstreamOnly = false;
+    let fetchedUpstreamOnly = expectedBranch !== undefined;
     if (remote) {
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
@@ -6125,22 +6126,93 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       appendTruncationMarker: true,
       allowNonZeroExit: true,
     };
-    const pull = (args: string[]) => {
-      const run = (env?: NodeJS.ProcessEnv) =>
-        executeGitWithStableDiagnostics("GitVcsDriver.pullCurrentBranch.pull", cwd, args, {
-          ...options,
-          env,
+    if (expectedBranch !== undefined) {
+      const operation = "GitVcsDriver.pullCurrentBranch";
+      const mergeRefs = runGitStdout(
+        operation,
+        cwd,
+        ["config", "--get-all", `branch.${refName}.merge`],
+        true,
+      ).pipe(Effect.map((text) => text.replace(/\n$/, "")));
+      const mergeRef = yield* mergeRefs;
+      if (!remote || !mergeRef.startsWith("refs/") || mergeRef.includes("\n")) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation, cwd, args: ["pull"] }),
+          detail: "Pull needs one configured upstream branch. Check the upstream in Terminal.",
         });
-      if (expectedBranch === undefined) return run();
-      // A normal checkout in another process must not redirect the merge while pull fetches.
-      return withLockedIndex(cwd, "git pull", (env) =>
-        Effect.gen(function* () {
-          const current = yield* readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd);
-          if (current !== expectedBranch) return yield* changedBranch();
-          return yield* run(env);
-        }),
+      }
+      // FETCH_HEAD and tracking refs can be overwritten by another fetch. Keep this fetch's
+      // exact result, and allow staging, switching branches and cancellation during the network wait.
+      const fetched = `refs/t3code/pull/${yield* random.uuidV4()}`;
+      yield* Effect.addFinalizer(() =>
+        runGit(operation, cwd, ["update-ref", "-d", fetched]).pipe(Effect.ignore({ log: "Debug" })),
       );
-    };
+      yield* executeGitWithStableDiagnostics(
+        `${operation}.fetch`,
+        cwd,
+        ["fetch", "--no-write-fetch-head", "--", remote, `${mergeRef}:${fetched}`],
+        {
+          timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+          appendTruncationMarker: true,
+          fallbackErrorDetail: "Could not fetch the upstream branch. Nothing was pulled.",
+        },
+      );
+      const sha = (yield* runGitStdout(operation, cwd, [
+        "rev-parse",
+        "--verify",
+        `${fetched}^{commit}`,
+      ])).trim();
+      const root = (yield* readWorktreeRoot(cwd)) ?? cwd;
+      const checkout = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+      return yield* withGitCheckoutLease(
+        checkout,
+        withLockedIndex(cwd, "git pull", (env) =>
+          Effect.gen(function* () {
+            const [current, currentRemote, currentMerge, head] = yield* Effect.all(
+              [
+                readCurrentBranch(`${operation}.branch`, cwd),
+                readConfigValue(cwd, `branch.${refName}.remote`),
+                mergeRefs,
+                runGitStdout(operation, cwd, ["rev-parse", "HEAD"], true),
+              ],
+              { concurrency: 4 },
+            );
+            if (current !== expectedBranch) return yield* changedBranch();
+            if (
+              remote !== currentRemote ||
+              currentMerge !== mergeRef ||
+              head.trim() !== beforeSha
+            ) {
+              return yield* new GitCommandError({
+                ...gitCommandContext({ operation, cwd, args: ["pull"] }),
+                detail:
+                  "The branch or its upstream changed during the fetch. Review Changes and pull again.",
+              });
+            }
+            const upToDate = beforeSha === sha || (yield* isAncestorRef(cwd, sha, beforeSha));
+            yield* executeGitWithStableDiagnostics(
+              `${operation}.merge`,
+              cwd,
+              ["merge", "--ff-only", "--no-autostash", "--", sha],
+              {
+                env,
+                timeoutMs: null,
+                appendTruncationMarker: true,
+                fallbackErrorDetail:
+                  "Could not fast-forward. Check local changes and branch history in Terminal.",
+              },
+            );
+            return {
+              status: upToDate ? ("skipped_up_to_date" as const) : ("pulled" as const),
+              refName,
+              upstreamRef,
+            };
+          }),
+        ),
+      );
+    }
+    const pull = (args: string[]) =>
+      executeGitWithStableDiagnostics("GitVcsDriver.pullCurrentBranch.pull", cwd, args, options);
     let args = ["pull", "--ff-only"];
     let result = yield* pull(args);
     if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {

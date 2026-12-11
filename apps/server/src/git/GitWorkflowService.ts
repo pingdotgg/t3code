@@ -446,10 +446,9 @@ export const make = Effect.gen(function* () {
       function (cwd, expectedBranch) {
         return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
           Effect.flatMap((handle) =>
-            withCheckoutLease(
-              handle.repository.rootPath,
-              git.pullCurrentBranch(cwd, expectedBranch),
-            ),
+            expectedBranch === undefined
+              ? withCheckoutLease(handle.repository.rootPath, git.pullCurrentBranch(cwd))
+              : git.pullCurrentBranch(cwd, expectedBranch),
           ),
         );
       },

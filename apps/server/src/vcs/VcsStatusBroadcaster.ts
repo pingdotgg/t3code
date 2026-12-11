@@ -50,6 +50,8 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
+const STAGED_WATCHES_PER_CHECKOUT = 64;
+const MAX_STAGED_WATCHES = 256;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
 const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -1515,11 +1517,14 @@ export const make = Effect.gen(function* () {
 
   // A shell can restore a staged path on disk without writing HEAD or the index. Editors also
   // replace files by rename, so share one nonrecursive parent watch across the paths in each folder.
-  const watchStagedPaths = (root: string, paths: readonly string[]) =>
+  let stagedWatches = 0;
+  const watchStagedPaths = (cwd: string, root: string, paths: readonly string[]) =>
     Stream.callback<void>(
       (events) =>
         Effect.gen(function* () {
           const folders = new Map<string, Set<string>>();
+          const fallback = yield* Deferred.make<void>();
+          const useRefresh = () => Deferred.doneUnsafe(fallback, Exit.void);
           for (const name of paths) {
             const folder = path.dirname(path.join(root, name));
             const relative = path.relative(root, folder);
@@ -1528,6 +1533,10 @@ export const make = Effect.gen(function* () {
               relative.split(path.sep).some((part) => part === ".." || part === ".git")
             )
               continue;
+            if (!folders.has(folder) && folders.size >= STAGED_WATCHES_PER_CHECKOUT) {
+              useRefresh();
+              continue;
+            }
             const entries = folders.get(folder) ?? new Set<string>();
             entries.add(path.basename(name));
             folders.set(folder, entries);
@@ -1536,26 +1545,53 @@ export const make = Effect.gen(function* () {
             folders,
             ([folder, entries]) =>
               Effect.gen(function* () {
-                if ((yield* fs.realPath(folder)) !== folder) return;
+                if ((yield* fs.realPath(folder)) !== folder) {
+                  useRefresh();
+                  return;
+                }
                 yield* Effect.acquireRelease(
                   Effect.try({
                     try: () => {
+                      if (stagedWatches >= MAX_STAGED_WATCHES) {
+                        useRefresh();
+                        return;
+                      }
                       const watcher = NodeFS.watch(folder, (_, entry) => {
                         if (entry === null || entries.has(entry))
                           Queue.offerUnsafe(events, undefined);
                       });
-                      watcher.on("error", () => watcher.close());
+                      stagedWatches++;
+                      watcher.on("error", () => {
+                        useRefresh();
+                        watcher.close();
+                      });
                       return watcher;
                     },
                     catch: () => "WatchUnavailable" as const,
                   }),
-                  (watcher) => Effect.sync(() => watcher.close()),
+                  (watcher) =>
+                    Effect.sync(() => {
+                      if (watcher) {
+                        watcher.close();
+                        stagedWatches--;
+                      }
+                    }),
                 );
-              }).pipe(Effect.ignore),
+              }).pipe(Effect.catch(() => Effect.sync(useRefresh))),
             { concurrency: 8, discard: true },
           );
           // A file could have changed between the status read and opening the watches.
           Queue.offerUnsafe(events, undefined);
+          // Large staged trees and unavailable watches fall back to a foreground-only local read.
+          yield* Deferred.await(fallback);
+          return yield* Effect.forever(
+            Effect.gen(function* () {
+              yield* Effect.sleep("15 seconds");
+              if (yield* backgroundPolicy.shouldRunScopeWork({ type: "vcs-status", cwd })) {
+                Queue.offerUnsafe(events, undefined);
+              }
+            }),
+          );
         }),
       { bufferSize: 1, strategy: "sliding" },
     );
@@ -1584,7 +1620,7 @@ export const make = Effect.gen(function* () {
             a.paths.every((p, i) => p === b.paths[i]),
         ),
         Stream.switchMap(({ root, paths }) =>
-          paths.length && !isNetworkPath(root) ? watchStagedPaths(root, paths) : Stream.empty,
+          paths.length && !isNetworkPath(root) ? watchStagedPaths(cwd, root, paths) : Stream.empty,
         ),
         Stream.debounce("100 millis"),
         Stream.runForEach(() => refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }))),
