@@ -342,6 +342,7 @@ describe("hosted thread links", () => {
           "https://app.t3.codes/threads/there/t1;v=2 https://app.t3.codes/threads/there/t1!v2",
           "[https://app.t3.codes/threads/there/t1] https://app.t3.codes/threads/there/t1。",
           'https://app.t3.codes/threads/there/t1&amp; https://app.t3.codes/threads/there/t1<a title="https://app.t3.codes/threads/there/t1">x</a>',
+          "“https://app.t3.codes/threads/there/t1” https://app.t3.codes/threads/there/t1’s https://app.t3.codes/threads/there/t1… https://app.t3.codes/threads/there/t1🎉",
         ].join("\n"),
         local,
         title,
@@ -364,6 +365,7 @@ describe("hosted thread links", () => {
         "https://app.t3.codes/threads/there/t1;v=2 https://app.t3.codes/threads/there/t1!v2",
         "[[There](t3-thread://v2/there/t1)] [There](t3-thread://v2/there/t1)。",
         '[There](t3-thread://v2/there/t1)&amp; [There](t3-thread://v2/there/t1)<a title="https://app.t3.codes/threads/there/t1">x</a>',
+        "“[There](t3-thread://v2/there/t1)” [There](t3-thread://v2/there/t1)’s [There](t3-thread://v2/there/t1)… [There](t3-thread://v2/there/t1)🎉",
       ].join("\n"),
     );
     expect(
