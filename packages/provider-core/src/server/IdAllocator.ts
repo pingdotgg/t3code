@@ -459,14 +459,12 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer: Layer.Layer<IdAllocatorV2> = Layer.effect(IdAllocatorV2, make).pipe(
-  Layer.provide(SecureRandom.layerWebCrypto),
-);
+export const layer = Layer.effect(IdAllocatorV2, make);
 
 /** For adapters: subagent threads already stored under a legacy derived id keep that id. */
 export const layerWithLegacySubagentThreads = (
   legacyThreadIds: ReadonlySet<string>,
-): Layer.Layer<IdAllocatorV2> =>
+): Layer.Layer<IdAllocatorV2, never, SecureRandom.SecureRandom> =>
   Layer.effect(
     IdAllocatorV2,
     Effect.gen(function* () {
