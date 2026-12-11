@@ -685,6 +685,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("entry mutations", () => {
+    it.effect("keeps both files when clients move them to the same destination", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "one", "1");
+        yield* writeTextFile(cwd, "two", "2");
+        const results = yield* Effect.forEach(
+          ["one", "two"],
+          (relativePath) =>
+            service.moveEntry({ cwd, relativePath, destinationPath: "out" }).pipe(Effect.result),
+          { concurrency: "unbounded" },
+        );
+        expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
+        expect(yield* fs.readDirectory(cwd)).toHaveLength(2);
+      }),
+    );
+
     it.effect("creates, renames, moves and deletes entries without replacing others", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -725,8 +743,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           "kept.ts",
         ]);
 
-        yield* workspaceFileSystem.deleteEntry({ cwd, relativePath: "lib/src/New.ts" });
-        yield* workspaceFileSystem.deleteEntry({ cwd, relativePath: "lib" });
+        yield* workspaceFileSystem
+          .deleteEntry({ cwd, kind: "file", relativePath: "lib" })
+          .pipe(Effect.flip);
+        yield* workspaceFileSystem.deleteEntry({
+          cwd,
+          kind: "file",
+          relativePath: "lib/src/New.ts",
+        });
+        yield* workspaceFileSystem.deleteEntry({ cwd, kind: "directory", relativePath: "lib" });
         expect(yield* fileSystem.readDirectory(cwd)).toEqual([]);
       }),
     );
@@ -741,8 +766,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "notes.md", "notes\n");
 
         for (const mutation of [
-          workspaceFileSystem.deleteEntry({ cwd, relativePath: ".git" }),
-          workspaceFileSystem.deleteEntry({ cwd, relativePath: "../outside" }),
+          workspaceFileSystem.deleteEntry({ cwd, kind: "file", relativePath: ".git" }),
+          workspaceFileSystem.deleteEntry({ cwd, kind: "file", relativePath: "../outside" }),
           workspaceFileSystem.moveEntry({ cwd, relativePath: ".git", destinationPath: "git" }),
           workspaceFileSystem.moveEntry({
             cwd,
@@ -775,7 +800,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           destinationPath: "renamed-link",
         });
         expect(yield* fileSystem.readLink(path.join(cwd, "renamed-link"))).toBe(outsideDir);
-        yield* workspaceFileSystem.deleteEntry({ cwd, relativePath: "renamed-link" });
+        yield* workspaceFileSystem.deleteEntry({ cwd, kind: "file", relativePath: "renamed-link" });
 
         expect(yield* fileSystem.readDirectory(cwd)).toEqual([]);
         expect(yield* fileSystem.readFileString(path.join(outsideDir, "kept.md"))).toBe(

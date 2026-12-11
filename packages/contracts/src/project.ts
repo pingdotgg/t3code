@@ -586,6 +586,7 @@ export type ProjectMoveEntryInput = typeof ProjectMoveEntryInput.Type;
 
 /** Deletes a file, or a folder with everything in it. */
 export const ProjectDeleteEntryInput = Schema.Struct({
+  kind: ProjectEntryKind,
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
 });

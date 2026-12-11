@@ -78,6 +78,7 @@ import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
+import { hasPendingFileSave } from "./fileSaveSessions";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -713,12 +714,22 @@ export default function FileBrowserPanel({
     return result._tag !== "Failure";
   };
 
+  // Closing a dirty editor flushes to its original path, recreating a moved or deleted file.
+  const hasPendingEdits = (relativePath: string) => {
+    if (!hasPendingFileSave({ environmentId, cwd, relativePath })) return false;
+    toastManager.add({ type: "error", title: gt`Saving…`, description: relativePath });
+    return true;
+  };
+
   const startCreatingEntry = (kind: ProjectEntry["kind"], parentPath: string) => {
     if (!canEditEntries) return;
     closeSearch();
-    const placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME);
+    let placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME);
+    for (let i = 1; model.getItem(placeholder) || model.getItem(placeholder + "/"); i++) {
+      placeholder = joinWorkspacePath(parentPath, NEW_ENTRY_PLACEHOLDER_NAME + "-" + i);
+    }
     const treePath = kind === "directory" ? `${placeholder}/` : placeholder;
-    if (model.getItem(treePath)) return;
+
     model.add(treePath);
     pendingCreateRef.current = { treePath, kind };
     if (!model.startRenaming(treePath, { removeIfCanceled: true })) {
@@ -746,6 +757,11 @@ export default function FileBrowserPanel({
     if (createdKind !== null) pendingCreateRef.current = null;
     void (async () => {
       if (createdKind === null) {
+        if (hasPendingEdits(sourcePath)) {
+          // Pierre applies its optimistic move just after this callback returns.
+          queueMicrotask(() => rebuildTree(model, treePaths, expandedPathsRef.current));
+          return;
+        }
         const result = await moveEntry({
           environmentId,
           input: { cwd, relativePath: sourcePath, destinationPath },
@@ -788,6 +804,11 @@ export default function FileBrowserPanel({
     const moves = dropMoves(drop.draggedPaths, drop.target);
     void (async () => {
       for (const move of moves) {
+        if (hasPendingEdits(move.from)) {
+          rebuildTree(model, treePaths, expandedPathsRef.current);
+          refreshDirectories();
+          return;
+        }
         const result = await moveEntry({
           environmentId,
           input: { cwd, relativePath: move.from, destinationPath: move.to },
@@ -826,7 +847,11 @@ export default function FileBrowserPanel({
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     for (const treePath of targets) {
       const relativePath = workspacePathOf(treePath);
-      const result = await deleteEntry({ environmentId, input: { cwd, relativePath } });
+      if (hasPendingEdits(relativePath)) return;
+      const result = await deleteEntry({
+        environmentId,
+        input: { cwd, relativePath, kind: treePath.endsWith("/") ? "directory" : "file" },
+      });
       const deleted = settleEntryMutation(
         result,
         gt`Couldn't delete "${{ name: baseNameOf(relativePath) }}"`,
@@ -979,7 +1004,8 @@ export default function FileBrowserPanel({
         if (!(input instanceof HTMLInputElement) || !input.hasAttribute("data-item-rename-input"))
           return;
         const creating =
-          pendingCreateRef.current !== null && input.value === NEW_ENTRY_PLACEHOLDER_NAME;
+          pendingCreateRef.current !== null &&
+          model.getFocusedPath() === pendingCreateRef.current.treePath;
         const isFolder = model.getFocusedPath()?.endsWith("/") ?? false;
         // Pierre selects the whole name right after it focuses the input.
         requestAnimationFrame(() => {
@@ -1127,6 +1153,7 @@ export default function FileBrowserPanel({
           onClickCapture={(event) => {
             if (
               event.defaultPrevented ||
+              event.nativeEvent.composedPath()[0] instanceof HTMLInputElement ||
               event.button !== 0 ||
               event.ctrlKey ||
               event.metaKey ||

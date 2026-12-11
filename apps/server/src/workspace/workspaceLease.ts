@@ -31,6 +31,14 @@ const makeKeyedLease = () => {
     });
 };
 
+const fileMutationLease = makeKeyedLease();
+
+// Keep destination checks and filesystem changes together across clients, without blocking Git.
+export const withFileMutationLease = <A, E, R>(
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => fileMutationLease(cwd, EXCLUSIVE, effect);
+
 const workspaceLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();

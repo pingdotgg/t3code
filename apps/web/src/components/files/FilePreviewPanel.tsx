@@ -1565,7 +1565,7 @@ function FilePreviewPanelContent({
     focusEditorFromContent();
   };
   const handleEditorChangeStable = useStableCallback(handleEditorChange);
-  const focusEditorOnTreeRowClickOrEnter = (event: {
+  const focusEditorOnTreeRowOpen = (event: {
     nativeEvent: Event;
     altKey: boolean;
     ctrlKey: boolean;
@@ -1573,6 +1573,7 @@ function FilePreviewPanelContent({
     shiftKey: boolean;
   }) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.nativeEvent.composedPath()[0] instanceof HTMLInputElement) return;
     const row = event.nativeEvent
       .composedPath()
       .find(
@@ -2077,9 +2078,9 @@ function FilePreviewPanelContent({
           <FileExplorerPane resizable={Boolean(previewPath)}>
             <div
               className="contents"
-              onClick={focusEditorOnTreeRowClickOrEnter}
+              onDoubleClick={focusEditorOnTreeRowOpen}
               onKeyDown={(event) => {
-                if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
+                if (event.key === "Enter") focusEditorOnTreeRowOpen(event);
               }}
             >
               <FileBrowserPanel

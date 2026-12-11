@@ -157,6 +157,17 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   };
 
   return {
+    hasPending(target: FileSaveTarget): boolean {
+      const key = fileSaveKey(target);
+      for (const [path, session] of sessions) {
+        if (
+          (path === key || path.startsWith(key + "/")) &&
+          session.coordinator.unconfirmedContents !== null
+        )
+          return true;
+      }
+      return false;
+    },
     /** Holds the file's session open until the returned release runs. */
     acquire,
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
@@ -224,3 +235,5 @@ export function useFileSaveSession(
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
 }
+
+export const hasPendingFileSave = fileSaveSessions.hasPending;
