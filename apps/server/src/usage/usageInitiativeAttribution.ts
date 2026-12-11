@@ -40,18 +40,20 @@ const PairRecord = Schema.Struct({
 const decodePairRecord = Schema.decodeUnknownOption(Schema.fromJsonString(PairRecord));
 const CWD_SCAN_BYTES = 64 * 1024;
 const TRANSCRIPT_EXTENSION = ".jsonl";
+const WINDOWS_VOLUME = /^(?:[a-z]:[/\\]|\\\\[^/\\]+[/\\][^/\\]+[/\\])/i;
 
 function parseTranscriptPath(transcriptPath: string) {
-  const parts = transcriptPath.split(/[/\\]/);
+  const parts = transcriptPath.replace(WINDOWS_VOLUME, "").split(/[/\\]/);
   const file = parts.at(-1) ?? "";
   if (!file.endsWith(TRANSCRIPT_EXTENSION) || file.length === TRANSCRIPT_EXTENSION.length) {
     return undefined;
   }
   if (parts.at(-2) === "subagents") {
     const parentSessionId = parts.at(-3);
-    return parentSessionId && parts.at(-4)
-      ? { sessionId: parentSessionId, subagent: true }
-      : undefined;
+    if (!parentSessionId || parentSessionId === "." || parentSessionId === ".." || !parts.at(-4)) {
+      return undefined;
+    }
+    return { sessionId: parentSessionId, subagent: true };
   }
   return parts.at(-2)
     ? { sessionId: file.slice(0, -TRANSCRIPT_EXTENSION.length), subagent: false }
@@ -84,7 +86,7 @@ const readTranscriptCwd = Effect.fn("UsageInitiativeAttribution.readTranscriptCw
 
     let cwd: string | undefined;
     for (const line of new TextDecoder().decode(bytes.subarray(0, offset)).split("\n")) {
-      if (!line.includes('"cwd"')) continue;
+      if (!line.includes('"cwd"') && !line.includes("\\u")) continue;
       const reader = createTranscriptJsonReader(
         () => {},
         (keys) => keys.length === 0 || (keys.length === 1 && keys[0] === "cwd"),

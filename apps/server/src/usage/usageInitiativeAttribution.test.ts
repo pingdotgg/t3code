@@ -69,9 +69,30 @@ const setup = Effect.gen(function* () {
 
 const transcriptPathCases: ReadonlyArray<readonly [string, string | undefined, string]> = [
   ["project/session.jsonl", "session", "rejects a relative project path"],
+  ["//projects/project/session.jsonl", "session", "treats double POSIX slashes as a share"],
   ["/projects/project/parent/subagents/agent.jsonl", "parent", "uses the agent filename"],
   ["C:\\projects\\project\\parent\\subagents\\agent.jsonl", "parent", "requires POSIX separators"],
+  ["C:\\project\\session.jsonl", "session", "rejects a project on a Windows drive"],
+  ["C:\\session.jsonl", undefined, "mistakes a drive root for a project"],
+  [
+    "C:\\parent\\subagents\\agent.jsonl",
+    undefined,
+    "mistakes a drive root for a subagent's project",
+  ],
+  [
+    "\\\\host\\share\\project\\session.jsonl",
+    "session",
+    "rejects a project on a network share",
+  ],
+  ["\\\\host\\share\\session.jsonl", undefined, "mistakes a share root for a project"],
+  [
+    "\\\\host\\share\\parent\\subagents\\agent.jsonl",
+    undefined,
+    "mistakes a share root for a subagent's project",
+  ],
   ["parent/subagents/agent.jsonl", undefined, "accepts a subagent path without a project"],
+  ["/project/./subagents/agent.jsonl", undefined, "uses a dot component as a parent session id"],
+  ["/project/../subagents/agent.jsonl", undefined, "uses a traversal component as a parent id"],
   ["/session.jsonl", undefined, "accepts a transcript directly under the filesystem root"],
   ["session.jsonl", undefined, "accepts a bare filename"],
   ["/project/.jsonl", undefined, "accepts an empty session id"],
@@ -89,16 +110,17 @@ for (const [transcriptPath, sessionId, mutation] of transcriptPathCases) {
 it.layer(NodeServices.layer)("session initiative attribution", (it) => {
   for (const role of ["driver", "supervisor"]) {
     for (const seat of ["current", "previous"]) {
-      it.effect(`keeps the ${seat} ${role} ahead of the orchestrator and worktree`, () =>
+      it.effect(`keeps the ${seat} ${role} ahead of every lower-priority match`, () =>
         Effect.gen(function* () {
-          const { path, temp, root, pair, live, worktrees, transcript } = yield* setup;
-          const checkout = path.join(temp, "checkout");
+          const { path, root, pair, live, worktrees, transcript } = yield* setup;
+          const checkout = path.join(root, "checkout");
           yield* pair("seat-owner", "", {
             [role]:
               seat === "current"
                 ? { session_id: "session", previous: null }
                 : { session_id: "replacement", previous: [{ session_id: "session" }] },
           });
+          yield* pair("pair-dir", checkout);
           yield* live("orchestrator", { orchestratorSession: "session" });
           yield* worktrees("worktree", checkout);
           const session = yield* transcript("session", cwdLine(checkout));
@@ -130,11 +152,12 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
     }),
   );
 
-  it.effect("uses the orchestrator ahead of its worktree and with a missing transcript", () =>
+  it.effect("uses the orchestrator ahead of cwd rules and with a missing transcript", () =>
     Effect.gen(function* () {
-      const { path, temp, root, pair, live, worktrees, transcript } = yield* setup;
-      const checkout = path.join(temp, "checkout");
+      const { path, root, pair, live, worktrees, transcript } = yield* setup;
+      const checkout = path.join(root, "checkout");
       yield* pair("empty-seat", "", { driver: { session_id: "" } });
+      yield* pair("pair-dir", checkout);
       yield* worktrees("worktree", checkout);
       yield* live("running", { orchestratorSession: "session" });
       yield* live("starting", { orchestratorSession: "missing" });
@@ -170,6 +193,19 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
           ["nested", { slug: "b-child", rule: "registry-worktree" }],
           ["pair-only", { slug: "pair-root", rule: "pair-dir" }],
         ]),
+      );
+    }),
+  );
+
+  it.effect("uses a registered worktree ahead of the enclosing initiative directory", () =>
+    Effect.gen(function* () {
+      const { path, root, worktrees, transcript } = yield* setup;
+      const checkout = path.join(root, "directory", "checkout");
+      yield* worktrees("worktree-owner", checkout);
+      const session = yield* transcript("in-worktree", cwdLine(checkout));
+
+      expect(yield* attributeSessionsToInitiatives(root, [session])).toEqual(
+        new Map([["in-worktree", { slug: "worktree-owner", rule: "registry-worktree" }]]),
       );
     }),
   );
@@ -264,6 +300,22 @@ it.layer(NodeServices.layer)("session initiative attribution", (it) => {
 
       expect(yield* attributeSessionsToInitiatives(root, [session])).toEqual(
         new Map([["later-line", { slug: 'first "quoted"', rule: "initiative-dir" }]]),
+      );
+    }),
+  );
+
+  it.effect("uses an escaped cwd key ahead of a later literal cwd key", () =>
+    Effect.gen(function* () {
+      const { path, root, transcript } = yield* setup;
+      const first = path.join(root, "escaped");
+      const later = path.join(root, "later");
+      const session = yield* transcript(
+        "escaped-key",
+        `{"c\\u0077d":${JSON.stringify(first)}}\n` + cwdLine(later),
+      );
+
+      expect(yield* attributeSessionsToInitiatives(root, [session])).toEqual(
+        new Map([["escaped-key", { slug: "escaped", rule: "initiative-dir" }]]),
       );
     }),
   );

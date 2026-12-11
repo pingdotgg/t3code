@@ -7,6 +7,7 @@ import {
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -25,7 +26,7 @@ const NOW = Date.parse("2026-12-11T12:00:00.000Z");
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-const iso = (ms: number) => new Date(ms).toISOString();
+const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 
 const claudeA = ProviderInstanceId.make("claude-a");
 const claudeB = ProviderInstanceId.make("claude-b");
@@ -377,7 +378,7 @@ it.effect("does not repeat a reading the previous run recorded less than five mi
 
 const readSamples = (stateDir: string, since: Date) =>
   UsageLimitHistory.readUsageLimitSamples(stateDir, since);
-const SINCE = new Date(NOW);
+const SINCE = DateTime.toDateUtc(DateTime.makeUnsafe(NOW));
 
 it.effect("returns every complete reading and skips a partial last line", () =>
   Effect.gen(function* () {
