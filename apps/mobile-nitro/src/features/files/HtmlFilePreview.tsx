@@ -4,6 +4,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -18,14 +19,24 @@ export function HtmlFilePreview(props: { readonly url: string | null }) {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [generation, setGeneration] = useState(0);
+  // The reload takes the freshest signature, since the first may have expired.
+  const reload = () => {
+    if (props.url !== null) setUrl(props.url);
+    setFailed(false);
+    setLoading(true);
+    setGeneration((value) => value + 1);
+  };
 
   if (failed) {
     return (
-      <ListMessage
-        icon="doc.richtext"
-        title={m(msg("No preview for this file"))}
-        detail={m(msg("The file could not be rendered."))}
-      />
+      <View layout={{ alignItems: "center", gap: 16 }}>
+        <ListMessage
+          icon="doc.richtext"
+          title={m(msg("No preview for this file"))}
+          detail={m(msg("The file could not be rendered."))}
+        />
+        <Button label={m(msg("Try again"))} tone="secondary" onPress={reload} />
+      </View>
     );
   }
 
@@ -38,12 +49,7 @@ export function HtmlFilePreview(props: { readonly url: string | null }) {
           opensLinksExternally
           onLoadEnd={() => setLoading(false)}
           onLoadError={() => setFailed(true)}
-          onTerminate={() => {
-            // The remount reloads anyway, so take the freshest signature.
-            if (props.url !== null) setUrl(props.url);
-            setLoading(true);
-            setGeneration((value) => value + 1);
-          }}
+          onTerminate={reload}
           layout={{ flex: 1 }}
         />
       )}
