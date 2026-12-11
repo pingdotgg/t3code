@@ -28,7 +28,7 @@ import {
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ExternalLink, Gauge, Ticket, TrendingDown, TrendingUp, TriangleAlert } from "lucide";
+import { ExternalLink, Gauge, Info, Ticket, TrendingDown, TrendingUp, TriangleAlert } from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
 import {
@@ -531,6 +531,60 @@ const PoolWindowCard = (h: H, context: LimitsContext, pool: LimitPool, window: L
     );
 };
 
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+
+const externalUsageMessage = (m: M, link: ExternalUsageLink) =>
+  link.url === CHATGPT_USAGE_URL
+    ? m(
+        msg(
+          "T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex CLI subscription login to see limits here.",
+        ),
+      )
+    : (link.message ?? null);
+
+const ManageUsageButton = (h: H, m: M, link: ExternalUsageLink) =>
+  LinkButton(h, { href: link.url, variant: "ghost-muted", size: "xs" }).children(
+    m(msg("Manage usage")),
+    LucideIcon(h, ExternalLink, { size: 14 }),
+  );
+
+/** apps/web's ExternalUsageInfo: a provider with limit bars keeps its usage note behind a button. */
+const ExternalUsageInfo = (h: H, context: LimitsContext, link: ExternalUsageLink) => {
+  const { m } = context;
+  const key = `info:${link.driver}:${link.url}`;
+  return Popover.Root(h, {
+    key,
+    props: { open: context.openSegment === key, side: "bottom", align: "start" },
+    onEmit: Popover.events(h, {
+      onOpen: () => UsageMessage.RequestedOpenSegment({ key }),
+      onClose: () => UsageMessage.RequestedCloseSegment(),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        Button(h, {
+          variant: "ghost-muted",
+          size: "icon-xs",
+          element: popover.trigger({ element: h.button, openOnHover: true }),
+        })
+          .attr("aria-label", link.label)
+          .children(LucideIcon(h, Info, { size: 14 })),
+        Popover.Content(h, popover, {
+          popupClass: "w-80",
+          popupAttributes: { "aria-label": link.label },
+          children: [
+            h.div
+              .class("flex flex-col items-start gap-1.5 text-xs")
+              .children(
+                h.p.class("text-foreground").children(externalUsageMessage(m, link)),
+                h.p.class("break-words text-muted-foreground").children(link.accounts.join(", ")),
+                h.span.class("-ms-2").children(ManageUsageButton(h, m, link)),
+              ),
+          ],
+        }),
+      ),
+  });
+};
+
 /** apps/web's UsageLimitsPooled: each provider's windows pooled across its accounts. */
 export const UsageLimits = (
   h: H,
@@ -557,14 +611,19 @@ export const UsageLimits = (
         .key(pool.driver)
         .class("flex flex-col gap-3")
         .children(
-          h.h2
-            .class("flex items-center gap-2 text-sm font-medium text-foreground")
-            .children(
-              h.span
-                .class("inline-flex size-5 items-center justify-center text-foreground/80")
-                .children(ProviderIcon(h, { driver: pool.driver, displayName: label, size: 16 })),
-              label,
-            ),
+          h.div.class("flex items-center gap-1").children(
+            h.h2
+              .class("flex items-center gap-2 text-sm font-medium text-foreground")
+              .children(
+                h.span
+                  .class("inline-flex size-5 items-center justify-center text-foreground/80")
+                  .children(ProviderIcon(h, { driver: pool.driver, displayName: label, size: 16 })),
+                label,
+              ),
+            links
+              .filter((link) => link.driver === pool.driver)
+              .map((link) => ExternalUsageInfo(h, context, link)),
+          ),
           displayLimitWindows(pool).map((window) => PoolWindowCard(h, context, pool, window)),
         );
     }),
@@ -597,39 +656,34 @@ export const UsageLimits = (
           ),
         ),
     ),
-    links.map((link) =>
-      h.section
-        .key(link.url)
-        .class("flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4")
-        .children(
-          h.div
-            .class("flex min-w-0 flex-1 items-center gap-3")
-            .children(
-              link.url === CHATGPT_USAGE_URL
-                ? ProviderIcon(h, { driver: "codex", displayName: "OpenAI", size: 20 })
-                : null,
-              h.div
-                .class("min-w-0 space-y-1")
-                .children(
-                  h.h2.class("text-sm font-medium").children(link.label),
-                  h.p
-                    .class("text-xs break-words text-muted-foreground")
-                    .children(link.accounts.join(", ")),
-                  link.url === CHATGPT_USAGE_URL
-                    ? h.p
-                        .class("text-xs text-muted-foreground")
-                        .children(m(msg("View usage in ChatGPT with your connected account.")))
-                    : link.message
-                      ? h.p.class("max-w-xl text-xs text-muted-foreground").children(link.message)
-                      : null,
-                ),
-            ),
-          LinkButton(h, { href: link.url, variant: "ghost-muted", size: "xs" }).children(
-            m(msg("Manage usage")),
-            LucideIcon(h, ExternalLink, { size: 14 }),
+    links
+      .filter((link) => !pools.some((pool) => pool.driver === link.driver))
+      .map((link) =>
+        h.section
+          .key(`${link.driver}:${link.url}`)
+          .class("flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4")
+          .children(
+            h.div
+              .class("flex min-w-0 flex-1 items-center gap-3")
+              .children(
+                link.url === CHATGPT_USAGE_URL
+                  ? ProviderIcon(h, { driver: "codex", displayName: "OpenAI", size: 20 })
+                  : null,
+                h.div
+                  .class("min-w-0 space-y-1")
+                  .children(
+                    h.h2.class("text-sm font-medium").children(link.label),
+                    h.p
+                      .class("text-xs break-words text-muted-foreground")
+                      .children(link.accounts.join(", ")),
+                    h.p
+                      .class("max-w-xl text-xs text-muted-foreground empty:hidden")
+                      .children(externalUsageMessage(m, link)),
+                  ),
+              ),
+            ManageUsageButton(h, m, link),
           ),
-        ),
-    ),
+      ),
     notices.length === 0
       ? null
       : Alert(h, { variant: "warning" }).children(
