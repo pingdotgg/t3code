@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   ProjectId,
   type ProviderApprovalDecision,
@@ -54,6 +55,7 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 
@@ -258,6 +260,8 @@ export interface StoryOptions {
   readonly defaultModel?: ModelSelection;
   readonly managedPolicy?: ManagedPolicyDocument;
   readonly threadGroupsEnabled?: boolean;
+  readonly runContinuationWorker?: boolean;
+  readonly continueThreadsAfterServerUpdate?: boolean;
   /** Allow failed outbox effects at the end of the story (for testing permanent effect failures). */
   readonly allowOutboxFailures?: boolean;
 }
@@ -267,16 +271,20 @@ export interface StoryContext {
   readonly eventSink: EventSink.EventSinkV2["Service"];
   readonly worker: EffectWorker.OrchestrationEffectWorkerV2["Service"];
   readonly sessions: ProviderSessionManager.ProviderSessionManagerV2["Service"];
+  readonly recovery: ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService["Service"];
   readonly sql: SqlClient.SqlClient;
   readonly defaultModel: ModelSelection;
   readonly defaultProjectId: ProjectId;
   readonly nextCommandId: (prefix?: string) => CommandId;
   readonly nextMessageId: (prefix?: string) => MessageId;
   readonly nextEventId: (prefix?: string) => EventId;
+  readonly resolveThreadId: (threadId: ThreadId) => ThreadId;
+  readonly bindThreadAlias: (alias: ThreadId, actual: ThreadId) => void;
   readonly latestTurnFor: (threadId: ThreadId) => LatestTurnInfo | undefined;
 }
 
 interface LatestTurnInfo {
+  readonly threadId: ThreadId;
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
@@ -296,6 +304,10 @@ export interface CommandBuilder {
   readonly label: string;
   readonly threadId: ThreadId;
   readonly build: (ctx: StoryContext) => Effect.Effect<OrchestrationV2Command, StepFailed>;
+  readonly onCommitted?: (
+    ctx: StoryContext,
+    storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+  ) => void;
 }
 
 export interface ProviderEventBuilder {
@@ -382,6 +394,11 @@ export type Step =
       readonly by: Duration.Input;
     }
   | {
+      readonly _tag: "Reconcile";
+      readonly trigger: "startup" | "shutdown";
+      readonly abortInFlightCalls?: boolean;
+    }
+  | {
       readonly _tag: "Action";
       readonly label: string;
       readonly run: (ctx: StoryContext) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
@@ -389,6 +406,7 @@ export type Step =
 
 interface WorkerState {
   readonly id: number;
+  fiber: Fiber.Fiber<unknown, unknown> | undefined;
   parked: boolean;
   awaitingConfirmationThreadId: ThreadId | undefined;
   awaitingConfirmationUntilMs: number | undefined;
@@ -531,6 +549,8 @@ const describeStep = (s: Step): string => {
       return `${s.threadId}: [${s.expected.join(", ")}]`;
     case "Advance":
       return typeof s.by === "string" ? `+${s.by}` : `+${String(s.by)}`;
+    case "Reconcile":
+      return s.trigger;
     case "Action":
       return s.label;
   }
@@ -649,11 +669,12 @@ export const Thread = {
     _tag: "CommandBuilder",
     label: `send ${JSON.stringify(clip(text, 28))}`,
     threadId,
-    build: (ctx) =>
-      Effect.succeed({
+    build: (ctx) => {
+      const tid = ctx.resolveThreadId(threadId);
+      return Effect.succeed({
         type: "message.dispatch",
         commandId: ctx.nextCommandId("send"),
-        threadId,
+        threadId: tid,
         messageId: options.messageId ?? ctx.nextMessageId("msg"),
         text,
         attachments: [...(options.attachments ?? [])],
@@ -664,7 +685,8 @@ export const Thread = {
         dispatchMode: options.dispatchMode ?? { type: "start_immediately" },
         createdBy: options.createdBy ?? "user",
         creationSource: options.creationSource ?? "web",
-      }),
+      });
+    },
   }),
 
   queue: (
@@ -783,7 +805,7 @@ export const Thread = {
       Effect.succeed({
         type: "thread.stop",
         commandId: ctx.nextCommandId("stop"),
-        threadId,
+        threadId: ctx.resolveThreadId(threadId),
         ...(options.reason === undefined ? {} : { reason: options.reason }),
       }),
   }),
@@ -800,8 +822,9 @@ export const Thread = {
     label: "run.interrupt",
     threadId,
     build: Effect.fn("Story.Thread.interrupt")(function* (ctx) {
+      const tid = ctx.resolveThreadId(threadId);
       const projection = yield* ctx.orchestrator
-        .getThreadProjection(threadId)
+        .getThreadProjection(tid)
         .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
       const runId =
         options.runId ??
@@ -812,13 +835,13 @@ export const Thread = {
       if (runId === undefined) {
         return yield* new StepFailed({
           step: 0,
-          message: `Thread.interrupt: ${threadId} has no run to interrupt`,
+          message: `Thread.interrupt: ${tid} has no run to interrupt`,
         });
       }
       return {
         type: "run.interrupt" as const,
         commandId: ctx.nextCommandId("interrupt"),
-        threadId,
+        threadId: tid,
         runId,
         ...(options.reason === undefined ? {} : { reason: options.reason }),
         ...(options.holdQueue === undefined ? {} : { holdQueue: options.holdQueue }),
@@ -901,6 +924,7 @@ export const Thread = {
     parentThreadId: ThreadId,
     task: string,
     options: {
+      readonly as?: ThreadId;
       readonly completionWake?: "always" | "settled_only";
       readonly modelSelection?: ModelSelection;
     } = {},
@@ -909,20 +933,21 @@ export const Thread = {
     label: `delegated_task.request (${clip(task, 28)})`,
     threadId: parentThreadId,
     build: Effect.fn("Story.Thread.delegate")(function* (ctx) {
+      const tid = ctx.resolveThreadId(parentThreadId);
       const projection = yield* ctx.orchestrator
-        .getThreadProjection(parentThreadId)
+        .getThreadProjection(tid)
         .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
       const parentRun = projection.runs.at(-1);
       if (parentRun === undefined || parentRun.rootNodeId === null) {
         return yield* new StepFailed({
           step: 0,
-          message: `Thread.delegate: ${parentThreadId} has no run with rootNodeId`,
+          message: `Thread.delegate: ${tid} has no run with rootNodeId`,
         });
       }
       return {
         type: "delegated_task.request" as const,
         commandId: ctx.nextCommandId("delegate"),
-        parentThreadId,
+        parentThreadId: tid,
         parentRunId: parentRun.id,
         parentNodeId: parentRun.rootNodeId,
         task,
@@ -932,6 +957,92 @@ export const Thread = {
         completionWake: options.completionWake ?? "always",
         createdBy: "agent" as const,
         creationSource: "mcp" as const,
+      };
+    }),
+    ...(options.as === undefined
+      ? {}
+      : {
+          onCommitted: (ctx, storedEvents) => {
+            const subagentEvent = storedEvents.find(
+              (stored) =>
+                stored.event.type === "subagent.updated" &&
+                stored.event.payload.childThreadId !== null,
+            );
+            if (
+              subagentEvent?.event.type === "subagent.updated" &&
+              subagentEvent.event.payload.childThreadId !== null
+            ) {
+              ctx.bindThreadAlias(options.as!, subagentEvent.event.payload.childThreadId);
+            }
+          },
+        }),
+  }),
+
+  acknowledgeDelegated: (
+    parentThreadId: ThreadId,
+    childOrIndex: ThreadId | number = 0,
+    options: { readonly observedByRunId?: RunId } = {},
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `delegated_task.acknowledge (${String(childOrIndex)})`,
+    threadId: parentThreadId,
+    build: Effect.fn("Story.Thread.acknowledgeDelegated")(function* (ctx) {
+      const tid = ctx.resolveThreadId(parentThreadId);
+      const projection = yield* ctx.orchestrator
+        .getThreadProjection(tid)
+        .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
+      const task =
+        typeof childOrIndex === "number"
+          ? projection.subagents[childOrIndex]
+          : projection.subagents.find(
+              (candidate) => candidate.childThreadId === ctx.resolveThreadId(childOrIndex),
+            );
+      const observedByRunId = options.observedByRunId ?? projection.runs.at(-1)?.id;
+      if (task === undefined || observedByRunId === undefined) {
+        return yield* new StepFailed({
+          step: 0,
+          message: `Thread.acknowledgeDelegated: no matching delegated task (${String(childOrIndex)}) on ${tid}`,
+        });
+      }
+      return {
+        type: "delegated_task.completion-delivery.acknowledge" as const,
+        commandId: ctx.nextCommandId("ack-delegated"),
+        parentThreadId: tid,
+        taskId: task.id,
+        observedByRunId,
+      };
+    }),
+  }),
+
+  disposeDelegated: (
+    parentThreadId: ThreadId,
+    childOrIndex: ThreadId | number = 0,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `delegated_task.dispose (${String(childOrIndex)})`,
+    threadId: parentThreadId,
+    build: Effect.fn("Story.Thread.disposeDelegated")(function* (ctx) {
+      const tid = ctx.resolveThreadId(parentThreadId);
+      const projection = yield* ctx.orchestrator
+        .getThreadProjection(tid)
+        .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
+      const task =
+        typeof childOrIndex === "number"
+          ? projection.subagents[childOrIndex]
+          : projection.subagents.find(
+              (candidate) => candidate.childThreadId === ctx.resolveThreadId(childOrIndex),
+            );
+      if (task === undefined) {
+        return yield* new StepFailed({
+          step: 0,
+          message: `Thread.disposeDelegated: no matching delegated task (${String(childOrIndex)}) on ${tid}`,
+        });
+      }
+      return {
+        type: "delegated_task.completion-delivery.dispose" as const,
+        commandId: ctx.nextCommandId("dispose-delegated"),
+        parentThreadId: tid,
+        taskId: task.id,
       };
     }),
   }),
@@ -1133,12 +1244,13 @@ export const Thread = {
 
 const resolveActiveTurn = (ctx: StoryContext, threadId: ThreadId) =>
   Effect.suspend(() => {
-    const turn = ctx.latestTurnFor(threadId);
+    const tid = ctx.resolveThreadId(threadId);
+    const turn = ctx.latestTurnFor(tid);
     if (turn === undefined) {
       return Effect.fail(
         new StepFailed({
           step: 0,
-          message: `Provider event on ${threadId}: no turn has started on this thread yet`,
+          message: `Provider event on ${tid}: no turn has started on this thread yet`,
         }),
       );
     }
@@ -1246,7 +1358,7 @@ export const Provider = {
         ],
         awaitEvent: (event) =>
           event.type === "provider-turn.updated" &&
-          event.threadId === threadId &&
+          event.threadId === turn.threadId &&
           event.payload.id === turn.providerTurnId &&
           event.payload.status === "running",
       };
@@ -1260,7 +1372,7 @@ export const Provider = {
     build: Effect.fn("Story.Provider.assistantMessage")(function* (ctx) {
       const turn = yield* resolveActiveTurn(ctx, threadId);
       const current = yield* ctx.orchestrator
-        .getThreadProjection(threadId)
+        .getThreadProjection(turn.threadId)
         .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
       const now = yield* DateTime.now;
       const messageId = ctx.nextMessageId("assistant");
@@ -1276,7 +1388,7 @@ export const Provider = {
             driver: turn.driver,
             message: {
               id: messageId,
-              threadId,
+              threadId: turn.threadId,
               runId: turn.runId,
               nodeId: turn.rootNodeId,
               role: "assistant",
@@ -1294,7 +1406,7 @@ export const Provider = {
             driver: turn.driver,
             turnItem: {
               id: itemId,
-              threadId,
+              threadId: turn.threadId,
               runId: turn.runId,
               nodeId: turn.rootNodeId,
               providerThreadId: turn.providerThreadId,
@@ -1316,7 +1428,7 @@ export const Provider = {
         ],
         awaitEvent: (event) =>
           event.type === "turn-item.updated" &&
-          event.threadId === threadId &&
+          event.threadId === turn.threadId &&
           event.payload.id === itemId,
       };
     }),
@@ -1366,7 +1478,7 @@ export const Provider = {
         ],
         awaitEvent: (event) =>
           event.type === "run.updated" &&
-          event.threadId === threadId &&
+          event.threadId === turn.threadId &&
           event.payload.id === turn.runId &&
           event.payload.status === "completed",
         settlesInterrupt: true,
@@ -1384,7 +1496,7 @@ export const Provider = {
     build: Effect.fn("Story.Provider.turnInterrupted")(function* (ctx) {
       const turn = yield* resolveActiveTurn(ctx, threadId);
       const current = yield* ctx.orchestrator
-        .getThreadProjection(threadId)
+        .getThreadProjection(turn.threadId)
         .pipe(Effect.mapError((cause) => new StepFailed({ step: 0, message: String(cause) })));
       const run = current.runs.find((r) => r.id === turn.runId);
       const awaitRunUpdated = run?.status === "running" && run.activeAttemptId === turn.attemptId;
@@ -1428,11 +1540,11 @@ export const Provider = {
         awaitEvent: (event) =>
           awaitRunUpdated
             ? event.type === "run.updated" &&
-              event.threadId === threadId &&
+              event.threadId === turn.threadId &&
               event.payload.id === turn.runId &&
               event.payload.status === "interrupted"
             : event.type === "provider-turn.updated" &&
-              event.threadId === threadId &&
+              event.threadId === turn.threadId &&
               event.payload.id === turn.providerTurnId &&
               event.payload.status === "interrupted",
         settlesInterrupt: true,
@@ -1489,7 +1601,7 @@ export const Provider = {
         ],
         awaitEvent: (event) =>
           event.type === "run.updated" &&
-          event.threadId === threadId &&
+          event.threadId === turn.threadId &&
           event.payload.id === turn.runId &&
           event.payload.status === "failed",
         settlesInterrupt: true,
@@ -1780,6 +1892,17 @@ const runs = (threadId: ThreadId, expected: ReadonlyArray<RunStatusSpec>): Step 
 
 const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 
+const reconcile = (
+  trigger: "startup" | "shutdown" = "startup",
+  options: { readonly abortInFlightCalls?: boolean } = {},
+): Step => ({
+  _tag: "Reconcile",
+  trigger,
+  ...(options.abortInFlightCalls === undefined
+    ? {}
+    : { abortInFlightCalls: options.abortInFlightCalls }),
+});
+
 const action = (
   label: string,
   run: (ctx: StoryContext) => Effect.Effect<void, Orchestrator.OrchestratorV2Error>,
@@ -1981,6 +2104,7 @@ const make = (options: StoryOptions = {}) => {
                     const providerTurnId = ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
                     activeSessionKeyByThread.set(turn.threadId, sessionKey);
                     latestTurnByThread.set(turn.threadId, {
+                      threadId: turn.threadId,
                       instanceId,
                       driver,
                       providerSessionId: input.providerSessionId,
@@ -2192,6 +2316,14 @@ const make = (options: StoryOptions = {}) => {
             {
               databaseLayer: layerDatabase,
               runEffectWorker: false,
+              ...(options.runContinuationWorker === undefined
+                ? {}
+                : { runContinuationWorker: options.runContinuationWorker }),
+              ...(options.continueThreadsAfterServerUpdate === undefined
+                ? {}
+                : {
+                    continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate,
+                  }),
               ...(options.managedPolicy === undefined
                 ? {}
                 : { managedPolicy: options.managedPolicy }),
@@ -2210,7 +2342,24 @@ const make = (options: StoryOptions = {}) => {
           runtimeContext,
           ProviderSessionManager.ProviderSessionManagerV2,
         );
+        const recovery = Context.get(
+          runtimeContext,
+          ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
+        );
         const sql = Context.get(runtimeContext, SqlClient.SqlClient);
+        const threadAliases = new Map<ThreadId, ThreadId>();
+        const resolveThreadId = (id: ThreadId) => threadAliases.get(id) ?? id;
+        const resolveCallArgs = (args: Record<string, unknown> | undefined) => {
+          if (args === undefined) return undefined;
+          const out: Record<string, unknown> = { ...args };
+          if (typeof out.threadId === "string") {
+            out.threadId = resolveThreadId(out.threadId as ThreadId);
+          }
+          if (typeof out.targetThreadId === "string") {
+            out.targetThreadId = resolveThreadId(out.targetThreadId as ThreadId);
+          }
+          return out;
+        };
 
         const eventsByThread = new Map<ThreadId, Array<OrchestrationV2DomainEvent>>();
         const cursors = new Map<ThreadId, number>();
@@ -2236,6 +2385,7 @@ const make = (options: StoryOptions = {}) => {
           eventSink,
           worker,
           sessions,
+          recovery,
           sql,
           defaultModel,
           defaultProjectId,
@@ -2244,7 +2394,11 @@ const make = (options: StoryOptions = {}) => {
           nextMessageId: (prefix = "msg") =>
             MessageId.make(`${storyName}:${prefix}:${++messageSeq}`),
           nextEventId: (prefix = "evt") => EventId.make(`${storyName}:${prefix}:${++eventSeq}`),
-          latestTurnFor: (threadId) => latestTurnByThread.get(threadId),
+          resolveThreadId,
+          bindThreadAlias: (alias, actual) => {
+            threadAliases.set(alias, actual);
+          },
+          latestTurnFor: (threadId) => latestTurnByThread.get(resolveThreadId(threadId)),
         };
 
         const settle = Effect.fn("Story.settle")(function* (stepNumber: number) {
@@ -2262,13 +2416,14 @@ const make = (options: StoryOptions = {}) => {
             if (hasClaimable) {
               const state: WorkerState = {
                 id: ++workerSeq,
+                fiber: undefined,
                 parked: false,
                 awaitingConfirmationThreadId: undefined,
                 awaitingConfirmationUntilMs: undefined,
                 done: false,
               };
               activeWorkers.set(state.id, state);
-              yield* worker.runOnce().pipe(
+              state.fiber = yield* worker.runOnce().pipe(
                 Effect.provideService(CurrentStoryWorker, state),
                 Effect.catchCause((cause) =>
                   Effect.sync(() => {
@@ -2383,7 +2538,8 @@ const make = (options: StoryOptions = {}) => {
               break;
             }
             case "When": {
-              const tid = commandThreadId(s.command);
+              const rawTid = commandThreadId(s.command);
+              const tid = rawTid === undefined ? undefined : resolveThreadId(rawTid);
               if (tid !== undefined) touchedThreads.add(tid);
               const command = isCommandBuilder(s.command)
                 ? yield* s.command
@@ -2393,6 +2549,9 @@ const make = (options: StoryOptions = {}) => {
               const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
               if (result._tag === "Success") {
                 lastOutcome = { _tag: "Accepted" };
+                if (isCommandBuilder(s.command) && s.command.onCommitted !== undefined) {
+                  s.command.onCommitted(storyContext, result.success.storedEvents);
+                }
               } else {
                 lastOutcome = { _tag: "Rejected", error: result.failure };
                 unassertedRejection = { step: stepNumber, error: result.failure };
@@ -2444,16 +2603,17 @@ const make = (options: StoryOptions = {}) => {
               break;
             }
             case "Events": {
-              touchedThreads.add(s.threadId);
-              const committed = eventsByThread.get(s.threadId) ?? [];
-              const from = cursors.get(s.threadId) ?? 0;
+              const tid = resolveThreadId(s.threadId);
+              touchedThreads.add(tid);
+              const committed = eventsByThread.get(tid) ?? [];
+              const from = cursors.get(tid) ?? 0;
               const slice = committed.slice(from);
               if (s.matchers.length === 0) {
                 if (slice.length > 0) {
                   return yield* fail(
-                    `expected no new events on ${s.threadId}, got [${slice.map((e) => e.type).join(", ")}]`,
+                    `expected no new events on ${tid}, got [${slice.map((e) => e.type).join(", ")}]`,
                     {
-                      label: s.threadId,
+                      label: tid,
                       expected: "nothing new",
                       actual: slice.map((e) => e.type).join(", "),
                     },
@@ -2466,13 +2626,13 @@ const make = (options: StoryOptions = {}) => {
                   slice.length >= s.matchers.length &&
                   s.matchers.every((matcher, idx) => matchesEvent(matcher, slice[idx]!));
                 if (!ok) {
-                  return yield* fail(`exact events did not match on ${s.threadId}`, {
-                    label: s.threadId,
+                  return yield* fail(`exact events did not match on ${tid}`, {
+                    label: tid,
                     expected: describeStep(s),
                     actual: slice.map((e) => e.type).join(", ") || "nothing",
                   });
                 }
-                cursors.set(s.threadId, from + s.matchers.length);
+                cursors.set(tid, from + s.matchers.length);
                 break;
               }
               let scan = 0;
@@ -2481,8 +2641,8 @@ const make = (options: StoryOptions = {}) => {
                   (event, idx) => idx >= scan && matchesEvent(matcher, event),
                 );
                 if (found === -1) {
-                  return yield* fail(`expected event not found on ${s.threadId}`, {
-                    label: s.threadId,
+                  return yield* fail(`expected event not found on ${tid}`, {
+                    label: tid,
                     expected:
                       typeof matcher === "string"
                         ? matcher
@@ -2498,26 +2658,28 @@ const make = (options: StoryOptions = {}) => {
                 }
                 scan = found + 1;
               }
-              cursors.set(s.threadId, from + scan);
+              cursors.set(tid, from + scan);
               break;
             }
             case "Call": {
+              const expectedArgs = resolveCallArgs(s.args);
               const pending = calls.filter((c) => matchOp(c, s.op));
               const match = pending.find(
-                (c) => !c.expected && (s.args === undefined || partial(s.args, c.args)),
+                (c) => !c.expected && (expectedArgs === undefined || partial(expectedArgs, c.args)),
               );
               if (match === undefined) {
-                const expectedKeys = s.args === undefined ? undefined : Object.keys(s.args);
+                const expectedKeys =
+                  expectedArgs === undefined ? undefined : Object.keys(expectedArgs);
                 const projected = pending.map((c) =>
                   expectedKeys === undefined
                     ? c.args
                     : Object.fromEntries(expectedKeys.map((k) => [k, c.args[k]])),
                 );
                 return yield* fail(
-                  `no unmatched pending call to ${describeOp(undefined, s.op)} matches ${s.args === undefined ? "any args" : show(s.args)}`,
+                  `no unmatched pending call to ${describeOp(undefined, s.op)} matches ${expectedArgs === undefined ? "any args" : show(expectedArgs)}`,
                   {
                     label: describeOp(s.tag, s.op),
-                    expected: s.args === undefined ? "a call" : summarize(s.args),
+                    expected: expectedArgs === undefined ? "a call" : summarize(expectedArgs),
                     actual: pending.length === 0 ? "no pending calls" : summarize(projected),
                   },
                 );
@@ -2576,15 +2738,16 @@ const make = (options: StoryOptions = {}) => {
               break;
             }
             case "Emit": {
-              touchedThreads.add(s.event.threadId);
+              const tid = resolveThreadId(s.event.threadId);
+              touchedThreads.add(tid);
               const built = yield* s.event
                 .build(storyContext)
                 .pipe(Effect.mapError((err) => new StepFailed({ ...err, step: stepNumber })));
-              const sessionKey = activeSessionKeyByThread.get(s.event.threadId);
+              const sessionKey = activeSessionKeyByThread.get(tid);
               const queue =
                 sessionKey === undefined ? undefined : eventQueuesBySession.get(sessionKey);
               if (queue === undefined) {
-                return yield* fail(`no live provider session queue for ${s.event.threadId}`);
+                return yield* fail(`no live provider session queue for ${tid}`);
               }
               const waiter =
                 built.awaitEvent === undefined
@@ -2609,7 +2772,7 @@ const make = (options: StoryOptions = {}) => {
               }
               if (built.settlesInterrupt === true) {
                 for (const w of activeWorkers.values()) {
-                  if (w.awaitingConfirmationThreadId === s.event.threadId) {
+                  if (w.awaitingConfirmationThreadId === tid) {
                     w.parked = false;
                     w.awaitingConfirmationThreadId = undefined;
                     w.awaitingConfirmationUntilMs = undefined;
@@ -2620,9 +2783,10 @@ const make = (options: StoryOptions = {}) => {
               break;
             }
             case "Projection": {
-              touchedThreads.add(s.threadId);
+              const tid = resolveThreadId(s.threadId);
+              touchedThreads.add(tid);
               const current = yield* orchestrator
-                .getThreadProjection(s.threadId)
+                .getThreadProjection(tid)
                 .pipe(Effect.mapError((cause) => fail(String(cause))));
               if (typeof s.expected === "function") {
                 const check = s.expected;
@@ -2632,9 +2796,9 @@ const make = (options: StoryOptions = {}) => {
                 });
               } else if (!partial(s.expected, current)) {
                 return yield* fail(
-                  `${s.threadId}\n  expected ${show(s.expected)}\n  actual   ${show(current)}`,
+                  `${tid}\n  expected ${show(s.expected)}\n  actual   ${show(current)}`,
                   {
-                    label: s.threadId,
+                    label: tid,
                     expected: summarize(s.expected),
                     actual: summarize(current),
                   },
@@ -2643,14 +2807,15 @@ const make = (options: StoryOptions = {}) => {
               break;
             }
             case "Runs": {
-              touchedThreads.add(s.threadId);
+              const tid = resolveThreadId(s.threadId);
+              touchedThreads.add(tid);
               const current = yield* orchestrator
-                .getThreadProjection(s.threadId)
+                .getThreadProjection(tid)
                 .pipe(Effect.mapError((cause) => fail(String(cause))));
               const actual = current.runs.map(formatRunStatus);
               if (!arraysEqual(actual, s.expected)) {
-                return yield* fail(`${s.threadId} runs mismatch`, {
-                  label: s.threadId,
+                return yield* fail(`${tid} runs mismatch`, {
+                  label: tid,
                   expected: `[${s.expected.join(", ")}]`,
                   actual: `[${actual.join(", ")}]`,
                 });
@@ -2669,6 +2834,26 @@ const make = (options: StoryOptions = {}) => {
                   w.awaitingConfirmationThreadId = undefined;
                   w.awaitingConfirmationUntilMs = undefined;
                 }
+              }
+              yield* settle(stepNumber);
+              break;
+            }
+            case "Reconcile": {
+              if (s.abortInFlightCalls === true) {
+                calls.length = 0;
+                const fibers = Array.from(activeWorkers.values(), (w) => w.fiber).filter(
+                  (fiber): fiber is Fiber.Fiber<unknown, unknown> => fiber !== undefined,
+                );
+                for (const fiber of fibers) {
+                  yield* Fiber.interrupt(fiber);
+                }
+                activeWorkers.clear();
+              }
+              yield* recovery
+                .reconcile(s.trigger)
+                .pipe(Effect.mapError((cause) => fail(String(cause))));
+              if (s.trigger === "startup") {
+                yield* orchestrator.recoverDelegatedTasks;
               }
               yield* settle(stepNumber);
               break;
@@ -2707,7 +2892,8 @@ const make = (options: StoryOptions = {}) => {
             }>`
               SELECT effect_type, status, attempt_count, last_error
               FROM orchestration_v2_effect_outbox
-              WHERE status = 'failed' OR (attempt_count > 0 AND last_error IS NOT NULL)
+              WHERE status = 'failed'
+                 OR (status != 'cancelled' AND attempt_count > 0 AND last_error IS NOT NULL)
             `.pipe(Effect.orDie);
             if (failedRows.length > 0) {
               problems.push(
@@ -2782,6 +2968,7 @@ export const Story = {
   projection,
   runs,
   advance,
+  reconcile,
   action,
   runningTurn,
 };
