@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off
+// oxlint-disable effecttsgo/global-json-in-effect -- parses opaque MCP response payloads that each caller decodes with its own schema
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

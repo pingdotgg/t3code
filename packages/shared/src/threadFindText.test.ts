@@ -40,17 +40,36 @@ it("excludes structured context chips without joining text across them", () => {
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
 
+it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
+  const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;
+  const text = `Edited ${cite("src/app.ts")}.[^1]\n\n[^1]: Summary\n\n    Also ${cite("lib/app.ts")}.`;
+  expect(assistantSegments(text, "/work")).toEqual([
+    "Edited app.ts · work/src · L3.1",
+    "Summary",
+    "Also app.ts · work/lib · L3. ↩",
+  ]);
+});
+
 it("searches displayed prose and file-chip labels without hidden paths", () => {
   expect(
     assistantSegments("[important description](/tmp/actual.ts). `/tmp/inline-example.ts:42`"),
-  ).toEqual(["important description actual.ts. inline-example.ts · L42"]);
+  ).toEqual(["important description. inline-example.ts · L42"]);
   expect(assistantSegments("[important\ndescription](/tmp/actual.ts)")).toEqual([
-    "important description actual.ts",
+    "important description",
   ]);
+  expect(
+    assistantSegments(
+      "[Download **the** packet](/home/user/reports/cases.zip). [Open `src/index.ts`](/work/cases.zip)",
+      "/work",
+    ),
+  ).toEqual(["Download the packet. Open src/index.ts"]);
+  expect(
+    assistantSegments("[Get ![the manifest](./manifest.json)](/work/cases.zip)", "/work"),
+  ).toEqual(["Get the manifest"]);
   const text = "See [first\nsecond](/tmp/actual.ts)";
   expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual([
     "See first",
-    " second actual.ts",
+    " second",
   ]);
   expect(assistantSegments("See <code>./src/index.ts:42</code>.", "/work")).toEqual([
     "See index.ts · L42.",
@@ -61,8 +80,8 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
       "/work",
     ),
   ).toEqual(["See ./src/index.ts:42", "./src/index.ts:42"]);
-  expect(assistantSegments("[label](src/main.ts#L3C2)", "/workspace/repo")).toEqual([
-    "label main.ts · L3:C2",
+  expect(assistantSegments("[main.ts](src/main.ts#L3C2)", "/workspace/repo")).toEqual([
+    "main.ts · L3:C2",
   ]);
   expect(assistantSegments("[label](src/main.ts#L3C2)")).toEqual(["label"]);
   expect(
@@ -72,40 +91,47 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
     ),
   ).toEqual(["index.ts · repo/src index.ts · repo/lib"]);
   for (const text of [
-    "[a](/repo/app/(a)/page.tsx) and [b](/repo/app/(b)/page.tsx)",
-    String.raw`[a](/repo/app/\(a\)/page.tsx) and [b](/repo/app/\(b\)/page.tsx)`,
+    "[page.tsx](/repo/app/(a)/page.tsx) and [page.tsx](/repo/app/(b)/page.tsx)",
+    String.raw`[page.tsx](/repo/app/\(a\)/page.tsx) and [page.tsx](/repo/app/\(b\)/page.tsx)`,
   ]) {
-    expect(assistantSegments(text, "/repo")).toEqual([
-      "a page.tsx · app/(a) and b page.tsx · app/(b)",
-    ]);
+    expect(assistantSegments(text, "/repo")).toEqual(["page.tsx · app/(a) and page.tsx · app/(b)"]);
   }
   expect(
     assistantSegments(
-      String.raw`[a](C:\repo\.a\page.tsx) and [b](C:\repo\.b\page.tsx)`,
+      String.raw`[page.tsx](C:\repo\.a\page.tsx) and [page.tsx](C:\repo\.b\page.tsx)`,
       String.raw`C:\repo`,
     ),
-  ).toEqual(["a page.tsx · repo/.a and b page.tsx · repo/.b"]);
+  ).toEqual(["page.tsx · repo/.a and page.tsx · repo/.b"]);
   expect(
     assistantSegments(
-      String.raw`[a](C:\repo\.a\x&amp;y\page.tsx) and [b](C:\repo\.b\x&amp;y\page.tsx)`,
+      String.raw`[page.tsx](C:\repo\.a\x&amp;y\page.tsx) and [page.tsx](C:\repo\.b\x&amp;y\page.tsx)`,
       String.raw`C:\repo`,
     ),
-  ).toEqual(["a page.tsx · .a/x&y and b page.tsx · .b/x&y"]);
-  expect(
-    assistantSegments("[a](/repo/a&amp;b/page.tsx) and [b](/repo/c&amp;d/page.tsx)", "/repo"),
-  ).toEqual(["a page.tsx · repo/a&b and b page.tsx · repo/c&d"]);
-  expect(
-    assistantSegments("[a](</repo/a&b)/page.tsx>) and [b](</repo/c&d)/page.tsx>)", "/repo"),
-  ).toEqual(["a page.tsx · repo/a&b) and b page.tsx · repo/c&d)"]);
-  expect(
-    assistantSegments("[a](/repo/a&b>c/page.tsx) and [b](/repo/c&d>e/page.tsx)", "/repo"),
-  ).toEqual(["a page.tsx · repo/a&b>c and b page.tsx · repo/c&d>e"]);
+  ).toEqual(["page.tsx · .a/x&y and page.tsx · .b/x&y"]);
   expect(
     assistantSegments(
-      String.raw`[a](</repo/a\<b &amp;c/page.tsx>) and [b](</repo/d\<e &amp;f/page.tsx>)`,
+      "[page.tsx](/repo/a&amp;b/page.tsx) and [page.tsx](/repo/c&amp;d/page.tsx)",
       "/repo",
     ),
-  ).toEqual(["a page.tsx · repo/a<b &c and b page.tsx · repo/d<e &f"]);
+  ).toEqual(["page.tsx · repo/a&b and page.tsx · repo/c&d"]);
+  expect(
+    assistantSegments(
+      "[page.tsx](</repo/a&b)/page.tsx>) and [page.tsx](</repo/c&d)/page.tsx>)",
+      "/repo",
+    ),
+  ).toEqual(["page.tsx · repo/a&b) and page.tsx · repo/c&d)"]);
+  expect(
+    assistantSegments(
+      "[page.tsx](/repo/a&b>c/page.tsx) and [page.tsx](/repo/c&d>e/page.tsx)",
+      "/repo",
+    ),
+  ).toEqual(["page.tsx · repo/a&b>c and page.tsx · repo/c&d>e"]);
+  expect(
+    assistantSegments(
+      String.raw`[page.tsx](</repo/a\<b &amp;c/page.tsx>) and [page.tsx](</repo/d\<e &amp;f/page.tsx>)`,
+      "/repo",
+    ),
+  ).toEqual(["page.tsx · repo/a<b &c and page.tsx · repo/d<e &f"]);
 });
 
 it.each([
@@ -124,22 +150,19 @@ it.each([
   {
     source: "assistant",
     cwd: "/workspace/repo",
-    text: "[Read notes](src/notes.ts:42-64) and `test/notes.ts:42-64`",
-    expected: ["Read notes notes.ts · repo/src · L42–64 and notes.ts · repo/test · L42–64"],
+    text: "[src/notes.ts](src/notes.ts:42-64) and `test/notes.ts:42-64`",
+    expected: ["notes.ts · repo/src · L42–64 and notes.ts · repo/test · L42–64"],
   },
   {
     source: "assistant",
     cwd: undefined,
     text: [
       "[notes.ts](file:///tmp/notes.ts#L42-64) [relative](src/notes.ts#L42-L64)",
-      "[web](https://example.com/notes.ts#L42-L64) [reverse](/tmp/notes.ts#L64-L42)",
+      "[web](https://example.com/notes.ts#L42-L64) [notes.ts](/tmp/notes.ts#L64-L42)",
       "`port:42-64`",
       "\n```text\n/tmp/notes.ts:42-64\n```",
     ].join(" "),
-    expected: [
-      "notes.ts · L42–64 relative web reverse notes.ts · L64 port:42-64",
-      "/tmp/notes.ts:42-64\n",
-    ],
+    expected: ["notes.ts · L42–64 relative web notes.ts · L64 port:42-64", "/tmp/notes.ts:42-64\n"],
   },
   {
     source: "plan",
