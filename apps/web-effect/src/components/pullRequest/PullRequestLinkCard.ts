@@ -5,6 +5,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { textDirection } from "@t3tools/shared/textDirection";
 import {
   EnvironmentId,
+  ProjectId,
   PullRequestContextMetadata,
   ThreadId,
   type PullRequestActor,
@@ -159,6 +160,8 @@ const Props = Schema.Struct({
   details: Schema.optional(PullRequestContextMetadata),
   /** The message's thread, whose project names a pull request on a host without a repository. */
   threadId: Schema.optional(ThreadId),
+  /** A draft's project, which has no thread to name it yet. */
+  projectId: Schema.optional(ProjectId),
 });
 
 /**
@@ -438,7 +441,8 @@ function targetOf(props: typeof Props.Type, state: ShellState | null) {
     projects: state.projects,
     pullRequestsEnabled: true,
     url,
-    projectId: state.threads.find((thread) => thread.id === props.threadId)?.projectId,
+    projectId:
+      props.projectId ?? state.threads.find((thread) => thread.id === props.threadId)?.projectId,
   });
 }
 

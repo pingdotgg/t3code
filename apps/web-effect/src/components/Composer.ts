@@ -11002,6 +11002,7 @@ export const ComposerNoDeps = ComposerDef.make({
                           anchorId: pullRequestCard.anchorId,
                           environmentId: props.environmentId,
                           ...(props.threadId ? { threadId: props.threadId } : {}),
+                          ...(props.projectId ? { projectId: props.projectId } : {}),
                           details: pullRequestCard.details,
                         },
                         onEmit: (event) => {
