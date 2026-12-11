@@ -750,7 +750,11 @@ export function ProviderAuthenticationSection({
                   disabled={disabled}
                   onClick={() => {
                     setError(null);
-                    setDialogSession({ mode: "sign-in", sawActive: true });
+                    // Resuming keeps the account-change context, so a later failure offers a retry.
+                    setDialogSession({
+                      mode: signedIn ? "change-account" : "sign-in",
+                      sawActive: true,
+                    });
                   }}
                 >
                   <T>Continue sign-in</T>
