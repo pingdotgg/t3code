@@ -385,11 +385,16 @@ const make = Effect.gen(function* () {
           Stream.map((config) => config.settings.threadGroupsEnabled === true),
         ),
       ).pipe(Stream.changes);
-      return queue.snapshots(environmentId).pipe(
-        Stream.filterMap((snapshot) => Result.fromOption(snapshot, () => undefined)),
-        Stream.zipLatest(groupsEnabled),
-        Stream.map(([snapshot, enabled]) =>
-          project(enabled ? snapshot : withoutThreadGroups(snapshot)),
+      return Stream.zipLatestAll(
+        queue
+          .snapshots(environmentId)
+          .pipe(Stream.filterMap((snapshot) => Result.fromOption(snapshot, () => undefined))),
+        groupsEnabled,
+        // apps/web's hiddenThreadKeysAtom: off, the filter costs a shell push nothing.
+        serverConfig.config.pipe(ServerConfig.hiddenThreadTagChanges),
+      ).pipe(
+        Stream.map(([snapshot, enabled, hiddenTags]) =>
+          project(enabled ? snapshot : withoutThreadGroups(snapshot), hiddenTags),
         ),
       );
     }),

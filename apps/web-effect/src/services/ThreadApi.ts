@@ -103,7 +103,6 @@ import {
   descendantSubagentShells,
   type FamilyRead,
   hiddenThreadIds,
-  hiddenThreadTags,
   sameSubagentsSummary,
   type SubagentPane,
   type SubagentsPanelData,
@@ -1164,20 +1163,7 @@ const make = Effect.gen(function* () {
         )
       : Stream.succeed({ read: "settled" as const, threads: [], sequence: 0 });
 
-  // apps/web's hiddenThreadTagsAtom: an equal list is no change, so streaming ticks redo nothing.
-  // Until the config arrives nothing is hidden, so the panel never waits on it.
-  const hiddenTags = Stream.concat(
-    Stream.succeed(null),
-    serverConfig.config.pipe(
-      ServerConfig.selectConfig(["settings"], (config) => hiddenThreadTags(config.settings)),
-    ),
-  ).pipe(
-    Stream.changesWith(
-      (a, b) =>
-        a === b ||
-        (a !== null && b !== null && a.length === b.length && a.every((tag, i) => tag === b[i])),
-    ),
-  );
+  const hiddenTags = serverConfig.config.pipe(ServerConfig.hiddenThreadTagChanges);
 
   const subagentsPanel = (input: {
     readonly threadId: ThreadId;

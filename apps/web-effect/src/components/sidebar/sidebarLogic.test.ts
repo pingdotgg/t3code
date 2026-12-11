@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   OrchestrationV2ThreadShell,
   ProjectId,
   ProviderInstanceId,
@@ -9,7 +10,8 @@ import * as Schema from "effect/Schema";
 import { activeOrderKeyAt } from "@t3tools/client-runtime/state/thread-sort";
 import { assert, describe, it } from "@effect/vitest";
 
-import { projectShellSnapshot } from "../../model.ts";
+import { makeShellProjector, projectShellSnapshot } from "../../model.ts";
+import { mergeShells } from "../app/appState.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
   environmentConnectionOf,
@@ -81,41 +83,42 @@ describe("active order", () => {
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 
+const shell = (id: string, fields: object = {}) =>
+  decodeShell({
+    id,
+    projectId: "proj-1",
+    title: id,
+    providerInstanceId: "devReplay",
+    modelSelection: { instanceId: "devReplay", model: "showcase" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    latestRunId: null,
+    activeRunId: null,
+    status: "completed",
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+    ...fields,
+  });
+
 describe("pending requests from the shell, as apps/web (#51045)", () => {
-  const shell = (id: string, fields: object = {}) =>
-    decodeShell({
-      id,
-      projectId: "proj-1",
-      title: id,
-      providerInstanceId: "devReplay",
-      modelSelection: { instanceId: "devReplay", model: "showcase" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      activeProviderThreadId: null,
-      lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
-      forkedFrom: null,
-      createdBy: "user",
-      creationSource: "web",
-      latestRunId: null,
-      activeRunId: null,
-      status: "completed",
-      pendingRuntimeRequest: null,
-      latestVisibleMessage: null,
-      latestUserMessageAt: null,
-      hasActionableProposedPlan: false,
-      itemCount: 0,
-      visibleItemCount: 0,
-      createdAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
-      updatedAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
-      archivedAt: null,
-      settledOverride: null,
-      settledAt: null,
-      lastVisitedAt: null,
-      deletedAt: null,
-      ...fields,
-    });
   const statuses = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
     Object.fromEntries(
       projectShellSnapshot(memoryEnvironmentId, {
@@ -161,5 +164,90 @@ describe("pending requests from the shell, as apps/web (#51045)", () => {
       ],
     });
     assert.strictEqual(statuses([parent, child]).parent, "input");
+  });
+});
+
+describe("the tag filter, as apps/web (#29053)", () => {
+  const other = EnvironmentId.make("other");
+  const snapshot = (
+    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    archivedThreads: ReadonlyArray<OrchestrationV2ThreadShell> = [],
+  ) => ({ schemaVersion: 1 as const, snapshotSequence: 1, projects: [], threads, archivedThreads });
+  const subagentOf = (parent: string) => ({
+    lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "subagent" },
+  });
+  const ids = (rows: ReadonlyArray<{ readonly id: string }>) =>
+    rows.map((row) => row.id).toSorted();
+  const local = makeShellProjector(memoryEnvironmentId)(
+    snapshot(
+      [
+        shell("open"),
+        shell("secret", { tags: ["private"] }),
+        shell("secret-agent", subagentOf("secret")),
+        shell("open-agent", subagentOf("open")),
+      ],
+      [
+        shell("old-secret", {
+          tags: ["private"],
+          archivedAt: DateTime.makeUnsafe("2026-12-07T11:00:00.000Z"),
+        }),
+      ],
+    ),
+    ["private"],
+  );
+
+  it("leaves hidden threads, their subagents and archived ones out of every list", () => {
+    assert.deepStrictEqual(ids(local.threads), ["open"]);
+    assert.deepStrictEqual(ids(local.unlistedThreads ?? []), ["open-agent"]);
+    assert.deepStrictEqual(ids(local.archivedThreads ?? []), []);
+    assert.deepStrictEqual([...(local.hiddenThreadIds ?? [])].toSorted(), [
+      "old-secret",
+      "secret",
+      "secret-agent",
+    ]);
+  });
+
+  it("computes nothing while the filter is off, so turning it off shows every thread again", () => {
+    const off = makeShellProjector(memoryEnvironmentId)(
+      snapshot([shell("open"), shell("secret", { tags: ["private"] })]),
+      null,
+    );
+    assert.deepStrictEqual(ids(off.threads), ["open", "secret"]);
+    assert.isUndefined(off.hiddenThreadIds);
+  });
+
+  it("hides a task delegated from another environment's hidden or unloaded thread", () => {
+    const delegated = (id: string, threadId: string) =>
+      shell(id, {
+        delegatedFrom: { environmentId: memoryEnvironmentId, threadId, title: threadId },
+      });
+    const remote = makeShellProjector(other)(
+      snapshot([delegated("from-secret", "secret"), delegated("from-open", "open")]),
+      null,
+    );
+    const environment = (environmentId: EnvironmentId, primary: boolean) => ({
+      environmentId,
+      label: environmentId,
+      primary,
+      phase: "connected",
+      error: null,
+      address: null,
+    });
+    const environments = [environment(memoryEnvironmentId, true), environment(other, false)];
+    const merged = (localShell: typeof local) =>
+      ids(
+        mergeShells(
+          new Map([
+            [memoryEnvironmentId, localShell],
+            [other, remote],
+          ]),
+          environments,
+        ).threads,
+      );
+    assert.deepStrictEqual(merged(local), ["from-open", "open"]);
+    const unfiltered = makeShellProjector(memoryEnvironmentId)(
+      snapshot([shell("open"), shell("secret", { tags: ["private"] })]),
+    );
+    assert.deepStrictEqual(merged(unfiltered), ["from-open", "from-secret", "open", "secret"]);
   });
 });

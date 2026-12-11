@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { hiddenThreadTags } from "../model.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
 export class ServerConfig extends Context.Service<
@@ -29,6 +30,22 @@ export const selectConfig =
       Stream.changesWith((a, b) => keys.every((key) => a[key] === b[key])),
       Stream.map(project),
     );
+
+const sameTags = (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>
+  a === b ||
+  (a !== null && b !== null && a.length === b.length && a.every((tag, i) => tag === b[i]));
+
+/**
+ * The tags the environment's tag filter hides, null while it is off and until the config
+ * arrives, so no reader waits on it. An equal list is no change, so config pushes redo nothing.
+ */
+export const hiddenThreadTagChanges = <E>(
+  self: Stream.Stream<ServerConfigValue, E>,
+): Stream.Stream<ReadonlyArray<string> | null, E> =>
+  Stream.concat(
+    Stream.succeed(null),
+    self.pipe(selectConfig(["settings"], (config) => hiddenThreadTags(config.settings))),
+  ).pipe(Stream.changesWith(sameTags));
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;

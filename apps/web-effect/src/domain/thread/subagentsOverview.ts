@@ -522,19 +522,6 @@ function panelRow(
 }
 
 /**
- * client-runtime's hiddenThreadTagsAtom: the tags the server's settings hide, or null while the
- * filter is off. Entries are trimmed, so a hand-edited " private" still matches.
- */
-export function hiddenThreadTags(settings: {
-  readonly hideTaggedThreads: boolean;
-  readonly hiddenThreadTags: ReadonlyArray<string>;
-}): ReadonlyArray<string> | null {
-  if (!settings.hideTaggedThreads) return null;
-  const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
-  return tags.length > 0 ? tags : null;
-}
-
-/**
  * apps/web useHiddenThreadKeys for one environment: the threads its tag filter hides, a subagent
  * or side chat following its parent. Null while the filter is off, so nothing is computed then.
  */

@@ -9,8 +9,8 @@ import {
   deriveSubagentsSummary,
   descendantSubagentShells,
   hiddenThreadIds,
-  hiddenThreadTags,
 } from "./subagentsOverview.ts";
+import { hiddenThreadTags } from "../../model.ts";
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 const shell = (id: string, fields: object = {}) =>

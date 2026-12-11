@@ -30,7 +30,11 @@ import {
   ThreadGroup,
 } from "@t3tools/contracts";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
-import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  hiddenThreadKeys,
+  NO_HIDDEN_THREADS,
+} from "@t3tools/client-runtime/state/thread-tag-filter";
 import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/threads";
 import {
   backgroundWorkHoldsCompletion,
@@ -224,6 +228,8 @@ export const ThreadItem = Schema.Struct({
   linkOrigin: Schema.optional(Schema.NullOr(Schema.String)),
   /** The environment that delegated this thread, whose current name the "From" badge shows. */
   delegatedFromEnvironmentId: Schema.optional(EnvironmentId),
+  /** The thread there that delegated it, whose tag filter it follows. */
+  delegatedFromThreadId: Schema.optional(ThreadId),
 });
 export type ThreadItem = typeof ThreadItem.Type;
 
@@ -435,6 +441,8 @@ export const ShellState = Schema.Struct({
   unlistedThreads: Schema.optional(Schema.Array(ThreadItem)),
   /** The settled threads a shell sent with `omitOlderSettled` left out: the cut and their count. */
   olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
+  /** What the environment's tag filter hides, which the lists above leave out; absent while it is off. */
+  hiddenThreadIds: Schema.optional(Schema.ReadonlySet(ThreadId)),
 });
 export type ShellState = typeof ShellState.Type;
 
@@ -654,7 +662,11 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
   ...(thread.delegatedFrom == null
     ? {}
-    : { delegated: true, delegatedFromEnvironmentId: thread.delegatedFrom.environmentId }),
+    : {
+        delegated: true,
+        delegatedFromEnvironmentId: thread.delegatedFrom.environmentId,
+        delegatedFromThreadId: thread.delegatedFrom.threadId,
+      }),
   ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,
@@ -743,9 +755,56 @@ export function withoutThreadGroups(
   };
 }
 
+/**
+ * client-runtime's hiddenThreadTagsAtom: the tags the server's settings hide, or null while the
+ * filter is off. Entries are trimmed, so a hand-edited " private" still matches.
+ */
+export function hiddenThreadTags(settings: {
+  readonly hideTaggedThreads: boolean;
+  readonly hiddenThreadTags: ReadonlyArray<string>;
+}): ReadonlyArray<string> | null {
+  if (!settings.hideTaggedThreads) return null;
+  const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");
+  return tags.length > 0 ? tags : null;
+}
+
+/**
+ * client-runtime's hiddenThreadKeysAtom for one environment, archived threads included. A task
+ * delegated from another environment follows a parent only the merged shells can see, so it
+ * stays in here and `mergeShells` judges it.
+ */
+function tagHiddenThreadIds(
+  environmentId: EnvironmentId,
+  snapshot: OrchestrationV2ShellSnapshot,
+  hiddenTags: ReadonlyArray<string>,
+): ReadonlySet<ThreadId> {
+  const threads = [...snapshot.threads, ...snapshot.archivedThreads];
+  const delegatedFromElsewhere = new Set(
+    threads.flatMap((thread) =>
+      thread.delegatedFrom != null && thread.delegatedFrom.environmentId !== environmentId
+        ? [threadKey(thread.delegatedFrom)]
+        : [],
+    ),
+  );
+  const keys = hiddenThreadKeys(
+    [{ environmentId, threads, hiddenTags }],
+    NO_HIDDEN_THREADS,
+    delegatedFromElsewhere,
+  );
+  return new Set(
+    threads.flatMap((thread) =>
+      keys.has(threadKey({ environmentId, threadId: thread.id })) ? [thread.id] : [],
+    ),
+  );
+}
+
+/** `hiddenTags`: the environment's tag filter (see `hiddenThreadTags`), null while it is off. */
 export function makeShellProjector(
   environmentId: EnvironmentId,
-): (snapshot: OrchestrationV2ShellSnapshot) => ShellState {
+): (
+  snapshot: OrchestrationV2ShellSnapshot,
+  hiddenTags?: ReadonlyArray<string> | null,
+) => ShellState {
   const projects = new WeakMap<ShellProject, ProjectItem>();
   const threads = new WeakMap<ShellThread, ThreadItem>();
   const project = (source: ShellProject) => {
@@ -781,13 +840,19 @@ export function makeShellProjector(
         return withRequest(thread(source), request === "user_only_input" ? "user_input" : request);
       })
       .toSorted(byNewest);
-  return (snapshot) => {
-    const requests = pendingSubagentRequestsByThread(snapshot.threads);
+  return (snapshot, hiddenTags = null) => {
+    const hidden =
+      hiddenTags === null ? null : tagHiddenThreadIds(environmentId, snapshot, hiddenTags);
+    const shown = (list: ReadonlyArray<ShellThread>) =>
+      hidden === null || hidden.size === 0 ? list : list.filter((thread) => !hidden.has(thread.id));
+    const live = shown(snapshot.threads);
+    const requests = pendingSubagentRequestsByThread(live);
     return {
       projects: snapshot.projects.map(project),
-      threads: mapThreads(snapshot.threads, true, requests),
-      archivedThreads: mapThreads(snapshot.archivedThreads),
-      unlistedThreads: mapThreads(snapshot.threads, false, requests),
+      threads: mapThreads(live, true, requests),
+      archivedThreads: mapThreads(shown(snapshot.archivedThreads)),
+      unlistedThreads: mapThreads(live, false, requests),
+      ...(hidden === null ? {} : { hiddenThreadIds: hidden }),
       olderSettled:
         snapshot.olderSettled === undefined
           ? null

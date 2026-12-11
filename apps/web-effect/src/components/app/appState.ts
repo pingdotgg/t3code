@@ -100,14 +100,36 @@ export function mergeShells(
     const shell = shells.get(env.environmentId);
     return shell === undefined ? [] : [{ env, shell }];
   });
+  // client-runtime's hiddenThreadKeys across environments: a task delegated from another
+  // environment follows its parent there, and stays hidden while that parent is not loaded.
+  const hiding = ordered.some(({ shell }) => shell.hiddenThreadIds !== undefined);
+  const parentShown = (thread: ThreadItem) => {
+    const parentEnvironment = thread.delegatedFromEnvironmentId;
+    const parentId = thread.delegatedFromThreadId;
+    if (parentEnvironment === undefined || parentId === undefined) return true;
+    if (parentEnvironment === thread.environmentId) return true;
+    const parent = shells.get(parentEnvironment);
+    return (
+      parent !== undefined &&
+      parent.hiddenThreadIds?.has(parentId) !== true &&
+      (parent.threads.some((row) => row.id === parentId) ||
+        (parent.unlistedThreads ?? []).some((row) => row.id === parentId))
+    );
+  };
+  const shown = (threads: ReadonlyArray<ThreadItem>) =>
+    hiding && threads.some((thread) => thread.delegatedFromThreadId !== undefined)
+      ? threads.filter(parentShown)
+      : threads;
   const label = <A extends ProjectItem | ThreadItem>(
     items: ReadonlyArray<A>,
     env: EnvironmentEntry,
   ) => (env.primary ? items : items.map((item) => ({ ...item, environmentLabel: env.label })));
   return {
     projects: ordered.flatMap(({ env, shell }) => label(shell.projects, env)),
-    threads: ordered.flatMap(({ env, shell }) => label(shell.threads, env)),
-    archivedThreads: ordered.flatMap(({ env, shell }) => label(shell.archivedThreads ?? [], env)),
+    threads: ordered.flatMap(({ env, shell }) => label(shown(shell.threads), env)),
+    archivedThreads: ordered.flatMap(({ env, shell }) =>
+      label(shown(shell.archivedThreads ?? []), env),
+    ),
   };
 }
 
