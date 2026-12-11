@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@t3tools/contracts";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { settingInheritance } from "./DataSettingInheritance.ts";
@@ -62,4 +62,44 @@ it("labels agent feedback modes as the Labs picker does", () => {
     ["environment", "When I ask", true],
     ["built-in", "Off", false],
   ]);
+});
+
+it("shows the pull request templates row's own field, and ignores overrides of other fields", () => {
+  const projectId = ProjectId.make("project-fake");
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    projectSettingsOverrides: {
+      [projectId]: {
+        sourceControlWritingStyle: {
+          ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+          mode: "custom" as const,
+          customInstructions: "Keep it short.",
+        },
+      },
+    },
+  };
+  const templates = settingInheritance({
+    key: "sourceControlWritingStyle",
+    settings,
+    members: [projectId],
+    environmentLabel: "Laptop",
+    projectLabel: () => "Fake",
+    field: "followChangeRequestTemplates",
+    m: messagesFor(undefined),
+  });
+  expect(templates.layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+    ["project", "Inherits", false],
+    ["environment", "Inherits", false],
+    ["built-in", "On", true],
+  ]);
+  const writing = settingInheritance({
+    key: "sourceControlWritingStyle",
+    settings,
+    members: [],
+    environmentLabel: "Laptop",
+    projectLabel: () => "Fake",
+    field: ["mode", "customInstructions"],
+    m: messagesFor(undefined),
+  });
+  expect(writing.overriding).toEqual([{ label: "Fake", value: "Custom instructions" }]);
 });

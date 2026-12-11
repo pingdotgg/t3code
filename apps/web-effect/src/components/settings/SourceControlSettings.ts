@@ -106,6 +106,7 @@ import { ENVIRONMENT_WIDE_NOTE, projectScopeMembers } from "./DataProjectScope.t
 import {
   clearProjectOverridesPatch,
   hasProjectOverride,
+  PROJECT_OVERRIDE_FIELDS,
   type ProjectOverrideRow,
   projectSourceControlPatch,
   scopedSourceControl,
@@ -403,6 +404,7 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
       "removeAgentCreditsOnMerge",
       "pullRequestMergeMethod",
       "sourceControlWritingStyle",
+      "followChangeRequestTemplates",
       "reviewGuideInstructions",
     ]),
   },
@@ -1985,7 +1987,7 @@ const ModelPicker = (
 
 type Layers = (
   key: Exclude<(typeof SOURCE_CONTROL_INHERITANCE_KEYS)[number], "projectSettingsOverrides">,
-  row?: string,
+  row?: ProjectOverrideRow,
 ) => ReturnType<typeof InheritanceBadge<Msg, "defaultAutoPull">>;
 
 /**
@@ -2045,7 +2047,7 @@ const WritingSection = (
       guarded("sourceControlWritingStyle", {
         id: "source-control-writing-style",
         title: m(msg("Commit and pull request writing")),
-        badge: layers("sourceControlWritingStyle"),
+        badge: layers("sourceControlWritingStyle", "sourceControlWritingStyle"),
         description: m(mode.description),
         reset: resetFor(
           "sourceControlWritingStyle",
@@ -2213,10 +2215,10 @@ const WritingSection = (
           guarded("sourceControlWritingStyle", {
             id: "follow-change-request-templates",
             title: m(msg("Follow pull request templates")),
-            badge: layers("sourceControlWritingStyle", "-templates"),
+            badge: layers("sourceControlWritingStyle", "followChangeRequestTemplates"),
             description: m(msg("Use the repository's pull request template when it has one.")),
             reset: resetFor(
-              "sourceControlWritingStyle",
+              "followChangeRequestTemplates",
               !settings.followChangeRequestTemplates,
               m(msg("Reset pull request templates to default")),
               SourceControlSettingsMessage.ToggledFollowTemplates({ enabled: true }),
@@ -3160,7 +3162,16 @@ export const SourceControlSettings = Html.component({
         return missing === undefined ? null : unavailableOn(missing.label);
       };
       const layers: Layers = (key, row) =>
-        InheritanceBadge(h, m, h.props, settings?.inheritance, key, row, mixed.has(key));
+        InheritanceBadge(
+          h,
+          m,
+          h.props,
+          settings?.inheritance,
+          key,
+          row === undefined ? "" : `-${row}`,
+          mixed.has(key),
+          row === undefined ? undefined : PROJECT_OVERRIDE_FIELDS[row],
+        );
       const offered = AsyncResult.isSuccess(h.queries.environment)
         ? h.queries.environment.value.offeredSourceControlProviders
         : {};

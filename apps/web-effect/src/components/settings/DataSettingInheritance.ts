@@ -119,6 +119,28 @@ function layerValue<K extends SettingKey>(settings: InheritanceSettings<K>, key:
   });
 }
 
+/** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
+export type SettingField = string | ReadonlyArray<string>;
+
+/** A row's part of an object setting value; any other value comes back as is. */
+export function pickSettingField(value: unknown, field: SettingField | undefined): unknown {
+  if (field === undefined || typeof value !== "object" || value === null) return value;
+  const read = (name: string): unknown =>
+    Object.hasOwn(value, name) ? Reflect.get(value, name) : undefined;
+  return typeof field === "string"
+    ? read(field)
+    : Object.fromEntries(field.map((name) => [name, read(name)]));
+}
+
+/** For a row that edits fields of an object setting, an override counts only when they differ. */
+export const overrideChangesField = (
+  override: unknown,
+  inherited: unknown,
+  field: SettingField | undefined,
+): boolean =>
+  field === undefined ||
+  !Equal.equals(pickSettingField(override, field), pickSettingField(inherited, field));
+
 /** apps/web's formatValue: a setting's value in a few words. */
 function formatValue(key: string, value: unknown, m: Messages): string {
   if (value === null || value === undefined) {
@@ -217,18 +239,28 @@ export function settingInheritance<K extends SettingKey>(input: {
   readonly projectLabel: (projectId: ProjectId) => string | null;
   /** The checkouts in scope disagree, as apps/web's `scopedSettingsAreMixed`. */
   readonly mixed?: boolean;
+  /** The fields of an object setting the row edits; it shows and counts only those. */
+  readonly field?: SettingField | undefined;
   readonly m: Messages;
 }): SettingInheritanceProps {
-  const { key, settings, members, m } = input;
+  const { key, settings, members, m, field } = input;
+  const pick = (value: unknown) => pickSettingField(value, field);
   const scoped = PROJECT_SCOPED.has(key);
-  const environmentValue = layerValue(settings, key);
-  const defaultValue = layerValue(DEFAULT_SERVER_SETTINGS, key);
+  const rawEnvironmentValue = layerValue(settings, key);
+  const environmentValue = pick(rawEnvironmentValue);
+  const defaultValue = pick(layerValue(DEFAULT_SERVER_SETTINGS, key));
   const environmentSet = !Equal.equals(environmentValue, defaultValue);
   const first = members[0];
-  const override =
-    first !== undefined && scoped ? overrideOf(settings, first, key) : { set: false as const };
+  // A project override that leaves this row's fields alone is inherited for this row.
+  const overrideFor = (projectId: ProjectId) => {
+    const found = overrideOf(settings, projectId, key);
+    return found.set && overrideChangesField(found.value, rawEnvironmentValue, field)
+      ? { set: true as const, value: pick(found.value) }
+      : { set: false as const };
+  };
+  const override = first !== undefined && scoped ? overrideFor(first) : { set: false as const };
   const builtIn: unknown = Object.hasOwn(PROJECT_FILE_BACKED_SETTINGS, key)
-    ? PROJECT_FILE_BACKED_SETTINGS[key as keyof typeof PROJECT_FILE_BACKED_SETTINGS].builtIn
+    ? pick(PROJECT_FILE_BACKED_SETTINGS[key as keyof typeof PROJECT_FILE_BACKED_SETTINGS].builtIn)
     : defaultValue;
   const layers: Array<typeof Layer.Type> = [];
   if (first !== undefined && scoped) {
@@ -256,13 +288,11 @@ export function settingInheritance<K extends SettingKey>(input: {
   });
   const overriding =
     first === undefined && scoped
-      ? Record.toEntries(settings.projectSettingsOverrides).flatMap(([projectId, entry]) => {
+      ? Record.keys(settings.projectSettingsOverrides).flatMap((projectId) => {
           const label = input.projectLabel(projectId);
-          return entry !== undefined &&
-            entry !== null &&
-            Object.hasOwn(entry, key) &&
-            label !== null
-            ? [{ label, value: formatValue(key, overrideOf(settings, projectId, key).value, m) }]
+          const found = overrideFor(projectId);
+          return found.set && label !== null
+            ? [{ label, value: formatValue(key, found.value, m) }]
             : [];
         })
       : [];
@@ -450,6 +480,7 @@ export const InheritanceBadge = <M, K extends SettingKey>(
   /** Tells two rows of one setting apart, as their icons are keyed children. */
   row = "",
   mixed = false,
+  field?: SettingField,
 ) => {
   if (settings === null || settings === undefined) return null;
   const primary = props.serverSummary?.environmentId ?? null;
@@ -471,6 +502,7 @@ export const InheritanceBadge = <M, K extends SettingKey>(
           : scopeProjectLabel(props.projects, scopeProjectKey(item), primary);
       },
       mixed,
+      field,
       m,
     }),
   });

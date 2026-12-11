@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type ProjectId,
 } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Struct from "effect/Struct";
 
 import {
@@ -12,6 +13,7 @@ import {
   type AgentsSourceControlPatch,
   type AgentsSourceControlSettings,
 } from "../../domain/settings/AgentsSourceControlModel.ts";
+import { overrideChangesField, type SettingField } from "./DataSettingInheritance.ts";
 
 // apps/web's project scope on Source control & issues: with a project picked, the Repositories
 // and writing rows read that project's overrides over the environment value and write into
@@ -28,9 +30,16 @@ export const PROJECT_OVERRIDE_KEYS = {
   removeAgentCreditsOnMerge: ["removeAgentCreditsOnMerge"],
   pullRequestMergeMethod: ["pullRequestMergeMethod"],
   sourceControlWritingStyle: ["sourceControlWritingStyle"],
+  followChangeRequestTemplates: ["sourceControlWritingStyle"],
   reviewGuideInstructions: ["reviewGuideInstructions"],
 } as const;
 export type ProjectOverrideRow = keyof typeof PROJECT_OVERRIDE_KEYS;
+
+/** The writing style's fields each of its two rows edits. */
+export const PROJECT_OVERRIDE_FIELDS: Partial<Record<ProjectOverrideRow, SettingField>> = {
+  sourceControlWritingStyle: ["mode", "customInstructions"],
+  followChangeRequestTemplates: "followChangeRequestTemplates",
+};
 
 const choice = (selection: ModelSelection | null): AgentsModelChoice | null =>
   selection === null
@@ -67,9 +76,14 @@ export const hasProjectOverride = (
   row: ProjectOverrideRow,
 ): boolean => {
   const overrides = overridesOf(settings, members);
+  const field = PROJECT_OVERRIDE_FIELDS[row];
   return (
     overrides !== undefined &&
-    PROJECT_OVERRIDE_KEYS[row].some((key) => Object.hasOwn(overrides, key))
+    PROJECT_OVERRIDE_KEYS[row].some(
+      (key) =>
+        Object.hasOwn(overrides, key) &&
+        overrideChangesField(overrides[key], settings.inheritance[key], field),
+    )
   );
 };
 
@@ -158,7 +172,10 @@ export function projectSourceControlPatch(
   };
 }
 
-/** Drops a row's overrides from every member, so the project inherits again. */
+/**
+ * Drops a row's overrides from every member, so the project inherits again. A row that edits
+ * some fields of the writing style resets only those, keeping the project's other choices.
+ */
 export function clearProjectOverridesPatch(
   settings: AgentsSourceControlSettings,
   members: ReadonlyArray<ProjectId>,
@@ -167,11 +184,23 @@ export function clearProjectOverridesPatch(
   const drop = Struct.omit<Overrides, (typeof PROJECT_OVERRIDE_KEYS)[typeof row]>(
     PROJECT_OVERRIDE_KEYS[row],
   );
+  const inherited = settings.inheritance.sourceControlWritingStyle;
+  const clear = (current: Overrides): Overrides => {
+    const style = current.sourceControlWritingStyle;
+    if (PROJECT_OVERRIDE_FIELDS[row] === undefined || style === undefined) return drop(current);
+    const kept =
+      row === "followChangeRequestTemplates"
+        ? { ...style, followChangeRequestTemplates: inherited.followChangeRequestTemplates }
+        : { ...style, mode: inherited.mode, customInstructions: inherited.customInstructions };
+    return Equal.equals(kept, inherited)
+      ? drop(current)
+      : { ...current, sourceControlWritingStyle: kept };
+  };
   return {
     projectSettingsOverrides: Object.fromEntries(
       members.map((projectId) => [
         projectId,
-        drop(settings.inheritance.projectSettingsOverrides[projectId] ?? {}),
+        clear(settings.inheritance.projectSettingsOverrides[projectId] ?? {}),
       ]),
     ),
   };
