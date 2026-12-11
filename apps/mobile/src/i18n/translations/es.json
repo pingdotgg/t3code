@@ -8032,7 +8032,6 @@
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Más",
-  "d45dc451f6f567a2": "Organizar",
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
   "1fd83569bffef27c": "Cancelar posposición",
@@ -8272,6 +8271,7 @@
   "8863b8ff85b21afd": "La transcripción de voz no está disponible.",
   "2f7255bb3a8f19cc": "La entrada de voz necesita acceso al micrófono.",
   "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "1772cf06f647b1bf": "Se interrumpió la grabación de voz.",
   "5b8c82da953a2290": "La entrada de voz se detuvo al pasar la app a segundo plano.",
   "1d14864a4e15c953": "No se pudo terminar la grabación de voz.",
@@ -14147,5 +14147,7 @@
   "8b02d3cdb4d6ac64": "Inicia T3 Code allí y vuelve a conectar para vincular sin un código de emparejamiento.",
   "c582e63ceef6b938": "Script de control (opcional)",
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
-  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0."
+  "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }
