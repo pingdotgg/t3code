@@ -86,6 +86,8 @@ export const Trigger = <M>(
     readonly icon?: View.Content<M> | null | undefined;
     /** Drawn in place of the selected label, for a label with a muted part. */
     readonly value?: View.Content<M> | undefined;
+    /** The selected label's own direction, for user text such as a project name. */
+    readonly dir?: "ltr" | "rtl" | undefined;
   } = {},
 ) =>
   select
@@ -104,9 +106,17 @@ export const Trigger = <M>(
     .children(
       options.icon ?? null,
       options.value === undefined
-        ? select.value(h.span.class("min-w-0 flex-1 truncate data-placeholder:text-placeholder"))
+        ? select.value(
+            h.span
+              .attr("dir", options.dir)
+              .class("min-w-0 flex-1 truncate data-placeholder:text-placeholder"),
+          )
         : select
-            .value(h.span.class("min-w-0 flex-1 truncate data-placeholder:text-placeholder"))
+            .value(
+              h.span
+                .attr("dir", options.dir)
+                .class("min-w-0 flex-1 truncate data-placeholder:text-placeholder"),
+            )
             .children(options.value),
       select
         .icon(h.span.attr("data-slot", "select-icon").class("inline-flex"))

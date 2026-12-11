@@ -3,6 +3,7 @@ import { HIGHLIGHTED_FORCED_COLORS } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import * as Schema from "effect/Schema";
+import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 import { Mic, MicOff, Monitor, Volume2, VolumeX } from "lucide";
 
@@ -259,6 +260,10 @@ export const DataSelectComponent = Html.component({
             : h.props.iconSet !== "runtime-mode"
               ? Select.Trigger(h, select, {
                   size: "sm",
+                  dir:
+                    picked !== undefined && hasRightToLeftLetter(picked.label)
+                      ? textDirection(picked.label)
+                      : undefined,
                   width: h.props.width ?? "w-full sm:w-auto sm:min-w-40",
                   icon:
                     h.props.iconSet === undefined
