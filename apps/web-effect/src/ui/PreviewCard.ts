@@ -98,7 +98,9 @@ export const Root = Html.component({
   init: () => ({ self: null, onTrigger: false, traveling: false, waiting: null, replaced: false }),
   update: {
     // A hover that switches triggers arrives in the same pointer event that leaves the old one,
-    // before the verdict on that leave: the verdict hands the card over instead.
+    // before the verdict on that leave: the verdict hands the card over instead. A verdict reached
+    // before the enter, as the pointer crossed the gap between rows, closes the card, so the row
+    // waits its turn: it gets the card once the popup is free, if the pointer is still on it.
     RequestedOpenCard: ($, { triggerId, reason, id }) =>
       !$.props.open
         ? $.evolve({ self: id }).run(
@@ -112,7 +114,7 @@ export const Root = Html.component({
         : reason === "trigger-hover" &&
             triggerId !== ($.props.triggerId ?? null) &&
             ($.model.onTrigger || $.model.traveling)
-          ? $.model
+          ? $.evolve({ waiting: triggerId })
           : $.evolve({ onTrigger: reason === "trigger-hover", traveling: false }).emit(
               PreviewCardEvents.RequestedOpen({ triggerId, reason }),
             ),
@@ -172,13 +174,17 @@ export const Root = Html.component({
             ),
     ReachedPopup: ($) =>
       $.model.self === null
-        ? $.evolve({ onTrigger: false, traveling: false })
-        : $.evolve({ onTrigger: false, traveling: false }).run(
+        ? $.evolve({ onTrigger: false, traveling: false, waiting: null })
+        : $.evolve({ onTrigger: false, traveling: false, waiting: null }).run(
             TravelHover.make({ id: $.model.self, traveling: false }),
           ),
     LeftSafePolygon: ($, { over }) => {
       if (!$.props.open || !($.model.onTrigger || $.model.traveling)) return $.model;
-      const left = $.evolve({ onTrigger: over !== null, traveling: false });
+      const left = $.evolve({
+        onTrigger: over !== null,
+        traveling: false,
+        waiting: over === null ? $.model.waiting : null,
+      });
       return over === null
         ? left.emit(PreviewCardEvents.RequestedClose({ reason: "trigger-hover" }))
         : over === ($.props.triggerId ?? null)
