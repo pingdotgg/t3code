@@ -150,7 +150,7 @@ const FORGE_FAILURE_CODES = {
   invalid: "PullRequestForgeInvalid",
 } as const satisfies Record<SourceControlFailureReason, string>;
 
-/** Why a call stopped before any host was asked, as this toolkit, GitManager, or Git tells it. */
+/** Why a call failed on this machine, not at the host: from this toolkit, GitManager, or Git. */
 export const PullRequestLocalFailure = Schema.Union([
   Schema.Literals([
     "project-unreadable",
@@ -167,7 +167,7 @@ export const PullRequestLocalFailure = Schema.Union([
 ]);
 export type PullRequestLocalFailure = typeof PullRequestLocalFailure.Type;
 
-/** The codes analytics reports for a call that stopped before any host was asked. */
+/** The codes analytics reports for a call that failed on this machine rather than at the host. */
 const LOCAL_FAILURE_CODES = {
   "project-unreadable": "PullRequestProjectUnreadable",
   "several-repositories": "PullRequestSeveralRepositories",

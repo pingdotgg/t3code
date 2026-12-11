@@ -312,8 +312,8 @@ const isGitManagerError = Schema.is(GitManagerError);
 const isGitCommandError = Schema.is(GitCommandError);
 
 /**
- * Why a call stopped before any host was asked, for analytics. Git's own reason comes first: why
- * it refused a push says more than that the push failed.
+ * Why a call failed on this machine rather than at the host, for analytics. Git's own reason
+ * comes first: why it refused a push says more than that the push failed.
  */
 const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined => {
   const chain: Array<object> = [];
@@ -332,11 +332,16 @@ const localFailureReason = (error: unknown): PullRequestLocalFailure | undefined
   return git === undefined ? undefined : "git-failed";
 };
 
-/** The forge's reason for a failure, else the reason it stopped before the forge. */
-const failureReason = (error: unknown) => {
+/** A failed pull_request_create, with the forge's reason or else why it failed on this machine. */
+const createFailure = (error: { readonly message: string }, detail = error.message) => {
   const forge = forgeFailureReason(error);
   const local = forge.reason === undefined ? localFailureReason(error) : undefined;
-  return local === undefined ? forge : { local };
+  return new PullRequestForgeError({
+    detail,
+    ...forge,
+    ...(local === undefined ? {} : { local }),
+    cause: error,
+  });
 };
 
 const PUSH_HOOKS_DECLINED =
@@ -489,7 +494,16 @@ const make = Effect.gen(function* () {
     if (ownIsRepository) return own;
     const { folders } = yield* workspaceFolders
       .forThread({ projectId: thread.projectId, worktreePath: thread.worktreePath })
-      .pipe(Effect.mapError(forgeFailure));
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new PullRequestForgeError({
+              local: "project-unreadable",
+              detail: error.message,
+              cause: error,
+            }),
+        ),
+      );
     const repositories = folders.filter((folder) => folder.isGitRepository);
     if (repositories.length <= 1) return repositories[0]?.path ?? own;
     return yield* new PullRequestForgeError({
@@ -608,7 +622,7 @@ const make = Effect.gen(function* () {
   const forgeFailure = (error: { readonly message: string }) =>
     new PullRequestForgeError({
       detail: error.message,
-      ...failureReason(error),
+      ...forgeFailureReason(error),
       cause: error,
     });
 
@@ -1289,12 +1303,8 @@ const make = Effect.gen(function* () {
                 isPushHooksUnapproved(error)
                   ? error
                   : isPullRequestNotOpened(error)
-                    ? new PullRequestForgeError({
-                        detail: `${error.message} ${error.cause.message}`,
-                        ...failureReason(error),
-                        cause: error,
-                      })
-                    : forgeFailure(error),
+                    ? createFailure(error, `${error.message} ${error.cause.message}`)
+                    : createFailure(error),
               ),
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
@@ -1343,7 +1353,7 @@ const make = Effect.gen(function* () {
             if (answer === "unavailable") {
               hooksSkipped = true;
               return yield* create("off").pipe(
-                Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }),
+                Effect.catchTags({ GitPushHooksUnapprovedError: createFailure }),
               );
             }
             return yield* answer === "asked"
@@ -1353,7 +1363,7 @@ const make = Effect.gen(function* () {
           }
         });
         const created = yield* fullAccess
-          ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: forgeFailure }))
+          ? create().pipe(Effect.catchTags({ GitPushHooksUnapprovedError: createFailure }))
           : createOnceApproved;
         if (created.url === undefined) {
           return yield* new PullRequestForgeError({
