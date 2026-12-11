@@ -3477,7 +3477,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
     > &
-      Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
+      Partial<
+        Pick<
+          ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
+          "listPermissionRules" | "mcpSubmitOAuthCallbackUrl"
+        >
+      >;
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
     readonly subagentLaunchToolUseId?: string;
@@ -3664,7 +3669,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 callMcpTool:
                   options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
-                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+                mcpSubmitOAuthCallbackUrl:
+                  options?.mcp?.mcpSubmitOAuthCallbackUrl ??
+                  (() => Effect.die("unexpected MCP sign-in")),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
                 stopTask: options?.stopTask ?? (() => Effect.void),
@@ -6162,6 +6169,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ]),
           readMcpResource: () => Effect.die("unexpected MCP resource read"),
           callMcpTool: () => Effect.die("unexpected MCP tool call"),
+          mcpSubmitOAuthCallbackUrl: ({ callbackUrl }) =>
+            Effect.fail(
+              new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+                method: "mcpSubmitOAuthCallbackUrl",
+                // Claude 2.1.332's verdicts, keyed by the pasted code.
+                cause: new Error(
+                  {
+                    "bad-secret": "The provided client secret is invalid.",
+                    "flow-ended": "No active OAuth flow for server: linear",
+                    "echoed-code": "invalid_grant: code echoed-code was already used",
+                  }[new URL(callbackUrl).searchParams.get("code") ?? ""],
+                ),
+              }),
+            ),
         },
       });
       yield* harness.runtime.startTurn(
@@ -6201,6 +6222,25 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : [],
       );
       assert.deepEqual(signIns, ["linear"]);
+      const providerThread = harness.events.findLast(
+        (
+          event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "provider_thread.updated" }
+        > => event.type === "provider_thread.updated",
+      )!.providerThread;
+      const signInFailure = (code: string) =>
+        Effect.flip(
+          harness.runtime.mcpSignIn!.complete({
+            providerThread,
+            server: "linear",
+            callbackUrl: `http://localhost:8765/callback?code=${code}&state=pending`,
+          }),
+        ).pipe(Effect.map((failure) => failure.message));
+      assert.include(yield* signInFailure("bad-secret"), "rejected the OAuth client secret");
+      assert.include(yield* signInFailure("flow-ended"), "signing in with /mcp in a terminal");
+      assert.notInclude(yield* signInFailure("echoed-code"), "echoed-code");
     }).pipe(
       Effect.scoped,
       Effect.provide(
