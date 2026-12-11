@@ -367,23 +367,24 @@ describe("makeRevisionedAssetUrlFamily", () => {
   it("keeps the URL while the file is unchanged and swaps it once the file changes", () => {
     const { mount, settle, url } = setup(minted(0, "file-a"));
 
+    // An open viewer switches revision by reading the new node before it lets go of the old one.
     const first = mount("mutation-1");
     settle("file-a");
-    first();
 
     const unchanged = mount("mutation-2");
+    first();
     settle("file-a");
     expect(url("mutation-2")).toBe("/a/0");
-    unchanged();
 
     // The query now holds /a/3; a later revision must still keep the URL on screen.
     const stillUnchanged = mount("mutation-3");
+    unchanged();
     expect(url("mutation-3")).toBe("/a/0");
     settle("file-a");
     expect(url("mutation-3")).toBe("/a/0");
-    stillUnchanged();
 
     const edited = mount("mutation-4");
+    stillUnchanged();
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
     edited();

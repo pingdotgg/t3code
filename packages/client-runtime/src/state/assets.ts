@@ -165,9 +165,16 @@ export function makeRevisionedAssetUrlFamily(
   // It holds one short entry per file shown, and goes with the registry.
   const mintedUnder = new WeakMap<AtomRegistry.AtomRegistry, Map<string, string | null>>();
   // Also per resource: a new revision builds a new node, which must keep the URL on screen.
+  // Released with the resource's last live node, so a closed file holds no stale URL.
   const shownUnder = new WeakMap<
     AtomRegistry.AtomRegistry,
-    Map<string, AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>
+    Map<
+      string,
+      {
+        nodes: number;
+        shown: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown> | undefined;
+      }
+    >
   >();
   const family = Atom.family((key: string) => {
     const [environmentId, resource, revision] = parseRevisionedAssetUrlKey(key);
@@ -194,10 +201,21 @@ export function makeRevisionedAssetUrlFamily(
           shownByResource = new Map();
           shownUnder.set(get.registry, shownByResource);
         }
+        let entry = shownByResource.get(resourceKey);
+        if (entry === undefined) {
+          entry = { nodes: 0, shown: undefined };
+          shownByResource.set(resourceKey, entry);
+        }
+        const shownEntry = entry;
+        shownEntry.nodes += 1;
+        get.addFinalizer(() => {
+          shownEntry.nodes -= 1;
+          if (shownEntry.nodes === 0) shownByResource.delete(resourceKey);
+        });
         const show = (value: AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>) => {
-          const previous = shownByResource.get(resourceKey);
+          const previous = shownEntry.shown;
           const shown = previous === undefined ? value : keepUnchangedFile(previous, value, now());
-          shownByResource.set(resourceKey, shown);
+          shownEntry.shown = shown;
           return shown;
         };
         get.subscribe(query, (value) => {
