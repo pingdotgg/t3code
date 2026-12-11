@@ -690,8 +690,8 @@ const make = Effect.gen(function* () {
   /**
    * Stops `runId` there and nothing else on its thread: queued, it is cancelled; running, it is
    * interrupted and the queue behind it runs on. A refusal fails the stop, so it is sent again.
-   * With no `key` each send is its own command there, so a refusal recorded for one never
-   * answers the next; a repeat is safe, since it names the one run.
+   * With no `key` each send is its own command there, so no recorded refusal answers the next.
+   * A run that had already ended succeeds with how it ended: no sign that this stop ended it.
    */
   const stopRunThere = (
     scope: ThreadScope,
@@ -707,7 +707,7 @@ const make = Effect.gen(function* () {
         ...(reason === undefined ? {} : { reason }),
         ...(key === undefined ? {} : { clientRequestId: `${key}:${remote.threadId}` }),
       })
-      .pipe(Effect.asVoid);
+      .pipe(Effect.map(({ status }) => (status === "interrupt_requested" ? undefined : status)));
 
   /**
    * Whether a stop of the task there names `runId` alone. A follow-up whose run there is still
@@ -1240,16 +1240,18 @@ const make = Effect.gen(function* () {
       // has ended, and stopping its thread would stop another task's run.
       let runAlone =
         !reached && runId !== undefined && notes !== undefined && (yield* recorded(notes.run.kept));
+      // How the run had already ended there, when the stop named it alone and found nothing to
+      // stop. A stop of the thread is recorded there whatever it finds, so it has no such answer.
       const stopRequest = (alone: boolean) =>
         alone && runId !== undefined
           ? stopRunThere(there, remote, runId, key, reason)
-          : stopThere(there, remote, key, reason);
+          : stopThere(there, remote, key, reason).pipe(Effect.as(undefined));
       const keepStopped = reached || notes === undefined ? Effect.void : notes.stopped.keep;
       if (task.result !== null) {
         const delivery = task.completionDelivery?.state;
         // Its result still waits to wake the caller, and no stop is owed there for its follower
         // to send. Only a stop known to have reached the thread withdraws that wake: a run that
-        // ended by itself says nothing of this stop, so one not confirmed fails the cancel.
+        // ended by itself says nothing of this stop, so one that could not be sent fails the cancel.
         const mustReach =
           delivery !== "acknowledged" &&
           delivery !== "delivered" &&
@@ -1259,7 +1261,8 @@ const make = Effect.gen(function* () {
         const stopped =
           reached ||
           (yield* stopRequest(runAlone).pipe(
-            Effect.as(true),
+            // A run found already ended was not ended by this stop, so its result keeps its wake.
+            Effect.map((ended) => ended === undefined),
             Effect.catchCause((cause) =>
               mustReach
                 ? recorded(Effect.failCause(cause))
@@ -1304,12 +1307,23 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           // A link that is gone or a machine that is down still cancels the task
           // here; its follower keeps trying to stop it there, across restarts.
-          const unstopped = reached
-            ? undefined
+          // What the stop came to: `ended` when it named a run that had already ended there,
+          // `unstopped` when it could not be sent, neither once it reached the thread.
+          const { ended, unstopped } = reached
+            ? { ended: undefined, unstopped: undefined }
             : yield* recorded(
                 Effect.gen(function* () {
                   if (!runAlone && runId !== undefined) {
-                    if (yield* stopsRunAlone(there, remote, runId)) {
+                    if (
+                      yield* stopsRunAlone(there, remote, runId).pipe(
+                        // A task still pending here was last seen queued there behind other runs,
+                        // so with no status read it still names its run alone.
+                        Effect.catchIf(
+                          () => task.status === "pending",
+                          () => Effect.succeed(true),
+                        ),
+                      )
+                    ) {
                       // Kept before the stop is sent, so no repeat can find it sent and unkept.
                       if (notes !== undefined) yield* notes.run.keep;
                       runAlone = true;
@@ -1318,15 +1332,23 @@ const make = Effect.gen(function* () {
                       runAlone = yield* notes.run.kept;
                     }
                   }
-                  yield* stopRequest(runAlone);
-                  yield* keepStopped;
+                  const ended = yield* stopRequest(runAlone);
+                  if (ended === undefined) yield* keepStopped;
+                  return { ended, unstopped: undefined };
                 }).pipe(
-                  Effect.as(undefined),
                   Effect.catchTags({
-                    OrchestratorMcpFailure: (error) => Effect.succeed(error.message),
+                    OrchestratorMcpFailure: (error) =>
+                      Effect.succeed({ ended: undefined, unstopped: error.message }),
                   }),
                 ),
               );
+          // This stop ended nothing: the run's result is its follower's to report, with its wake.
+          if (ended !== undefined) {
+            return {
+              taskId: task.id,
+              status: terminalStatus(ended),
+            } satisfies OrchestratorMcpTaskCancelResult;
+          }
           const cancelled = reason === undefined ? "Cancelled." : `Cancelled: ${reason}`;
           // A stop that reached the thread there ends the task with no wake. One that did not
           // still wakes the caller, which was told only that the cancel was requested, and the

@@ -2560,12 +2560,21 @@ it.effect(
           const localRun = before.runs.find((run) => run.userMessageId === localMessageId);
           expect(localRun?.status).toBe("queued");
           expect(localRun?.queueHeld ?? false).toBe(false);
+          const ahead = before.runs.find((run) => run.status === "starting");
           statusUnavailable = true;
-          const cancel = yield* a.call("task_cancel", { taskId: queued });
+          const request = { taskId: queued, clientRequestId: "cancel-unread" };
+          const cancel = yield* a.call("task_cancel", request);
           expect(cancel.structuredContent).toEqual({ taskId: queued, status: "cancel_requested" });
+          // Sent again once its status reads, the cancel still stops its own run alone.
+          statusUnavailable = false;
+          yield* a.call("task_cancel", request);
 
-          const after = yield* a.orchestrator.getThreadProjection(remoteThreadId);
-          expect(after.runs.find((run) => run.id === localRun?.id)?.queueHeld ?? false).toBe(false);
+          const { runs } = yield* a.orchestrator.getThreadProjection(remoteThreadId);
+          expect({
+            target: runs.find((run) => run.id === targetRunId)?.status,
+            ahead: runs.find((run) => run.id === ahead?.id)?.status,
+            localHeld: runs.find((run) => run.id === localRun?.id)?.queueHeld ?? false,
+          }).toEqual({ target: "cancelled", ahead: "starting", localHeld: false });
         }),
       ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
