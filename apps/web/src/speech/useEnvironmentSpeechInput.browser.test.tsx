@@ -51,6 +51,7 @@ const mocks = vi.hoisted(() => ({
   microphoneRequests: [] as string[],
   transcribeCalls: [] as string[],
   cleanupCalls: [] as string[],
+  recordingSound: vi.fn(),
   cleanupDraft: vi.fn(),
   cleanupOptions: [] as SpeechPostProcessingOptions[],
   recordingOptions: [] as SpeechTranscriptionOptions[],
@@ -117,6 +118,7 @@ vi.mock("../hooks/useSettings", () => ({
       ),
     }),
 }));
+vi.mock("./recordingSound", () => ({ playRecordingSound: mocks.recordingSound }));
 vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromise }));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
@@ -339,6 +341,27 @@ it.each([["nothing is configured", {}]])(
     expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
   },
 );
+
+it.each([true, false])("plays recording cues only when enabled (%s)", async (enabled) => {
+  setup({ destination: "env-a" });
+  mocks.settings = { voiceRecordingSounds: enabled };
+  mocks.recordingSound.mockClear();
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.recordingSound.mock.calls).toEqual(enabled ? [["start"]] : []);
+  await act(() => mocks.voice.stop());
+  await act(() => mocks.voice.stop());
+  expect(mocks.recordingSound.mock.calls).toEqual(enabled ? [["start"], ["stop"]] : []);
+});
+
+it("keeps recording cues silent when dictation cannot start", async () => {
+  setup();
+  mocks.settings = { voiceRecordingSounds: true };
+  mocks.recordingSound.mockClear();
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.recordingSound).not.toHaveBeenCalled();
+});
 
 it.each([true])(
   "sends audio with silence filtering %s only to the chosen environment",
