@@ -1,15 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import {
-  classifyOpenCodeCliVersion,
-  makeOpenCodeRuntimeProbe,
-  probeOpenCodeRuntime,
-} from "./versionProbe.ts";
+import { classifyOpenCodeCliVersion, probeOpenCodeRuntime } from "./versionProbe.ts";
 import {
   OPENCODE_1_RESPONSES,
   OPENCODE_2_RESPONSES,
@@ -106,43 +101,5 @@ describe("OpenCode version probe", () => {
         assert.notInclude(error.detail, "10.0.0.1", serverUrl);
       }
     }),
-  );
-
-  it.effect(
-    "invalidates cached v2 probe results when the binary path changes or on invalidate",
-    () =>
-      Effect.gen(function* () {
-        let currentBinary = "/managed/2.4.5/bin/opencode";
-        const probedPaths: Array<string> = [];
-        const probe = yield* makeOpenCodeRuntimeProbe(
-          (binaryPath) =>
-            Effect.sync(() => {
-              probedPaths.push(binaryPath);
-              return binaryPath === "/managed/2.4.5/bin/opencode"
-                ? { generation: "v2" as const, version: "2.4.5" }
-                : { generation: "v1" as const, version: "1.18.32" };
-            }),
-          Effect.sync(() => currentBinary),
-        );
-
-        assert.deepStrictEqual(yield* probe.get, { generation: "v2", version: "2.4.5" });
-        assert.isTrue(Option.isSome(yield* probe.lastSuccess));
-
-        currentBinary = "opencode";
-        assert.isTrue(Option.isNone(yield* probe.lastSuccess));
-        assert.deepStrictEqual(yield* probe.get, { generation: "v1", version: "1.18.32" });
-
-        currentBinary = "/managed/2.4.5/bin/opencode";
-        assert.isTrue(Option.isNone(yield* probe.lastSuccess));
-        assert.deepStrictEqual(yield* probe.get, { generation: "v2", version: "2.4.5" });
-
-        yield* probe.invalidate;
-        assert.isTrue(Option.isNone(yield* probe.lastSuccess));
-        assert.deepStrictEqual(probedPaths, [
-          "/managed/2.4.5/bin/opencode",
-          "opencode",
-          "/managed/2.4.5/bin/opencode",
-        ]);
-      }),
   );
 });

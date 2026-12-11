@@ -1,6 +1,7 @@
 /**
  * The vendors' own install scripts for the CLIs T3 Code can set up on first run. The server runs
- * these and the clients show them, so both read this one table. None needs Node or sudo.
+ * these and the clients show them, so both read this one table. None needs sudo, and only
+ * OpenCode's Windows install needs Node: OpenCode has no Windows script.
  */
 const VENDOR_CLI_INSTALL_COMMANDS = {
   claudeAgent: {
@@ -18,6 +19,11 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
     binary: "agy",
     posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     windows: "irm https://antigravity.google/cli/install.ps1 | iex",
+  },
+  opencode: {
+    binary: "opencode",
+    posix: "curl -fsSL https://opencode.ai/v2/install | bash",
+    windows: "npm install -g @opencode/cli",
   },
 } as const;
 
@@ -58,7 +64,10 @@ function vendorCliInstallDirectory(
       ? Object.entries(input.env).findLast(([key]) => key.toUpperCase() === name)?.[1]
       : input.env[name]
     )?.trim() || undefined;
-  if (!windows) return `${read("HOME") ?? input.home}/.local/bin`;
+  if (!windows) {
+    const home = read("HOME") ?? input.home;
+    return driver === "opencode" ? `${home}/.opencode/bin` : `${home}/.local/bin`;
+  }
   const profile = read("USERPROFILE") ?? input.home;
   const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;
   switch (driver) {
@@ -68,6 +77,8 @@ function vendorCliInstallDirectory(
       return `${localAppData}\\Programs\\OpenAI\\Codex\\bin`;
     case "antigravity":
       return `${localAppData}\\agy\\bin`;
+    case "opencode":
+      return `${read("APPDATA") ?? `${profile}\\AppData\\Roaming`}\\npm`;
   }
 }
 

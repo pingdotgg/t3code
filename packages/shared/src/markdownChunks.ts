@@ -992,9 +992,13 @@ export function splitMarkdown(
   text: string,
   targetChars = CHUNK_TARGET_CHARS,
   // Match the renderer: with math off, `$…$` and `\(…\)` are text and their footnotes render.
-  { math = true }: { readonly math?: boolean } = {},
+  // Web renders with remark-math, so it parses HTML flow with math too; mobile's md4c renderer does not.
+  {
+    math = true,
+    mathHtmlBlocks = false,
+  }: { readonly math?: boolean; readonly mathHtmlBlocks?: boolean } = {},
 ): SplitMarkdown {
-  return splitMarkdownBlocks(text, targetChars, undefined, math);
+  return splitMarkdownBlocks(text, targetChars, undefined, math, mathHtmlBlocks);
 }
 
 function splitMarkdownBlocks(
@@ -1002,6 +1006,7 @@ function splitMarkdownBlocks(
   targetChars: number,
   knownLines?: Map<number, FlowLineKind>,
   math = true,
+  mathHtmlBlocks = false,
 ): SplitMarkdown {
   const mayHaveFootnotes = text.includes("[^") && text.includes("]:");
   const chunks: MarkdownChunk[] = [];
@@ -1635,7 +1640,11 @@ function splitMarkdownBlocks(
               if (lineIndex < end) {
                 const flowText = sourceLines.slice(flowStart, end).join("\n");
                 parseBudget -= flowText.length;
-                const flow = flowParser.parse(flowText);
+                // Quoted display math can end before a raw HTML line that plain Remark reads as lazy text.
+                const flow =
+                  mathHtmlBlocks && math
+                    ? parseMarkdownWithMath(flowText)
+                    : flowParser.parse(flowText);
                 for (const node of flow.children) {
                   if (node.type === "html" && node.position) {
                     htmlStarts.add(flowStart + node.position.start.line - 1);

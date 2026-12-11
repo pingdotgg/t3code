@@ -111,13 +111,6 @@ export function getProviderSummary(
       detail: provider.message ?? resolve(msg("The provider failed its startup checks.")),
     };
   }
-  // OpenCode reports its free models as signed in, though there is no account.
-  if (provider.auth.type === "opencode-free") {
-    return {
-      headline: resolve(msg("Free models · No account")),
-      detail: provider.message ?? null,
-    };
-  }
   if (provider.auth.status === "authenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
     return {

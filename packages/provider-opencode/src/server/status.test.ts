@@ -4,7 +4,6 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -16,7 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, settingsSecretLiteral } from "@t3tools/contracts";
+import { settingsSecretLiteral } from "@t3tools/contracts";
 
 import { OpenCodeSettings } from "../settings.ts";
 import type { ProviderCompatibilityLookup } from "@t3tools/provider-core/server/compatibility";
@@ -26,7 +25,6 @@ import {
   checkOpenCodeProviderStatus,
   makeOpenCode2CatalogWatch,
   makeOpenCode2ModelLoader,
-  withOpenCode2Catalog,
   type OpenCode2Model,
 } from "./status.ts";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
@@ -784,50 +782,6 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
       NodeAssert.equal(runtimeMock.state.sdkClientInputs.length, 0);
     }),
   );
-
-  it.effect(
-    "promotes a warning snapshot to free-only only when confirmed zero accounts and keeps unknown auth otherwise",
-    () =>
-      Effect.gen(function* () {
-        const settings = makeOpenCodeSettings({
-          serverUrl: "http://127.0.0.1:9999",
-          serverPassword: "secret-password",
-        });
-        const warningDraft = yield* checkProvider(
-          settings,
-          process.cwd(),
-          undefined,
-          replayOpenCodeServer(OPENCODE_2_RESPONSES, "secret-password"),
-        );
-        const warningSnapshot = {
-          ...warningDraft,
-          instanceId: ProviderInstanceId.make("opencode"),
-          driver: ProviderDriverKind.make("opencode"),
-        };
-
-        const freePromoted = withOpenCode2Catalog(
-          warningSnapshot,
-          settings,
-          [model("big-pickle")],
-          { freeOnly: true },
-        );
-        NodeAssert.equal(freePromoted.status, "ready");
-        NodeAssert.equal(freePromoted.auth.status, "authenticated");
-        NodeAssert.equal(freePromoted.auth.type, "opencode-free");
-        NodeAssert.equal(freePromoted.auth.label, "Free models");
-        NodeAssert.equal(freePromoted.auth.canLogout, false);
-
-        const unknownPromoted = withOpenCode2Catalog(
-          warningSnapshot,
-          settings,
-          [model("big-pickle")],
-          { freeOnly: false },
-        );
-        NodeAssert.equal(unknownPromoted.status, "ready");
-        NodeAssert.equal(unknownPromoted.auth.status, "unknown");
-        NodeAssert.equal(unknownPromoted.auth.type, undefined);
-      }),
-  );
 });
 
 const model = (id: string): OpenCode2Model => ({
@@ -912,35 +866,5 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
     );
     yield* TestClock.adjust("1 second");
     NodeAssert.deepEqual(seen.at(-1), next);
-  }),
-);
-
-it.effect("ignores late errors from a superseded server watch", () =>
-  Effect.gen(function* () {
-    const staleFailure = yield* Deferred.make<void>();
-    const live = [model("server-two")];
-    const eventsTwo = yield* Queue.unbounded<{ readonly type: string }>();
-    const watch = yield* makeOpenCode2CatalogWatch();
-    const seen: Array<ReadonlyArray<OpenCode2Model> | undefined> = [];
-    yield* Stream.runForEach(watch.changes, (catalog) =>
-      Effect.sync(() => seen.push(catalog)),
-    ).pipe(Effect.forkScoped);
-
-    yield* watch.follow(
-      "server-one",
-      Deferred.await(staleFailure).pipe(Effect.andThen(Effect.fail("stale-closed"))),
-      Effect.succeed([model("server-one")]),
-    );
-    yield* watch.follow(
-      "server-two",
-      Effect.succeed(Stream.fromQueue(eventsTwo)),
-      Effect.succeed(live),
-    );
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(seen.at(-1), live);
-
-    yield* Deferred.succeed(staleFailure, undefined);
-    yield* TestClock.adjust("1 second");
-    NodeAssert.deepEqual(seen.at(-1), live);
   }),
 );

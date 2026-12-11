@@ -734,14 +734,12 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
         }
         const requested = Queue.offer(reads, undefined).pipe(Effect.asVoid);
         if (!started) return requested;
-        const setLatest = (catalog: ReadonlyArray<OpenCode2Model> | undefined) =>
-          Effect.suspend(() =>
-            following === watching ? SubscriptionRef.set(latest, catalog) : Effect.void,
-          );
         const rereadAll = Effect.suspend(() =>
           Effect.forEach(
             [
-              ...(watching.machine ? [reread(watching.machine, setLatest)] : []),
+              ...(watching.machine
+                ? [reread(watching.machine, (catalog) => SubscriptionRef.set(latest, catalog))]
+                : []),
               ...Array.from(watching.directories, ([cwd, watched]) =>
                 reread(watched, () => Queue.offer(rescans, cwd)),
               ),
@@ -757,7 +755,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             ? Effect.void
             : reread(
                 machine,
-                setLatest,
+                (catalog) => SubscriptionRef.set(latest, catalog),
                 readSettledOpenCode2Catalog(machine.read, environment).pipe(
                   Effect.map(Option.getOrElse((): ReadonlyArray<OpenCode2Model> => [])),
                 ),
@@ -776,7 +774,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             ),
           ),
           // Unwatched, a catalog kept from an earlier server would override every later check.
-          Effect.catch(() => setLatest(undefined)),
+          Effect.catch(() => SubscriptionRef.set(latest, undefined)),
           Effect.scoped,
           Effect.ensuring(
             Effect.sync(() => {
@@ -797,23 +795,12 @@ export const withOpenCode2Catalog = (
   snapshot: ServerProvider,
   settings: Pick<OpenCodeSettings, "customModels">,
   catalog: ReadonlyArray<OpenCode2Model>,
-  options?: { readonly freeOnly?: boolean },
 ): ServerProvider =>
   snapshot.version === null || snapshot.status === "error" || snapshot.status === "disabled"
     ? snapshot
     : {
         ...snapshot,
         status: "ready",
-        auth:
-          options?.freeOnly === true && snapshot.auth.status !== "authenticated"
-            ? {
-                ...snapshot.auth,
-                status: "authenticated",
-                type: "opencode-free",
-                label: "Free models",
-                canLogout: false,
-              }
-            : snapshot.auth,
         message: openCode2ReadyMessage(snapshot.version, catalog.length),
         models: openCode2ProviderModels(settings, catalog),
       };
@@ -963,7 +950,8 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
     installed: true,
     version,
     status,
-    auth: { status: status === "ready" ? ("authenticated" as const) : ("unknown" as const) },
+    // Free models need no account, so a model list says nothing about sign-in.
+    auth: { status: "unknown" as const },
     message,
   });
   if (result._tag === "Failure") {

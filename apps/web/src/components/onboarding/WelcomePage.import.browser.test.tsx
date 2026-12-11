@@ -551,7 +551,7 @@ async function openCodeReady(provider: Partial<ServerProvider>) {
   });
 }
 
-const freeAuth = { status: "authenticated", type: "opencode-free", label: "Free models" } as const;
+const freeAuth = { status: "unknown", type: "opencode-free", label: "Free models" } as const;
 
 it("Start free opens a thread on a free OpenCode model and keeps saved import picks", async () => {
   using _now = setupFreeStart();

@@ -181,10 +181,9 @@ export declare class T3UIKit extends HybridObject {
   prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
 
   /**
-   * An alert of secret fields that stay out of autofill, suggestions and password saving.
-   * Resolves the values in field order, or undefined when cancelled. Blank values are allowed so
-   * callers can validate required fields and support optional secrets. The fields are emptied
-   * before the alert closes.
+   * An alert of secret fields that stay out of autofill, suggestions and password saving; its
+   * action is enabled once every field has a value. Resolves the values in field order, or
+   * undefined when cancelled. The fields are emptied before the alert closes.
    */
   promptSecrets(
     title: string,

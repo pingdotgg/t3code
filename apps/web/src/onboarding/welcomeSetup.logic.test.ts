@@ -98,10 +98,16 @@ describe("welcomeSetupStep", () => {
     expect(step({ ...notInstalled, setup: { canInstall: false, canAuthenticate: true } })).toBe(
       "done",
     );
-    // A check that timed out on an installed CLI still gets a sign-in.
-    expect(step({ status: "error", auth: { status: "unknown" }, setup: CAN_SET_UP })).toBe(
-      "signIn",
-    );
+    // Claude Code and Codex report a missing sign-in. A failed check may be a working API key, so
+    // it keeps its message; Antigravity verifies credentials only on first use.
+    const unverified = {
+      status: "warning",
+      auth: { status: "unknown" },
+      setup: CAN_SET_UP,
+    } as const;
+    expect(step(unverified)).toBe("done");
+    expect(step({ ...unverified, driver: ProviderDriverKind.make("claudeAgent") })).toBe("done");
+    expect(step({ ...unverified, driver: ProviderDriverKind.make("antigravity") })).toBe("signIn");
     // Signed in from its home files with the binary gone: the installer.
     expect(step({ installed: false, status: "error", setup: CAN_SET_UP })).toBe("install");
   });
@@ -262,7 +268,6 @@ describe("agentSetupSteps", () => {
   it("keeps install current until the CLI is installed, with the sign-in to come", () => {
     expect(steps("install", null)).toEqual({ kinds: ["install", "signIn"], current: 0 });
     expect(steps("turnOn", null).current).toBe(0);
-    // OpenCode ships free models out of the box, so install-only mode omits the sign-in step.
     expect(
       agentSetupSteps({
         phase: "install",
@@ -275,18 +280,6 @@ describe("agentSetupSteps", () => {
     // Already installed: install is done and the sign-in is current.
     expect(steps("signIn", null)).toEqual({ kinds: ["install", "signIn"], current: 1 });
     expect(steps("signIn", auth({ phase: "failed", message: "Expired." })).current).toBe(1);
-    expect(
-      agentSetupSteps({
-        phase: "signIn",
-        auth: auth({ phase: "waiting", message: "Waiting for OpenCode Zen authorization…" }),
-        marks: NO_SETUP_MARKS,
-        canAuthenticate: true,
-      }).steps[1],
-    ).toEqual({
-      kind: "signIn",
-      status: "starting",
-      message: "Waiting for OpenCode Zen authorization…",
-    });
     expect(steps("done", null).current).toBe(2);
   });
 

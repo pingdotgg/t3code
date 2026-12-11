@@ -26,8 +26,8 @@ export function isProviderReadyForPrompt(provider: ServerProvider): boolean {
 
 /**
  * The OpenCode instance that can start a user on its free models without an account, or null when
- * there is none or it cannot be set up here (such as an OpenCode 1 install that blocks the managed
- * one). The managed policy decides earlier whether OpenCode is listed at all.
+ * there is none or it cannot be set up here. The managed policy decides earlier whether OpenCode is
+ * listed at all.
  */
 export function freeStartProvider(providers: ReadonlyArray<ServerProvider>): ServerProvider | null {
   return (
@@ -51,13 +51,9 @@ export function freeStartModel(provider: ServerProvider): string | null {
   return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? null;
 }
 
-/** Ready and signed in or free, yet with no free model to open a thread on. */
+/** Ready, yet with no free model to open a thread on. */
 export function freeModelsUnavailable(provider: ServerProvider): boolean {
-  return (
-    isProviderReadyForPrompt(provider) &&
-    provider.auth.status === "authenticated" &&
-    freeStartModel(provider) === null
-  );
+  return isProviderReadyForPrompt(provider) && freeStartModel(provider) === null;
 }
 
 /** Ready for a prompt with a model to take it on: OpenCode's free models can be none at all. */
@@ -70,7 +66,7 @@ export function canStartChat(provider: ServerProvider): boolean {
 
 /**
  * The host tool an agent's install needs but the host lacks, or null. The vendors' install
- * scripts download with curl; OpenCode's managed install does not.
+ * scripts download with curl.
  */
 export function installBlockedBy(
   provider: ServerProvider,
