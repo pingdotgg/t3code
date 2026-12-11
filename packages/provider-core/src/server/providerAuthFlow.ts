@@ -115,10 +115,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     credentialGeneration += 1;
     return closeAll(startingSessions);
   });
-  const notifyExternalChange = stopStartingSessions.pipe(
-    Effect.andThen(PubSub.publish(externalChanges, undefined)),
-    Effect.asVoid,
-  );
+  const notifyExternalChange = PubSub.publish(externalChanges, undefined).pipe(Effect.asVoid);
   // A successful operation releases sessions itself. A cancelled or failed login must still
   // honor an outside account change observed while waiting for the user.
   let pendingExternalChange = false;
@@ -249,9 +246,9 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
     credentialGeneration: Effect.sync(() => credentialGeneration),
     externalChanges: Stream.fromPubSub(externalChanges),
     reportExternalChange: Effect.suspend(() => {
-      if (operation === "idle") return notifyExternalChange;
+      if (operation === "idle") return Effect.andThen(stopStartingSessions, notifyExternalChange);
       pendingExternalChange = true;
-      return Effect.void;
+      return stopStartingSessions;
     }),
     withAccess: (task) =>
       Effect.uninterruptibleMask((restore) =>
