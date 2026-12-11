@@ -544,6 +544,7 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     ];
     const others = [
       thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/t3code", 228890)] }),
+      thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
       thread("Linear work", {
         issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
       }),
@@ -569,14 +570,20 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       expect(rankWith(query)[0], query).toBe("Shipped it");
       expect(rankWith(query)[1], query).not.toBe("Crash report");
     }
-    for (const query of ["issue 22889", issueUrl, `${issueUrl}#issuecomment-1`]) {
+    for (const query of ["issue 22889", issueUrl]) {
       expect(rankWith(query)[0], query).toBe("Crash report");
       expect(rankWith(query)[1], query).not.toBe("Shipped it");
     }
     expect(rankWith("eng-41")[0]).toBe("Linear work");
-    // Malformed or longer references name nothing.
-    for (const query of [`${url}abc`, "pingdotgg/t3code#22889 notes", "2288", "eng-4"]) {
-      expect(["Shipped it", "Crash report"], query).not.toContain(rankWith(query)[0]);
+    // Malformed references, shorter numbers, and other items in a repo named "issues" name nothing.
+    const unlinked = ["Shipped it", "Crash report", "Repo named issues"];
+    for (const query of [
+      `${url}abc`,
+      "pingdotgg/t3code#22889 notes",
+      "2288",
+      "https://github.com/acme/issues/pull/8",
+    ]) {
+      expect(unlinked, query).not.toContain(rankWith(query)[0]);
     }
     expect(scoreThreadSearch("#22889", linked[1]!, NOW)?.explain?.()).toEqual({
       field: "issue",

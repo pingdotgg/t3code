@@ -1383,13 +1383,18 @@ function matchReference(
 }
 
 // A link without its scheme and anything past the item: ".../pull/12/files?w=1" is ".../pull/12".
+// The last item route wins, so an owner or repo named "issues" is not cut.
 const canonicalLink = (link: string) => {
   const bare = link
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/[?#].*$/, "")
     .replace(/\/+$/, "");
-  return /^.*?\/(?:pull|issues?|merge_requests)\/[^/]+/.exec(bare)?.[0] ?? bare;
+  return (
+    /^.*\/(?:pulls?|pull-requests|issues?|merge_requests)\/(?:\d+|[a-z][a-z0-9]*-\d+)(?=\/|$)/.exec(
+      bare,
+    )?.[0] ?? bare
+  );
 };
 
 type LinkedItemQuery =
@@ -1403,7 +1408,8 @@ let lastLinkedItemQuery:
 
 /**
  * What a query names when it is a pull request or issue as a whole: a number with or without
- * "#", "pr", or "issue"; a key ("ENG-12"); "owner/repo#12"; or a link. Anything else is null.
+ * "#", "pr", or "issue"; a key ("ENG-12"); "owner/repo#12" or "group/sub/repo#12"; or a link.
+ * Anything else is null.
  */
 function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
   if (lastLinkedItemQuery?.query === normalizedQuery) return lastLinkedItemQuery.parsed;
@@ -1413,9 +1419,9 @@ function parseLinkedItemQuery(normalizedQuery: string): LinkedItemQuery | null {
     ? { ...(number[1] ? { kind: number[1] === "issue" ? "issue" : "pr" } : {}), key: number[2]! }
     : /^[a-z][a-z0-9]*-\d+$/.test(query)
       ? { kind: "issue", key: query }
-      : /^[\w.-]+\/[\w.-]+#\d+$/.test(query)
+      : /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(query)
         ? { scoped: query }
-        : /^(?:https?:\/\/)?[^\s/]+\.[^\s/]+\/\S+$/.test(query)
+        : /^(?:https?:\/\/[^\s/]+|[^\s/]+\.[^\s/]+)\/\S+$/.test(query)
           ? { link: canonicalLink(query) }
           : null;
   lastLinkedItemQuery = { query: normalizedQuery, parsed };
