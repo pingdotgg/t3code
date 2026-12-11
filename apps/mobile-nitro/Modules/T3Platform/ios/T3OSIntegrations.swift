@@ -54,6 +54,23 @@ enum T3AppGroupStore {
     "t3.widget.\(kind).expiries"
   }
 
+  static func hasInstalledWidget(kind: String) async -> Bool {
+    #if canImport(WidgetKit)
+    return await withCheckedContinuation { continuation in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let widgets):
+          continuation.resume(returning: widgets.contains { $0.kind == kind })
+        case .failure:
+          continuation.resume(returning: true)
+        }
+      }
+    }
+    #else
+    return true
+    #endif
+  }
+
   static func setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: [Double]) {
     let shouldPublish: Bool = lock.withLock {
       if lastPublishedJsonByKind[kind] == json { return false }

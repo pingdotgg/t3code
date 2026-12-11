@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Host-side video analysis shells out to ffmpeg.
+// oxlint-disable effecttsgo/node-builtin-import -- Host-side video analysis shells out to ffmpeg.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
