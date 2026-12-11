@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 
@@ -329,7 +330,7 @@ const RecorderEnv = Config.all({
   T3_FX_BIN: Config.String("T3_FX_BIN").pipe(Config.option, Config.map(Option.getOrUndefined)),
   HOME: Config.String("HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   USER: Config.String("USER").pipe(Config.option, Config.map(Option.getOrUndefined)),
-  AI_GATEWAY_API_KEY: Config.String("AI_GATEWAY_API_KEY").pipe(
+  AI_GATEWAY_API_KEY: Config.Redacted("AI_GATEWAY_API_KEY").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
@@ -442,11 +443,9 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
   );
   const result = yield* runOrchestratorV2Scenario(scenario, { afterSteps: waitForFxIdle }).pipe(
     Effect.provide(
-      ProviderReplayHarness.layerWithRegistry(
-        scenario,
-        layerRegistry,
-        variant.runContinuationWorker === true ? { runContinuationWorker: true } : {},
-      ),
+      ProviderReplayHarness.layerWithRegistry(scenario, layerRegistry, {
+        settings: ProviderReplayHarness.enabledInstanceSettings(variant),
+      }),
     ),
     provideDeterministicTestRuntime,
     Effect.scoped,
@@ -492,7 +491,7 @@ const recordScenario = Effect.fn("recordFxScenario")(function* (fixtureName: str
         skillNames: yield* readUserSkillNames(home),
         ...(recorderEnv.AI_GATEWAY_API_KEY === undefined
           ? {}
-          : { gatewayApiKey: recorderEnv.AI_GATEWAY_API_KEY }),
+          : { gatewayApiKey: Redacted.value(recorderEnv.AI_GATEWAY_API_KEY) }),
         runtimeInstructions: buildRuntimeInstructions({
           harness: "fx",
           model: variant.modelSelection.model,
