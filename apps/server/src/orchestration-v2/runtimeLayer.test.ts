@@ -12852,21 +12852,13 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           snoozedUntil: wakeAt,
         });
         yield* orchestrator.dispatch(resume!);
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
-        yield* TestClock.adjust("1 minute");
-        const current = (yield* orchestrator.getShellSnapshot()).threads.find(
-          (thread) => thread.id === threadId,
-        )!;
-        const freshResume = limitRecoveryCommand(
-          current,
-          true,
-          DateTime.toEpochMillis(yield* DateTime.now),
+        yield* orchestrator.dispatch(resume!);
+        const current = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          current.runs.map((row) => row.status),
+          ["failed", "starting"],
         );
-        assert.isNotNull(freshResume);
-        assert.notEqual(freshResume!.commandId, resume!.commandId);
-        yield* orchestrator.dispatch(freshResume!);
-        yield* orchestrator.dispatch(freshResume!);
-        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+        assert.equal(DateTime.formatIso(current.thread.snoozedUntil!), wakeAt);
       }
       if (scenario === "expired-snooze") {
         const staleSnooze = yield* orchestrator

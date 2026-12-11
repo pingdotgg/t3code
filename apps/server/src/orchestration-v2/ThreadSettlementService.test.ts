@@ -196,6 +196,26 @@ describe("isAutoSettlementCandidate", () => {
         NOW_MS,
       ),
     ).toBe(true);
+    const limited = shell({
+      ...snoozed,
+      status: "failed",
+      latestRunId: RunId.make("run-limited"),
+      latestRunCompletedAt: at(-30 * 60 * 1_000),
+    });
+    const recovery = {
+      runId: RunId.make("run-limited"),
+      resetAt: DateTime.formatIso(at(1)),
+      autoResume: true,
+    };
+    expect(ThreadSettlementService.isSnoozed({ ...limited, limitRecovery: recovery }, NOW_MS)).toBe(
+      true,
+    );
+    expect(
+      ThreadSettlementService.isSnoozed(
+        { ...limited, limitRecovery: { ...recovery, autoResume: false } },
+        NOW_MS,
+      ),
+    ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
     ).toBe(false);
