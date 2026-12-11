@@ -54,17 +54,21 @@ function connect(
 it("drains ordered PCM before finishing and replaces tentative hypotheses", async () => {
   const { socket, stream, onText } = connect(new Float32Array([0.1]));
   stream.feed(new Float32Array([0.2]));
+  stream.feed(new Float32Array([0.3]));
   const final = stream.finish();
+  // Two frames are in flight; the third and finish wait for the window.
   expect(socket.sent).toHaveLength(2);
   socket.receive({ type: "update", revision: 1, text: { committed: "hello ", tentative: "were" } });
-  expect(socket.sent).toHaveLength(2);
-  expect(new Float32Array((socket.sent[1] as Uint8Array).slice().buffer)[0]).toBeCloseTo(0.2);
+  expect(new Float32Array((socket.sent[2] as Uint8Array).slice().buffer)[0]).toBeCloseTo(0.3);
+  // Finish follows the last frame at once rather than after its acknowledgement.
+  expect(socket.sent[3]).toBe('{"type":"finish"}');
   socket.receive({
     type: "update",
     revision: 2,
     text: { committed: "hello ", tentative: "world" },
   });
-  expect(socket.sent[2]).toBe('{"type":"finish"}');
+  socket.receive({ type: "update", revision: 3, text: null });
+  expect(socket.sent).toHaveLength(4);
   expect(onText.mock.calls.map(([text]) => text)).toEqual([
     { committed: "hello ", tentative: "were" },
     { committed: "hello ", tentative: "world" },
