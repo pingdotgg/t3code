@@ -35,6 +35,9 @@ const toggleVariants = cva(
   },
 );
 
+const forcedColorsPressedClassName =
+  "forced-colors:data-pressed:bg-[Highlight]! forced-colors:data-pressed:text-[HighlightText]! forced-colors:data-pressed:forced-color-adjust-none forced-colors:data-pressed:[&_*]:text-[HighlightText]!";
+
 function Toggle({
   className,
   variant,
@@ -43,7 +46,7 @@ function Toggle({
 }: TogglePrimitive.Props & VariantProps<typeof toggleVariants>) {
   return (
     <TogglePrimitive
-      className={cn(toggleVariants({ className, size, variant }))}
+      className={cn(toggleVariants({ className, size, variant }), forcedColorsPressedClassName)}
       data-slot="toggle"
       {...props}
     />
