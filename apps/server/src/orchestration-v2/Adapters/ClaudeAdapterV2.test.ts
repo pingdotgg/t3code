@@ -5443,46 +5443,77 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
 
-    it.effect("asks for a new member start after a workflow ends and starts again", () =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
-        yield* startTurn(harness, 1);
-        const canUseTool = harness.getOpenedOptions()!.canUseTool;
-        const workflowTask = {
-          task_id: "task-approval-workflow",
-          tool_use_id: "toolu-approval-workflow",
-          task_type: "local_workflow",
-          workflow_name: "review",
-        };
-        const memberStarted = (uuid: number) =>
-          taskFrame("task_progress", uuid, {
-            ...workflowTask,
-            workflow_progress: [
-              { type: "workflow_phase", index: 1, title: "Look" },
-              {
-                type: "workflow_agent",
-                index: 1,
-                state: "start",
-                phaseIndex: 1,
-                label: "A",
-                agentId: "member-a",
-                startedAt: 1,
-              },
-            ],
-          });
-        yield* harness.offerAndWait(taskFrame("task_started", 20, workflowTask));
-        yield* harness.offerAndWait(memberStarted(21));
-        yield* harness.offerAndWait(
-          taskFrame("task_notification", 22, { ...workflowTask, status: "completed" }),
-        );
-        yield* endLaunchTurn(harness);
+    it.effect.each([
+      { when: "while its turn runs", idle: false, ended: "error" },
+      { when: "with no turn running", idle: true, ended: "done" },
+    ])(
+      "asks for a new member start after a workflow ends and starts again $when",
+      ({ idle, ended }) =>
+        Effect.gen(function* () {
+          const harness = yield* makeWakeHarness;
+          yield* startTurn(harness, 1);
+          const canUseTool = harness.getOpenedOptions()!.canUseTool;
+          const workflowTask = {
+            task_id: "task-approval-workflow",
+            tool_use_id: "toolu-approval-workflow",
+            task_type: "local_workflow",
+            workflow_name: "review",
+          };
+          const member = (uuid: number, fields: Record<string, unknown>) =>
+            taskFrame("task_progress", uuid, {
+              ...workflowTask,
+              workflow_progress: [
+                { type: "workflow_phase", index: 1, title: "Look" },
+                { type: "workflow_agent", index: 1, phaseIndex: 1, label: "A", ...fields },
+              ],
+            });
+          const first = { agentId: "member-a", startedAt: 1 };
+          // The next run puts another agent in the same slot, on the same attempt.
+          const second = { agentId: "member-a2", startedAt: 5 };
+          yield* harness.offerAndWait(taskFrame("task_started", 20, workflowTask));
+          yield* harness.offerAndWait(member(21, { ...first, state: "start" }));
+          yield* harness.offerAndWait(
+            member(22, { ...first, state: ended, lastProgressAt: 2, resultPreview: "First" }),
+          );
+          yield* harness.offerAndWait(
+            taskFrame("task_notification", 23, { ...workflowTask, status: "completed" }),
+          );
+          if (idle) yield* endLaunchTurn(harness);
 
-        // With no turn running, the start of the workflow says nothing about its members.
-        yield* harness.offerAndWait(taskFrame("task_started", 23, workflowTask));
-        yield* denied(harness, canUseTool, { agentID: "member-a" });
-        yield* harness.offerAndWait(memberStarted(24));
-        assert.isDefined((yield* ask(harness, canUseTool, { agentID: "member-a" })).pending);
-      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+          // The start of the workflow says nothing about its members, however often Claude sends it.
+          for (const uuid of [24, 25]) {
+            yield* harness.offerAndWait(taskFrame("task_started", uuid, workflowTask));
+            yield* denied(harness, canUseTool, { agentID: "member-a" });
+            yield* denied(harness, canUseTool, { agentID: "member-a2" });
+          }
+          yield* harness.offerAndWait(member(26, { ...second, state: "start" }));
+          yield* denied(harness, canUseTool, { agentID: "member-a" });
+          const next = yield* ask(harness, canUseTool, { agentID: "member-a2" });
+          assert.isDefined(next.pending, "the member that ended in this slot held the new one");
+          yield* harness.runtime.respondToRuntimeRequest({
+            requestId: next.pending!.runtimeRequest.id,
+            decision: "accept",
+          });
+          assert.equal((yield* Fiber.join(next.answer))?.behavior, "allow");
+
+          yield* harness.offerAndWait(
+            member(27, { ...second, state: "done", lastProgressAt: 6, resultPreview: "Second" }),
+          );
+          // Within one run, a late frame does not start a member that ended.
+          yield* harness.offerAndWait(member(28, { ...second, state: "start" }));
+          yield* denied(harness, canUseTool, { agentID: "member-a2" });
+          const memberThreadId = workflowMemberEvents(harness.events, 1).at(-1)?.subagent
+            .childThreadId;
+          assert.deepEqual(
+            threadMessages(harness.events, memberThreadId).flatMap(({ message }) =>
+              message.role === "assistant" ? [message.text] : [],
+            ),
+            ["First", "Second"].map(
+              (answer) => `Partial answer from workflow progress:\n\n${answer}`,
+            ),
+            "the new member's answer replaced the earlier one or never showed",
+          );
+        }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
 
     it.effect("ties each workflow request to the member that progress reports running", () =>
