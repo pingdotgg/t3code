@@ -7,7 +7,6 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { msg, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
-import Pdf from "react-native-pdf-jsi";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
@@ -15,6 +14,11 @@ import { m } from "../i18n/messages";
 import { tryOpenExternalUrl } from "../lib/openExternalUrl";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
+
+const pdfLoadErrorMessage = (cause: unknown) =>
+  cause instanceof Error
+    ? (errorDisplayMessage(cause, m) ?? cause.message)
+    : m(msg("The PDF could not be loaded."));
 
 const preparedPdfAtom = Atom.family((uri: string) =>
   Atom.make(
@@ -34,10 +38,7 @@ const preparedPdfAtom = Atom.family((uri: string) =>
           });
           return prepared;
         },
-        catch: (cause) =>
-          cause instanceof Error
-            ? (errorDisplayMessage(cause, m) ?? cause.message)
-            : m(msg("The PDF could not be loaded.")),
+        catch: pdfLoadErrorMessage,
       }).pipe(
         Effect.filterOrElse(
           (file) => file !== null,
@@ -46,6 +47,17 @@ const preparedPdfAtom = Atom.family((uri: string) =>
         Effect.interruptible,
       ),
       (file) => Effect.sync(file.dispose),
+    ).pipe(
+      // Defer react-native-pdf-jsi (including PDFCompressor) until a PDF is ready to render.
+      Effect.flatMap((file) =>
+        Effect.tryPromise({
+          try: async () => {
+            const { default: Pdf } = await import("react-native-pdf-jsi");
+            return { file, Pdf };
+          },
+          catch: pdfLoadErrorMessage,
+        }),
+      ),
     ),
   ).pipe(Atom.withLabel(`android-pdf-preview:${uri}`)),
 );
@@ -94,7 +106,8 @@ function PdfPreviewSession(props: {
   };
   // A render failure belongs to the downloaded copy that failed; Retry replaces it.
   const [unrenderable, setUnrenderable] = useState<unknown>(null);
-  const file = prepared._tag === "Success" && !prepared.waiting ? prepared.value : null;
+  const ready = prepared._tag === "Success" && !prepared.waiting ? prepared.value : null;
+  const file = ready?.file ?? null;
   const [challenge, setChallenge] = useState<{ file: typeof file; incorrect: boolean } | null>(
     null,
   );
@@ -117,9 +130,10 @@ function PdfPreviewSession(props: {
       </View>
     );
   }
-  if (localUri === null || retrying)
+  if (ready === null || localUri === null || retrying)
     return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
 
+  const Pdf = ready.Pdf;
   return (
     <View className="flex-1 bg-card">
       {challenge !== null && challenge.file === file ? (
