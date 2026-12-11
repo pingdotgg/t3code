@@ -239,6 +239,8 @@ export function computeThreadMoveAvailability(input: {
     .slice(0, orderedIds.length);
   const currentKeys = orderedIds.map((id) => keysById.get(id) ?? null);
   const writableRow = orderedIds.map((id) => writableIds.has(id));
+  const keyedPositions = currentKeys.flatMap((key, position) => (key === null ? [] : [position]));
+  const [lastKeyed = -1, priorKeyed = -1] = keyedPositions.slice(-2).reverse();
   let baselineWrites = 0;
   let baselineUnwritableWrites = 0;
   for (let position = 0; position < orderedIds.length; position += 1) {
@@ -295,7 +297,11 @@ export function computeThreadMoveAvailability(input: {
       const afterId = afterIndex >= orderedIds.length ? null : (orderedIds[afterIndex] ?? null);
       const beforeKey = beforeId === null ? null : (keysById.get(beforeId) ?? null);
       const afterKey = afterId === null ? null : (keysById.get(afterId) ?? null);
-      if ((beforeId === null || beforeKey != null) && (afterId === null || afterKey != null)) {
+      const keyedBelow = (lastKeyed === index ? priorKeyed : lastKeyed) >= afterIndex;
+      if (
+        (beforeId === null || beforeKey != null) &&
+        (afterId === null || afterKey != null || (beforeKey != null && !keyedBelow))
+      ) {
         const key = fastPathKey(beforeKey, afterKey);
         if (key !== null) return true;
       }

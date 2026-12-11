@@ -207,7 +207,11 @@ export function planPinnedReorder(input: {
   const beforeKey = beforeId != null ? (keysById.get(beforeId) ?? null) : null;
   const afterKey = afterId != null ? (keysById.get(afterId) ?? null) : null;
   const beforeUsable = beforeId === null || beforeKey != null;
-  const afterUsable = afterId === null || afterKey != null;
+  // Keyless pins list after every keyed one, so a key just above them needs no upper bound.
+  const afterUsable =
+    afterId === null ||
+    afterKey != null ||
+    (beforeKey != null && orderedIds.slice(movedIndex + 1).every((id) => keysById.get(id) == null));
   const between = (before: string | null, after: string | null) => {
     const lower = before === null && topKey && (after === null || topKey < after) ? topKey : before;
     let key = pinOrderKeyBetween(lower, after);
