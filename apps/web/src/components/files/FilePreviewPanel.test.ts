@@ -1159,14 +1159,14 @@ describe("document preview contents", () => {
         "one.xhtml",
         `<html><body>
           <audio id="direct" src="data:audio/wav;base64,${wav}"></audio>
-          <audio id="source"><source src="data:audio/x-wav;base64,${wav}" type="audio/x-wav"/><source src='data:audio/ogg; codecs="opus";base64,${ogg}'/><source src="data:audio/webm;base64,${webm}"/><source src="data:audio/mp3;base64,${mp3}"/><source src="data:audio/mpeg;base64,${mp3Frame}"/><source src="data:audio/x-m4a;base64,${m4a}"/><source src="data:audio/wav;base64,${webp}"/><source src="data:audio/wav;base64,${mp4}"/><source src="data:text/html;base64,PGI+eDwvYj4="/><source src="data:audio/wav,RIFF0000WAVE"/></audio>
+          <audio id="source"><source src="data:audio/x-wav;base64,${wav}" type="audio/wave"/><source src='data:audio/ogg; codecs="opus";base64,${ogg}'/><source src="data:audio/webm;base64,${webm}"/><source src="data:audio/mp3;base64,${mp3}"/><source src="data:audio/mpeg;base64,${mp3Frame}"/><source src="data:audio/x-m4a;base64,${m4a}"/><source src="data:audio/wav;base64,${webp}"/><source src="data:audio/wav;base64,${mp4}"/><source src="data:text/html;base64,PGI+eDwvYj4="/><source src="data:audio/wav,RIFF0000WAVE"/></audio>
           <video id="clip" src="data:video/mp4;codecs=avc1.42E01E%2Cmp4a.40.2;base64,${mp4}"><source src="data:video/webm;base64,${webm}"/></video>
         </body></html>`,
       );
     const page = await (await openEpub(archive)).page(0);
     expect(page.assets).toHaveLength(9);
     expect(page.html).toContain(`<audio id="direct" src="${page.assets[0]}" controls></audio>`);
-    expect(page.html).toContain(`<source type="audio/x-wav" src="${page.assets[1]}">`);
+    expect(page.html).toContain(`<source type="audio/wav" src="${page.assets[1]}">`);
     expect(page.html).toContain(
       `<video id="clip" src="${page.assets[7]}" controls playsinline><source src="${page.assets[8]}"></video>`,
     );
