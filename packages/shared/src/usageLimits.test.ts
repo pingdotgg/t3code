@@ -808,12 +808,13 @@ describe("pools", () => {
       now,
     );
     expect(untimed[0]?.windows[0]?.pace).toBe("on");
+    // a's last 10% fits before its reset and b's 30% before b's, so no quota is lost.
     expect(session).toMatchObject({
       id: "five_hour",
       remainingPercent: 40,
       usedPercent: 60,
-      pace: "under",
-      paceRemainingPercent: 30,
+      pace: "on",
+      paceRemainingPercent: 20,
     });
     expect(
       session?.resets.map((reset) => [reset.member.account.key, reset.restoresPercent]),
@@ -891,6 +892,78 @@ describe("pools", () => {
         );
         expect(pooled?.windows[0]).toMatchObject({ usedPercent: used, remainingPercent: left });
       }
+    }
+
+    for (const { members, pace, floor } of [
+      // A hub that drains accounts in reset order leaves the later one untouched at even pace.
+      {
+        members: [
+          { ...weekly, usedPercent: 0, resetsAt: "2026-09-08T18:00:00.000Z" },
+          { ...weekly, usedPercent: 50, resetsAt: "2026-09-05T06:00:00.000Z" },
+        ],
+        pace: "on",
+        floor: 25,
+      },
+      {
+        members: [
+          { ...weekly, usedPercent: 0, resetsAt: "2026-09-07T12:00:00.000Z" },
+          { ...weekly, usedPercent: 0, resetsAt: "2026-09-04T00:00:00.000Z" },
+        ],
+        pace: "under",
+        floor: 7,
+      },
+      // Quota that expires tomorrow cannot carry the pool to the other account's reset.
+      {
+        members: [
+          { ...weekly, usedPercent: 20, resetsAt: "2026-09-04T12:00:00.000Z" },
+          { ...weekly, usedPercent: 100, resetsAt: "2026-09-09T12:00:00.000Z" },
+        ],
+        pace: "ahead",
+        floor: 61,
+      },
+      // The five-hour member refills three times before the daily one resets.
+      {
+        members: [
+          { ...window, usedPercent: 0, resetsAt: "2026-09-03T13:40:00.000Z" },
+          {
+            ...window,
+            usedPercent: 0,
+            windowDurationMins: 1440,
+            resetsAt: "2026-09-04T04:40:00.000Z",
+          },
+        ],
+        pace: "under",
+        floor: 51,
+      },
+      // A reset that already passed leaves a stale reading, so the pool waits for a fresh one.
+      {
+        members: [
+          { ...weekly, usedPercent: 50, resetsAt: "2026-09-06T00:00:00.000Z" },
+          { ...weekly, usedPercent: 100, resetsAt: "2026-09-02T12:00:00.000Z" },
+        ],
+        pace: null,
+        floor: null,
+      },
+    ] as const) {
+      const [pooled] = collectLimitPools(
+        members.map((member, index) => ({
+          key: `drained-${index}`,
+          driver: claude,
+          displayName: `Drained ${index}`,
+          email: undefined,
+          plan: undefined,
+          accentColor: undefined,
+          environments: [],
+          sourceLabel: null,
+          redeem: null,
+          limits: {
+            checkedAt,
+            windows: [member],
+          },
+        })),
+        now,
+      );
+      expect(pooled?.windows[0]).toMatchObject({ pace, paceRemainingPercent: floor });
     }
   });
 });

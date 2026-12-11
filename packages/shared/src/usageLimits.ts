@@ -798,18 +798,23 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
       ) / totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
-    const timed = members.flatMap((m) => {
-      const share = elapsedShare(m.window, now);
-      return share === null
-        ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
-    });
-    const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
-    const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
-    const meanElapsed =
-      timed.length > 0
-        ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
-        : null;
+    const timedPace = poolPace(
+      members.flatMap((m) => {
+        const resetAt = resetMillis(m.window);
+        const minutes = m.window.windowDurationMins;
+        return resetAt === null || minutes === undefined || minutes <= 0
+          ? []
+          : [
+              {
+                usedPercent: m.window.usedPercent,
+                weight: weightOf.get(m)!,
+                resetAt,
+                durationMs: minutes * MINUTE,
+              },
+            ];
+      }),
+      now,
+    );
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
@@ -836,8 +841,8 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       ),
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
-      pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
-      paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      pace: timedPace?.pace ?? null,
+      paceRemainingPercent: timedPace?.floorPercent ?? null,
       resets,
     };
   });
@@ -898,6 +903,60 @@ function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
   if (gap > 5) return "ahead";
   if (gap < -5) return "under";
   return "on";
+}
+
+interface TimedShare {
+  readonly usedPercent: number;
+  readonly weight: number;
+  readonly resetAt: number;
+  readonly durationMs: number;
+}
+
+// Pooled quota is spendable from any member until that member's reset discards it. Spending at the
+// pool's sustainable rate, soonest-expiring first, until every member has reset: the pool is ahead
+// when it runs dry and under when quota expires unspent. One member reduces to paceOf.
+function poolPace(shares: readonly TimedShare[], now: number) {
+  // A passed reset leaves a stale reading; judge pace again once the member reports.
+  if (shares.length === 0 || shares.some((share) => share.resetAt <= now)) return null;
+  const totalWeight = shares.reduce((sum, share) => sum + share.weight, 0);
+  const members = shares.map((share) => {
+    const capacity = (share.weight * 100) / totalWeight;
+    return {
+      capacity,
+      durationMs: share.durationMs,
+      balance: (capacity * (100 - share.usedPercent)) / 100,
+      resetAt: Math.min(share.resetAt, now + share.durationMs),
+    };
+  });
+  const rate = members.reduce((sum, member) => sum + member.capacity / member.durationMs, 0);
+  const left = members.reduce((sum, member) => sum + member.balance, 0);
+  const horizon = Math.max(...members.map((member) => member.resetAt));
+  let time = now;
+  let refilled = 0;
+  let floor = 0;
+  let short = 0;
+  let wasted = 0;
+  for (;;) {
+    members.sort((a, b) => a.resetAt - b.resetAt);
+    const next = members[0]!;
+    if (next.resetAt > horizon) break;
+    let need = rate * (next.resetAt - time);
+    for (const member of members) {
+      const spent = Math.min(member.balance, need);
+      member.balance -= spent;
+      need -= spent;
+    }
+    short += need;
+    floor = Math.max(floor, rate * (next.resetAt - now) - refilled);
+    wasted += next.balance;
+    refilled += next.capacity;
+    time = next.resetAt;
+    next.balance = next.capacity;
+    next.resetAt += next.durationMs;
+  }
+  const pace: LimitPace = short > 5 ? "ahead" : wasted > 5 ? "under" : "on";
+  // The mark sits below the reading by the slack the pool can spend, or above it by its shortfall.
+  return { pace, floorPercent: Math.round(Math.min(100, short > 0 ? left + short : floor)) };
 }
 
 /** One redeemable reset as clients offer it; `input` already names the chosen credit. */
