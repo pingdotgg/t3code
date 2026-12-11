@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import type { Form, Integration } from "@opencode/client/effect";
 import {
   ProviderSetupError,
@@ -9,8 +11,9 @@ import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 
-import type * as OpenCode2Server from "./OpenCode2Server.ts";
+import * as OpenCode2Server from "./OpenCode2Server.ts";
 
 /**
  * Sign-in asks the OpenCode 2 server which integrations it knows and runs their connect flows, so
@@ -22,6 +25,7 @@ type Field = Form.Fields[number];
 
 const RPC_TIMEOUT = "30 seconds";
 const POLL_INTERVAL = "1500 millis";
+const isSetupError = Schema.is(ProviderSetupError);
 // The "Popular" group `opencode auth login` shows first; OpenCode lists the rest by name.
 const POPULAR = [
   "opencode",
@@ -78,26 +82,22 @@ function localAccount(integrations: ReadonlyArray<Integration.Info>) {
     : undefined;
 }
 
-export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (options: {
+export const make = Effect.fn("OpenCode2Auth.make")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   /** Instances that open the same OpenCode data share one sign-in. */
   readonly credentialKey: string;
-  readonly server: OpenCode2Server.OpenCode2Server["Service"];
   readonly locationOf: (connection: OpenCode2Server.OpenCode2Connection) => Location;
   /** Re-probes the provider after its sign-in changed. */
   readonly onChanged: Effect.Effect<void>;
 }) {
-  const failure = (operation: string, detail: string, cause?: unknown) =>
-    new ProviderSetupError({
-      instanceId: options.instanceId,
-      operation,
-      detail,
-      ...(cause === undefined ? {} : { cause }),
-    });
-  const listIntegrations = (connection: OpenCode2Server.OpenCode2Connection) => {
+  const server = yield* OpenCode2Server.OpenCode2Server;
+  const { instanceId } = options;
+  const listIntegrations = Effect.fn("OpenCode2Auth.listIntegrations")(function* (
+    connection: OpenCode2Server.OpenCode2Connection,
+  ) {
     const location = options.locationOf(connection);
     // A cold server can list no integrations. That says nothing about saved accounts.
-    return connection.client.integration.list(location ? { location } : undefined).pipe(
+    return yield* connection.client.integration.list(location ? { location } : undefined).pipe(
       Effect.map((listed) => listed.data),
       Effect.repeat({
         schedule: Schedule.spaced("1 second"),
@@ -105,14 +105,16 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
       }),
       Effect.timeout(RPC_TIMEOUT),
     );
-  };
-  const choices = options.server.withConnection(listIntegrations).pipe(
-    Effect.mapError((cause) =>
-      failure(
-        "methods",
-        "Could not read OpenCode's sign-in methods. Check that OpenCode 2 is running.",
-        cause,
-      ),
+  });
+  const choices = server.withConnection(listIntegrations).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ProviderSetupError({
+          instanceId,
+          operation: "methods",
+          detail: "Could not read OpenCode's sign-in methods. Check that OpenCode 2 is running.",
+          cause,
+        }),
     ),
     Effect.map((integrations) =>
       integrations.flatMap((integration) =>
@@ -147,7 +149,12 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
     const found = (yield* choices).find(({ id }) => id === selectedId);
-    if (!found) return yield* failure("start", "OpenCode no longer offers this sign-in method.");
+    if (!found)
+      return yield* new ProviderSetupError({
+        instanceId,
+        operation: "start",
+        detail: "OpenCode no longer offers this sign-in method.",
+      });
     const { integration, method } = found;
     const integrationID = integration.id;
     const name = integration.name.trim() || integration.id;
@@ -169,7 +176,11 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
         (response) =>
           response.type === "credentials"
             ? Deferred.succeed(submitted, response.values).pipe(Effect.asVoid)
-            : Effect.fail(failure("respond", "Enter the requested values to continue.")),
+            : new ProviderSetupError({
+                instanceId,
+                operation: "respond",
+                detail: "Enter the requested values to continue.",
+              }),
       );
       values = yield* Deferred.await(submitted);
       yield* context.verifying;
@@ -181,22 +192,35 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
       if (!raw) {
         if (field.default !== undefined) answer[field.key] = field.default;
         else if (field.required === true)
-          return yield* failure("respond", `Enter ${field.title ?? field.key} to continue.`);
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "respond",
+            detail: `Enter ${field.title ?? field.key} to continue.`,
+          });
         continue;
       }
       const value = field.type === "string" ? raw : Number(raw);
       if (typeof value === "number" && !Number.isFinite(value))
-        return yield* failure("respond", `${field.title ?? field.key} must be a number.`);
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "respond",
+          detail: `${field.title ?? field.key} must be a number.`,
+        });
       answer[field.key] = value;
     }
     const extra = Object.keys(answer).length > 0 ? { answer } : {};
     const failed = (cause: unknown) =>
-      failure("start", `${name} sign-in failed. Try again.`, cause);
+      new ProviderSetupError({
+        instanceId,
+        operation: "start",
+        detail: `${name} sign-in failed. Try again.`,
+        cause,
+      });
     const call = <A, E>(request: Effect.Effect<A, E>) =>
       request.pipe(Effect.timeout(RPC_TIMEOUT), Effect.mapError(failed));
 
     // OpenCode holds attempts in memory. Keep the server borrowed while the user signs in.
-    yield* options.server
+    yield* server
       .withConnection(
         Effect.fnUntraced(function* (connection) {
           const api = connection.client.integration;
@@ -204,7 +228,12 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
           const target = { integrationID, ...(location ? { location } : {}) };
           if (method.type === "key") {
             const key = values.key?.trim();
-            if (!key) return yield* failure("respond", `${name} requires an API key.`);
+            if (!key)
+              return yield* new ProviderSetupError({
+                instanceId,
+                operation: "respond",
+                detail: `${name} requires an API key.`,
+              });
             return yield* call(api.connect.key({ ...target, key, ...extra }));
           }
           const params = { ...target, methodID: method.id, ...extra };
@@ -222,7 +251,11 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
           if (attempt) {
             const url = URL.parse(attempt.url);
             if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
-              return yield* failure("start", `${name} did not return a sign-in page. Try again.`);
+              return yield* new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: `${name} did not return a sign-in page. Try again.`,
+              });
             }
             const browser = {
               type: "browser",
@@ -251,10 +284,12 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
                 isLoopbackHost(redirect.hostname) &&
                 (context.callbackMode !== "server" || connection.external)
               ) {
-                return yield* failure(
-                  "start",
-                  "This sign-in needs a browser on the OpenCode server. Choose a device code or API key instead.",
-                );
+                return yield* new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail:
+                    "This sign-in needs a browser on the OpenCode server. Choose a device code or API key instead.",
+                });
               }
               const userCode = /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(attempt.instructions)?.[0];
               yield* context.setInteraction(
@@ -262,15 +297,39 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
               );
             }
           }
+          let lastMessage: string | undefined;
           // Completing an already expired code also returns HTTP success.
           const { data } = yield* call(flow.status(request)).pipe(
+            Effect.tap(({ data }) => {
+              if (
+                attempt ||
+                data.status !== "pending" ||
+                !("message" in data) ||
+                typeof data.message !== "string"
+              )
+                return Effect.void;
+              const message = NodeUtil.stripVTControlCharacters(data.message.slice(-16_384)).trim();
+              if (!message || message === lastMessage) return Effect.void;
+              lastMessage = message;
+              // Commands give us free text, including device codes in provider-specific formats.
+              const link = /https?:\/\/[^\s<>"']+/i.exec(message)?.[0];
+              const url = link && URL.parse(link);
+              return context.setInstructions(
+                message,
+                url && url.href.length <= 16_384 ? url.href : undefined,
+              );
+            }),
             Effect.repeat({
               schedule: Schedule.spaced(POLL_INTERVAL),
               while: (result) => result.data.status === "pending",
             }),
           );
           if (data.status !== "complete")
-            return yield* failure("start", `${name} sign-in ${data.status}.`);
+            return yield* new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: `${name} sign-in ${data.status}.`,
+            });
         }, Effect.scoped),
       )
       .pipe(Effect.catchTags({ OpenCodeRuntimeError: (cause) => Effect.fail(failed(cause)) }));
@@ -278,7 +337,7 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
   });
 
   let displayedAccount: ReturnType<typeof localAccount>;
-  const readSignIn = options.server
+  const readSignIn = server
     .withConnection((connection) => {
       return listIntegrations(connection).pipe(
         Effect.map((data) => {
@@ -305,7 +364,7 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
     .pipe(Effect.timeout("5 seconds"));
 
   // A generic sign-out cannot select among accounts or remove keys from a shared server.
-  const logout = options.server
+  const logout = server
     .withConnection(
       Effect.fnUntraced(function* (connection) {
         const id = displayedAccount;
@@ -314,7 +373,11 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
           connection.external ||
           localAccount(yield* listIntegrations(connection)) !== id
         ) {
-          return yield* failure("logout", "Manage these accounts directly in OpenCode.");
+          return yield* new ProviderSetupError({
+            instanceId,
+            operation: "logout",
+            detail: "Manage these accounts directly in OpenCode.",
+          });
         }
         yield* connection.client.credential.remove({ credentialID: id });
       }),
@@ -322,13 +385,20 @@ export const makeOpenCode2Auth = Effect.fn("OpenCode2Auth.make")(function* (opti
     .pipe(
       Effect.timeout(RPC_TIMEOUT),
       Effect.mapError((cause) =>
-        failure("logout", "Manage these accounts directly in OpenCode.", cause),
+        isSetupError(cause)
+          ? cause
+          : new ProviderSetupError({
+              instanceId,
+              operation: "logout",
+              detail: "Manage these accounts directly in OpenCode.",
+              cause,
+            }),
       ),
       Effect.ensuring(options.onChanged),
     );
 
   const controller = yield* ProviderAuthFlow.make({
-    instanceId: options.instanceId,
+    instanceId,
     credentialBinding: { owner: "provider", key: options.credentialKey },
     methods,
     refreshMethodsOnCreate: false,

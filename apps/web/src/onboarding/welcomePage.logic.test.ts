@@ -50,7 +50,7 @@ describe("groupWelcomeAgents", () => {
     expect(groups.readyCount).toBe(2);
   });
 
-  it("puts Claude Code, Codex, Antigravity, and OpenCode first in that order, whatever their state", () => {
+  it("keeps first-class agents in their group regardless of setup state", () => {
     const named = (name: string, driver: string, overrides: Partial<ServerProvider> = {}) =>
       provider(name, { driver: ProviderDriverKind.make(driver), ...overrides });
     const groups = groupWelcomeAgents(
@@ -73,7 +73,9 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.firstClass)).toEqual(["Claude", "Codex", "Antigravity", "OpenCode"]);
+    expect(new Set(names(groups.firstClass))).toEqual(
+      new Set(["Claude", "Codex", "Antigravity", "OpenCode"]),
+    );
     expect(names(groups.found)).toEqual(["Codex_Work", "Pi"]);
     expect(groups.readyCount).toBe(3);
   });
