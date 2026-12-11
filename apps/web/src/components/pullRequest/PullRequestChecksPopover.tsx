@@ -149,6 +149,7 @@ export function PullRequestChecksPopover({
   reference,
   threadRef = null,
   variant = "icon",
+  label,
   className,
   render,
 }: {
@@ -159,6 +160,8 @@ export function PullRequestChecksPopover({
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
   variant?: "icon" | "count" | "summary";
+  /** Words beside the icon, for a list row that states its status instead of only showing it. */
+  label?: React.ReactNode;
   className?: string;
   render?: React.ReactElement;
 }) {
@@ -167,7 +170,7 @@ export function PullRequestChecksPopover({
   const presentation = pullRequestChecksStatePresentation(checksState, resolve);
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
-  const label =
+  const variantLabel =
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
       : variant === "summary"
@@ -189,7 +192,12 @@ export function PullRequestChecksPopover({
             <span
               role="button"
               tabIndex={0}
-              className={cn("inline-flex shrink-0 cursor-pointer items-center", className)}
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer items-center",
+                // A labelled trigger truncates before the row time beside it is cut off.
+                label !== undefined && "min-w-0 shrink gap-1",
+                className,
+              )}
             />
           )
         }
@@ -202,9 +210,18 @@ export function PullRequestChecksPopover({
         !checks.some((check) => check.status === "action-required") ? (
           <PullRequestCheckStatusIcon status="pending" />
         ) : (
-          <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
+          <presentation.Icon
+            aria-hidden
+            className={cn(
+              label === undefined ? "size-3.5" : "size-3 shrink-0",
+              presentation.toneClassName,
+            )}
+          />
         )}
-        {label !== null ? <span className="min-w-0 truncate tabular-nums">{label}</span> : null}
+        {label !== undefined && variant === "icon" ? label : null}
+        {variantLabel !== null ? (
+          <span className="min-w-0 truncate tabular-nums">{variantLabel}</span>
+        ) : null}
       </PopoverTrigger>
       <PopoverPopup
         align="start"
