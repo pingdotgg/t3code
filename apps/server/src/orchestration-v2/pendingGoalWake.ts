@@ -1,6 +1,8 @@
 import { pullRequestWatchHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   isOrchestrationV2WorkActive,
+  isCompactionCommandMessage,
+  type OrchestrationV2ConversationMessage,
   parseGoalCommand,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
@@ -38,17 +40,76 @@ export const delegatedTaskWillWake = (records: {
     );
   });
 
+type RunStart = { time: number; ordinal: number };
+
+const compareStarts = (a: RunStart, b: RunStart) => a.time - b.time || a.ordinal - b.ordinal;
+
+function isWaitControl(input: OrchestrationV2ConversationMessage | undefined) {
+  if (!input || input.role !== "user") return false;
+  if (isCompactionCommandMessage(input)) return true;
+  const command = parseGoalCommand(input);
+  return command?.type === "show" || command?.type === "pause" || command?.type === "resume";
+}
+
+function earlierStarts(
+  before: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  after?: RunStart,
+) {
+  if (!before.startedAt) return [];
+  const end = { time: DateTime.toEpochMillis(before.startedAt), ordinal: before.ordinal };
+  return runs
+    .flatMap((run) => {
+      if (
+        run.providerThreadId !== before.providerThreadId ||
+        !run.startedAt ||
+        run.status === "rolled_back" ||
+        run.status === "queued"
+      )
+        return [];
+      const start = { time: DateTime.toEpochMillis(run.startedAt), ordinal: run.ordinal };
+      return compareStarts(start, end) < 0 && (!after || compareStarts(start, after) > 0)
+        ? [{ run, start }]
+        : [];
+    })
+    .sort((a, b) => compareStarts(b.start, a.start));
+}
+
+/** A monitor or a delegated completion can itself own more watches. Skip only controls. */
+const taskBefore = Effect.fnUntraced(function* (
+  before: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
+) {
+  if (!before.startedAt) return undefined;
+  let until = DateTime.toEpochMillis(before.startedAt);
+  const earlier = earlierStarts(before, runs);
+  // Read only the recent inputs needed to get past a sequence of controls.
+  const batchSize = 8;
+  for (let offset = 0; offset < earlier.length; offset += batchSize) {
+    const batch = earlier.slice(offset, offset + batchSize);
+    const inputs = yield* store.getMessagesById(
+      before.threadId,
+      batch.map(({ run }) => run.userMessageId),
+    );
+    for (const { run, start } of batch) {
+      const input = inputs.get(run.userMessageId);
+      if (!isWaitControl(input)) return { run, input, until };
+      until = start.time;
+    }
+  }
+  return undefined;
+});
+
 /** Older wakes have no source run. A matching registration can still identify the previous run. */
-function legacyMonitorParent(
+const legacyMonitorParent = Effect.fnUntraced(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
   thread: OrchestrationV2AppThread,
   stamps: ReadonlyArray<MonitorPullRequestStamp>,
+  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
-  const prior = latestStartedRun(
-    runs.filter((candidate) => candidate.ordinal < run.ordinal),
-    run.providerThreadId,
-  );
+  const prior = (yield* taskBefore(run, runs, store))?.run;
   if (!prior) return undefined;
   for (const stamp of stamps) {
     const link = thread.pullRequests?.find((candidate) =>
@@ -62,11 +123,7 @@ function legacyMonitorParent(
       return prior.id;
   }
   return undefined;
-}
-
-type RunStart = { time: number; ordinal: number };
-
-const compareStarts = (a: RunStart, b: RunStart) => a.time - b.time || a.ordinal - b.ordinal;
+});
 
 function watchStart(
   link: ThreadPullRequestLink,
@@ -87,33 +144,20 @@ const interveningTask = Effect.fnUntraced(function* (
   runs: ReadonlyArray<OrchestrationV2Run>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
-  if (!before.startedAt) return undefined;
-  const end = { time: DateTime.toEpochMillis(before.startedAt), ordinal: before.ordinal };
-  const between = runs.flatMap((run) => {
-    if (
-      run.providerThreadId !== before.providerThreadId ||
-      !run.startedAt ||
-      run.status === "rolled_back" ||
-      run.restartContinuationOfRunId
-    )
-      return [];
-    const start = { time: DateTime.toEpochMillis(run.startedAt), ordinal: run.ordinal };
-    return compareStarts(start, after) > 0 && compareStarts(start, end) < 0 ? [{ run, start }] : [];
-  });
+  const between = earlierStarts(before, runs, after).filter(
+    ({ run }) => !run.restartContinuationOfRunId,
+  );
   if (!between.length) return undefined;
   const inputs = yield* store.getMessagesById(
     before.threadId,
     between.map(({ run }) => run.userMessageId),
   );
-  return between
-    .sort((a, b) => compareStarts(b.start, a.start))
-    .find(({ run }) => {
-      const input = inputs.get(run.userMessageId);
-      if (input?.creationSource === "server" && (input.notification || input.delegatedCompletion))
-        return false;
-      const command = input && parseGoalCommand(input);
-      return command?.type !== "show" && command?.type !== "pause" && command?.type !== "resume";
-    })?.run;
+  return between.find(({ run }) => {
+    const input = inputs.get(run.userMessageId);
+    if (input?.creationSource === "server" && (input.notification || input.delegatedCompletion))
+      return false;
+    return !isWaitControl(input);
+  })?.run;
 });
 
 /** Return the current run if it owns a wait, including one inherited through a server wake. */
@@ -123,13 +167,22 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
   awaited: NonNullable<OrchestrationV2AppThread["pullRequests"]>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getRunMessage" | "getMessagesById">,
 ) {
-  const current = latestStartedRun(runs, thread.activeProviderThreadId);
-  if (!current?.startedAt) return undefined;
-  let run = current;
+  if (!awaited.length) return undefined;
+  let run = latestStartedRun(runs, thread.activeProviderThreadId);
+  let ownerId: OrchestrationV2Run["id"] | undefined;
   let before = Infinity;
   while (run?.startedAt) {
+    let message = yield* store.getRunMessage(thread.id, run.id);
+    if (isWaitControl(message)) {
+      const prior = yield* taskBefore(run, runs, store);
+      if (!prior?.run.startedAt) return undefined;
+      run = prior.run;
+      message = prior.input;
+      before = Math.min(before, prior.until);
+    }
+    ownerId ??= run.id;
     const runId = run.id;
-    const start = DateTime.toEpochMillis(run.startedAt);
+    const start = DateTime.toEpochMillis(run.startedAt!);
     const end = run.completedAt ? DateTime.toEpochMillis(run.completedAt) : Infinity;
     if (
       awaited.some((link) => {
@@ -140,8 +193,7 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
         return start <= t && t <= end && t < before;
       })
     )
-      return current.id;
-    const message = yield* store.getRunMessage(thread.id, run.id);
+      return ownerId;
     const stamps = monitorPullRequestStamps(message?.notification?.source);
     const stamped = awaited.filter((link) =>
       stamps.some(
@@ -153,12 +205,13 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
       const newest = stamped
         .map((link) => watchStart(link, runs))
         .reduce((a, b) => (compareStarts(a, b) >= 0 ? a : b));
-      if (!(yield* interveningTask(newest, run, runs, store))) return current.id;
+      if (!(yield* interveningTask(newest, run, runs, store))) return ownerId;
     }
 
     const monitorParent =
       stamps.length > 0 && message?.creationSource === "server" && message.createdBy === "agent"
-        ? (message.notification?.sourceRunId ?? legacyMonitorParent(runs, run, thread, stamps))
+        ? (message.notification?.sourceRunId ??
+          (yield* legacyMonitorParent(runs, run, thread, stamps, store)))
         : undefined;
     const parentId = message?.delegatedCompletion?.parentRunId ?? monitorParent;
     if (!parentId) return undefined;

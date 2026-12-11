@@ -59,6 +59,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { pullRequestWaitRunId } from "./pendingGoalWake.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -2647,6 +2648,37 @@ it.effect(
 
         // A monitor turn for the first PR still owns the second PR's pending checks.
         yield* updateWatch({ ...watch, adoptedByRunId: runId });
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const { thread, runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+        for (const text of ["/goal", "/goal pause", "/goal resume", "/compact", "/goal clear"]) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "message.updated",
+                threadId,
+                runId: deliveryId,
+                occurredAt: deliveredAt,
+                payload: {
+                  ...wakeMessage,
+                  text,
+                  createdBy: text === "/compact" ? "agent" : "user",
+                  creationSource: text === "/compact" ? "server" : "web",
+                },
+              },
+            ],
+          });
+          assert.equal(
+            yield* pullRequestWaitRunId(
+              runs,
+              thread,
+              thread.pullRequests?.filter((pr) => pr.watch !== undefined) ?? [],
+              store,
+            ),
+            text === "/goal clear" ? undefined : runId,
+            `wait owner after ${text}`,
+          );
+        }
         const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const nextGoalMessageId = MessageId.make("replacement-goal");
         const queuedAt = DateTime.add(now, { seconds: 2 });
@@ -2676,12 +2708,13 @@ it.effect(
           "legacy-monitor",
           "user",
           "inspected",
+          "idle-compact",
           "replaced",
           "direct-replaced",
           "readopted",
         ] as const) {
           const monitor = origin !== "user";
-          if (origin === "inspected" || origin === "replaced") {
+          if (origin === "inspected" || origin === "idle-compact" || origin === "replaced") {
             yield* eventSink.write({
               events: [
                 {
@@ -2707,9 +2740,14 @@ it.effect(
                     ...wakeMessage,
                     id: nextGoalMessageId,
                     runId: nextGoalId,
-                    createdBy: "user",
-                    creationSource: "web",
-                    text: origin === "inspected" ? "/goal" : "/goal A different objective",
+                    createdBy: origin === "idle-compact" ? "agent" : "user",
+                    creationSource: origin === "idle-compact" ? "server" : "web",
+                    text:
+                      origin === "idle-compact"
+                        ? "/compact"
+                        : origin === "inspected"
+                          ? "/goal"
+                          : "/goal A different objective",
                     createdAt: queuedAt,
                     updatedAt: queuedAt,
                   },
