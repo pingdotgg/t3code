@@ -2254,6 +2254,9 @@ export const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...(changeRequest.deployments === undefined
+              ? {}
+              : { deployments: changeRequest.deployments }),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),

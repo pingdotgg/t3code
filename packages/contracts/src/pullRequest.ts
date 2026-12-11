@@ -652,6 +652,24 @@ export const PullRequestMergeQueueRemoval = Schema.Struct({
 });
 export type PullRequestMergeQueueRemoval = typeof PullRequestMergeQueueRemoval.Type;
 
+export const PullRequestDeployment = Schema.Struct({
+  environment: TrimmedNonEmptyString,
+  state: Schema.Literals([
+    "pending",
+    "queued",
+    "waiting",
+    "in-progress",
+    "success",
+    "failure",
+    "error",
+    "inactive",
+    "unknown",
+  ]),
+  url: Schema.NullOr(TrimmedNonEmptyString),
+  logUrl: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type PullRequestDeployment = typeof PullRequestDeployment.Type;
+
 export const PullRequestDetail = Schema.Struct({
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
@@ -686,6 +704,7 @@ export const PullRequestDetail = Schema.Struct({
   reviewers: Schema.Array(PullRequestActor),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
+  deployments: Schema.optional(Schema.Array(PullRequestDeployment)),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),
   baseComparison: Schema.optional(PullRequestBaseComparison),
