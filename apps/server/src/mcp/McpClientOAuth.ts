@@ -490,7 +490,7 @@ const make = Effect.gen(function* () {
       const code = sent !== undefined && REGISTRATION_ERROR_CODES.has(sent) ? ` (${sent})` : "";
       return yield* fail(
         server,
-        `${server.name} didn't register T3 Code as a client${code}. Add a client ID (and secret) you registered with it to the server.`,
+        `${server.name} didn't register T3 Code as a client${code}. Edit the server, set Client registration to Manual, and enter a client ID you registered with it.`,
       );
     }
     return { clientId, issuedClientSecret: stringOf(response.body?.client_secret) };
