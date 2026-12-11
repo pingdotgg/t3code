@@ -104,8 +104,8 @@ it.effect("cancellation rejects late consent and permits another login", () =>
       Effect.forkChild({ startImmediately: true }),
     );
     yield* controller.reportExternalChange!;
-    yield* controller.cancel("owner", state.flowId!);
     assert.notStrictEqual(yield* controller.credentialGeneration!, before);
+    yield* controller.cancel("owner", state.flowId!);
     assert.isTrue(Option.isSome(yield* Fiber.join(external)));
     assert.strictEqual((yield* phase("cancelled")).phase, "cancelled");
     assert.isTrue(
