@@ -104,19 +104,30 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
       }
     }
     if (char === "`") {
-      const run = text.slice(index).match(/^`+/)![0];
-      const close = text.indexOf(run, index + run.length);
-      if (
-        run.length === 1 &&
-        close > index + 1 &&
-        !text.slice(index, close).includes("\n") &&
-        text[close + 1] !== "`"
-      ) {
-        push(index + 1, close, ["code"]);
+      let open = index;
+      while (text[open] === "`") open += 1;
+      const length = open - index;
+      // A code span closes at the next run of exactly as many backticks on the line.
+      let close = -1;
+      for (let at = open; at < text.length && text[at] !== "\n";) {
+        let end = at;
+        while (text[end] === "`") end += 1;
+        if (end - at === length) {
+          close = at;
+          break;
+        }
+        at = Math.max(end, at + 1);
+      }
+      if (close === -1) {
+        push(index, open);
+        index = open;
+      } else if (length === 1) {
+        push(open, close, ["code"]);
         index = close + 1;
       } else {
-        push(index, index + run.length);
-        index += run.length;
+        // The composer only styles single-backtick code; longer spans stay literal source.
+        push(index, close + length);
+        index = close + length;
       }
       continue;
     }
