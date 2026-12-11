@@ -4,7 +4,6 @@ import * as NodeFSP from "node:fs/promises";
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as PlatformError from "effect/PlatformError";
@@ -50,7 +49,6 @@ const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
   "thread-writer-locks",
   ".sqlite-maintenance.lock",
 ]);
-const FALLBACK_COPY_MARKER_SUFFIX = ".t3code-copy";
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
@@ -157,11 +155,24 @@ export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedError<
   }
 }
 
+export class CodexShadowHomeSymlinkRightError extends Schema.TaggedError<CodexShadowHomeSymlinkRightError>()(
+  "CodexShadowHomeSymlinkRightError",
+  {
+    ...CodexShadowHomeContext,
+    entryName: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Windows refused to link the Codex file '${this.entryName}' into the shadow home '${this.effectiveHomePath}'. Turn on Developer Mode in Windows Settings > System > For developers, then restart T3 Code.`;
+  }
+}
+
 export const CodexShadowHomeError = Schema.Union([
   CodexShadowHomeFileSystemError,
   CodexShadowHomePathConflictError,
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePrivateEntrySymlinkError,
+  CodexShadowHomeSymlinkRightError,
 ]);
 export type CodexShadowHomeError = typeof CodexShadowHomeError.Type;
 
@@ -270,34 +281,29 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
   });
 
   const windows = (yield* HostProcess.Platform) === "win32";
-  // Windows refuses symlinks without Developer Mode. A junction links a folder without that
-  // right; a file gets a hard link, or a copy across volumes, refreshed on every setup. A copy
-  // is claimed by a marker beside it, so setup never mistakes the user's own file for one.
-  const copyMarker = `${link}${FALLBACK_COPY_MARKER_SUFFIX}`;
+  // Windows refuses symlinks without Developer Mode. A junction aliases a folder without that
+  // right. A file has no safe stand-in: Codex replaces files by rename, which breaks a hard link,
+  // and SQLite keeps journals beside its database, so a link or copy would silently diverge.
   const linkWithoutSymlinkRight = Effect.gen(function* () {
     const info = yield* input.fileSystem.stat(target);
-    if (info.type === "Directory") {
-      return yield* Effect.tryPromise({
-        try: () => NodeFSP.symlink(target, link, "junction"),
-        catch: (cause) =>
-          PlatformError.systemError({
-            _tag: "Unknown",
-            module: "FileSystem",
-            method: "symlink",
-            pathOrDescriptor: link,
-            cause,
-          }),
+    if (info.type !== "Directory") {
+      return yield* new CodexShadowHomeSymlinkRightError({
+        sharedHomePath: input.sharedHomePath,
+        effectiveHomePath: input.effectiveHomePath,
+        entryName: input.entryName,
       });
     }
-    return yield* input.fileSystem
-      .link(target, link)
-      .pipe(
-        Effect.catch(() =>
-          input.fileSystem
-            .writeFileString(copyMarker, "")
-            .pipe(Effect.andThen(input.fileSystem.copyFile(target, link))),
-        ),
-      );
+    return yield* Effect.tryPromise({
+      try: () => NodeFSP.symlink(target, link, "junction"),
+      catch: (cause) =>
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method: "symlink",
+          pathOrDescriptor: link,
+          cause,
+        }),
+    });
   });
   const createLink = input.fileSystem.symlink(target, link).pipe(
     Effect.catchIf(
@@ -317,49 +323,6 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         }),
     }),
   );
-
-  if (state._tag === "NotSymlink" && windows) {
-    const statFile = (filePath: string) =>
-      input.fileSystem.stat(filePath).pipe(
-        Effect.map((info) => (info.type === "File" ? info : undefined)),
-        Effect.orElseSucceed(() => undefined),
-      );
-    const linkInfo = yield* statFile(link);
-    const targetInfo = yield* statFile(target);
-    const hardLinked =
-      linkInfo !== undefined &&
-      targetInfo !== undefined &&
-      linkInfo.dev === targetInfo.dev &&
-      Option.isSome(linkInfo.ino) &&
-      Option.isSome(targetInfo.ino) &&
-      linkInfo.ino.value !== 0n &&
-      linkInfo.ino.value === targetInfo.ino.value;
-    const copied =
-      linkInfo !== undefined &&
-      targetInfo !== undefined &&
-      (yield* input.fileSystem.exists(copyMarker).pipe(Effect.orElseSucceed(() => false)));
-    // Only a hard link or copy an earlier setup made is replaced; any other file falls through
-    // to the conflict check the symlink path runs.
-    if (hardLinked || copied) {
-      yield* Effect.all([
-        input.fileSystem.remove(link),
-        input.fileSystem.remove(copyMarker, { force: true }),
-      ]).pipe(
-        Effect.catchTags({
-          PlatformError: (cause) =>
-            new CodexShadowHomeFileSystemError({
-              sharedHomePath: input.sharedHomePath,
-              effectiveHomePath: input.effectiveHomePath,
-              operation: "remove",
-              path: link,
-              entryName: input.entryName,
-              cause,
-            }),
-        }),
-      );
-      return yield* createLink;
-    }
-  }
 
   if (state._tag === "NotSymlink") {
     if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
