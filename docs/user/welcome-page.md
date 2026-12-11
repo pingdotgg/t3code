@@ -12,7 +12,7 @@ The Welcome page runs on a fresh local installation to help you verify an agent,
 When the computer is missing a tool that setup needs, a **Tools** row lists it first. Skip any item to set up without it; **Show skipped tools** lists it again. While curl is missing on Linux, agents that install with their vendor's script wait for it.
 
 - **macOS**: **Install** opens Apple's installer for the Command Line Tools, which include Git.
-- **Windows**: **Install** runs `winget install --id Git.Git` in a terminal on the page. Without winget, **Download** opens the Git for Windows page. Git Bash is listed when Claude Code is turned on and Git Bash is missing.
+- **Windows**: **Install** runs `winget install --id Git.Git` in a terminal on the page. Without winget, **Download** opens the Git for Windows page. Git Bash is listed when Claude Code is turned on and Git Bash is missing. To install OpenCode on Windows, you also need npm, which comes with Node.js.
 - **Linux**: Shows the command for your package manager. **Install** runs it when it needs no administrator password (you are root, or `sudo` needs no password); otherwise **Copy command** and run it in your own terminal.
 
 The list checks again when the install finishes and when you come back to the window. Threads without a project work without Git.

@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "nitro-ui-navigation";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
+import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { selectThreadModel } from "../../state/threads.ts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  canStartChat,
-  freeModelsUnavailable,
-  freeStartProvider,
-  HOST_PREREQUISITE_NAMES,
-  installBlockedBy,
+  createFreeStartCommand,
+  enabledProviderInstance,
+  firstAgentOffer,
 } from "@t3tools/client-runtime/state/first-agent";
 import {
   isAtomCommandInterrupted,
@@ -14,10 +18,10 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
-  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -68,13 +72,6 @@ function canManageProvider(provider: ServerProvider) {
   );
 }
 
-function enabledProviderInstance(
-  provider: ServerProvider,
-  existing: ProviderInstanceConfig | undefined,
-): ProviderInstanceConfig {
-  return { ...(existing ?? { driver: provider.driver }), enabled: true };
-}
-
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -123,10 +120,12 @@ function EnvironmentProviders(props: {
   );
 }
 
-/**
- * While no agent on the computer is ready: start free on OpenCode or sign in below, and which
- * tools the computer is missing. Tools are installed on the computer, not from here.
- */
+const freeStartCommand = createFreeStartCommand(
+  serverEnvironment,
+  projectEnvironment,
+  waitForComposerDraftsLoaded,
+);
+
 function FirstAgentNotice(props: {
   readonly target: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -139,58 +138,29 @@ function FirstAgentNotice(props: {
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const noAgentReady = !providers.some(canStartChat);
+  const navigation = useNavigation();
   const missing = AsyncResult.getOrElse(prerequisites, () => null)?.missing ?? [];
-  // OpenCode's install script needs curl, which only the computer can install.
-  const candidate = noAgentReady ? freeStartProvider(providers) : null;
-  const free =
-    candidate !== null && installBlockedBy(candidate, missing) === null ? candidate : null;
-  if (!noAgentReady && missing.length === 0) return null;
+  const canOpenThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { noAgentReady, free, tools, offerFree } = firstAgentOffer(
+    providers,
+    missing,
+    canOpenThread,
+  );
+  if (!noAgentReady && !tools && !error) return null;
 
-  // Turns OpenCode on and installs it with the same calls as its row; its free models need no sign-in.
   const startFree = async (provider: ServerProvider) => {
-    const commandOptions = { reportFailure: false, reportDefect: false };
-    const instanceId = provider.instanceId;
     setPending(true);
     setError(null);
-    const results: AtomCommandResult<unknown, unknown>[] = [];
-    if (!provider.enabled) {
-      results.push(
-        await runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.mutateProviderInstance,
-          {
-            environmentId,
-            input: {
-              patch: {},
-              providerInstanceMutation: {
-                operation: "upsert",
-                instanceId,
-                instance: enabledProviderInstance(
-                  provider,
-                  target.serverConfig.settings.providerInstances[instanceId],
-                ),
-              },
-            },
-          },
-          commandOptions,
-        ),
-      );
-    }
-    if (!provider.installed && !results.some((result) => result._tag === "Failure")) {
-      results.push(
-        await runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.startProviderInstall,
-          { environmentId, input: { instanceId } },
-          commandOptions,
-        ),
-      );
-    }
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      freeStartCommand,
+      { environmentId, provider },
+      { reportFailure: false, reportDefect: false },
+    );
     setPending(false);
-    const failed = results.find((result) => result._tag === "Failure");
-    if (failed && !isAtomCommandInterrupted(failed)) {
-      const failure = squashAtomCommandFailure(failed);
+    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure" || !result.value) {
+      const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
@@ -198,15 +168,15 @@ function FirstAgentNotice(props: {
       );
       return;
     }
-    void runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.refreshProviders,
-      { environmentId, input: { instanceId } },
-      commandOptions,
-    );
+    const { project, modelSelection } = result.value;
+    beginNewChat();
+    selectNewChatProject(environmentId, project.id);
+    const draft = appAtomRegistry.get(newChatDraftAtom);
+    if (!draft) return;
+    selectThreadModel({ environmentId, threadId: draft.threadId }, modelSelection);
+    openNewChatWithDraft();
   };
 
-  const offerFree = free !== null && !freeModelsUnavailable(free);
   return (
     <>
       {noAgentReady ? (
@@ -229,20 +199,20 @@ function FirstAgentNotice(props: {
           ]}
         />
       ) : null}
-      {offerFree ? (
+      {offerFree && free ? (
         <ActionRow
           icon="sparkles"
           title={m(msg("Start free"))}
           busyTitle={m(msg("Starting…"))}
-          busy={pending}
+          busy={pending || prerequisites.waiting}
           onPress={() => void startFree(free)}
         />
       ) : null}
-      {missing.length > 0 ? (
+      {tools ? (
         <TextBlock
           lines={[
             m(
-              msg`${{ computer: target.label }} needs ${{ tools: missing.map((item) => HOST_PREREQUISITE_NAMES[item.kind]).join(", ") }}. Install it from the Welcome page on that computer.`,
+              msg`${{ computer: target.label }} needs ${{ tools }}. Install it from the Welcome page on that computer.`,
             ),
           ]}
         />

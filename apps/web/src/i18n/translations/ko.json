@@ -22100,6 +22100,7 @@
   "b66f40b0f59d1813": "Apple 개발자 도구에는 프로젝트에 필요한 Git이 포함되어 있습니다. 설치하면 Apple 설치 프로그램이 열립니다.",
   "4af0770bff7da5ea": "프로젝트에는 Git이 필요합니다. 프로젝트 없는 스레드는 Git 없이도 작동합니다.",
   "6bd89ba2a36b04bc": "Windows의 Claude Code는 Git for Windows에 포함된 Git Bash에서 명령을 실행합니다.",
+  "637fee1dfe65f379": "OpenCode는 Node.js에 포함된 npm으로 설치합니다.",
   "364a797525655f6e": "에이전트 설치 프로그램은 curl로 다운로드합니다.",
   "fdb4ccfec70596aa": "도구",
   "a5ab7fa07af13cb3": "이 터미널의 안내를 따르세요.",

@@ -23367,6 +23367,7 @@
   "b66f40b0f59d1813": "Die Entwicklerwerkzeuge von Apple enthalten Git, das Projekte brauchen. Die Installation öffnet das Installationsprogramm von Apple.",
   "4af0770bff7da5ea": "Projekte brauchen Git. Threads ohne Projekt funktionieren auch ohne.",
   "6bd89ba2a36b04bc": "Claude Code führt seine Befehle unter Windows in Git Bash aus, das mit Git for Windows geliefert wird.",
+  "637fee1dfe65f379": "OpenCode wird mit npm installiert, das in Node.js enthalten ist.",
   "364a797525655f6e": "Die Installationsprogramme der Agenten laden mit curl herunter.",
   "fdb4ccfec70596aa": "Werkzeuge",
   "a5ab7fa07af13cb3": "Folge den Anweisungen in diesem Terminal.",

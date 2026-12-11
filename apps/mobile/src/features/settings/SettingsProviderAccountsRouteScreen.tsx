@@ -1,10 +1,16 @@
+import { useNavigation } from "@react-navigation/native";
+import { projectEnvironment } from "../../state/projects";
+import {
+  createNewTaskDraft,
+  updateComposerDraftSettings,
+  waitForComposerDraftsLoaded,
+} from "../../state/use-composer-drafts";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  canStartChat,
-  freeModelsUnavailable,
-  freeStartProvider,
-  HOST_PREREQUISITE_NAMES,
-  installBlockedBy,
+  createFreeStartCommand,
+  enabledProviderInstance,
+  firstAgentOffer,
 } from "@t3tools/client-runtime/state/first-agent";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -14,10 +20,10 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   type ProviderAuthResponse,
-  type ProviderInstanceConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -37,7 +43,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -132,10 +138,12 @@ function EnvironmentProviders({
   );
 }
 
-/**
- * While no agent on the computer is ready: start free on OpenCode or sign in below, and which
- * tools the computer is missing. Tools are installed on the computer, not from here.
- */
+const freeStartCommand = createFreeStartCommand(
+  serverEnvironment,
+  projectEnvironment,
+  waitForComposerDraftsLoaded,
+);
+
 function FirstAgentNotice({
   environment,
   providers,
@@ -145,54 +153,31 @@ function FirstAgentNotice({
 }) {
   const gt = useGT();
   const environmentId = environment.environmentId;
-  const options = { reportFailure: false, reportDefect: false };
-  const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
-  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
+  const runStart = useAtomCommand(freeStartCommand, { reportFailure: false, reportDefect: false });
+  const selectDetail = useSelectWorkspaceDetail();
   const prerequisites = useEnvironmentQuery(
     serverEnvironment.hostPrerequisites({ environmentId, input: {} }),
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const noAgentReady = !providers.some(canStartChat);
+  const navigation = useNavigation();
   const missing = prerequisites.data?.missing ?? [];
-  // OpenCode's install script needs curl, which only the computer can install.
-  const candidate = noAgentReady ? freeStartProvider(providers) : null;
-  const free =
-    candidate !== null && installBlockedBy(candidate, missing) === null ? candidate : null;
-  if (!noAgentReady && missing.length === 0) return null;
+  const canOpenThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const { noAgentReady, free, tools, offerFree } = firstAgentOffer(
+    providers,
+    missing,
+    canOpenThread,
+  );
+  if (!noAgentReady && !tools && !error) return null;
 
-  // Turns OpenCode on and installs it with the same calls as its row; its free models need no sign-in.
-  async function startFree(provider: ServerProvider) {
+  const startFree = async (provider: ServerProvider) => {
     setPending(true);
     setError(null);
-    const instanceId = provider.instanceId;
-    const results: AtomCommandResult<unknown, unknown>[] = [];
-    if (!provider.enabled) {
-      results.push(
-        await mutateProviderInstance({
-          environmentId,
-          input: {
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId,
-              instance: enabledProviderInstance(
-                provider,
-                environment.serverConfig.settings.providerInstances[instanceId],
-              ),
-            },
-          },
-        }),
-      );
-    }
-    if (!provider.installed && !results.some((result) => result._tag === "Failure")) {
-      results.push(await startInstall({ environmentId, input: { instanceId } }));
-    }
+    const result = await runStart({ environmentId, provider });
     setPending(false);
-    const failed = results.find((result) => result._tag === "Failure");
-    if (failed && !isAtomCommandInterrupted(failed)) {
-      const failure = squashAtomCommandFailure(failed);
+    if (!navigation.isFocused() || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Failure" || !result.value) {
+      const failure = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
@@ -200,8 +185,14 @@ function FirstAgentNotice({
       );
       return;
     }
-    void refreshProviders({ environmentId, input: { instanceId } });
-  }
+    const { project, modelSelection } = result.value;
+    const draftId = createNewTaskDraft({ environmentId, projectId: project.id });
+    updateComposerDraftSettings(draftId, { modelSelection });
+    selectDetail({
+      name: "Thread",
+      params: { draft: { draftId, environmentId, projectId: project.id, title: project.title } },
+    });
+  };
 
   return (
     <View className="gap-3 border-b border-border-subtle p-4">
@@ -213,7 +204,7 @@ function FirstAgentNotice({
           <Text className="text-sm text-foreground-muted">
             {free === null ? (
               <T>Sign in to an agent below.</T>
-            ) : freeModelsUnavailable(free) ? (
+            ) : !offerFree ? (
               <T>OpenCode has no free models right now. Sign in to an agent below instead.</T>
             ) : (
               <T>
@@ -224,19 +215,19 @@ function FirstAgentNotice({
           </Text>
         </View>
       ) : null}
-      {free !== null && !freeModelsUnavailable(free) ? (
+      {offerFree && free ? (
         <View className="flex-row">
           <ControlPill
             variant="primary"
             label={pending ? gt`Starting…` : gt`Start free`}
-            disabled={pending}
+            disabled={pending || prerequisites.isPending}
             onPress={() => void startFree(free)}
           />
         </View>
       ) : null}
-      {missing.length > 0 ? (
+      {tools ? (
         <Text className="text-sm text-foreground-muted">
-          {gt`${{ computer: environment.label }} needs ${{ tools: missing.map((item) => HOST_PREREQUISITE_NAMES[item.kind]).join(", ") }}. Install it from the Welcome page on that computer.`}
+          {gt`${{ computer: environment.label }} needs ${{ tools }}. Install it from the Welcome page on that computer.`}
         </Text>
       ) : null}
       {error ? (
@@ -264,13 +255,6 @@ function canManageProvider(provider: ServerProvider) {
     (provider.setup?.canInstall && !provider.installed) ||
     (provider.driver === "acpRegistry" && provider.installed),
   );
-}
-
-function enabledProviderInstance(
-  provider: ServerProvider,
-  existing: ProviderInstanceConfig | undefined,
-): ProviderInstanceConfig {
-  return { ...(existing ?? { driver: provider.driver }), enabled: true };
 }
 
 function ProviderAccount({

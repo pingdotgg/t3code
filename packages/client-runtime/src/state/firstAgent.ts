@@ -1,10 +1,17 @@
 import type {
+  EnvironmentId,
   HostPrerequisite,
   HostPrerequisiteKind,
-  ProviderInstanceId,
+  ProviderInstanceConfig,
   ServerProvider,
 } from "@t3tools/contracts";
 import { isVendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import type { createProjectEnvironmentAtoms } from "./projectCommands.ts";
+import type { createServerEnvironmentAtoms } from "./server.ts";
 
 /** Tool names stay English in every language. */
 export const HOST_PREREQUISITE_NAMES: Record<HostPrerequisiteKind, string> = {
@@ -12,9 +19,9 @@ export const HOST_PREREQUISITE_NAMES: Record<HostPrerequisiteKind, string> = {
   git: "Git",
   gitBash: "Git Bash",
   curl: "curl",
+  npm: "npm",
 };
 
-/** An agent that can take a prompt now: on, installed, signed in or free, and healthy. */
 export function isProviderReadyForPrompt(provider: ServerProvider): boolean {
   return (
     provider.enabled &&
@@ -24,97 +31,153 @@ export function isProviderReadyForPrompt(provider: ServerProvider): boolean {
   );
 }
 
-/**
- * The OpenCode instance that can start a user on its free models without an account, or null when
- * there is none or it cannot be set up here. The managed policy decides earlier whether OpenCode is
- * listed at all.
- */
 export function freeStartProvider(providers: ReadonlyArray<ServerProvider>): ServerProvider | null {
   return (
     providers.find(
       (provider) =>
         provider.driver === "opencode" &&
         provider.status !== "error" &&
+        provider.auth.status !== "authenticated" &&
         (provider.installed || provider.setup?.canInstall === true),
     ) ?? null
   );
 }
 
-/**
- * The model Start free opens a thread on, or null when there is no free one. Only OpenCode with no
- * account connected is on free models, and then it lists nothing else; a connected account can make
- * any listed model paid.
- */
+// A connected account can make any model paid. Only trust the anonymous catalog.
 export function freeStartModel(provider: ServerProvider): string | null {
-  if (provider.auth.type !== "opencode-free") return null;
+  if (
+    provider.driver !== "opencode" ||
+    provider.auth.type !== "opencode-free" ||
+    provider.auth.status === "authenticated"
+  )
+    return null;
   const models = provider.models.filter((model) => !model.isCustom);
   return (models.find((model) => model.isDefault) ?? models[0])?.slug ?? null;
 }
 
-/** Ready, yet with no free model to open a thread on. */
+// OpenCode reports a warning when discovery succeeds with an empty catalog.
 export function freeModelsUnavailable(provider: ServerProvider): boolean {
-  return isProviderReadyForPrompt(provider) && freeStartModel(provider) === null;
-}
-
-/** Ready for a prompt with a model to take it on: OpenCode's free models can be none at all. */
-export function canStartChat(provider: ServerProvider): boolean {
   return (
-    isProviderReadyForPrompt(provider) &&
-    !(provider.auth.type === "opencode-free" && freeStartModel(provider) === null)
+    (isProviderReadyForPrompt(provider) ||
+      (provider.enabled &&
+        provider.installed &&
+        provider.status === "warning" &&
+        provider.auth.type === "opencode-free")) &&
+    freeStartModel(provider) === null
   );
 }
 
-/**
- * The host tool an agent's install needs but the host lacks, or null. The vendors' install
- * scripts download with curl.
- */
 export function installBlockedBy(
   provider: ServerProvider,
   missing: ReadonlyArray<HostPrerequisite>,
 ): HostPrerequisiteKind | null {
   if (provider.installed || !isVendorCliInstallDriver(provider.driver)) return null;
-  return missing.some((item) => item.kind === "curl") ? "curl" : null;
+  return (
+    missing.find(
+      ({ kind }) => kind === "curl" || (kind === "npm" && provider.driver === "opencode"),
+    )?.kind ?? null
+  );
 }
 
-/**
- * Start free from the click until the first thread opens. Each start is a new attempt, and a
- * result from an older attempt is dropped.
- */
-export type FreeStartState =
-  | { readonly phase: "idle"; readonly attempt: number }
-  | {
-      readonly phase: "installing" | "starting" | "opening" | "failed";
-      readonly attempt: number;
-      readonly instanceId: ProviderInstanceId;
-    };
+export function firstAgentOffer(
+  providers: ReadonlyArray<ServerProvider>,
+  missing: ReadonlyArray<HostPrerequisite>,
+  canOpenThread: boolean,
+) {
+  const noAgentReady = !providers.some(
+    (provider) =>
+      isProviderReadyForPrompt(provider) &&
+      (provider.auth.type !== "opencode-free" || freeStartModel(provider) !== null),
+  );
+  const candidate = noAgentReady && canOpenThread ? freeStartProvider(providers) : null;
+  const free = candidate && !installBlockedBy(candidate, missing) ? candidate : null;
+  return {
+    noAgentReady,
+    free,
+    offerFree: free !== null && !freeModelsUnavailable(free),
+    tools: missing.map(({ kind }) => HOST_PREREQUISITE_NAMES[kind]).join(", "),
+  };
+}
 
-export type FreeStartEvent =
-  | { readonly type: "start"; readonly instanceId: ProviderInstanceId }
-  // The agent is on and installed.
-  | { readonly type: "installed"; readonly attempt: number }
-  // The agent is ready on free models, so the first thread opens.
-  | { readonly type: "ready"; readonly attempt: number }
-  // Install, start, or opening the thread failed or took too long.
-  | { readonly type: "failed"; readonly attempt: number }
-  | { readonly type: "cancel" };
+export function enabledProviderInstance(
+  provider: ServerProvider,
+  existing: ProviderInstanceConfig | undefined,
+): ProviderInstanceConfig {
+  return { ...(existing ?? { driver: provider.driver }), enabled: true };
+}
 
-export const FREE_START_IDLE: FreeStartState = { phase: "idle", attempt: 0 };
-
-export function freeStartTransition(state: FreeStartState, event: FreeStartEvent): FreeStartState {
-  if (event.type === "start") {
-    if (state.phase === "installing" || state.phase === "starting" || state.phase === "opening") {
-      return state;
-    }
-    return { phase: "installing", attempt: state.attempt + 1, instanceId: event.instanceId };
-  }
-  if (event.type === "cancel") return { phase: "idle", attempt: state.attempt };
-  if (state.phase === "idle" || event.attempt !== state.attempt) return state;
-  switch (event.type) {
-    case "installed":
-      return state.phase === "installing" ? { ...state, phase: "starting" } : state;
-    case "ready":
-      return state.phase === "starting" ? { ...state, phase: "opening" } : state;
-    case "failed":
-      return state.phase === "failed" ? state : { ...state, phase: "failed" };
-  }
+/** Both mobile clients use the same setup and scratch project. Each opens its own draft. */
+export function createFreeStartCommand<E>(
+  server: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms<never, E>>,
+    | "mutateProviderInstance"
+    | "startProviderInstall"
+    | "providerInstallState"
+    | "refreshProviders"
+    | "providersValueAtom"
+    | "settingsValueAtom"
+  >,
+  projects: Pick<ReturnType<typeof createProjectEnvironmentAtoms<never, E>>, "openScratch">,
+  loadDrafts: () => Promise<void>,
+) {
+  return {
+    label: "first-agent:start-free",
+    run: Effect.fn("FirstAgent.startFree")(function* (
+      registry: AtomRegistry.AtomRegistry,
+      { environmentId, provider }: { environmentId: EnvironmentId; provider: ServerProvider },
+    ) {
+      const instanceId = provider.instanceId;
+      const target = { environmentId, input: { instanceId } };
+      if (!provider.enabled) {
+        const existing = registry.get(server.settingsValueAtom(environmentId))?.providerInstances[
+          instanceId
+        ];
+        yield* server.mutateProviderInstance.run(registry, {
+          environmentId,
+          input: {
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: enabledProviderInstance(provider, existing),
+            },
+          },
+        });
+      }
+      if (!provider.installed) {
+        const terminal = ["succeeded", "failed", "cancelled"];
+        let install = yield* server.startProviderInstall.run(registry, target);
+        if (install.operationId && !terminal.includes(install.phase)) {
+          const stream = server.providerInstallState(target);
+          const { operationId } = install;
+          const finished = yield* AtomRegistry.toStream(registry, stream).pipe(
+            Stream.map((result) => AsyncResult.getOrElse(result, () => null)),
+            Stream.filter(
+              (state) => state?.operationId === operationId && terminal.includes(state.phase),
+            ),
+            Stream.runHead,
+          );
+          install = Option.getOrNull(finished) ?? install;
+        }
+        if (install.phase !== "succeeded" && install.phase !== "idle") return null;
+      }
+      yield* server.refreshProviders.run(registry, target);
+      const providers = server.providersValueAtom(environmentId);
+      const ready = yield* AtomRegistry.toStream(registry, providers).pipe(
+        Stream.map((list) => list?.find((item) => item.instanceId === instanceId)),
+        Stream.filter(
+          (item) =>
+            item !== undefined && (isProviderReadyForPrompt(item) || freeModelsUnavailable(item)),
+        ),
+        Stream.runHead,
+      );
+      const agent = Option.getOrNull(ready);
+      if (!agent || !freeStartModel(agent)) return null;
+      yield* Effect.tryPromise({ try: loadDrafts, catch: () => "drafts-unavailable" as const });
+      const project = yield* projects.openScratch.run(registry, { environmentId, input: {} });
+      const current = registry.get(providers)?.find((item) => item.instanceId === instanceId);
+      const model = current && isProviderReadyForPrompt(current) && freeStartModel(current);
+      return model ? { project, modelSelection: { instanceId, model } } : null;
+    }, Effect.timeout("2 minutes")),
+  };
 }

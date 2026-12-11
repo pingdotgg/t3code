@@ -665,8 +665,13 @@ it("runs one missing tool's install at a time", async () => {
   using _now = setup();
   appAtomRegistry.set(
     sessionAtom(primaryId),
-    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthTerminalOperateScope])),
+    AsyncResult.success(
+      session([AuthOrchestrationOperateScope, AuthTerminalOperateScope, AuthProvidersManageScope]),
+    ),
   );
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+    { ...openCodeOff, installed: false },
+  ]);
   appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
     cwd: "/Users/dev",
     environment: { platform: { os: "linux" } },
@@ -684,6 +689,8 @@ it("runs one missing tool's install at a time", async () => {
   ).pipe(Atom.keepAlive);
   await using _screen = await mountWelcome({ findProjects: false });
 
+  expect(button("Start free").disabled).toBe(true);
+  expect(pageText()).toContain("Needs curl to install");
   await click("Install");
   expect(button("Installing…").disabled).toBe(true);
   // Opening curl's terminal now would stop git's install.

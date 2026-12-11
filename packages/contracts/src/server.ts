@@ -1084,7 +1084,13 @@ export const ServerFeatureFlags = Schema.Struct({
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
 /** A host tool that setup or an agent needs; `developerTools` is macOS's command line tools. */
-export const HostPrerequisiteKind = Schema.Literals(["developerTools", "git", "gitBash", "curl"]);
+export const HostPrerequisiteKind = Schema.Literals([
+  "developerTools",
+  "git",
+  "gitBash",
+  "curl",
+  "npm",
+]);
 export type HostPrerequisiteKind = typeof HostPrerequisiteKind.Type;
 
 /**

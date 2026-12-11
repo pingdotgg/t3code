@@ -182,8 +182,9 @@ export function useWelcomeSetup({
     () => new Map(),
   );
   // Each agent's running Set up, which Cancel and the page closing stop.
-  const controllersRef = useRef(new Map<ProviderInstanceId, AbortController>());
-  const runningRef = useRef(new Map<ProviderInstanceId, Promise<boolean>>());
+  const runningRef = useRef(
+    new Map<ProviderInstanceId, { controller: AbortController; run: Promise<boolean> }>(),
+  );
   // The agents whose sign-in already started for this Set up, or went to a terminal, so it starts
   // once by itself.
   const signInBegunRef = useRef(new Set<ProviderInstanceId>());
@@ -198,11 +199,11 @@ export function useWelcomeSetup({
   const [methods, setMethods] = useState<ReadonlyMap<ProviderInstanceId, string>>(() => new Map());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the waits on server state when the page unmounts
   useEffect(() => {
-    const controllers = controllersRef.current;
+    const running = runningRef.current;
     closedRef.current = false;
     return () => {
       closedRef.current = true;
-      for (const controller of controllers.values()) controller.abort();
+      for (const { controller } of running.values()) controller.abort();
     };
   }, []);
 
@@ -318,8 +319,7 @@ export function useWelcomeSetup({
     return outcome === true;
   };
 
-  // Turns the agent on and installs it. The step list shows how far it got. Resolves false when
-  // turning on or installing failed.
+  // Turns the agent on and installs it. The step list shows how far it got.
   const prepare = async (instanceId: ProviderInstanceId, signal: AbortSignal) => {
     let snapshot = await waitFor(instanceId, ({ step }) => step !== "wait", signal);
     // Each pass takes one step; a step the status does not move past in time ends the run.
@@ -349,30 +349,23 @@ export function useWelcomeSetup({
 
   const runPrepare = (instanceId: ProviderInstanceId) => {
     const running = runningRef.current.get(instanceId);
-    if (running !== undefined) return running;
+    if (running !== undefined) return running.run;
     const controller = new AbortController();
-    controllersRef.current.set(instanceId, controller);
     setPreparing((current) => withId(current, instanceId, true));
     const run = prepare(instanceId, controller.signal)
       .catch(() => false)
       .then((ok) => {
-        if (controllersRef.current.get(instanceId) === controller) {
-          controllersRef.current.delete(instanceId);
-          runningRef.current.delete(instanceId);
-        }
         if (!controller.signal.aborted) {
+          runningRef.current.delete(instanceId);
           setPreparing((current) => withId(current, instanceId, false));
         }
         return ok;
       });
-    runningRef.current.set(instanceId, run);
+    runningRef.current.set(instanceId, { controller, run });
     return run;
   };
 
-  /**
-   * Queues agents in the order given and starts their installs at once. Resolves with whether each
-   * one turned on and installed.
-   */
+  /** Queues agents in the order given and starts their installs at once. */
   const start = (instanceIds: ReadonlyArray<ProviderInstanceId>) => {
     // An agent already queued keeps its Set up, including a sign-in handed to a terminal.
     for (const id of instanceIds) if (!queue.includes(id)) signInBegunRef.current.delete(id);
@@ -464,8 +457,7 @@ export function useWelcomeSetup({
 
   /** Stops the agent's install or sign-in and closes it, which opens the next queued agent. */
   const cancel = (instanceId: ProviderInstanceId) => {
-    controllersRef.current.get(instanceId)?.abort();
-    controllersRef.current.delete(instanceId);
+    runningRef.current.get(instanceId)?.controller.abort();
     runningRef.current.delete(instanceId);
     setPreparing((current) => withId(current, instanceId, false));
     setQueue((current) => current.filter((id) => id !== instanceId));
@@ -495,6 +487,7 @@ export function useWelcomeSetup({
 
   return {
     queue,
+    waitFor,
     preparing,
     startingSignIn,
     signInErrors,

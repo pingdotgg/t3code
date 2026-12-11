@@ -11,12 +11,9 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
-const LINUX_PACKAGE_MANAGERS = ["apt-get", "dnf", "pacman", "zypper", "apk", "brew"] as const;
-type LinuxPackageManager = (typeof LINUX_PACKAGE_MANAGERS)[number];
-
-const LINUX_INSTALL: Record<LinuxPackageManager, string> = {
+const LINUX_INSTALL = {
   "apt-get": "apt-get install -y",
   dnf: "dnf install -y",
   pacman: "pacman -S --needed --noconfirm",
@@ -25,74 +22,10 @@ const LINUX_INSTALL: Record<LinuxPackageManager, string> = {
   brew: "brew install",
 };
 
-const DOWNLOADS = {
-  gitWindows: "https://git-scm.com/download/win",
-  gitLinux: "https://git-scm.com/download/linux",
+const LINUX_DOWNLOADS = {
+  git: "https://git-scm.com/download/linux",
   curl: "https://curl.se/download.html",
 };
-
-type HostPrerequisiteFacts =
-  | { readonly platform: "darwin"; readonly developerTools: boolean }
-  | {
-      readonly platform: "linux";
-      readonly git: boolean;
-      readonly curl: boolean;
-      readonly packageManager: LinuxPackageManager | null;
-      // Root, sudo that runs without asking for a password, or neither.
-      readonly admin: "root" | "passwordlessSudo" | "password";
-    }
-  | {
-      readonly platform: "win32";
-      readonly git: boolean;
-      readonly winget: boolean;
-      // Claude Code on native Windows runs its shell tools in Git Bash.
-      readonly gitBashNeeded: boolean;
-      readonly gitBash: boolean;
-    }
-  | { readonly platform: "other" };
-
-/** What is missing, each with one fix; on macOS the command line tools also bring git. */
-function missingHostPrerequisites(facts: HostPrerequisiteFacts): HostPrerequisite[] {
-  switch (facts.platform) {
-    case "darwin":
-      return facts.developerTools
-        ? []
-        : [
-            {
-              kind: "developerTools",
-              fix: { type: "command", command: "xcode-select --install", needsAdmin: false },
-            },
-          ];
-    case "linux": {
-      const linuxFix = (pkg: string, download: string): HostPrerequisite["fix"] => {
-        if (facts.packageManager === null) return { type: "download", url: download };
-        const sudo = facts.packageManager !== "brew" && facts.admin !== "root";
-        return {
-          type: "command",
-          command: `${sudo ? "sudo " : ""}${LINUX_INSTALL[facts.packageManager]} ${pkg}`,
-          needsAdmin: sudo && facts.admin !== "passwordlessSudo",
-        };
-      };
-      return [
-        ...(facts.git ? [] : [{ kind: "git" as const, fix: linuxFix("git", DOWNLOADS.gitLinux) }]),
-        ...(facts.curl ? [] : [{ kind: "curl" as const, fix: linuxFix("curl", DOWNLOADS.curl) }]),
-      ];
-    }
-    case "win32": {
-      const fix: HostPrerequisite["fix"] = facts.winget
-        ? {
-            type: "command",
-            command: "winget install --id Git.Git -e --source winget",
-            needsAdmin: false,
-          }
-        : { type: "download", url: DOWNLOADS.gitWindows };
-      if (!facts.git) return [{ kind: "git", fix }];
-      return facts.gitBashNeeded && !facts.gitBash ? [{ kind: "gitBash", fix }] : [];
-    }
-    case "other":
-      return [];
-  }
-}
 
 export class HostPrerequisites extends Context.Service<
   HostPrerequisites,
@@ -103,7 +36,7 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
 
@@ -111,26 +44,13 @@ const make = Effect.gen(function* () {
     isExecutableOnPath(executable).pipe(Effect.orElseSucceed(() => false)),
   );
 
-  // `xcode-select -p` only reads the selected path; running the /usr/bin/git stub instead would
-  // open Apple's install dialog unasked.
-  const developerToolsInstalled = spawner
-    .exitCode(ChildProcess.make("xcode-select", ["-p"], { stdin: "ignore" }))
-    .pipe(
+  const succeeds = Effect.fn("HostPrerequisites.succeeds")((command: string, args: string[]) =>
+    spawner.exitCode(ChildProcess.make(command, args, { stdin: "ignore" })).pipe(
       Effect.timeout(Duration.seconds(5)),
       Effect.map((code) => code === 0),
       Effect.orElseSucceed(() => false),
-      Effect.withSpan("HostPrerequisites.developerToolsInstalled"),
-    );
-
-  // `-n` fails instead of prompting, so this never waits on a password.
-  const passwordlessSudo = spawner
-    .exitCode(ChildProcess.make("sudo", ["-n", "true"], { stdin: "ignore" }))
-    .pipe(
-      Effect.timeout(Duration.seconds(5)),
-      Effect.map((code) => code === 0),
-      Effect.orElseSucceed(() => false),
-      Effect.withSpan("HostPrerequisites.passwordlessSudo"),
-    );
+    ),
+  );
 
   const fileExists = Effect.fn("HostPrerequisites.fileExists")((filePath: string) =>
     fileSystem.exists(filePath).pipe(Effect.orElseSucceed(() => false)),
@@ -150,46 +70,71 @@ const make = Effect.gen(function* () {
     return false;
   });
 
-  const gatherFacts: Effect.Effect<HostPrerequisiteFacts> = Effect.gen(function* () {
+  const probe = Effect.fn("HostPrerequisites.probe")(function* (): Effect.fn.Return<
+    HostPrerequisite[]
+  > {
     if (platform === "darwin") {
-      return { platform, developerTools: yield* developerToolsInstalled };
+      // Running the git stub would open Apple's installer unasked.
+      if (yield* succeeds("xcode-select", ["-p"])) return [];
+      return [
+        {
+          kind: "developerTools",
+          fix: { type: "command", command: "xcode-select --install", needsAdmin: false },
+        },
+      ];
     }
     if (platform === "linux") {
-      let packageManager: LinuxPackageManager | null = null;
-      for (const candidate of LINUX_PACKAGE_MANAGERS) {
-        if (yield* onPath(candidate)) {
-          packageManager = candidate;
-          break;
-        }
+      const missing = yield* Effect.filter(["git", "curl"] as const, (tool) =>
+        Effect.map(onPath(tool), (found) => !found),
+      );
+      if (missing.length === 0) return [];
+      for (const [manager, install] of Object.entries(LINUX_INSTALL)) {
+        if (!(yield* onPath(manager))) continue;
+        const sudo = manager !== "brew" && (yield* HostProcess.UserId) !== 0;
+        // -n fails instead of prompting for a password.
+        const needsAdmin = sudo && !(yield* succeeds("sudo", ["-n", "true"]));
+        return missing.map((kind) => ({
+          kind,
+          fix: { type: "command", command: `${sudo ? "sudo " : ""}${install} ${kind}`, needsAdmin },
+        }));
       }
-      const git = yield* onPath("git");
-      const curl = yield* onPath("curl");
-      const root = typeof process.getuid === "function" && process.getuid() === 0;
-      // sudo is only asked about when a fix would use it.
-      const admin = root
-        ? "root"
-        : (!git || !curl) &&
-            packageManager !== null &&
-            packageManager !== "brew" &&
-            (yield* passwordlessSudo)
-          ? "passwordlessSudo"
-          : "password";
-      return { platform, git, curl, packageManager, admin };
+      return missing.map((kind) => ({
+        kind,
+        fix: { type: "download", url: LINUX_DOWNLOADS[kind] },
+      }));
     }
     if (platform === "win32") {
-      const enabled = yield* instances.listInstances;
-      const gitBashNeeded = enabled.some(
-        (instance) => instance.enabled && instance.driverKind === "claudeAgent",
+      const providers = yield* registry.getProviders;
+      const git = yield* onPath("git");
+      const needsBash = providers.some(
+        (provider) => provider.enabled && provider.driver === "claudeAgent",
       );
-      return {
-        platform,
-        git: yield* onPath("git"),
-        winget: yield* onPath("winget"),
-        gitBashNeeded,
-        gitBash: gitBashNeeded ? yield* gitBashInstalled : true,
-      };
+      const missing: HostPrerequisite[] = [];
+      if (!git || (needsBash && !(yield* gitBashInstalled))) {
+        missing.push({
+          kind: git ? "gitBash" : "git",
+          fix: (yield* onPath("winget"))
+            ? {
+                type: "command",
+                command: "winget install --id Git.Git -e --source winget",
+                needsAdmin: false,
+              }
+            : { type: "download", url: "https://git-scm.com/download/win" },
+        });
+      }
+      const needsNpm = providers.some(
+        (provider) =>
+          provider.driver === "opencode" && !provider.installed && provider.setup?.canInstall,
+      );
+      if (needsNpm && !(yield* onPath("npm"))) {
+        missing.push({
+          kind: "npm",
+          fix: { type: "download", url: "https://nodejs.org/en/download" },
+        });
+      }
+      return missing;
     }
-    return { platform: "other" };
+    return [];
   });
 
   // PATH is re-read first so a tool installed since launch counts. A burst of checks, such as
@@ -198,8 +143,8 @@ const make = Effect.gen(function* () {
     Effect.andThen(refreshPathFromLoginShell()),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.ignore,
-    Effect.andThen(gatherFacts),
-    Effect.map((facts) => ({ missing: missingHostPrerequisites(facts) })),
+    Effect.andThen(probe()),
+    Effect.map((missing) => ({ missing })),
     Effect.cachedWithTTL(Duration.seconds(2)),
   );
 

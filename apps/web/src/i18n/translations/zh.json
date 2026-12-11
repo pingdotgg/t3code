@@ -21728,6 +21728,7 @@
   "b66f40b0f59d1813": "Apple 开发者工具包含项目所需的 Git。安装会打开 Apple 的安装程序。",
   "4af0770bff7da5ea": "项目需要 Git。不属于项目的线程无需 Git 也能使用。",
   "6bd89ba2a36b04bc": "Windows 上的 Claude Code 在 Git Bash 中运行命令，Git Bash 随 Git for Windows 一起提供。",
+  "637fee1dfe65f379": "安装 OpenCode 需要使用 Node.js 自带的 npm。",
   "364a797525655f6e": "智能体安装程序使用 curl 下载。",
   "fdb4ccfec70596aa": "工具",
   "a5ab7fa07af13cb3": "请按照此终端中的提示操作。",
