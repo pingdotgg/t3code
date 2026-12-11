@@ -153,7 +153,13 @@ export const layer = Layer.effectDiscard(
       if (blockers.length > 0) return yield* logWaiting(targetVersion, blockers.join(" "));
       if (desktop) {
         // The token lives a few minutes, so prepare again now; the download is already on disk.
-        const prepared = yield* selfUpdate.update({ targetVersion: currentVersion });
+        const result = yield* selfUpdate
+          .update({ targetVersion: currentVersion, automatic: true })
+          .pipe(Effect.result);
+        if (Result.isFailure(result)) {
+          return yield* logWaiting(targetVersion, result.failure.reason);
+        }
+        const prepared = result.success;
         if (prepared.desktopUpdateToken === undefined || !(yield* decideToRestart)) return;
         yield* Effect.logInfo("Installing an automatic update", { targetVersion });
         return yield* selfUpdate

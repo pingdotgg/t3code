@@ -9,6 +9,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerBrowser from "../preview/ServerBrowser.ts";
@@ -29,6 +30,7 @@ export class UpdateReadiness extends Context.Service<
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 const make = Effect.gen(function* () {
+  const desktop = (yield* ServerConfig.ServerConfig).mode === "desktop";
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const hostPower = yield* HostPowerMonitor.HostPowerMonitor;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -44,13 +46,16 @@ const make = Effect.gen(function* () {
       : plural(Math.round(Duration.toSeconds(idlePeriod)), "second", "seconds")
   }.`;
 
-  const sinceLastUse = Effect.gen(function* () {
+  const idleBlocker = Effect.gen(function* () {
     const sinceClient = yield* backgroundPolicy.sinceLastClientInteraction;
+    if (Duration.isLessThan(sinceClient, idlePeriod)) return recentUseDetail;
+    if (!desktop) return;
     // The desktop app reports the OS idle time, which also covers use outside T3 Code's window.
     const host = yield* hostPower.snapshot;
-    return host.source === "electron-main" && host.idleSeconds !== null && !host.stale
-      ? Duration.min(sinceClient, Duration.seconds(host.idleSeconds))
-      : sinceClient;
+    if (host.source !== "electron-main" || host.idleSeconds === null || host.stale) {
+      return "Waiting for the desktop app to report idle time.";
+    }
+    if (Duration.isLessThan(Duration.seconds(host.idleSeconds), idlePeriod)) return recentUseDetail;
   });
 
   // A run can finish as it publishes a sign-in. Both sides must come from one snapshot.
@@ -89,9 +94,8 @@ const make = Effect.gen(function* () {
       const { waiting, running, background, workflows } = yield* work(overdue);
       const reasons: Array<string> = [];
 
-      if (!overdue && Duration.isLessThan(yield* sinceLastUse, idlePeriod)) {
-        reasons.push(recentUseDetail);
-      }
+      const idle = overdue ? undefined : yield* idleBlocker;
+      if (idle !== undefined) reasons.push(idle);
       if (background > 0) {
         reasons.push(
           `${plural(background, "thread has", "threads have")} background work running.`,

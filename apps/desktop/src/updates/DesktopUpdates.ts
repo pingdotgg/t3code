@@ -207,6 +207,7 @@ export class DesktopUpdates extends Context.Service<
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
+    readonly hasFailedInstall: (version: string) => Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       {
         readonly latest: DesktopUpdateState;
@@ -421,6 +422,8 @@ export const make = Effect.gen(function* () {
   const lastCheckFailedRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
+  // Recovery starts fresh backends, so the desktop owns the automatic retry guard.
+  const failedInstallVersions = new Set<string>();
   const appliedUpdateRef = yield* Ref.make(
     Option.none<{ readonly fromVersion: string; readonly toVersion: string }>(),
   );
@@ -950,6 +953,8 @@ export const make = Effect.gen(function* () {
     );
     if (!ownsRecovery) return;
 
+    const { downloadedVersion } = yield* Ref.get(updateStateRef);
+    if (downloadedVersion !== null) failedInstallVersions.add(downloadedVersion);
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
@@ -984,6 +989,7 @@ export const make = Effect.gen(function* () {
             const activeAction = yield* Ref.get(activeUpdateActionRef);
             const hasExpectedDownload =
               state.downloadedVersion !== null &&
+              !(automatic && failedInstallVersions.has(state.downloadedVersion)) &&
               (expectedVersion === undefined || state.downloadedVersion === expectedVersion);
             if (
               (yield* Ref.get(desktopState.quitting)) ||
@@ -1405,6 +1411,9 @@ export const make = Effect.gen(function* () {
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
+    hasFailedInstall: Effect.fn("DesktopUpdates.hasFailedInstall")(function (version) {
+      return Effect.sync(() => failedInstallVersions.has(version));
+    }),
     isInstallActive: activeUpdateAction.pipe(
       Effect.map((action) => Option.isSome(action) && action.value === "install"),
     ),

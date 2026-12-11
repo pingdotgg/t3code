@@ -170,6 +170,8 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
         const commit = { version: 1, type: "commitDesktopUpdate", requestId: "req-1" } as const;
 
+        yield* Queue.offer(requests, { ...request("auto"), automatic: true });
+        assert.equal((yield* takeTerminalReport).outcome, "failed");
         yield* Queue.offer(commits, { ...commit, automatic: true });
         const refused = yield* takeTerminalReport;
         assert.deepEqual([refused.outcome, harness.quitAndInstalls()], ["failed", 0]);
@@ -191,6 +193,8 @@ describe("DesktopRemoteUpdates", () => {
         Effect.gen(function* () {
           harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: "/update" });
           yield* settle;
+          yield* Queue.offer(requests, { ...request("auto"), automatic: true });
+          assert.equal((yield* takeTerminalReport).outcome, "failed");
           yield* Queue.offer(requests, request("req-1"));
           assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
           const commit = {
@@ -213,7 +217,7 @@ describe("DesktopRemoteUpdates", () => {
 
           harness.emit("update-downloaded", { version: "1.2.5", downloadedFile: "/replacement" });
           yield* settle;
-          yield* Queue.offer(requests, request("req-2"));
+          yield* Queue.offer(requests, { ...request("req-2"), automatic: true });
           assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
           yield* Queue.offer(commits, { ...commit, requestId: "req-2" });
           yield* Deferred.await(installed);
@@ -487,8 +491,13 @@ describe("DesktopRemoteUpdates", () => {
           version: 1,
           type: "commitDesktopUpdate",
           requestId: "req-5",
+          automatic: true,
         });
         yield* settle;
+        yield* Queue.offer(requests, { ...request("auto-retry"), automatic: true });
+        yield* settle;
+        assert.equal(terminalReports(reports).at(-1)?.requestId, "auto-retry");
+        assert.equal(terminalReports(reports).at(-1)?.outcome, "failed");
         yield* Queue.offer(requests, request("req-6"));
         yield* settle;
         yield* Queue.offer(commits, {

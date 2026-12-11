@@ -194,6 +194,7 @@ export class DesktopTelemetryReceiver extends Context.Service<
     readonly requestDesktopUpdate: (
       requestId: string,
       trackSwitch?: DesktopTrackSwitch,
+      automatic?: boolean,
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
     readonly commitDesktopUpdate: (
       requestId: string,
@@ -750,12 +751,13 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
       Effect.withSpan("DesktopTelemetryReceiver.announceServerReady"),
     ),
     requestDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.requestDesktopUpdate")(
-      function (requestId, trackSwitch) {
+      function (requestId, trackSwitch, automatic) {
         return sendControlMessage({
           version: 1,
           type: "requestDesktopUpdate",
           requestId,
           ...trackSwitch,
+          ...(automatic === true ? { automatic: true as const } : {}),
         });
       },
     ),

@@ -57,7 +57,7 @@ export class ServerSelfUpdate extends Context.Service<
   ServerSelfUpdate,
   {
     readonly update: (
-      input: ServerSelfUpdateInput,
+      input: ServerSelfUpdateInput & { readonly automatic?: true },
       reportProgress?: (
         stage: ServerSelfUpdateProgressStage,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
@@ -189,6 +189,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
           input.channel === undefined
             ? undefined
             : { channel: input.channel, targetVersion: input.targetVersion },
+          input.automatic,
         );
       }
       return yield* failWith(

@@ -94,6 +94,30 @@ export const listen = Effect.fn("DesktopRemoteUpdates.listen")(function* (
     );
   };
 
+  // Check before the relay hold and again at commit in case desktop work started meanwhile.
+  const refuseAutomaticInstall = Effect.fn("DesktopRemoteUpdates.refuseAutomaticInstall")(
+    function* (state: DesktopUpdateState, requestId: string) {
+      const running = yield* Effect.filter(yield* backends.list, (instance) =>
+        instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
+      );
+      let reason: string;
+      if (yield* hasActiveRecording) {
+        reason = "A browser recording is running.";
+      } else if (running.length > 1) {
+        reason = "Other backends are running, so this update waits to be installed by hand.";
+      } else if (
+        state.downloadedVersion !== null &&
+        (yield* updates.hasFailedInstall(state.downloadedVersion))
+      ) {
+        reason = "This update failed to install. Retry it manually.";
+      } else {
+        return false;
+      }
+      yield* publishReport(state, { outcome: "failed", reason }, requestId);
+      return true;
+    },
+  );
+
   const recordPreparedFailure = (requestId: string, reason: string) =>
     Ref.modify(preparedUpdateRef, (prepared) => {
       if (
@@ -182,6 +206,9 @@ export const listen = Effect.fn("DesktopRemoteUpdates.listen")(function* (
             prepared.value.targetVersion === request.targetVersion &&
             state.downloadedVersion === prepared.value.downloadedVersion
           ) {
+            if (request.automatic && (yield* refuseAutomaticInstall(state, request.requestId))) {
+              return;
+            }
             yield* publishReport(
               state,
               { outcome: "ready-to-install", preparedRequestId: prepared.value.requestId },
@@ -324,6 +351,9 @@ export const listen = Effect.fn("DesktopRemoteUpdates.listen")(function* (
                 );
                 return true;
               }
+              if (request.automatic && (yield* refuseAutomaticInstall(state, request.requestId))) {
+                return true;
+              }
               yield* Ref.set(
                 preparedUpdateRef,
                 Option.some({
@@ -457,26 +487,7 @@ export const listen = Effect.fn("DesktopRemoteUpdates.listen")(function* (
   yield* Stream.runForEach(publisher.updateCommits, (commit) =>
     Effect.gen(function* () {
       const current = yield* updates.getState;
-      // Installing stops every backend, but an automatic update checked only its own server.
-      if (commit.automatic === true) {
-        const running = yield* Effect.filter(yield* backends.list, (instance) =>
-          instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
-        );
-        const recording = yield* hasActiveRecording;
-        if (running.length > 1 || recording) {
-          yield* publishReport(
-            current,
-            {
-              outcome: "failed",
-              reason: recording
-                ? "A browser recording is running."
-                : "Other backends are running, so this update waits to be installed by hand.",
-            },
-            commit.requestId,
-          );
-          return;
-        }
-      }
+      if (commit.automatic && (yield* refuseAutomaticInstall(current, commit.requestId))) return;
       const now = yield* Clock.currentTimeMillis;
       const claim = yield* Ref.modify(
         preparedUpdateRef,
