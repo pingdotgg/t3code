@@ -628,13 +628,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
-    id: "prompt-suggestions-beta",
-    title: msg("Suggest next prompt"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
-  },
-  {
     id: "mcp-gateway-beta",
     title: msg("MCP gateway"),
     to: "/settings/labs",
@@ -937,18 +930,6 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
-    id: "auto-update-managed-harnesses",
-    title: msg("Auto-update managed harnesses"),
-    to: "/settings/providers",
-    searchTerms: [
-      msg(
-        "managed harnesses cli runtimes auto update background idle pin version codex antigravity claude code fx latest install update",
-      ),
-    ],
-    providerSettingsOnly: true,
-    scope: "environment",
-  },
-  {
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",
@@ -1049,6 +1030,17 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("generated thread titles source control content default provider")],
+  },
+  {
+    id: "prompt-suggestions",
+    title: msg("Suggest next prompt"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+      ),
+    ],
   },
   {
     id: "thread-title-instructions",

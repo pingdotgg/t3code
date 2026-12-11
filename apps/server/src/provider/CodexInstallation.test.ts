@@ -1,13 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ServerSettingsError,
-} from "@t3tools/contracts";
 import * as Layer from "effect/Layer";
-import * as ServerConfig from "../config.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -47,6 +40,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
     platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
+    environment?: NodeJS.ProcessEnv;
     runtimeRenameFailures?: number;
     /** Served by URL instead of the pinned package. */
     responses?: Readonly<Record<string, () => Response>>;
@@ -112,6 +106,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: input.local ? localDirectory : "",
       SystemRoot: "C:\\Windows",
+      ...input.environment,
     }),
     Effect.provideService(FileSystem.FileSystem, lockingFs),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -182,6 +177,29 @@ it.effect.each(["0.156.0"])(
       expect(yield* h.fs.exists(h.localBinaryPath)).toBe(true);
       expect((yield* h.installation.state).source).toBe("local");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+it.effect("probes an installed Codex without the server's AppImage runtime", () =>
+  Effect.gen(function* () {
+    const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const probeEnvs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") probeEnvs.push(command.options.env);
+      return nodeSpawner.spawn(command);
+    });
+    const appDir = "/tmp/.mount_T3-CodXXXX";
+    const h = yield* makeHarness({
+      local: { version: "0.156.1" },
+      spawner,
+      environment: { APPIMAGE: "/home/ada/T3-Code.AppImage", APPDIR: appDir },
+    });
+    expect((yield* h.installation.resolve()).source).toBe("local");
+    expect(probeEnvs).toHaveLength(2);
+    // The spawn extends process.env, so only an explicit undefined keeps these out of the child.
+    for (const env of probeEnvs) {
+      expect(env).toHaveProperty("APPIMAGE", undefined);
+      expect(env).toHaveProperty("APPDIR", undefined);
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 it.effect.each([
   { version: "0.155.9" },
@@ -670,122 +688,4 @@ it.effect("returns a managed install the manifest withdraws to the pinned releas
     });
     expect((yield* h.installation.resolve()).version).toBe("0.156.1");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
-
-it.effect(
-  "fails closed on startup auto-update when codex harness policy is unreadable or settings fail",
-  () =>
-    Effect.gen(function* () {
-      const first = yield* makeHarness();
-      yield* first.installation.start;
-      yield* terminalState(first.installation);
-
-      const buildLayerWithSettings = (
-        settingsLayer: Layer.Layer<ServerSettings.ServerSettingsService>,
-      ) =>
-        Effect.gen(function* () {
-          let downloads = 0;
-          const context = yield* Layer.build(
-            CodexInstallation.CodexInstallation.layer.pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  ServerConfig.layerTest(first.baseDir, first.baseDir),
-                  settingsLayer,
-                  Layer.succeed(ModelManifest.ModelManifest, {
-                    current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
-                    refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
-                    forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
-                    refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
-                    refreshInBackground: Effect.void,
-                  }),
-                  Layer.succeed(HostProcess.Platform, "darwin"),
-                  Layer.succeed(HostProcess.Architecture, "arm64"),
-                  Layer.succeed(HostProcess.Environment, { PATH: "" }),
-                  Layer.succeed(
-                    HttpClient.HttpClient,
-                    HttpClient.make((request) =>
-                      Effect.sync(() => {
-                        downloads++;
-                        return HttpClientResponse.fromWeb(
-                          request,
-                          new Response("unexpected", { status: 500 }),
-                        );
-                      }),
-                    ),
-                  ),
-                ),
-              ),
-              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-            ),
-          );
-          const installation = yield* Effect.service(CodexInstallation.CodexInstallation).pipe(
-            Effect.provide(context),
-          );
-          return { installation, downloads: () => downloads };
-        });
-
-      const unreadableCodex = yield* buildLayerWithSettings(
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed({
-            ...DEFAULT_SERVER_SETTINGS,
-            autoUpdateManagedHarnesses: true,
-            managedHarnessVersions: {},
-          }),
-          getUnreadableManagedHarnessVersions: Effect.succeed({
-            all: false,
-            drivers: new Set([ProviderDriverKind.make("codex")]),
-          }),
-        }),
-      );
-      expect(yield* unreadableCodex.installation.state).toMatchObject({
-        operationId: null,
-        installedVersion: "0.156.1",
-      });
-      expect(unreadableCodex.downloads()).toBe(0);
-
-      const failingSettings = yield* buildLayerWithSettings(
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.fail(
-            new ServerSettingsError({
-              settingsPath: "/test/settings.json",
-              operation: "read-file",
-            }),
-          ),
-        }),
-      );
-      expect(yield* failingSettings.installation.state).toMatchObject({
-        operationId: null,
-        installedVersion: "0.156.1",
-      });
-      expect(failingSettings.downloads()).toBe(0);
-
-      const executable = yield* first.installation.resolve();
-      const oldDirectory = `${first.installation.managedDirectory}/0.156.0`;
-      yield* first.fs.rename(executable.managedVersionDirectory!, oldDirectory);
-      for (const name of ["codex-package.json", ".install-complete.json"]) {
-        const file = `${oldDirectory}/${name}`;
-        yield* first.fs.writeFileString(
-          file,
-          (yield* first.fs.readFileString(file)).replaceAll("0.156.1", "0.156.0"),
-        );
-      }
-      yield* first.fs.writeFileString(
-        `${first.installation.managedDirectory}/active.json`,
-        '{"version":"0.156.0"}',
-      );
-      const failingPolicy = yield* makeHarness({
-        baseDir: first.baseDir,
-        options: {
-          readHarnessPolicy: Effect.fail(
-            new CodexInstallation.CodexInstallationError({
-              operation: "probe",
-              detail: "policy-read-error",
-            }),
-          ),
-        },
-      });
-      expect((yield* failingPolicy.installation.state).operationId).toBeNull();
-      expect((yield* failingPolicy.installation.resolve()).version).toBe("0.156.0");
-      expect(failingPolicy.downloads()).toBe(0);
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

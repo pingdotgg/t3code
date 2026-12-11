@@ -9,14 +9,15 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
-  ProviderDriverKind,
   type EnvironmentId,
   type ProviderAuthResponse,
   type ProviderAuthState,
   type ServerProvider,
-  type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import {
+  isProviderInstallActive,
+  providerInstallAction,
+} from "@t3tools/client-runtime/provider-install";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -31,25 +32,13 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 
-const MAX_VERSION_LENGTH = 64;
-const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u;
-const MANAGED_HARNESS_DRIVER_SET: ReadonlySet<string> = new Set([
-  ProviderDriverKind.make("codex"),
-  ProviderDriverKind.make("antigravity"),
-  ProviderDriverKind.make("claudeAgent"),
-  ProviderDriverKind.make("fx"),
-]);
 const EMPTY_AUTH_ATOM = Atom.make(AsyncResult.initial<ProviderAuthState, never>(false));
-
-function isManagedHarnessDriver(driver: ProviderDriverKind | string): boolean {
-  return MANAGED_HARNESS_DRIVER_SET.has(driver);
-}
 
 export function ProvidersScreen() {
   const m = useMessages();
@@ -424,92 +413,35 @@ function ProviderAccount(props: {
       {error !== null || authError !== null ? (
         <TextBlock lines={[error ?? authError]} tone="danger" />
       ) : null}
-      {isManagedHarnessDriver(provider.driver) ? (
-        <ManagedHarnessInlineSection environment={environment} provider={provider} />
+      {provider.enabled && provider.setup?.canInstall ? (
+        <ProviderRuntimeSection environment={environment} provider={provider} />
       ) : null}
     </View>
   );
 }
 
-function ManagedHarnessInlineSection(props: {
+function ProviderRuntimeSection(props: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
 }) {
   const { environment, provider } = props;
   const m = useMessages();
   const theme = useTheme();
-  const environmentId = environment.environmentId;
-  const instanceId = provider.instanceId;
-  const driver = provider.driver;
-  const label = provider.displayName ?? provider.driver;
-  const target = { environmentId, input: { instanceId } };
-  const installResult = useAtomValue(serverEnvironment.providerInstallState(target));
-  const installation = AsyncResult.getOrElse(installResult, () => null);
-  const isUnavailable = installResult._tag === "Failure" && installation === null;
-  const canStartInstall = useAtomValue(
-    serverEnvironment.startProviderInstall.permissionAtom(environmentId),
+  const target = {
+    environmentId: environment.environmentId,
+    input: { instanceId: provider.instanceId },
+  };
+  const installation = AsyncResult.getOrElse(
+    useAtomValue(serverEnvironment.providerInstallState(target)),
+    () => null,
   );
-  const canCancelInstall = useAtomValue(
-    serverEnvironment.cancelProviderInstall.permissionAtom(environmentId),
-  );
-  const canRemoveInstall = useAtomValue(
-    serverEnvironment.removeProviderInstallation.permissionAtom(environmentId),
-  );
-
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const pinnedVersion = environment.serverConfig.settings.managedHarnessVersions[driver] ?? null;
-  const supportsVersionPinning =
-    installation !== null && installation.supportsVersionPinning !== false;
-  const isVendorOnlyRoute =
-    installation !== null &&
-    installation.supportsVersionPinning === false &&
-    driver !== "antigravity" &&
-    !installation.canRemove &&
-    installation.source !== "managed";
-  const isActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
-  const installedVersion =
-    isVendorOnlyRoute && !provider.installed
-      ? null
-      : (installation?.installedVersion ?? provider.version ?? null);
-  const latestVersion = installation?.latestVersion ?? null;
-  const effectivePin = supportsVersionPinning ? pinnedVersion : null;
-  const updateAvailable =
-    effectivePin === null &&
-    (typeof installation?.updateAvailable === "boolean"
-      ? installation.updateAvailable
-      : installation?.source !== "local" &&
-        installedVersion !== null &&
-        latestVersion !== null &&
-        parseSemver(latestVersion) !== null &&
-        parseSemver(installedVersion) !== null &&
-        compareSemverVersions(latestVersion, installedVersion) > 0);
-  const pinMismatch =
-    supportsVersionPinning &&
-    effectivePin !== null &&
-    installedVersion !== null &&
-    installedVersion !== effectivePin;
-  const canInstall = provider.setup?.canInstall === true;
-  const canMutate = canInstall && !isUnavailable && canStartInstall;
-  const canPin = supportsVersionPinning && canMutate && !pending && !isActive;
-
-  const versionChoices = [
-    ...new Set(
-      [
-        ...(installation?.availableVersions ?? []),
-        installedVersion,
-        latestVersion,
-        effectivePin,
-      ].filter((value): value is string => Boolean(value)),
-    ),
-  ];
+  const action = providerInstallAction(provider, installation);
+  const active = isProviderInstallActive(installation);
+  const name = provider.displayName ?? provider.driver;
 
   const run = async (command: () => Promise<AtomCommandResult<unknown, unknown>>) => {
-    if (pending) return;
     setPending(true);
     setError(null);
     const result = await command();
@@ -519,161 +451,85 @@ function ManagedHarnessInlineSection(props: {
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : m(msg("Managed harness operation failed.")),
+          : m(msg("Provider setup failed.")),
       );
     }
-  };
-
-  const writePin = (version: string | null) => {
-    const patch: ServerSettingsPatch = {
-      managedHarnessVersions: { [driver]: version },
-    };
-    void run(() =>
-      runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-        environmentId,
-        input: { patch },
-      }),
-    );
-  };
-
-  const pickVersion = async () => {
-    if (!canPin) return;
-    const options = [
-      { title: m(msg("Latest (auto-update)")), selected: effectivePin === null },
-      ...versionChoices.map((version) => ({
-        title: `v${version}`,
-        selected: effectivePin === version,
-      })),
-      { title: m(msg("Pin specific version…")), selected: false },
-    ];
-    const index = await chooseOption(m(msg`${{ harness: label }} version`), options);
-    if (index < 0) return;
-    if (index === 0) {
-      writePin(null);
-      return;
-    }
-    if (index === options.length - 1) {
-      const entered = await prompt({
-        title: m(msg`Pin ${{ harness: label }} version`),
-        initialValue: effectivePin ?? installedVersion ?? latestVersion ?? "",
-        confirmText: m(msg("Pin")),
-      });
-      if (entered === undefined) return;
-      const trimmed = entered.trim().replace(/^v/u, "");
-      if (trimmed.length > MAX_VERSION_LENGTH || !SEMVER_PATTERN.test(trimmed)) {
-        setError(m(msg("Enter a valid semantic version such as 1.2.3.")));
-        return;
-      }
-      writePin(trimmed);
-      return;
-    }
-    const chosen = versionChoices[index - 1];
-    if (chosen) writePin(chosen);
   };
 
   const removeRuntime = async () => {
     const confirmed = await confirmAlert({
       title: m(msg("Remove runtime?")),
       message: m(
-        msg`Remove the downloaded ${{ name: label }} runtime from ${{ environment: environment.label }}? Sign-in and thread history are kept.`,
+        msg`Remove the downloaded ${{ name }} runtime from ${{ environment: environment.label }}? Sign-in and thread history are kept.`,
       ),
       confirmTitle: m(msg("Remove")),
       destructive: true,
     });
-    if (!confirmed) return;
-    void run(() =>
-      runAtomCommand(appAtomRegistry, serverEnvironment.removeProviderInstallation, target),
-    );
+    if (confirmed) {
+      void run(() =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.removeProviderInstallation, target),
+      );
+    }
   };
 
-  const statusLine =
-    installation?.phase === "downloading"
-      ? installation.totalBytes !== null && installation.totalBytes > 0
-        ? m(
-            msg`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB of ${{ total: (installation.totalBytes / 1_000_000).toFixed(1) }} MB`,
-          )
-        : m(
-            msg`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB`,
-          )
-      : installation?.phase === "extracting"
-        ? m(msg("Extracting…"))
-        : installation?.phase === "verifying"
-          ? m(msg("Verifying…"))
-          : isUnavailable
-            ? m(msg("Not registered on this server"))
-            : installation === null
-              ? m(msg("Checking…"))
-              : installedVersion
-                ? isVendorOnlyRoute
-                  ? `v${installedVersion}`
-                  : updateAvailable && latestVersion
-                    ? m(
-                        msg`v${{ version: installedVersion }} · Update v${{ latest: latestVersion }}`,
-                      )
-                    : effectivePin
-                      ? m(msg`v${{ version: installedVersion }} · Pinned v${{ pin: effectivePin }}`)
-                      : m(msg`v${{ version: installedVersion }} · Auto`)
-                : effectivePin
-                  ? m(msg`Not installed · Pinned v${{ pin: effectivePin }}`)
-                  : m(msg("Not installed"));
+  const status =
+    installation?.phase === "downloading" && installation.totalBytes
+      ? m(
+          msg`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB of ${{ total: (installation.totalBytes / 1_000_000).toFixed(1) }} MB`,
+        )
+      : active
+        ? m(msg("Installing…"))
+        : installation?.phase === "failed" && installation.message
+          ? installation.message
+          : installation?.installedVersion
+            ? action === "update" && installation.version
+              ? m(
+                  msg`v${{ installed: installation.installedVersion }} · v${{ version: installation.version }} available`,
+                )
+              : `v${installation.installedVersion}`
+            : m(msg("Not installed"));
 
-  const actionTitle =
-    installedVersion === null
-      ? m(msg("Install"))
-      : updateAvailable || pinMismatch
-        ? m(msg("Update"))
-        : m(msg("Reinstall"));
-
+  const operationId = installation?.operationId;
   return (
     <View>
-      <TextBlock title={m(msg("Managed runtime"))} lines={[statusLine]} />
-      {supportsVersionPinning ? (
-        <GroupedRow
-          icon="tag"
-          title={m(msg("Version"))}
-          detail={effectivePin ? `v${effectivePin}` : m(msg("Latest"))}
-          chevron={canPin}
-          disabled={!canPin}
-          onPress={() => void pickVersion()}
-        />
-      ) : null}
-      {isActive && installation?.operationId ? (
+      <TextBlock title={m(msg("Runtime"))} lines={[status]} />
+      {action === "cancel" && operationId ? (
         <ActionRow
           icon="xmark.circle"
           title={m(msg("Cancel"))}
           busy={pending}
-          disabled={pending || !canCancelInstall}
-          onPress={() => {
-            const operationId = installation.operationId;
-            if (!operationId) return;
-            void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
-                environmentId,
-                input: { instanceId, operationId },
-              }),
-            );
-          }}
-        />
-      ) : installation === null || (isVendorOnlyRoute && installedVersion !== null) ? null : (
-        <ActionRow
-          icon="arrow.down.circle"
-          title={actionTitle}
-          busy={pending || isActive}
-          disabled={pending || !canMutate}
+          disabled={pending}
           onPress={() =>
             void run(() =>
-              runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, {
-                environmentId,
-                input: {
-                  instanceId,
-                  ...(effectivePin ? { version: effectivePin } : {}),
-                },
+              runAtomCommand(appAtomRegistry, serverEnvironment.cancelProviderInstall, {
+                ...target,
+                input: { ...target.input, operationId },
               }),
             )
           }
         />
-      )}
-      {installation?.canRemove && !isActive && canRemoveInstall ? (
+      ) : action !== null && action !== "cancel" ? (
+        <ActionRow
+          icon="arrow.down.circle"
+          title={
+            action === "update"
+              ? m(msg("Update"))
+              : action === "reinstall"
+                ? m(msg("Reinstall"))
+                : action === "retry"
+                  ? m(msg("Retry"))
+                  : m(msg("Install"))
+          }
+          busy={pending}
+          disabled={pending}
+          onPress={() =>
+            void run(() =>
+              runAtomCommand(appAtomRegistry, serverEnvironment.startProviderInstall, target),
+            )
+          }
+        />
+      ) : null}
+      {installation?.canRemove && !active ? (
         <GroupedRow
           icon="trash"
           title={m(msg("Remove downloaded runtime"))}
@@ -682,10 +538,7 @@ function ManagedHarnessInlineSection(props: {
           onPress={() => void removeRuntime()}
         />
       ) : null}
-      {installation?.phase === "failed" && installation.message ? (
-        <TextBlock lines={[installation.message]} tone="danger" />
-      ) : null}
-      {error !== null ? <TextBlock lines={[error]} tone="danger" /> : null}
+      {error ? <TextBlock lines={[error]} tone="danger" /> : null}
     </View>
   );
 }

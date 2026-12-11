@@ -1250,6 +1250,31 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
 
+const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
+
+/**
+ * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
+ * turn-on builds on this client's previous write until it settles. Another device can still race.
+ */
+export async function writeAgentMcpServerOff<A>(
+  environmentId: EnvironmentId,
+  current: ReadonlyArray<string>,
+  change: { readonly server: string; readonly off: boolean },
+  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
+): Promise<A> {
+  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
+  const others = base.filter((name) => name !== change.server);
+  const next = change.off ? [...others, change.server] : others;
+  agentMcpServersOffWriting.set(environmentId, next);
+  try {
+    return await write(next);
+  } finally {
+    if (agentMcpServersOffWriting.get(environmentId) === next) {
+      agentMcpServersOffWriting.delete(environmentId);
+    }
+  }
+}
+
 export function createServerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
@@ -2095,10 +2120,6 @@ export function createServerEnvironmentAtoms<R, E>(
     removeProviderInstallation: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:install-remove",
       tag: WS_METHODS.providerInstallRemove,
-    }),
-    checkProviderInstallUpdates: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:provider:install-check-for-updates",
-      tag: WS_METHODS.providerInstallCheckForUpdates,
     }),
     // Short-lived so opening a mode picker shows a setting changed a moment ago.
     providerRuntimeModeLimits: createEnvironmentRpcQueryAtomFamily(runtime, {

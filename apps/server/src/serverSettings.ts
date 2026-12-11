@@ -1,6 +1,5 @@
 import {
   DEFAULT_SERVER_SETTINGS,
-  ManagedHarnessVersion,
   type McpServerName,
   type McpServerProjectOverride,
   ModelSelection,
@@ -51,6 +50,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -92,8 +92,6 @@ export {
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
-const decodeJsonUnknown = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const encodeJsonUnknownPretty = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const textEncoder = new TextEncoder();
@@ -395,14 +393,6 @@ export class ServerSettingsService extends Context.Service<
 
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
-
-    /** Drivers whose persisted `managedHarnessVersions` entry could not be decoded. */
-    readonly getUnreadableManagedHarnessVersions?:
-      | Effect.Effect<{
-          readonly all: boolean;
-          readonly drivers: ReadonlySet<ProviderDriverKind>;
-        }>
-      | undefined;
   }
 >()("t3/serverSettings/ServerSettingsService") {
   static readonly layerTest = (
@@ -468,7 +458,6 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
-    getUnreadableManagedHarnessVersions: Effect.succeed(EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS),
   } satisfies ServerSettingsService["Service"];
 });
 
@@ -635,180 +624,6 @@ function readInstanceBinaryPaths(file: unknown): unknown {
   return { ...file, providerInstances };
 }
 
-interface UnreadableManagedHarnessVersions {
-  readonly all: boolean;
-  readonly drivers: ReadonlySet<ProviderDriverKind>;
-}
-
-type PreservedManagedHarnessVersions =
-  | { readonly kind: "raw"; readonly value: unknown }
-  | {
-      readonly kind: "entries";
-      readonly entries: Readonly<Record<string, unknown>>;
-    };
-
-const EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS: UnreadableManagedHarnessVersions = {
-  all: false,
-  drivers: new Set(),
-};
-
-const ALL_UNREADABLE_MANAGED_HARNESS_VERSIONS: UnreadableManagedHarnessVersions = {
-  all: true,
-  drivers: new Set(),
-};
-
-const decodeManagedHarnessVersionOption = Schema.decodeUnknownOption(ManagedHarnessVersion);
-
-/** Drops invalid `managedHarnessVersions` entries on load so one bad pin cannot reset sibling settings. */
-function sanitizeManagedHarnessVersions(file: unknown): {
-  readonly file: unknown;
-  readonly invalidEntries: ReadonlyArray<{ readonly driver: string; readonly value: unknown }>;
-  readonly unreadable: UnreadableManagedHarnessVersions;
-  readonly preserved: PreservedManagedHarnessVersions | undefined;
-} {
-  if (!Predicate.isObject(file) || !Object.hasOwn(file, "managedHarnessVersions")) {
-    return {
-      file,
-      invalidEntries: [],
-      unreadable: EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-      preserved: undefined,
-    };
-  }
-  const raw = file.managedHarnessVersions;
-  if (raw === undefined) {
-    return {
-      file,
-      invalidEntries: [],
-      unreadable: EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-      preserved: undefined,
-    };
-  }
-  if (!Predicate.isObject(raw)) {
-    const { managedHarnessVersions: _invalid, ...rest } = file;
-    return {
-      file: rest,
-      invalidEntries: [{ driver: "*", value: raw }],
-      unreadable: ALL_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-      preserved: { kind: "raw", value: raw },
-    };
-  }
-  const valid: Record<string, string> = {};
-  const invalidEntries: Array<{ readonly driver: string; readonly value: unknown }> = [];
-  const preservedEntries: Array<readonly [string, unknown]> = [];
-  const unreadableDrivers = new Set<ProviderDriverKind>();
-  for (const [driver, value] of Object.entries(raw)) {
-    const decodedVersion = decodeManagedHarnessVersionOption(value);
-    if (isProviderDriverKind(driver) && Option.isSome(decodedVersion)) {
-      valid[driver] = decodedVersion.value;
-    } else {
-      invalidEntries.push({ driver, value });
-      preservedEntries.push([driver, value]);
-      if (isProviderDriverKind(driver)) {
-        unreadableDrivers.add(driver);
-      }
-    }
-  }
-  if (invalidEntries.length === 0) {
-    return {
-      file,
-      invalidEntries,
-      unreadable: EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-      preserved: undefined,
-    };
-  }
-  return {
-    file: { ...file, managedHarnessVersions: valid },
-    invalidEntries,
-    unreadable: {
-      all: false,
-      drivers: unreadableDrivers,
-    },
-    preserved: {
-      kind: "entries",
-      entries: Object.fromEntries(preservedEntries),
-    },
-  };
-}
-
-function resolveRemainingManagedHarnessVersions(
-  unreadable: UnreadableManagedHarnessVersions,
-  preserved: PreservedManagedHarnessVersions | undefined,
-  patch: ServerSettingsPatch["managedHarnessVersions"],
-): {
-  readonly unreadable: UnreadableManagedHarnessVersions;
-  readonly preserved: PreservedManagedHarnessVersions | undefined;
-} {
-  if (preserved === undefined) {
-    return {
-      unreadable: EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-      preserved: undefined,
-    };
-  }
-  if (preserved.kind === "raw") {
-    if (patch !== undefined) {
-      return {
-        unreadable: EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-        preserved: undefined,
-      };
-    }
-    return {
-      unreadable: unreadable.all ? unreadable : ALL_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-      preserved,
-    };
-  }
-  const patchedDrivers = new Set(
-    patch === undefined
-      ? []
-      : Object.entries(patch)
-          .filter(([, value]) => value !== undefined)
-          .map(([driver]) => driver),
-  );
-  const remainingEntries: Array<readonly [string, unknown]> = [];
-  const remainingDrivers = new Set<ProviderDriverKind>();
-  for (const [driver, value] of Object.entries(preserved.entries)) {
-    if (patchedDrivers.has(driver)) continue;
-    remainingEntries.push([driver, value]);
-    if (isProviderDriverKind(driver)) {
-      remainingDrivers.add(driver);
-    }
-  }
-  return {
-    unreadable:
-      remainingDrivers.size > 0
-        ? { all: false, drivers: remainingDrivers }
-        : EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-    preserved:
-      remainingEntries.length > 0
-        ? { kind: "entries", entries: Object.fromEntries(remainingEntries) }
-        : undefined,
-  };
-}
-
-function withPreservedRawManagedHarnessVersions(
-  encodedSettings: unknown,
-  preserved: PreservedManagedHarnessVersions,
-): unknown {
-  if (!Predicate.isObject(encodedSettings)) {
-    return encodedSettings;
-  }
-  if (preserved.kind === "raw") {
-    return {
-      ...encodedSettings,
-      managedHarnessVersions: preserved.value,
-    };
-  }
-  const existing = Predicate.isObject(encodedSettings.managedHarnessVersions)
-    ? encodedSettings.managedHarnessVersions
-    : {};
-  return {
-    ...encodedSettings,
-    managedHarnessVersions: {
-      ...preserved.entries,
-      ...existing,
-    },
-  };
-}
-
 /**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
@@ -818,18 +633,10 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
-  const sanitized = Exit.isFailure(parsed)
-    ? {
-        file: undefined,
-        invalidEntries: [],
-        unreadable: ALL_UNREADABLE_MANAGED_HARNESS_VERSIONS,
-        preserved: undefined,
-      }
-    : sanitizeManagedHarnessVersions(parsed.value);
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitized.file))),
+        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
@@ -852,16 +659,9 @@ function decodeSettingsFile(
           defaultRuntimeMode: "approval-required",
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
+          promptSuggestionsEnabled: false,
         };
-  return {
-    settings,
-    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
-    failure,
-    invalidManagedHarnessVersions: sanitized.invalidEntries,
-    unreadableManagedHarnessVersions:
-      failure !== undefined ? ALL_UNREADABLE_MANAGED_HARNESS_VERSIONS : sanitized.unreadable,
-    preservedManagedHarnessVersions: failure !== undefined ? undefined : sanitized.preserved,
-  };
+  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -1201,27 +1001,15 @@ const make = Effect.gen(function* () {
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
-    function* (
-      settings: ServerSettings,
-      preservedManagedHarnessVersions?: PreservedManagedHarnessVersions | undefined,
-    ) {
+    function* (settings: ServerSettings) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const encodedSettingsJson = yield* encodeServerSettingsJson(
+      const sparseSettingsJson = yield* encodeServerSettingsJson(
         managed.keepStored === undefined
           ? stripped
           : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
               ATOMIC_SETTINGS_KEYS.has(key),
             ),
       );
-      const sparseSettingsJson =
-        preservedManagedHarnessVersions === undefined
-          ? encodedSettingsJson
-          : yield* decodeJsonUnknown(encodedSettingsJson).pipe(
-              Effect.map((parsed) =>
-                withPreservedRawManagedHarnessVersions(parsed, preservedManagedHarnessVersions),
-              ),
-              Effect.flatMap(encodeJsonUnknownPretty),
-            );
 
       return yield* writeFileStringAtomically({
         filePath: settingsPath,
@@ -1293,9 +1081,6 @@ const make = Effect.gen(function* () {
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
-    let unreadableManagedHarnessVersions = EMPTY_UNREADABLE_MANAGED_HARNESS_VERSIONS;
-    let preservedManagedHarnessVersions: PreservedManagedHarnessVersions | undefined;
-    let hasInvalidManagedHarnessVersions = false;
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
@@ -1304,18 +1089,6 @@ const make = Effect.gen(function* () {
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
       }
       settings = file.settings;
-      unreadableManagedHarnessVersions = file.unreadableManagedHarnessVersions;
-      preservedManagedHarnessVersions = file.preservedManagedHarnessVersions;
-      hasInvalidManagedHarnessVersions = file.invalidManagedHarnessVersions.length > 0;
-      if (file.invalidManagedHarnessVersions.length > 0) {
-        yield* Effect.logWarning(
-          "ignored invalid managedHarnessVersions entries in settings.json; skipping auto-update for affected drivers",
-          {
-            path: settingsPath,
-            invalidEntries: file.invalidManagedHarnessVersions,
-          },
-        );
-      }
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
@@ -1330,8 +1103,8 @@ const make = Effect.gen(function* () {
     // defaults gain the field too, which tells clients this server reads modes.
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
 
-    // A file that failed to decode or has invalid pins stays untouched until repaired or explicitly saved.
-    const settingsFileTrusted = Option.isNone(parseFailure) && !hasInvalidManagedHarnessVersions;
+    // A file that failed to decode must stay on disk for the user to repair.
+    const settingsFileTrusted = Option.isNone(parseFailure);
     const readProviderHistory = sql<{
       readonly providerName: string;
       readonly providerInstanceId: string | null;
@@ -1431,12 +1204,7 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return {
-      settings: migrated,
-      parseFailure,
-      unreadableManagedHarnessVersions,
-      preservedManagedHarnessVersions,
-    };
+    return { settings: migrated, parseFailure };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1745,12 +1513,7 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        const {
-          settings: current,
-          parseFailure,
-          unreadableManagedHarnessVersions,
-          preservedManagedHarnessVersions,
-        } = yield* reloadSettings;
+        const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
           return yield* new ServerSettingsError({
             settingsPath,
@@ -1801,11 +1564,6 @@ const make = Effect.gen(function* () {
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
         const next = yield* normalizeServerSettings(persisted.settings);
-        const remainingManagedHarnessVersions = resolveRemainingManagedHarnessVersions(
-          unreadableManagedHarnessVersions,
-          preservedManagedHarnessVersions,
-          patch.managedHarnessVersions,
-        );
         const resolved = yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;
@@ -1815,9 +1573,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(materializedExit.cause);
             }
-            const writeExit = yield* Effect.exit(
-              writeSettingsAtomically(next, remainingManagedHarnessVersions.preserved),
-            );
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
             if (Exit.isFailure(writeExit)) {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
@@ -1825,8 +1581,6 @@ const make = Effect.gen(function* () {
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
-              unreadableManagedHarnessVersions: remainingManagedHarnessVersions.unreadable,
-              preservedManagedHarnessVersions: remainingManagedHarnessVersions.preserved,
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
             return materialized.value;
@@ -2022,16 +1776,15 @@ const make = Effect.gen(function* () {
         Effect.map((subscription) => Stream.fromSubscription(subscription)),
       );
     },
-    getUnreadableManagedHarnessVersions: Cache.get(settingsCache, cacheKey).pipe(
-      Effect.map((loaded) => loaded.unreadableManagedHarnessVersions),
-      Effect.orElseSucceed(() => ALL_UNREADABLE_MANAGED_HARNESS_VERSIONS),
-    ),
   } satisfies ServerSettingsService["Service"];
 });
 
 export const layer = Layer.effect(ServerSettingsService, make);
 
-/** Whether the user turned off `server`'s MCP sign-in notice on this environment. */
+/**
+ * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
+ * agent's own server of that name off.
+ */
 export const mcpSignInNoticeDismissed = (
   settings: Option.Option<ServerSettingsService["Service"]>,
   server: string,
@@ -2039,6 +1792,9 @@ export const mcpSignInNoticeDismissed = (
   Option.isNone(settings)
     ? Effect.succeed(false)
     : settings.value.getSettings.pipe(
-        Effect.map((current) => current.dismissedMcpSignIns.includes(server)),
+        Effect.map(
+          (current) =>
+            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
+        ),
         Effect.orElseSucceed(() => false),
       );

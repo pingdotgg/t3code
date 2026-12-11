@@ -197,6 +197,58 @@ describe("global voice input", () => {
     expect(session.controller.currentState.phase).toBe("idle");
   });
 
+  it.each(["spoken", "silent", "cancelled", "left"] as const)(
+    "sends a dictated draft only once the transcript lands (%s)",
+    async (outcome) => {
+      const { session, prepare } = createSession();
+      let finishTranscript!: (text: string) => void;
+      const transcribing = new Promise<void>((started) =>
+        prepare.mockResolvedValueOnce({
+          locale: "en-US",
+          transcribe: () =>
+            new Promise<string>((resolve) => {
+              finishTranscript = resolve;
+              started();
+            }),
+        }),
+      );
+      let draft = "hello";
+      const sentDrafts: string[] = [];
+      await session.start(
+        createVoiceInputTarget(
+          "first",
+          () => draft,
+          (text) => (draft = text),
+          {
+            start: 5,
+            end: 5,
+          },
+        ),
+      );
+      expect(session.queueSend("other", () => sentDrafts.push(draft))).toBe(false);
+      expect(session.queueSend("first", () => sentDrafts.push(draft))).toBe(true);
+      expect(session.getSnapshot().pendingSendOwnerKey).toBe("first");
+      await transcribing;
+      const settled = new Promise<void>((resolve) =>
+        session.subscribe(() => {
+          if (!["transcribing", "post-processing"].includes(session.getSnapshot().state.phase)) {
+            resolve();
+          }
+        }),
+      );
+      if (outcome === "cancelled") session.cancel("first");
+      // Leaving the draft's screen drops the queued send but keeps the transcript.
+      if (outcome === "left") session.setOwnerFocused("first", false);
+      finishTranscript(outcome === "silent" ? "" : "spoken text");
+      await settled;
+
+      const transcribed = outcome === "spoken" || outcome === "left";
+      expect(sentDrafts).toEqual(outcome === "spoken" ? ["hello spoken text"] : []);
+      expect(draft).toBe(transcribed ? "hello spoken text" : "hello");
+      expect(session.getSnapshot().pendingSendOwnerKey).toBeNull();
+    },
+  );
+
   it("holds the screen awake and meters only while recording", async () => {
     vi.useFakeTimers();
     try {

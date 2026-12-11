@@ -2,7 +2,6 @@
 import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -33,10 +32,6 @@ import {
   localBinaryFingerprint,
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
-import type {
-  ManagedHarnessInstaller,
-  ManagedHarnessStartOptions,
-} from "./ManagedHarnessInstaller.ts";
 
 const DRIVER = ProviderDriverKind.make("fx");
 const FX_RELEASES_BASE_URL = "https://releases.fx.sh";
@@ -66,11 +61,14 @@ const decodeVersion = Schema.decodeUnknownEffect(Version);
 const encodeActive = Schema.encodeEffect(Schema.fromJsonString(ActiveRelease));
 const encodeInstalled = Schema.encodeEffect(Schema.fromJsonString(InstalledRelease));
 
-class FxInstallationError extends Schema.TaggedError<FxInstallationError>()("FxInstallationError", {
-  operation: Schema.String,
-  detail: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
-}) {
+export class FxInstallationError extends Schema.TaggedError<FxInstallationError>()(
+  "FxInstallationError",
+  {
+    operation: Schema.String,
+    detail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
   override get message() {
     return this.detail;
   }
@@ -90,14 +88,15 @@ export interface FxExecutable {
   readonly managedVersionDirectory: string | null;
 }
 
-export interface FxInstallationService extends ManagedHarnessInstaller {
+export interface FxInstallationService {
   readonly fxHome: string;
   readonly supported: boolean;
+  readonly state: Effect.Effect<ProviderInstallState>;
+  readonly changes: Stream.Stream<ProviderInstallState>;
+  readonly checkForUpdate: Effect.Effect<void>;
   readonly resolve: () => Effect.Effect<FxExecutable, FxInstallationError>;
   readonly acquire: () => Effect.Effect<FxExecutable, FxInstallationError, Scope.Scope>;
-  readonly start: (
-    options?: ManagedHarnessStartOptions,
-  ) => Effect.Effect<ProviderInstallState, FxInstallationError>;
+  readonly start: Effect.Effect<ProviderInstallState, FxInstallationError>;
   readonly cancel: (
     operationId: string,
   ) => Effect.Effect<ProviderInstallState, FxInstallationError>;
@@ -144,14 +143,6 @@ function isRunning(state: ProviderInstallState): boolean {
   );
 }
 
-function uniqueSortedVersions(versions: ReadonlyArray<string | null | undefined>): string[] {
-  const unique = new Set<string>();
-  for (const version of versions) {
-    if (version && version.trim().length > 0) unique.add(version.trim());
-  }
-  return [...unique].toSorted((left, right) => compareSemverVersions(right, left));
-}
-
 const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
   options: FxInstallationOptions,
 ) {
@@ -179,7 +170,6 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
   let latestVersion: string | null = null;
   let lastUpdateCheckAt: number | null = null;
   let lastUpdateAttemptFailedAt: number | null = null;
-  const discoveredVersions = new Set<string>();
   const localProbeCache = makeLocalBinaryProbeCache({
     probePath: localProbePath,
     fs,
@@ -195,8 +185,6 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     totalBytes: null,
     version: null,
     installedVersion: null,
-    latestVersion: null,
-    availableVersions: [],
     executablePath: null,
     source: null,
     canRemove: false,
@@ -348,50 +336,38 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     return match?.[1] ?? null;
   });
 
-  const refreshAvailableVersions = (installedVersion: string | null) => {
-    if (installedVersion) discoveredVersions.add(installedVersion);
-    if (latestVersion) discoveredVersions.add(latestVersion);
-    return uniqueSortedVersions([...discoveredVersions, installedVersion, latestVersion]);
-  };
-
-  const checkForUpdate = (checkOptions?: { readonly force?: boolean }) =>
-    updateCheckGate
-      .withPermitsIfAvailable(1)(
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const force = checkOptions?.force === true;
-          const cacheValid =
-            !force &&
-            ((lastUpdateCheckAt !== null && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) ||
-              (lastUpdateAttemptFailedAt !== null &&
-                now - lastUpdateAttemptFailedAt < UPDATE_CHECK_FAILURE_BACKOFF_MS));
-          if (!cacheValid) {
-            const fetched = yield* lookupLatestVersion.pipe(
-              Effect.timeout(UPDATE_CHECK_TIMEOUT),
-              Effect.orElseSucceed(() => null),
-            );
-            if (fetched !== null) {
-              latestVersion = fetched;
-              discoveredVersions.add(fetched);
-              lastUpdateCheckAt = now;
-              lastUpdateAttemptFailedAt = null;
-            } else {
-              lastUpdateAttemptFailedAt = now;
-            }
-          }
-          yield* SubscriptionRef.update(state, (current) =>
-            isRunning(current)
-              ? current
-              : {
-                  ...current,
-                  version: latestVersion ?? current.installedVersion,
-                  latestVersion,
-                  availableVersions: refreshAvailableVersions(current.installedVersion),
-                },
+  const checkForUpdate = updateCheckGate
+    .withPermitsIfAvailable(1)(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const cacheValid =
+          (lastUpdateCheckAt !== null && now - lastUpdateCheckAt < UPDATE_CHECK_INTERVAL_MS) ||
+          (lastUpdateAttemptFailedAt !== null &&
+            now - lastUpdateAttemptFailedAt < UPDATE_CHECK_FAILURE_BACKOFF_MS);
+        if (!cacheValid) {
+          const fetched = yield* lookupLatestVersion.pipe(
+            Effect.timeout(UPDATE_CHECK_TIMEOUT),
+            Effect.orElseSucceed(() => null),
           );
-        }),
-      )
-      .pipe(Effect.ignore);
+          if (fetched !== null) {
+            latestVersion = fetched;
+            lastUpdateCheckAt = now;
+            lastUpdateAttemptFailedAt = null;
+          } else {
+            lastUpdateAttemptFailedAt = now;
+          }
+        }
+        yield* SubscriptionRef.update(state, (current) =>
+          isRunning(current)
+            ? current
+            : {
+                ...current,
+                version: latestVersion ?? current.installedVersion,
+              },
+        );
+      }),
+    )
+    .pipe(Effect.ignore);
 
   const resolveLocal = Effect.fn("FxInstallation.resolveLocal")(
     function* () {
@@ -552,15 +528,12 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
           });
           yield* renameWithRetry(pointer, activePath);
           yield* pruneInactiveReleasesUnlocked.pipe(Effect.ignore);
-          discoveredVersions.add(version);
           yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
             ...current,
             phase: "succeeded",
             source: "managed",
             installedVersion: version,
             version: latestVersion ?? version,
-            latestVersion,
-            availableVersions: refreshAvailableVersions(version),
             executablePath: executable.executablePath,
             message: null,
           }));
@@ -805,9 +778,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     ),
   );
 
-  const start = Effect.fn("FxInstallation.start")(function* (
-    startOptions?: ManagedHarnessStartOptions,
-  ) {
+  const start = Effect.gen(function* () {
     const initial = yield* SubscriptionRef.get(state);
     if (isRunning(initial)) return initial;
     if (target === null) {
@@ -816,7 +787,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         `fx does not publish a managed binary for ${platform}-${arch}.`,
       );
     }
-    let targetVersion = startOptions?.version?.trim() || latestVersion;
+    let targetVersion = latestVersion;
     if (!targetVersion) {
       const fetched = yield* lookupLatestVersion.pipe(
         Effect.timeout(UPDATE_CHECK_TIMEOUT),
@@ -824,7 +795,6 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       );
       if (fetched) {
         latestVersion = fetched;
-        discoveredVersions.add(fetched);
         targetVersion = fetched;
       }
     }
@@ -834,14 +804,6 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         "Could not determine the latest fx release from releases.fx.sh.",
       );
     }
-    yield* decodeVersion(targetVersion).pipe(
-      Effect.mapError(() =>
-        installationError(
-          "start",
-          `Invalid fx version "${targetVersion}". Expected a semantic version like 0.0.14.`,
-        ),
-      ),
-    );
     return yield* gate
       .withPermit(
         Effect.gen(function* () {
@@ -855,8 +817,6 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
             downloadedBytes: 0,
             totalBytes: null,
             version: targetVersion,
-            latestVersion,
-            availableVersions: refreshAvailableVersions(current.installedVersion),
             message: `Downloading fx v${targetVersion}.`,
           };
           yield* SubscriptionRef.set(state, next);
@@ -894,7 +854,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
         }).pipe(Effect.uninterruptible),
       )
       .pipe(Effect.mapError(wrapFailure("start", "Could not start the fx installation.")));
-  });
+  }).pipe(Effect.withSpan("FxInstallation.start"));
 
   const cancel = Effect.fn("FxInstallation.cancel")(function* (operationId: string) {
     return yield* gate.withPermit(
@@ -946,9 +906,7 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
             downloadedBytes: 0,
             totalBytes: null,
             version: latestVersion,
-            latestVersion,
             installedVersion: null,
-            availableVersions: refreshAvailableVersions(null),
             executablePath: null,
             source: null,
             canRemove: false,
@@ -958,15 +916,12 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       );
       const local = yield* resolveLocal();
       if (local !== null) {
-        discoveredVersions.add(local.version);
         yield* SubscriptionRef.update(state, (current): ProviderInstallState => {
           if (isRunning(current) || current.source === "managed") return current;
           return {
             ...current,
             installedVersion: local.version,
             version: latestVersion ?? local.version,
-            latestVersion,
-            availableVersions: refreshAvailableVersions(local.version),
             executablePath: local.executablePath,
             source: "local",
           };
@@ -1003,13 +958,10 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
     if (yield* fs.exists(activePath)) {
       const active = yield* readRecord(activePath, ActiveRelease);
       const installed = yield* completedRelease(active.version);
-      discoveredVersions.add(installed.version);
       yield* SubscriptionRef.update(state, (current): ProviderInstallState => ({
         ...current,
         installedVersion: installed.version,
         version: latestVersion ?? installed.version,
-        latestVersion,
-        availableVersions: refreshAvailableVersions(installed.version),
         executablePath: installed.executablePath,
         source: "managed",
       }));
@@ -1020,15 +972,12 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
       resolveLocal().pipe(
         Effect.flatMap((local) => {
           if (local === null) return Effect.void;
-          discoveredVersions.add(local.version);
           return SubscriptionRef.update(state, (current): ProviderInstallState => {
             if (isRunning(current) || current.source === "managed") return current;
             return {
               ...current,
               installedVersion: local.version,
               version: latestVersion ?? local.version,
-              latestVersion,
-              availableVersions: refreshAvailableVersions(local.version),
               executablePath: local.executablePath,
               source: "local",
             };
@@ -1041,11 +990,8 @@ const makeFxInstallation = Effect.fn("makeFxInstallation")(function* (
   }).pipe(Effect.ignore);
 
   return FxInstallation.of({
-    driver: DRIVER,
-    managedDirectory,
     fxHome,
     supported: target !== null,
-    defaultBinaryName: "fx",
     resolve,
     acquire,
     start,

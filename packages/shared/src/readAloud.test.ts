@@ -24,6 +24,9 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("Hello  \nworld.\n\n> First.\n>\n> Second.", true)).toBe(
     "Hello.\nworld.\nFirst.\nSecond.",
   );
+  expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
+    "Check the logs.\n[!TIP] Keep this.",
+  );
 });
 
 it("never reads diagram source, and reads formulas as the words it is given for them", () => {
@@ -100,6 +103,20 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   );
 });
 
+it("reads only cells within the table's header columns", () => {
+  const markdown = [
+    "| Type | Meaning |",
+    "| --- | --- |",
+    "| `string | null` | nullable value |",
+    "| a | b | extra |",
+    "| only |",
+    "| text | value |",
+  ].join("\n");
+  expect(readAloudText(markdown, true)).toBe(
+    "Type, Meaning.\n`string, null`.\na, b.\nonly.\ntext, value.",
+  );
+});
+
 it("keeps a space the reply has before a mark, dropping only the padding it does not", () => {
   expect(readAloudText("Tout est prêt&nbsp;?", true)).toBe("Tout est prêt ?");
   expect(readAloudText("Go to https://example.com, now", true)).toBe("Go to example.com, now.");
@@ -163,6 +180,11 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     occurrence: 1,
   });
   expect(readAloudPosition(speech, cat, cat + 3)?.word.cue).toEqual({ text: "cat", occurrence: 0 });
+  const alert = readAloudSpeech("> [!WARNING]\n> Check the logs.", true);
+  expect(readAloudPosition(alert, 0, "Check".length)?.block.first).toEqual({
+    text: "Check",
+    occurrence: 0,
+  });
   expect(spokenWordAt(speech.text, speech.text.indexOf("saw") + 1)).toEqual({
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
@@ -328,6 +350,14 @@ it("matches the words beside a formula drawn as math", () => {
   };
   expect(at("over")).toBe("over");
   expect(at("l")).toBe("\uFFFC");
+  const alert = "> [!NOTE]\n> Check $x$\n> and $y$.";
+  const alertShown = "Check \uFFFC\nand \uFFFC.";
+  const alertSpeech = readAloudSpeech(alert, true, { math: (tex) => tex });
+  const and = alertSpeech.text.indexOf("and");
+  const found = readAloudShownText(alert, alertShown, { math: true })(
+    readAloudPosition(alertSpeech, and, and + 3)!,
+  ).word;
+  expect(found && alertShown.slice(found.start, found.end)).toBe("and");
   // Without drawn math, the TeX words take the matches next to them.
   const word = readAloudShownText(
     markdown,

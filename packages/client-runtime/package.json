@@ -292,6 +292,10 @@
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
     },
+    "./provider-install": {
+      "types": "./src/providerInstall.ts",
+      "default": "./src/providerInstall.ts"
+    },
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"

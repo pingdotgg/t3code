@@ -133,7 +133,6 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     catalog: ClaudeModelCatalog,
     cwd: string,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
-  acquireBinaryPath?: Effect.Effect<string | undefined, never, Scope.Scope>,
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -333,11 +332,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
-      const resolvedBinaryPath =
-        (acquireBinaryPath ? yield* acquireBinaryPath : undefined) ??
-        (claudeSettings.binaryPath || "claude");
       const spawnCommand = yield* resolveSpawnCommand(
-        resolvedBinaryPath,
+        claudeSettings.binaryPath || "claude",
         [
           "-p",
           ...(streamJson

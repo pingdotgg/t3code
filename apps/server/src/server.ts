@@ -26,6 +26,7 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
@@ -149,7 +150,6 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import { FxManagedInstallation } from "@t3tools/provider-fx/server";
-import * as ClaudeInstallation from "./provider/ClaudeInstallation.ts";
 import * as FxInstallation from "./provider/FxInstallation.ts";
 import * as HarnessAutoUpdater from "./provider/HarnessAutoUpdater.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
@@ -726,17 +726,20 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
 
 const layerProviderInstallationRefresh = Layer.effectDiscard(
   Effect.gen(function* () {
-    const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
+    const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
+    const codex = yield* CodexInstallation.CodexInstallation;
+    const fx = yield* FxInstallation.FxInstallation;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const providers = yield* ProviderRegistry.ProviderRegistry;
-    const versionStreams = (yield* providerInstallation.listInstallers).map((installer) =>
-      installer.changes.pipe(
-        Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
-        Stream.drop(1),
+    yield* Stream.mergeAll(
+      [antigravity.changes, codex.changes, fx.changes].map((changes) =>
+        changes.pipe(
+          Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
+          Stream.drop(1),
+        ),
       ),
-    );
-    if (versionStreams.length === 0) return;
-    yield* Stream.mergeAll(versionStreams, { concurrency: "unbounded" }).pipe(
+      { concurrency: "unbounded" },
+    ).pipe(
       Stream.runForEach((state) =>
         instances.listInstances.pipe(
           Effect.flatMap((entries) =>
@@ -752,13 +755,6 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
     );
   }),
 );
-
-const layerHarnessAutoUpdater = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const updater = yield* HarnessAutoUpdater.HarnessAutoUpdater;
-    yield* updater.start();
-  }),
-).pipe(Layer.provide(HarnessAutoUpdater.layer), Layer.provide(ProjectionStoreV2.layer));
 
 // The desktop app and the background service start the server again after it exits.
 const layerServerRestart = Layer.effect(
@@ -820,9 +816,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
-  Layer.mergeAll(layerProviderInstallationRefresh, layerHarnessAutoUpdater).pipe(
-    Layer.provideMerge(ProviderInstallation.layer),
-  ),
+  layerProviderInstallationRefresh,
+  HarnessAutoUpdater.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
@@ -864,30 +860,27 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       AntigravityInstallation.AntigravityInstallation.layer.pipe(
         Layer.provide(layerServerSettings),
       ),
-      CodexInstallation.CodexInstallation.layer.pipe(Layer.provide(layerServerSettings)),
-      ClaudeInstallation.ClaudeInstallation.layer,
+      CodexInstallation.CodexInstallation.layer,
+      // The fx driver only needs to resolve and lease the managed binary.
       Layer.effect(
         FxManagedInstallation,
         Effect.gen(function* () {
           const fx = yield* FxInstallation.FxInstallation;
+          const isManaged = (exec: FxInstallation.FxExecutable) => exec.source === "managed";
           return FxManagedInstallation.of({
             fxHome: fx.fxHome,
             supported: fx.supported,
             resolve: Effect.fn("FxManagedInstallation.resolve")(() =>
-              fx
-                .resolve()
-                .pipe(
-                  Effect.option,
-                  Effect.map(Option.filter((exec) => exec.source === "managed")),
-                ),
+              fx.resolve().pipe(
+                Effect.option,
+                Effect.map((exec) => Option.filter(exec, isManaged)),
+              ),
             ),
             acquire: Effect.fn("FxManagedInstallation.acquire")(() =>
-              fx
-                .acquire()
-                .pipe(
-                  Effect.option,
-                  Effect.map(Option.filter((exec) => exec.source === "managed")),
-                ),
+              fx.acquire().pipe(
+                Effect.option,
+                Effect.map((exec) => Option.filter(exec, isManaged)),
+              ),
             ),
           });
         }),
@@ -1096,6 +1089,7 @@ const layerMakeServer = Layer.unwrap(
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
+    const tailscaleServePublished = yield* Deferred.make<boolean>();
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1155,16 +1149,22 @@ const layerMakeServer = Layer.unwrap(
           Effect.gen(function* () {
             yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
             yield* awaitActivation;
-            const server = yield* HttpServer.HttpServer;
-            const address = server.address;
-            if (typeof address === "string" || !("port" in address)) {
-              return;
-            }
-            yield* manageTailscaleServe({
-              localPort: address.port,
-              servePort: config.tailscaleServePort,
-              localHost: loopbackUrlHostForAddress(address),
-            });
+            yield* Effect.gen(function* () {
+              const server = yield* HttpServer.HttpServer;
+              const address = server.address;
+              if (typeof address === "string" || !("port" in address)) {
+                return false;
+              }
+              return yield* manageTailscaleServe({
+                localPort: address.port,
+                servePort: config.tailscaleServePort,
+                localHost: loopbackUrlHostForAddress(address),
+              });
+            }).pipe(
+              Effect.onExit((exit) =>
+                Deferred.succeed(tailscaleServePublished, Exit.isSuccess(exit) && exit.value),
+              ),
+            );
           }),
         ).pipe(Layer.provide(NetService.layer))
       : Layer.empty;
@@ -1390,6 +1390,7 @@ const layerMakeServer = Layer.unwrap(
     const layerRuntimeServices = ServerRuntimeStartup.layerWithOptions({
       activate: Deferred.succeed(activation, undefined).pipe(Effect.asVoid),
       abort: (error) => Deferred.die(activation, error).pipe(Effect.asVoid),
+      awaitTailscaleServePublished: Deferred.await(tailscaleServePublished),
       awaitAuxiliaryParked: Effect.all(
         [
           Deferred.await(runtimeStateParked),

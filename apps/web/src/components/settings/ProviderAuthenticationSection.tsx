@@ -48,12 +48,7 @@ export function ProviderAuthenticationSection({
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
-  const hasInAppAuth =
-    provider.setup?.canAuthenticate !== false || provider.driver === "acpRegistry";
-  const query = useEnvironmentQuery(
-    hasInAppAuth ? serverEnvironment.providerAuthState(target) : null,
-    useMessages(),
-  );
+  const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, commands);

@@ -14,18 +14,6 @@ export const ProviderSetupInput = Schema.Struct({
 });
 export type ProviderSetupInput = typeof ProviderSetupInput.Type;
 
-export const ManagedHarnessVersion = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(64),
-  Schema.isPattern(/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u),
-);
-export type ManagedHarnessVersion = typeof ManagedHarnessVersion.Type;
-
-export const ProviderInstallStartInput = Schema.Struct({
-  instanceId: ProviderInstanceId,
-  version: Schema.optionalKey(ManagedHarnessVersion),
-});
-export type ProviderInstallStartInput = typeof ProviderInstallStartInput.Type;
-
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 // Environments supply these and clients open them, so a `javascript:` URL would run as the client.
 export const SignInUrl = TrimmedNonEmptyString.check(
@@ -179,12 +167,6 @@ export const ProviderInstallState = Schema.Struct({
   totalBytes: Schema.NullOr(ByteCount),
   version: Schema.NullOr(TrimmedNonEmptyString),
   installedVersion: Schema.NullOr(TrimmedNonEmptyString),
-  latestVersion: ForwardCompatibleOptional(Schema.NullOr(TrimmedNonEmptyString)),
-  pinnedVersion: ForwardCompatibleOptional(Schema.NullOr(TrimmedNonEmptyString)),
-  supportsVersionPinning: ForwardCompatibleOptional(Schema.Boolean),
-  autoUpdateEnabled: ForwardCompatibleOptional(Schema.Boolean),
-  updateAvailable: ForwardCompatibleOptional(Schema.Boolean),
-  availableVersions: ForwardCompatibleOptional(Schema.Array(TrimmedNonEmptyString)),
   executablePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   source: Schema.optionalKey(Schema.NullOr(Schema.Literals(["managed", "local"]))),
   canRemove: Schema.Boolean,
