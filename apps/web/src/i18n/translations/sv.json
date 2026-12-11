@@ -8851,9 +8851,20 @@
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
   "705d2c620bd5c963": "Tråden togs bort, men navigeringen misslyckades",
+  "b6400464380c3b77": ["Ta även bort worktree:n ”", ["name"], "”"],
+  "486b57891bd94185": "Ingen annan tråd använder den. Ändringar som inte har committats i den går förlorade.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ta även bort ", ["count"], " worktree"],
+        "other": ["Ta även bort ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Ingen annan tråd använder dem. Ändringar som inte har committats i dem går förlorade.",
   "e7948a6f2bea1555": "Det gick inte att ångra arkiveringen",
-  "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
-  "82c8341b89d7abbf": "Ta bort worktree:n också?",
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
@@ -18965,6 +18976,7 @@
   "9bbc5272ef9e9c14": "Bekräfta lossning av trådar",
   "3814b232dbd559e3": "Återställ bekräftelse vid arkivering till standard",
   "20d38004ec3b981e": "Bekräfta arkivering av trådar",
+  "07735e0aa162e039": "Frågar ändå om oanvända worktrees ska tas bort när det är aktuellt.",
   "1ab7dd271817a331": "Återställ bekräftelse vid borttagning till standard",
   "70b4bb9938ab89c9": "Bekräfta borttagning av trådar",
   "86dc9a1220ae0f5a": "Återställ bekräftelse när terminaler stängs till standard",

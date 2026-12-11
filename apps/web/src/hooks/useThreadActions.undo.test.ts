@@ -241,7 +241,7 @@ describe("delete navigation", () => {
         for (const listener of router.history.listeners) listener({ action: { type } });
         return { _tag: "Success", value: undefined };
       });
-      expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+      expect((await useThreadActions().confirmAndDeleteThread(target))._tag).toBe("Success");
       expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
       expect(router.history.listeners.size).toBe(0);
     },

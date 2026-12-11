@@ -8752,9 +8752,20 @@
   "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "This will move the thread out of your pinned section.",
   "705d2c620bd5c963": "Thread deleted, but navigation failed",
+  "b6400464380c3b77": ["Also delete worktree \"", ["name"], "\""],
+  "486b57891bd94185": "No other thread uses it. Uncommitted changes in it are lost.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Also delete ", ["count"], " worktree"],
+        "other": ["Also delete ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "No other thread uses them. Uncommitted changes in them are lost.",
   "e7948a6f2bea1555": "Failed to undo archive",
-  "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
-  "82c8341b89d7abbf": "Delete the worktree too?",
   "0ee960d023f87dd9": "This connection can no longer remove worktrees.",
   "e0cbb5c79ac6b295": "Failed to delete worktree",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",
@@ -18851,6 +18862,7 @@
   "9bbc5272ef9e9c14": "Confirm thread unpinning",
   "3814b232dbd559e3": "Reset archive confirmation to default",
   "20d38004ec3b981e": "Confirm thread archiving",
+  "07735e0aa162e039": "Still prompts for unused worktree cleanup when applicable.",
   "1ab7dd271817a331": "Reset delete confirmation to default",
   "70b4bb9938ab89c9": "Confirm thread deletion",
   "86dc9a1220ae0f5a": "Reset terminal close confirmation to default",

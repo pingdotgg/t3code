@@ -8986,9 +8986,20 @@
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
   "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
   "705d2c620bd5c963": "Thread gelöscht, aber die Navigation ist fehlgeschlagen",
+  "b6400464380c3b77": ["Auch Worktree „", ["name"], "“ löschen"],
+  "486b57891bd94185": "Kein anderer Thread nutzt ihn. Nicht committete Änderungen darin gehen verloren.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Auch ", ["count"], " Worktree löschen"],
+        "other": ["Auch ", ["count"], " Worktrees löschen"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Kein anderer Thread nutzt sie. Nicht committete Änderungen darin gehen verloren.",
   "e7948a6f2bea1555": "Archivieren konnte nicht rückgängig gemacht werden",
-  "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
-  "82c8341b89d7abbf": "Den Worktree auch löschen?",
   "0ee960d023f87dd9": "Diese Verbindung kann keine Worktrees mehr entfernen.",
   "e0cbb5c79ac6b295": "Worktree konnte nicht gelöscht werden",
   "3599d3336a5a308f": "Worktree gelöscht, aber der Git-Status konnte nicht aktualisiert werden",
@@ -19135,6 +19146,7 @@
   "9bbc5272ef9e9c14": "Loslösen von Threads bestätigen",
   "3814b232dbd559e3": "Bestätigung beim Archivieren auf Standard zurücksetzen",
   "20d38004ec3b981e": "Archivieren von Threads bestätigen",
+  "07735e0aa162e039": "Fragt bei Bedarf trotzdem, ob ungenutzte Worktrees gelöscht werden sollen.",
   "1ab7dd271817a331": "Bestätigung beim Löschen auf Standard zurücksetzen",
   "70b4bb9938ab89c9": "Löschen von Threads bestätigen",
   "86dc9a1220ae0f5a": "Bestätigung beim Schließen von Terminals auf Standard zurücksetzen",

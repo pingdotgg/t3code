@@ -134,7 +134,6 @@ vi.mock("./useHandleNewThread", () => ({
 vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
-      confirmThreadDelete: true,
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
     }),
@@ -152,7 +151,7 @@ vi.mock("./useThreadActions", () => ({
         "pinThread",
         "confirmAndUnpinThread",
         "archiveThread",
-        "deleteThread",
+        "confirmAndDeleteThread",
       ].map((action) => [
         action,
         async () => {

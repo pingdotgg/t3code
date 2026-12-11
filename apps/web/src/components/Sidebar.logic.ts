@@ -805,25 +805,25 @@ type LogicalSidebarProject = SidebarProject & {
 
 type ThreadTraversalDirection = "previous" | "next";
 
-/** Exclude only successful deletions from shared-worktree checks. */
+/**
+ * Deletes entries in order. Stops at an interrupt, which becomes `firstFailure` unless a real
+ * failure came first.
+ */
 export async function deleteSelectedThreadEntries<
   TEntry extends { readonly threadKey: string },
 >(input: {
   entries: readonly TEntry[];
-  delete: (
-    entry: TEntry,
-    deletedThreadKeys: ReadonlySet<string>,
-  ) => Promise<AtomCommandResult<unknown, unknown> | null>;
+  delete: (entry: TEntry) => Promise<AtomCommandResult<unknown, unknown> | null>;
 }) {
   const deletedThreadKeys = new Set<string>();
   let firstFailure: AsyncResult.Failure<unknown, unknown> | null = null;
 
   for (const entry of input.entries) {
-    const result = await input.delete(entry, deletedThreadKeys);
+    const result = await input.delete(entry);
     if (result === null) continue;
     if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) break;
       firstFailure ??= result;
+      if (isAtomCommandInterrupted(result)) break;
       continue;
     }
     deletedThreadKeys.add(entry.threadKey);

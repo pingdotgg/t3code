@@ -9840,9 +9840,22 @@
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
   "6695b76e97426e7a": "To przeniesie wątek poza sekcję przypiętych.",
   "705d2c620bd5c963": "Wątek usunięty, ale nawigacja nie powiodła się",
+  "b6400464380c3b77": ["Usuń również worktree „", ["name"], "”"],
+  "486b57891bd94185": "Żaden inny wątek go nie używa. Niezatwierdzone zmiany w nim zostaną utracone.",
+  "7ad15d36f48578fc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Usuń również ", ["count"], " worktree"],
+        "few": ["Usuń również ", ["count"], " worktree"],
+        "many": ["Usuń również ", ["count"], " worktree"],
+        "other": ["Usuń również ", ["count"], " worktree"]
+      }
+    ]
+  ],
+  "7aa83b46fd959fdc": "Żaden inny wątek ich nie używa. Niezatwierdzone zmiany w nich zostaną utracone.",
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
-  "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
-  "82c8341b89d7abbf": "Usunąć również worktree?",
   "0ee960d023f87dd9": "To połączenie nie może już usuwać worktree.",
   "e0cbb5c79ac6b295": "Nie udało się usunąć worktree",
   "3599d3336a5a308f": "Worktree usunięty, ale odświeżenie statusu Gita nie powiodło się",
@@ -20523,6 +20536,7 @@
   "9bbc5272ef9e9c14": "Potwierdzaj odpinanie wątków",
   "3814b232dbd559e3": "Zresetuj potwierdzenie archiwizacji do domyślnego",
   "20d38004ec3b981e": "Potwierdzaj archiwizację wątków",
+  "07735e0aa162e039": "W razie potrzeby nadal pyta o usunięcie nieużywanych worktree.",
   "1ab7dd271817a331": "Zresetuj potwierdzenie usunięcia do domyślnego",
   "70b4bb9938ab89c9": "Potwierdzaj usuwanie wątków",
   "86dc9a1220ae0f5a": "Zresetuj potwierdzenie zamknięcia terminala do domyślnego",

@@ -57,29 +57,25 @@ describe("deleteSelectedThreadEntries", () => {
   const entries = [{ threadKey: "one" }, { threadKey: "two" }, { threadKey: "three" }] as const;
   const success = AsyncResult.success(undefined);
 
-  it("waits for each delete and excludes only earlier successes from worktree checks", async () => {
+  it("waits for each delete before starting the next", async () => {
     let resolveDelete!: (result: typeof success) => void;
     const pendingDelete = new Promise<typeof success>((resolve) => {
       resolveDelete = resolve;
     });
-    const worktreeChecks: { threadKey: string; deletedThreadKeys: string[] }[] = [];
+    const started: string[] = [];
     const deletion = deleteSelectedThreadEntries({
       entries,
-      delete: async ({ threadKey }, deletedThreadKeys) => {
-        worktreeChecks.push({ threadKey, deletedThreadKeys: [...deletedThreadKeys] });
+      delete: async ({ threadKey }) => {
+        started.push(threadKey);
         return threadKey === "one" ? pendingDelete : success;
       },
     });
 
-    expect(worktreeChecks).toEqual([{ threadKey: "one", deletedThreadKeys: [] }]);
+    expect(started).toEqual(["one"]);
     resolveDelete(success);
     const outcome = await deletion;
 
-    expect(worktreeChecks).toEqual([
-      { threadKey: "one", deletedThreadKeys: [] },
-      { threadKey: "two", deletedThreadKeys: ["one"] },
-      { threadKey: "three", deletedThreadKeys: ["one", "two"] },
-    ]);
+    expect(started).toEqual(["one", "two", "three"]);
     expect(outcome).toEqual({
       deletedThreadKeys: new Set(["one", "two", "three"]),
       firstFailure: null,

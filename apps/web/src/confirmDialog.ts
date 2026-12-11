@@ -1,28 +1,35 @@
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
 
-export type ConfirmDialogState =
-  | { readonly status: "idle" }
-  | {
-      readonly status: "confirming";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    }
-  | {
-      readonly status: "closing";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    };
+export interface ConfirmDialogCheckbox {
+  readonly label: string;
+  readonly description?: string;
+}
 
-type PendingConfirmation = {
+export interface ConfirmDialogChoice {
+  readonly confirmed: boolean;
+  /** Always false when the dialog had no checkbox or was cancelled. */
+  readonly checked: boolean;
+}
+
+type ConfirmationView = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-  readonly resolve: (confirmed: boolean) => void;
+  readonly checkbox: ConfirmDialogCheckbox | undefined;
+  readonly checked: boolean;
+};
+
+export type ConfirmDialogState =
+  | { readonly status: "idle" }
+  | ({ readonly status: "confirming" | "closing" } & ConfirmationView);
+
+type PendingConfirmation = {
+  readonly view: ConfirmationView;
+  readonly resolve: (choice: ConfirmDialogChoice) => void;
 };
 
 const idleState: ConfirmDialogState = { status: "idle" };
+const cancelled: ConfirmDialogChoice = { confirmed: false, checked: false };
 let state: ConfirmDialogState = idleState;
 let activeConfirmation: PendingConfirmation | null = null;
 let queuedConfirmations: PendingConfirmation[] = [];
@@ -35,10 +42,10 @@ function publish(next: ConfirmDialogState): void {
   }
 }
 
-function resolvePendingConfirmations(confirmed: boolean): void {
-  activeConfirmation?.resolve(confirmed);
+function resolvePendingConfirmations(): void {
+  activeConfirmation?.resolve(cancelled);
   for (const confirmation of queuedConfirmations) {
-    confirmation.resolve(confirmed);
+    confirmation.resolve(cancelled);
   }
   activeConfirmation = null;
   queuedConfirmations = [];
@@ -56,9 +63,37 @@ export function subscribeConfirmDialogHost(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     if (!listeners.delete(listener) || listeners.size > 0) return;
-    resolvePendingConfirmations(false);
+    resolvePendingConfirmations();
     publish(idleState);
   };
+}
+
+/** Undefined means no themed host is available. */
+export function requestConfirmDialogChoice(
+  message: string,
+  options?: ConfirmDialogOptions & { readonly checkbox?: ConfirmDialogCheckbox },
+): Promise<ConfirmDialogChoice> | undefined {
+  if (listeners.size === 0) return undefined;
+
+  return new Promise<ConfirmDialogChoice>((resolve) => {
+    const pending: PendingConfirmation = {
+      view: {
+        message,
+        variant: options?.variant ?? "default",
+        initialFocus: options?.initialFocus,
+        checkbox: options?.checkbox,
+        checked: false,
+      },
+      resolve,
+    };
+    if (activeConfirmation || state.status === "closing") {
+      queuedConfirmations.push(pending);
+      return;
+    }
+
+    activeConfirmation = pending;
+    publish({ status: "confirming", ...pending.view });
+  });
 }
 
 /** Undefined means no themed host is available. */
@@ -66,34 +101,16 @@ export function requestConfirmDialog(
   message: string,
   options?: ConfirmDialogOptions,
 ): Promise<boolean> | undefined {
-  if (listeners.size === 0) return undefined;
-
-  const confirmation = new Promise<boolean>((resolve) => {
-    const pending = {
-      message,
-      variant: options?.variant ?? "default",
-      initialFocus: options?.initialFocus,
-      resolve,
-    } satisfies PendingConfirmation;
-    if (activeConfirmation || state.status === "closing") {
-      queuedConfirmations.push(pending);
-      return;
-    }
-
-    activeConfirmation = pending;
-    publish({
-      status: "confirming",
-      message,
-      variant: pending.variant,
-      initialFocus: pending.initialFocus,
-    });
-  });
-
-  return confirmation;
+  return requestConfirmDialogChoice(message, options)?.then((choice) => choice.confirmed);
 }
 
 export function isConfirmDialogActive(): boolean {
   return state.status !== "idle" || activeConfirmation !== null || queuedConfirmations.length > 0;
+}
+
+export function setConfirmDialogChecked(checked: boolean): void {
+  if (state.status !== "confirming" || !state.checkbox || state.checked === checked) return;
+  publish({ ...state, checked });
 }
 
 export function respondToConfirmDialog(confirmed: boolean): void {
@@ -101,13 +118,8 @@ export function respondToConfirmDialog(confirmed: boolean): void {
 
   const confirmation = activeConfirmation;
   activeConfirmation = null;
-  confirmation.resolve(confirmed);
-  publish({
-    status: "closing",
-    message: state.message,
-    variant: state.variant,
-    initialFocus: state.initialFocus,
-  });
+  confirmation.resolve(confirmed ? { confirmed, checked: state.checked } : cancelled);
+  publish({ ...state, status: "closing" });
 }
 
 export function completeConfirmDialogClose(): void {
@@ -120,16 +132,11 @@ export function completeConfirmDialogClose(): void {
   }
 
   activeConfirmation = next;
-  publish({
-    status: "confirming",
-    message: next.message,
-    variant: next.variant,
-    initialFocus: next.initialFocus,
-  });
+  publish({ status: "confirming", ...next.view });
 }
 
 export function resetConfirmDialogForTests(): void {
   listeners.clear();
-  resolvePendingConfirmations(false);
+  resolvePendingConfirmations();
   publish(idleState);
 }
