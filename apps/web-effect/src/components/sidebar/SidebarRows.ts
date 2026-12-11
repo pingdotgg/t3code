@@ -140,6 +140,8 @@ const BADGE_TOOLTIP = {
   side: "right",
   align: "start",
   sideOffset: 0,
+  // The row's hover shows its actions, which can move the badge as the pointer leaves for the card.
+  holdPositionOnExit: true,
   variant: "glass",
   popupClass: "w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal",
 } as const;

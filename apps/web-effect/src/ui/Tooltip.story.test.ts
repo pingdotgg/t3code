@@ -1,7 +1,7 @@
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 
-import { Self } from "./Tooltip.ts";
+import { holdsPosition, Self } from "./Tooltip.ts";
 
 const closed = { open: false, opened: false };
 
@@ -23,5 +23,13 @@ describe("Tooltip", () => {
       model: { ...closed, open: true, opened: true },
     });
     assert.isFalse(parts.open);
+  });
+
+  it("holds its place once the pointer leaves the trigger, when asked, as apps/web (#52056)", () => {
+    const hold = { holdPositionOnExit: true };
+    assert.isFalse(holdsPosition(hold, { hovered: true, inArea: true }));
+    assert.isTrue(holdsPosition(hold, { hovered: false, traveling: true }));
+    assert.isTrue(holdsPosition(hold, { hovered: false, inArea: true }));
+    assert.isFalse(holdsPosition({}, { hovered: false, inArea: true }));
   });
 });

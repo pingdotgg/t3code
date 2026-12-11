@@ -130,6 +130,11 @@ const SelfProps = Schema.Struct({
   sideOffset: Schema.optional(Schema.Number),
   disabled: Schema.optional(Schema.Boolean),
   describesTrigger: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's `holdPositionOnExit`: once the pointer leaves the trigger, the popup stops following
+   * it, for a trigger that moves when its row loses hover.
+   */
+  holdPositionOnExit: Schema.optional(Schema.Boolean),
 });
 
 const RootMessage = UiSchema.TaggedEnum({
@@ -410,6 +415,19 @@ const TrackSelfTooltip = Mount.makeStream(
     ),
 );
 
+/** Whether the popup stays where it is: it holds once the pointer left for it. */
+export const holdsPosition = (
+  props: { readonly holdPositionOnExit?: boolean | undefined },
+  model: {
+    readonly hovered?: boolean | undefined;
+    readonly traveling?: boolean | undefined;
+    readonly inArea?: boolean | undefined;
+  },
+) =>
+  props.holdPositionOnExit === true &&
+  model.hovered !== true &&
+  (model.traveling === true || model.inArea === true);
+
 /**
  * Single-actor tooltip owning trigger interaction, HoverGroup coordination, and lazy top-layer
  * Positioning directly (no nested KitTooltip child component or TooltipProvider ancestor walk).
@@ -589,11 +607,13 @@ export const Self = Html.component({
 
     const positioner = p.part("div", (b) => {
       const triggerSelector = attrSelector("data-tooltip-trigger", tripId);
+      const held = holdsPosition(p.props, model);
       const tracked = Positioning.trackArgs(
         {
           side: p.props.side ?? "top",
           align: p.props.align ?? "center",
           sideOffset: p.props.sideOffset ?? SIDE_OFFSET,
+          disableAnchorTracking: held,
         },
         {
           side: "top",
@@ -720,6 +740,7 @@ export const Trigger = <M>(
     readonly disabled?: boolean | undefined;
     /** For text that adds to the control's own name, such as a shortcut. */
     readonly describesTrigger?: boolean | undefined;
+    readonly holdPositionOnExit?: boolean | undefined;
   },
 ) =>
   Self(h, {
@@ -730,6 +751,7 @@ export const Trigger = <M>(
       sideOffset: options.sideOffset,
       disabled: options.disabled,
       describesTrigger: options.describesTrigger,
+      holdPositionOnExit: options.holdPositionOnExit,
     },
     view: (tooltip) => {
       const trigger: TriggerPart = (builder) => tooltip.trigger(builder);
