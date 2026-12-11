@@ -8,7 +8,7 @@ import {
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "./codexMarkdownDirectives.ts";
-import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { extractMarkdownLinkHrefs, parseMarkdownFileLink } from "./markdownLinks.ts";
 
 interface TestNode {
   readonly type: string;
@@ -101,6 +101,34 @@ describe("native Markdown adapters", () => {
         `- ${FOLLOW_UP}\n- :codex-followup[Review **document**]{prompt="Review it."}`,
       ),
     ).toBe("- Prepare print version\n- Review **document**");
+  });
+
+  it.each([
+    ["+", "\\+"],
+    ["   999999999)\tDeploy", "   999999999\\)\tDeploy"],
+    ["Intro\n  --\t", "Intro\n  \\--\t"],
+    ["--- ", "\\--- "],
+  ])("escapes the block marker in a follow-up label %j once", (label, escaped) => {
+    expect(renderCodexInlineDirectivesAsMarkdown(`:codex-followup[${label}]{prompt="Go"}`)).toBe(
+      escaped,
+    );
+  });
+
+  it.each(["*emphasis*", "```code```", "-x", "--flag", "1.5x", "1234567890. Deploy", "a > b"])(
+    "preserves inline Markdown in a follow-up label %j",
+    (label) => {
+      expect(renderCodexInlineDirectivesAsMarkdown(`:codex-followup[${label}]{prompt="Go"}`)).toBe(
+        label,
+      );
+    },
+  );
+
+  it("extracts links after a follow-up label that looks like a fence", () => {
+    const source = ':codex-followup[```]{prompt="Go"}\n\n[Next](https://example.com)';
+
+    expect(extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(source))).toEqual([
+      "https://example.com",
+    ]);
   });
 
   it("splits artifact cards from surrounding native Markdown", () => {
