@@ -277,10 +277,11 @@ export const make = Effect.gen(function* () {
 
       const projection = yield* threads.getCheckpointContext(input.threadId).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new CheckpointThreadNotFoundError({
               operation,
               threadId: input.threadId,
+              cause,
             }),
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
