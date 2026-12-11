@@ -17,6 +17,7 @@ import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sor
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
+import { readPairingAppLink } from "@t3tools/shared/remote";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -96,9 +97,15 @@ import {
   rightPanelOpenIn,
   terminalOpenIn,
   threadContextOf,
+  withRightPanelMaximized,
   withRightPanelOpen,
   withTerminalOpen,
 } from "./app/appState.ts";
+import {
+  desktopPullRequestRoute,
+  OpenWebLinkInBrowser,
+  PairFromWebLink,
+} from "./app/desktopWebLinks.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
 import { resolveThreadStatus } from "./sidebar/sidebarLogic.ts";
 import { isElectron } from "../lib/desktop.ts";
@@ -1566,14 +1573,71 @@ export const AppNoDeps = Html.component({
         }
         return $;
       },
+      // apps/web DesktopWebLinkCoordinator's openLink.
       ReceivedWebLink: ($, { url }) => {
-        // A prompt link opens its page here; other links need the in-app browser.
+        const pairingUrl = readPairingAppLink(url);
+        if (pairingUrl !== null) {
+          return $.run(PairFromWebLink.make({ pairingUrl, locale: $.model.locale }));
+        }
         const appPath = promptLinkAppPath(url);
         const route = appPath === null ? null : Option.getOrNull(AppRoute.parse(appPath));
         if (route !== null) return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
-        return $.evolve({
-          error: `${messagesFor($.model.locale)(msg("Could not open the link"))}: ${url}`,
+        const state = stateOf($.model, $.queries);
+        const primary = Option.getOrNull(primaryEnvironmentOf($.model));
+        const pullRequestsInApp = Option.match(AsyncResult.value($.queries.clientSettings), {
+          onNone: () => true,
+          onSome: (settings) => settings.pullRequestLinksOpenInApp,
         });
+        const pullRequest = pullRequestsInApp
+          ? desktopPullRequestRoute({
+              url,
+              projects: state.projects,
+              primaryEnvironmentId: primary,
+            })
+          : null;
+        if (pullRequest !== null) {
+          return $.run(Router.push(AppRoute, pullRequest).pipe(Command.asNoop));
+        }
+        const active = activeThreadOf($.model);
+        return $.run(
+          OpenWebLinkInBrowser.make({
+            url,
+            locale: $.model.locale,
+            primaryEnvironmentId: primary,
+            active:
+              active === null
+                ? null
+                : {
+                    ...active,
+                    panelOpen: rightPanelOpenIn(panelStoresOf($.reads), scopedThreadKey(active)),
+                    scratch: state.scratchRoots.has(active.environmentId),
+                  },
+            scratchEnvironmentId: state.scratchEnvironmentId,
+          }),
+        );
+      },
+      OpenedWebLinkInThread: ($, { thread, tabId }) =>
+        $.evolve(
+          ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: scopedThreadKey(thread),
+              ask: ThreadAsk.Panel({ ask: PanelAsk.ShowPreviewTab({ tabId }) }),
+            }),
+          ),
+        ),
+      OpenedWebLinkDraft: ($, { draftId, thread }) => {
+        const key = scopedThreadKey(thread);
+        return $.run(
+          RightPanelStore.set(
+            withRightPanelMaximized(
+              withRightPanelOpen($.reads.rightPanelStore, key, true),
+              key,
+              true,
+            ),
+          ),
+          Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop),
+        );
       },
       ReceivedAppActivation: ($, { request }) => {
         const primary = Option.getOrNull(primaryEnvironmentOf($.model));
@@ -2052,6 +2116,8 @@ export const AppNoDeps = Html.component({
       ReopenClosedView.layer,
       QueueAgentDevice.layer,
       OpenAskDraft.layer,
+      PairFromWebLink.layer,
+      OpenWebLinkInBrowser.layer,
     ]),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),

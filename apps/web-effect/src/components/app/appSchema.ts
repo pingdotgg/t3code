@@ -190,6 +190,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   /** apps/web's startAsk: a draft with the question and its context, the pull request beside it. */
   RequestedOpenAskDraft: { project: ScopedProjectRef, prompt: Schema.String, draft: AskDraft },
+  /** A desktop web link opened in the browser tab of the thread on screen. */
+  OpenedWebLinkInThread: { thread: ScopedThreadRef, tabId: Schema.String },
+  /** A desktop web link opened in a new scratch draft, its right panel on the page. */
+  OpenedWebLinkDraft: { draftId: DraftId, thread: ScopedThreadRef },
   OpenedAskDraft: {
     draftId: DraftId,
     thread: ScopedThreadRef,
