@@ -66,7 +66,12 @@ export function makeSpeechTextCorrector(
     if (letters.length > 0 && letters.every((character) => character === character.toUpperCase()))
       return replacement.toUpperCase();
     const firstLetter = [...original].find((character) => /\p{L}/u.test(character));
-    if (firstLetter && firstLetter === firstLetter.toUpperCase()) {
+    // A term with its own capitals (iOS, macOS) keeps its spelling.
+    if (
+      firstLetter &&
+      firstLetter === firstLetter.toUpperCase() &&
+      replacement === replacement.toLowerCase()
+    ) {
       const [first = "", ...rest] = [...replacement];
       return first.toUpperCase() + rest.join("");
     }
@@ -121,7 +126,6 @@ export function makeSpeechTextCorrector(
     const tokens = [...text.matchAll(TOKEN)]
       .filter(([word]) => /^[\p{L}\p{M}\p{N}'’-]+$/u.test(word))
       .map((match) => ({
-        value: match[0],
         start: match.index,
         end: match.index + match[0].length,
       }));
@@ -152,12 +156,13 @@ export function makeSpeechTextCorrector(
         continue;
       }
       const first = tokens[index]!;
+      const last = tokens[index + best.count - 1]!;
       output.push(
         text.slice(cursor, first.start),
-        preserveCase(first.value, best.word),
+        preserveCase(text.slice(first.start, last.end - best.suffix.length), best.word),
         best.suffix,
       );
-      cursor = tokens[index + best.count - 1]!.end;
+      cursor = last.end;
       index += best.count;
     }
     output.push(text.slice(cursor));
@@ -166,6 +171,8 @@ export function makeSpeechTextCorrector(
 
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const foldApostrophes = (value: string) => value.replaceAll("’", "'");
+  const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
 
   const spellings = dictionary
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
@@ -174,8 +181,14 @@ export function makeSpeechTextCorrector(
   const lookup = new Map(
     spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
   );
+  const foldedLookup = new Map<string, string>();
+  for (const { spelling, term } of spellings) {
+    const key = foldApostrophes(spelling).toLocaleLowerCase();
+    if (!foldedLookup.has(key)) foldedLookup.set(key, term);
+  }
+  const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
-    `(?<!${WORD_CHARACTER})(?:${spellings.map(({ spelling }) => escapePattern(spelling)).join("|")})(?!${WORD_CHARACTER})`,
+    `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
     "giv",
   );
   return (text: string) => {
@@ -183,7 +196,8 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      output += lookup.get(match[0].toLocaleLowerCase()) ?? match[0];
+      const matched = match[0].toLocaleLowerCase();
+      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));

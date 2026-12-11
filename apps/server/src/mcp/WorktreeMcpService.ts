@@ -78,6 +78,8 @@ const make = Effect.gen(function* () {
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  // The administrator's limit, fixed for the server's life as it is where turns start.
+  const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
 
   // Serialize handoffs per thread to avoid creating two worktrees and orphaning one.
   const handoffThreadsInFlight = new Set<string>();
@@ -179,12 +181,24 @@ const make = Effect.gen(function* () {
 
     const project = yield* loadProject(scope, projection.thread.projectId);
     const projectCwd = project.workspaceRoot;
+    // The agent asks, so its thread's modes decide what of the project's own code runs for it:
+    // as they are when each piece is about to run, since the fetch in between can take a while.
+    const projectCommandsNow = loadThread(scope).pipe(
+      Effect.map(({ thread }) =>
+        TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode),
+      ),
+      // A thread that cannot be read might be below Full access.
+      Effect.orElseSucceed((): TaskFolders.ProjectCommands => "agent-below-full-access"),
+    );
 
     // A project that tracks repositories moves into a task folder: its own folder, which need
     // not be a repository, and a worktree of each tracked one.
     const taskPlan = yield* taskFolders
       .plan({ projectId: project.id })
       .pipe(asOperationFailed("Unable to read the project's repositories"));
+    yield* TaskFolders.requireSomeRepository(taskPlan).pipe(
+      Effect.mapError((error) => failure("invalid_request", error.detail)),
+    );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
     const localStatus = yield* gitWorkflow
       .localStatus({ cwd: projectCwd })
@@ -241,6 +255,8 @@ const make = Effect.gen(function* () {
     let worktreeBaseRef = baseRef;
     let baseRefName = baseRef;
     let startedFromOrigin = false;
+    // Set when a repository the project only contains could not get its worktree.
+    let leftOutDetail: string | undefined;
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
@@ -284,6 +300,7 @@ const make = Effect.gen(function* () {
                       projectStart: { refName: worktreeBaseRef, baseRefName },
                       baseBranch: input.baseRef,
                       startFromOrigin,
+                      projectCommands: projectCommandsNow,
                     })
                     .pipe(
                       Effect.map((created) => {
@@ -291,6 +308,9 @@ const make = Effect.gen(function* () {
                         startedFromOrigin =
                           !created.laidOutByProject &&
                           (startedFromOrigin || created.repositoriesStartedFromOrigin);
+                        leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
+                          created.skippedRepositories,
+                        );
                         return {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
@@ -312,9 +332,10 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.as({ status: "failed", detail } as const));
           });
 
+        const createdTaskFolder = worktree.taskFolder;
         const removeCreatedWorktree = Effect.suspend(
           (): Effect.Effect<unknown, GitCommandError | TaskFolderError> =>
-            worktree.taskFolder === null
+            createdTaskFolder === null
               ? gitWorkflow
                   .removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
                   .pipe(
@@ -329,9 +350,10 @@ const make = Effect.gen(function* () {
                     ),
                   )
               : taskFolders.remove({
-                  root: worktree.taskFolder,
+                  root: createdTaskFolder,
                   force: true,
                   forget: true,
+                  projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
                 }),
         ).pipe(Effect.ignoreCause({ log: true }));
@@ -403,13 +425,17 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
 
         let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
-        if (input.runSetupScript ?? true) {
+        const setupPermission = input.runSetupScript === false ? null : yield* projectCommandsNow;
+        if (setupPermission === "permitted") {
           setupScript = yield* setupScriptRunner
             .runForThread({
               threadId: scope.thread.threadId,
               projectId: projection.thread.projectId,
               projectCwd,
               worktreePath,
+              canWriteCommand: projectCommandsNow.pipe(
+                Effect.map((policy) => policy === "permitted"),
+              ),
               project: {
                 id: project.id,
                 workspaceRoot: project.workspaceRoot,
@@ -439,10 +465,15 @@ const make = Effect.gen(function* () {
           startedFromOrigin,
           setupScript,
           continuation,
-          note:
+          note: `${
             continuation.status === "scheduled"
               ? "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the queued continuation prompt then starts the next turn inside the worktree with the conversation preserved. The worktree is not removed automatically when the thread is deleted."
-              : "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the conversation continues inside the worktree when the thread receives its next message. Pass continuationPrompt to resume automatically. The worktree is not removed automatically when the thread is deleted.",
+              : "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the conversation continues inside the worktree when the thread receives its next message. Pass continuationPrompt to resume automatically. The worktree is not removed automatically when the thread is deleted."
+          }${
+            setupPermission === "agent-below-full-access"
+              ? " Project setup scripts do not run for a handoff from a thread below Full access."
+              : ""
+          }${leftOutDetail === undefined ? "" : ` ${leftOutDetail}`}`,
         };
         return result;
       }),
@@ -483,11 +514,25 @@ const make = Effect.gen(function* () {
       const project = yield* loadProject(scope, projection.thread.projectId);
 
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
+      const { worktreePath, branch: recordedBranch } = projection.thread;
+      // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
+      const checkedOutBranch =
+        worktreePath === null
+          ? null
+          : yield* gitWorkflow.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null));
+      if (
+        worktreePath !== null &&
+        checkedOutBranch !== null &&
+        checkedOutBranch !== recordedBranch
+      ) {
+        // Publishing the branch lets WorktreeBranchSync update every thread on this worktree.
+        yield* vcsStatusBroadcaster.refreshAfterCheckout(worktreePath);
+      }
 
       const result: WorktreeMcpStatusResult = {
-        attached: projection.thread.worktreePath !== null,
-        worktreePath: projection.thread.worktreePath,
-        branch: projection.thread.branch,
+        attached: worktreePath !== null,
+        worktreePath,
+        branch: checkedOutBranch ?? recordedBranch,
         projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };

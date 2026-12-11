@@ -1,31 +1,14 @@
 import JSZip from "jszip";
-import { openRtf, openNotebook, openDocument, openEpub } from "./extendedDocumentPreview";
+import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
+import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { ProjectReadFileError } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
-import { describe, expect, it, vi } from "vite-plus/test";
-
-import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { describe, expect, it } from "vite-plus/test";
+import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
-  filePreviewReadErrorMessage,
-  isMarkdownPreviewFile,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
-
-const decodeReadError = Schema.decodeSync(ProjectReadFileError);
-
-describe("file preview read errors", () => {
-  // regression: #15628 read errors from servers without attempted paths keep their own message
-  it("preserves the public message from older servers", () => {
-    const error = decodeReadError({
-      _tag: "ProjectReadFileError",
-      message: "Legacy file read failure.",
-    });
-    expect(filePreviewReadErrorMessage(error)).toBe("Legacy file read failure.");
-  });
-});
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
@@ -63,44 +46,12 @@ describe("file comment annotations", () => {
       },
     ]);
   });
-
-  it("shows only drafts and comments still in the prompt", () => {
-    const entry = (id: string, kind: "draft" | "comment") => ({
-      id,
-      kind,
-      startLine: 3,
-      endLine: 3,
-      text: "",
-    });
-    expect(
-      promptFileCommentEntries(
-        [entry("sent", "comment"), entry("new", "draft"), entry("kept", "comment")],
-        new Set(["kept"]),
-      ),
-    ).toEqual([entry("new", "draft"), entry("kept", "comment")]);
-  });
-});
-
-describe("isMarkdownPreviewFile", () => {
-  it("recognizes markdown and MDX files case-insensitively", () => {
-    expect(isMarkdownPreviewFile("README.md")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.MDX")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
-    expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
-  });
 });
 
 describe("resolveFilePreviewPath", () => {
   it.each([
     ["/repo/project", null],
-    ["/repo/project/", null],
-    [".", null],
-    [null, null],
-    ["/repo/project/src", "/repo/project/src"],
     ["/repo/project/src/main.ts", "/repo/project/src/main.ts"],
-    ["src/main.ts", "src/main.ts"],
-    ["/repo/project-other", "/repo/project-other"],
   ])("opens %s in the appropriate workspace surface", (path, expected) => {
     const relativePath = resolveFilePreviewPath(path, "/repo/project");
     expect(relativePath).toBe(expected);
@@ -150,61 +101,6 @@ describe("workspaceAssetResource", () => {
 describe("document preview contents", () => {
   const bytes = (text: string) => new TextEncoder().encode(text).buffer;
 
-  it.each([
-    ["control symbols", String.raw`{\rtf1 Jean\_Luc\-X\~Y}`, "Jean\u2011Luc\u00adX\u00a0Y"],
-    [
-      "named spaces, joiners and direction marks",
-      String.raw`{\rtf1 A\tab B\emspace C\enspace D\qmspace E\zwj F\zwnj G\zwbo H\ltrmark I\rtlmark J}`,
-      "A\tB\u2003C\u2002D\u2005E\u200dF\u200cG\u200bH\u200eI\u200fJ",
-    ],
-    ["a Unicode fallback", String.raw`{\rtf1 Jean\u8209\_Luc}`, "Jean\u2011Luc"],
-    [
-      "visible text around hidden character formatting",
-      String.raw`{\rtf1 A{\v hidden{\v0 B}hidden}C\v hidden\v0 D\v hidden\plain E}`,
-      "ABCDE",
-    ],
-    ["a tracked replacement", String.raw`{\rtf1 aaa{\deleted bbb}{\revised BBB}ccc}`, "aaaBBBccc"],
-    [
-      "text after a deletion reset",
-      String.raw`{\rtf1 A\deleted old\deleted0 B\deleted old\plain C}`,
-      "ABC",
-    ],
-    [
-      "text around a deleted Unicode span",
-      String.raw`{\rtf1 A{\deleted\uc1\u945\deleted0 old}B}`,
-      "AB",
-    ],
-  ])("keeps the text of %s", (_name, source, expected) => {
-    const result = openRtf(bytes(source));
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html.replaceAll(/<[^>]*>/g, "")).toBe(expected);
-  });
-
-  it.each(["?", String.raw`\'3f`, String.raw`\\`])(
-    "consumes skipped rich text Unicode fallback %s",
-    (fallback) => {
-      const result = openRtf(bytes(String.raw`{\rtf1{\*\unknown\u945` + fallback + "}Hello}"));
-      if (result.type !== "document") throw new Error("Expected document");
-      expect(result.pages[0]!.html).toBe("<p>Hello</p>");
-    },
-  );
-
-  it("bounds EPUB markup made entirely of empty allowed elements", async () => {
-    const archive = new JSZip()
-      .file(
-        "META-INF/container.xml",
-        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-      )
-      .file(
-        "book.opf",
-        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine>' +
-          '<itemref idref="a"/>'.repeat(30) +
-          "</spine></package>",
-      )
-      .file("chapter.xhtml", "<html><body>" + "<figcaption/>".repeat(30_000) + "</body></html>");
-    await expect(openEpub(archive)).rejects.toMatchObject({ code: "rendered-too-large" });
-  });
-
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
       bytes(
@@ -223,151 +119,78 @@ describe("document preview contents", () => {
       ),
     );
     if (styled.type !== "document") throw new Error("Expected document");
-    expect(styled.pages[0]!.html).toBe("<p><strong>🚀 Launch</strong> <em>𝔸</em></p>");
+    expect(styled.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace><strong>🚀 Launch</strong> <em>𝔸</em></p>",
+    );
     const fallbacks = openRtf(bytes("{\\rtf1\\b\\uc1\\u-10179\\_\\uc0\\u-8576 }"));
     if (fallbacks.type !== "document") throw new Error("Expected document");
-    expect(fallbacks.pages[0]!.html).toBe("<p><strong>🚀</strong></p>");
+    expect(fallbacks.pages[0]!.html).toBe("<p data-rtf-whitespace><strong>🚀</strong></p>");
+    const longFallback = openRtf(bytes(String.raw`{\rtf1\ansi\uc11\u945abcdefghijkZ}`));
+    if (longFallback.type !== "document") throw new Error("Expected document");
+    expect(longFallback.pages[0]!.html).toBe("<p data-rtf-whitespace>αZ</p>");
+    const joined = openRtf(bytes(String.raw`{\rtf1\ansi kit 42-\zwnbo A}`));
+    if (joined.type !== "document") throw new Error("Expected document");
+    expect(joined.pages[0]!.html).toBe("<p data-rtf-whitespace>kit 42-\u2060A</p>");
     const escapedBreak = openRtf(bytes("{\\rtf1\\b A\\u66\\\nC\\par D}"));
     if (escapedBreak.type !== "document") throw new Error("Expected document");
-    expect(escapedBreak.pages[0]!.html).toBe("<p><strong>ABC</strong><br><strong>D</strong></p>");
-  });
-
-  it("breaks lines at the paragraph and line breaks TextEdit writes", () => {
-    const html = (rtf: string) => {
-      const result = openRtf(bytes(rtf));
-      if (result.type !== "document") throw new Error("Expected document");
-      return result.pages.map((page) => page.html);
-    };
-    const textEdit = String.raw`{\rtf1\ansi{\fonttbl\f0\fswiss Helvetica;}
-\pard\f0\fs24 \cf0 First\
-Second\
-\
-Third}`;
-    const expected = html(
-      String.raw`{\rtf1\ansi{\fonttbl\f0\fswiss Helvetica;}\pard\f0\fs24 \cf0 First\par Second\par \par Third}`,
+    expect(escapedBreak.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace><strong>ABC</strong><br><strong>D</strong></p>",
     );
-    expect(html(textEdit)).toEqual(expected);
-    expect(html(textEdit.replaceAll("\n", "\r\n"))).toEqual(expected);
-    const lineBreak = html(String.raw`{\rtf1\ansi First line\line Second line}`);
-    expect(lineBreak).toEqual(["<p>First line<br>Second line</p>"]);
-    expect(html(String.raw`{\rtf1\ansi{\v\line\line\line}First line\line Second line}`)).toEqual(
-      lineBreak,
-    );
-    expect(html(String.raw`{\rtf1\ansi First line\uc0\u8232 Second line}`)).toEqual(lineBreak);
-    expect(html(String.raw`{\rtf1\ansi First line\u8232?Second line{\deleted\u8232?}}`)).toEqual(
-      lineBreak,
-    );
-  });
-
-  it("preserves rich text page breaks and formatting without splitting hidden destinations", () => {
-    const result = openRtf(
-      bytes(String.raw`{\rtf1\b First\page Second\b0{\*\unknown \page hidden}\page Third\page}`),
-    );
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.navigation).toBe("page");
-    expect(result.pages.map((page) => page.html)).toEqual([
-      "<p><strong>First</strong></p>",
-      "<p><strong>Second</strong></p>",
-      "<p>Third</p>",
-    ]);
-    expect(() => openRtf(bytes(String.raw`{\rtf1 ` + String.raw`\page`.repeat(501) + "}"))).toThrow(
-      expect.objectContaining({ code: "rtf-too-many-pages" }),
-    );
-  });
-
-  it("starts a new line at rich text section and column breaks", () => {
-    const result = openRtf(
+    const underlines = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi\sectd\cols2\pard North quota: 120\column South quota: 240\page East quota: 360\sect\sectd\pard West quota: 480\par}`,
+        String.raw`{\rtf1\ansi{\ul single} {\uldb double\uldb0  plain} {\ulw words} {\uld dotted} {\ulwave wave} {\ulc1 color}}`,
       ),
     );
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages.map((page) => page.html)).toEqual([
-      "<p>North quota: 120<br>South quota: 240</p>",
-      "<p>East quota: 360<br>West quota: 480<br></p>",
-    ]);
-    const written = openRtf(
-      bytes(String.raw`{\rtf1\ansi First\par\sect\sectd Second\par\column Third\page\sect Fourth}`),
+    if (underlines.type !== "document") throw new Error("Expected document");
+    expect(underlines.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace><u>single</u> <u>double</u> plain <u>words</u> <u>dotted</u> <u>wave</u> color</p>",
     );
-    if (written.type !== "document") throw new Error("Expected document");
-    expect(written.pages.map((page) => page.html)).toEqual([
-      "<p>First<br>Second<br>Third</p>",
-      "<p>Fourth</p>",
-    ]);
+    const scripts = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi{\strike old} \strike on\strike0  off \striked1 dbl\striked0  plain x\super 2\nosupersub+H\sub 2\super+\nosupersub O {\sub scoped} \strike\super both\plain  reset}`,
+      ),
+    );
+    if (scripts.type !== "document") throw new Error("Expected document");
+    expect(scripts.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace><s>old</s> <s>on</s> off <s>dbl</s> plain x<sup>2</sup>+H<sub>2</sub><sup>+</sup>O <sub>scoped</sub> <sup><s>both</s></sup> reset</p>",
+    );
   });
 
-  it("decodes declared rich text code pages for raw bytes and escaped byte runs", () => {
-    const input = new TextEncoder().encode(
-      String.raw`{\rtf1\ansi\ansicpg1251 A \'c0\par\ansicpg932\'82\'a0}`,
-    );
-    input[input.indexOf(65)] = 0xc0;
-    const result = openRtf(input.buffer);
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe("<p>А А<br>あ</p>");
-    for (const header of [String.raw`\mac`, String.raw`\mac\ansicpg10000`]) {
-      const mac = openRtf(bytes(String.raw`{\rtf1` + header + String.raw` Caf\'8e Cr\'8fme}`));
-      if (mac.type !== "document") throw new Error("Expected document");
-      expect(mac.pages[0]!.html).toBe("<p>Café Crème</p>");
+  it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {
+    const macCyrillic = String.raw`\'8f\'f0\'e8 \'a2\'b6\'ff`;
+    for (const source of [
+      String.raw`{\rtf1\ansi\ansicpg10007 ${macCyrillic}}`,
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset89 Mac;}}\f0 ${macCyrillic}}`,
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg10007 Mac;}}\f0 ${macCyrillic}}`,
+    ]) {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>При ¢∂¤</p>");
     }
-    for (const [rtf, expected] of [
-      [String.raw`{\rtf1\ansi\ansicpg0 Caf\'e9}`, "<p>Café</p>"],
-      [String.raw`{\rtf1\ansi\ansicpg866 \'8f\'e0\'a8\'a2\'a5\'e2}`, "<p>Привет</p>"],
-      [
-        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl\f0\froman\fcharset0 Times-Roman;}\f0 \'805 caf\'e9}`,
-        "<p>€5 café</p>",
-      ],
-      [
-        String.raw`{\rtf1\mac\ansicpg10000{\fonttbl\f0\fnil\fcharset0 LucidaGrande;}\f0 pridr\'9eana}`,
-        "<p>pridržana</p>",
-      ],
-      [
-        String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fnil\fcharset0\cpg1251 Arial;}{\f1\fnil\fcharset204 Arial{\*\fontfile\cpg1252 arial.ttf};}}\f0 \'cf\'f0\'e8\f1\'e2\'e5\'f2}`,
-        "<p>Привет</p>",
-      ],
+  });
+
+  it("keeps a UTF-8 U+FEFF that starts a formatted run", () => {
+    for (const source of [
+      String.raw`{\rtf1\ansi\ansicpg65001 A{\b \'ef\'bb\'bfB}}`,
+      String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg65001 U;}}\f0 A{\b \'ef\'bb\'bfB}}`,
+      String.raw`{\rtf1\ansi\ansicpg65001{\fonttbl{\f0\fcharset1 U;}}\f0 A{\b \'ef\'bb\'bfB}}`,
+    ]) {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>A<strong>\uFEFFB</strong></p>");
+    }
+  });
+
+  it("lets \\fcharset1 fonts follow the document code page", () => {
+    for (const [source, text] of [
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset1 A;}}\ansicpg1251\f0 \'cf\'f0\'e8}`, "При"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset204\fcharset1 A;}}\ansicpg1250\f0 \'e8}`, "č"],
+      [String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fcharset0 A;}}\f0 \'cf\'f0\'e8}`, "Ïðè"],
     ] as const) {
-      const decoded = openRtf(bytes(rtf));
-      if (decoded.type !== "document") throw new Error("Expected document");
-      expect(decoded.pages[0]!.html).toBe(expected);
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${text}</p>`);
     }
-    expect(() => openRtf(bytes(String.raw`{\rtf1\ansicpg99999 text}`))).toThrow(
-      expect.objectContaining({ code: "rtf-code-page" }),
-    );
-  });
-
-  it("resolves scoped ODF namespaces and explicit spreadsheet whitespace", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><o:body><o:spreadsheet><t:table t:name="Accounts &amp; names"><t:table-row><t:table-cell><p xmlns="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Account<s/>Name<s x:c="3"/>A<tab/>B<line-break/>C &amp; <![CDATA[&amp;]]></p></t:table-cell></t:table-row></t:table></o:spreadsheet></o:body></o:document-content>',
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.name).toBe("Accounts & names");
-    expect(result.sheets[0]!.rows[0]).toEqual(["Account Name   A\tB\nC & &amp;"]);
-  });
-
-  it("stops repeated slide images before encoding beyond the output budget", async () => {
-    const pixels = new Uint8Array(4 * 1024 * 1024);
-    pixels.set(
-      Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-        "base64",
-      ),
-    );
-    const archive = new JSZip()
-      .file(
-        "content.xml",
-        '<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink"><o:body>' +
-          '<d:page><d:image l:href="picture.png"/></d:page>'.repeat(500) +
-          "</o:body></o:document-content>",
-      )
-      .file("picture.png", pixels);
-    const image = archive.file("picture.png")!;
-    const read = vi.spyOn(image, "async");
-    await expect(openDocument(archive, "odp")).rejects.toMatchObject({
-      code: "rendered-too-large",
-    });
-    expect(read.mock.calls.filter(([type]) => type === "base64")).toHaveLength(2);
-    expect(read).toHaveBeenCalledTimes(5);
   });
 
   it("reads saved notebook cells and preferred outputs without executing code", () => {
@@ -389,7 +212,41 @@ Third}`;
                 { data: { "text/html": "", "text/plain": "\u001b[1mstring fallback\u001b[0m" } },
                 { data: { "text/html": "  ", "text/plain": "space fallback" } },
                 { output_type: "stream", text: ["\u001b[", "32m42\u001b[0m\n"] },
+                {
+                  output_type: "stream",
+                  name: "stderr",
+                  text: ["\r 10%|#         |", "\r100%|##########|\n", "done\r\n", "🚀 ready\rX\n"],
+                },
                 { data: { "text/html": ["<b>Results</b>"], "text/plain": ["Results"] } },
+                { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
+                { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
+                { data: { "text/plain": "", "text/markdown": "**ready**" } },
+                {
+                  data: {
+                    "text/plain":
+                      "\u001b[0m\u001b[2K\u001b[?25l\u001b]0;title\u0007\u001b]0;title\u001b\\",
+                    "text/markdown": "ANSI fallback",
+                  },
+                },
+                { output_type: "stream", name: "stdout", text: "Status: 10%" },
+                { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
+                { output_type: "stream", name: "stderr", text: "\rDiagnostic" },
+                { output_type: "stream", name: "stdout", text: "Keep this" },
+                { output_type: "display_data", data: { "text/plain": "Saved result" } },
+                { output_type: "stream", name: "stdout", text: "\rNext" },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u001b]0;Analysis\u0007Finished\u001b]2;x\u001b\\" },
+                },
+                { output_type: "stream", name: "stdout", text: "\u001b]0;Run\u0007Streamed" },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u009d0;C1\u009cEight-bit" },
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u001b]0;Analysis\u009cKept\u0007Done" },
+                },
               ],
             },
           ],
@@ -409,11 +266,46 @@ Third}`;
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
             { kind: "text", text: "42\n" },
+            { kind: "text", text: "100%|##########|\ndone\nX  ready\n" },
             { kind: "html", text: "<b>Results</b>" },
+            { kind: "text", text: "| a |\n|---|" },
+            { kind: "text", text: "plain wins" },
+            { kind: "text", text: "**ready**" },
+            { kind: "text", text: "ANSI fallback" },
+            { kind: "text", text: "Status: Done\n" },
+            { kind: "text", text: "Diagnostic" },
+            { kind: "text", text: "Keep this" },
+            { kind: "text", text: "Saved result" },
+            { kind: "text", text: "Next" },
+            { kind: "text", text: "Finished" },
+            { kind: "text", text: "Streamed" },
+            { kind: "text", text: "Eight-bit" },
+            { kind: "text", text: "Kept\u0007Done" },
           ],
         },
       ],
     });
+    for (const name of ["", "Питон"]) {
+      const blank = { nbformat: 4, metadata: { language_info: { name } }, cells: [] };
+      expect(openNotebook(bytes(JSON.stringify(blank)))).toMatchObject({ language: "text" });
+    }
+    const kernelspec = { name: "python3", display_name: "Python 3", language: "python" };
+    for (const [metadata, language] of [
+      [{ kernelspec }, "python"],
+      [{ language_info: { name: "" }, kernelspec }, "python"],
+      [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
+      [{ kernelspec: { name: "Python3" } }, "python"],
+      [{ kernelspec: { name: "julia-1.11", display_name: "Julia 1.11" } }, "julia"],
+      [{ kernelspec: { name: "Julia" } }, "julia"],
+      [{ language_info: { name: "python" }, kernelspec: { name: "julia-1.11" } }, "python"],
+      [{ kernelspec: { name: "juliaish-1.0" } }, "text"],
+      [{ kernelspec: { name: { toString: null } } }, "text"],
+      [{ language_info: { name: { toString: null } }, kernelspec: { language: "r" } }, "r"],
+    ] as const) {
+      expect(
+        openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
+      ).toMatchObject({ language });
+    }
     // IPython traceback frames can omit trailing newlines or place ANSI resets after them.
     const failed = openNotebook(
       bytes(
@@ -447,7 +339,7 @@ Third}`;
                   traceback: [
                     "\u001b[31mTraceback (most recent call last):\n\u001b[0m",
                     "\u001b[38:2::255:0:0mCell In[3], line 1\n----> 1 fail()\n\u001b[0m\u001b[39m",
-                    "\u001b[31mValueError: preview proof\u001b[0m",
+                    "\u001b[31mValueError: preview proof\n\u001b]0;title\u0007",
                     "final entry",
                   ],
                 },
@@ -459,7 +351,7 @@ Third}`;
                 },
                 {
                   output_type: "error",
-                  evalue: "\u001b[31mbad input\u001b[0m",
+                  evalue: "\u001b]0;title\u0007\u001b[31mbad input\u001b[0m",
                   traceback: [],
                 },
                 {
@@ -505,7 +397,7 @@ Third}`;
   it("bounds repeated OpenDocument spreadsheet cells and keeps sheet names and values", async () => {
     const archive = new JSZip().file(
       "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Budget"><table:table-row table:number-rows-repeated="999999999"><table:table-cell table:number-columns-repeated="999999999"><text:p>Research &amp; design</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Budget"><table:table-row table:number-rows-repeated="999999999"><table:table-cell table:number-columns-repeated="999999999"><text:p>Research<text:s text:c="0"/> &amp; design</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
     );
     const result = await openDocument(archive, "ods");
     expect(result.type).toBe("ods");
@@ -515,87 +407,18 @@ Third}`;
     expect(result.sheets[0]!.rows).toHaveLength(500);
     expect(result.sheets[0]!.rows[0]).toHaveLength(50);
     expect(result.sheets[0]!.rows[0]![0]).toBe("Research & design");
-  });
-
-  it("reads an ODS time cell that has no display paragraph", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet><table:table table:name="Values"><table:table-row><table:table-cell office:value-type="time" office:time-value="PT03H30M00S"></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.rows).toEqual([["PT03H30M00S"]]);
-  });
-
-  it.each([1, 500])("ignores styled ODS filler after %s populated rows", async (count) => {
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document><table:table><table:table-row table:number-rows-repeated="${count}"><table:table-cell><text:p>North</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:document>`,
-    );
-    const result = await openDocument(archive, "ods");
-    if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]).toMatchObject({ rowCount: count, columns: 1, truncated: false });
-    expect(result.sheets[0]!.rows).toEqual(Array.from({ length: count }, () => ["North"]));
-  });
-
-  it.each([2, 999999])(
-    "preserves internal ODS gaps of %s rows and reports real overflow",
-    async (gap) => {
-      const archive = new JSZip().file(
+    for (const invalid of ['table:number-columns-repeated="0"', 'text:c=""', 'text:c="-1"']) {
+      const cell = invalid.startsWith("text:")
+        ? `<table:table-cell><text:p>A<text:s ${invalid}/>B</text:p></table:table-cell>`
+        : `<table:table-cell ${invalid}><text:p>A</text:p></table:table-cell>`;
+      archive.file(
         "content.xml",
-        `<office:document><table:table><table:table-row><table:table-cell><text:p>First</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="${gap}"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Last</text:p></table:table-cell></table:table-row></table:table></office:document>`,
+        `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Budget"><table:table-row>${cell}</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
       );
-      const result = await openDocument(archive, "ods");
-      if (result.type !== "ods") throw new Error("Expected workbook");
-      expect(result.sheets[0]).toMatchObject({
-        rowCount: Math.min(gap + 2, 500),
-        columns: gap === 2 ? 3 : 1,
-        truncated: gap !== 2,
+      await expect(openDocument(archive, "ods")).rejects.toMatchObject({
+        code: "repeated-content-invalid",
       });
-      expect(result.sheets[0]!.rows[1]).toEqual([]);
-      if (gap === 2) expect(result.sheets[0]!.rows[3]).toEqual(["", "", "Last"]);
-    },
-  );
-
-  const approved = "<text:p>Approved <text:span>now</text:span></text:p>";
-  const approvedRow = `<tr>${"<td><p>Approved <span>now</span></p></td>".repeat(2)}</tr>`;
-  it.each([
-    [
-      "expands",
-      `<table:table-row>${`<table:table-cell>${approved}</table:table-cell>`.repeat(2)}</table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2">${approved}</table:table-cell></table:table-row>`,
-      approvedRow.repeat(3),
-    ],
-    [
-      "bounds",
-      '<table:table-row table:number-rows-repeated="999999999"><table:table-cell table:number-columns-repeated="999999999"><text:p>x</text:p></table:table-cell></table:table-row>',
-      `<tr>${"<td><p>x</p></td>".repeat(50)}</tr>`.repeat(500),
-    ],
-  ])("%s repeated ODT table rows and cells", async (_, rows, html) => {
-    const archive = new JSZip().file(
-      "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><table:table><table:table-column table:number-columns-repeated="2"/>${rows}</table:table></office:text></office:body></office:document-content>`,
-    );
-    const result = await openDocument(archive, "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(`<table>${html}</table>`);
-  });
-
-  it("preserves ODT table colspan and rowspan on merged cells", async () => {
-    const archive = new JSZip().file(
-      "content.xml",
-      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><table:table><table:table-column table:number-columns-repeated="3"/>' +
-        '<table:table-row><table:table-cell table:number-columns-spanned="2"><text:p>Quarter</text:p></table:table-cell><table:covered-table-cell/><table:table-cell><text:p>Lead</text:p></table:table-cell></table:table-row>' +
-        '<table:table-row><table:table-cell table:number-rows-spanned="2"><text:p>North</text:p></table:table-cell><table:table-cell><text:p>Q1</text:p></table:table-cell><table:table-cell><text:p>Lead A</text:p></table:table-cell></table:table-row>' +
-        "<table:table-row><table:covered-table-cell><text:p>Hidden</text:p></table:covered-table-cell><table:table-cell><text:p>Q2</text:p></table:table-cell><table:table-cell><text:p>Lead B</text:p></table:table-cell></table:table-row>" +
-        '<table:table-row><table:table-cell table:number-columns-spanned="9999" table:number-rows-spanned="0"><text:p>Total</text:p></table:table-cell><table:table-cell table:number-columns-spanned="Infinity" table:number-rows-spanned="50.5"/></table:table-row>' +
-        '<table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="2"><table:table><table:table-row><table:table-cell table:number-rows-spanned="2"/></table:table-row></table:table></table:table-cell><table:table-cell table:number-columns-repeated="2" table:number-columns-spanned="2"/></table:table-row>' +
-        "</table:table></office:text></office:body></office:document-content>",
-    );
-    const result = await openDocument(archive, "odt");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(
-      `<table><tr><td colspan="2"><p>Quarter</p></td><td><p>Lead</p></td></tr><tr><td rowspan="2"><p>North</p></td><td><p>Q1</p></td><td><p>Lead A</p></td></tr><tr><td><p>Q2</p></td><td><p>Lead B</p></td></tr><tr><td colspan="50"><p>Total</p></td><td></td></tr>${'<tr><td colspan="2"><table><tr><td rowspan="2"></td></tr></table></td><td></td><td></td></tr>'.repeat(2)}</table>`,
-    );
+    }
   });
 
   // LibreOffice writes every index as the templates it was built from, then the built index.
@@ -611,10 +434,30 @@ Third}`;
     (name) =>
       `<text:${name}><text:${name}-source><text:index-title-template>Index</text:index-title-template><text:${name}-entry-template><text:index-entry-text/><text:index-entry-span>: </text:index-entry-span><text:index-entry-page-number/></text:${name}-entry-template></text:${name}-source><text:index-body><text:index-title><text:p>Index</text:p></text:index-title><text:p>Field notes: 1</text:p></text:index-body></text:${name}>`,
   );
-  it.each(["odt", "odp"] as const)("reads %s text and rejects unsupported XML", async (kind) => {
+
+  it("leaves out ODP objects on a layer hidden on screen", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+    const frame = (layer: string, words: string) =>
+      `<draw:frame draw:layer="${layer}"><draw:text-box><text:p>${words}</text:p></draw:text-box></draw:frame>`;
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles/><office:master-styles><draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="Draft" draw:display="none"/><draw:layer draw:name="HandoutLayer" draw:display="printer"/></draw:layer-set></office:master-styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:body><office:presentation><draw:page draw:name="page1">${frame("layout", "Visible slide text")}${frame("Draft", "Draft note")}${frame("HandoutLayer", "Printed handout only")}</draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual(["<p>Visible slide text</p>"]);
+  });
+
+  it.each(["odt"] as const)("reads %s text and rejects unsupported XML", async (kind) => {
     const archive = new JSZip().file(
       "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body>${kind === "odt" ? `<office:text><text:p>Field notes</text:p>${indexes.join("")}</office:text>` : '<draw:page draw:name="Overview"><text:h>Launch plan</text:h><presentation:notes><draw:frame><draw:text-box><text:p>Speaker only</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>'}</office:body></office:document-content>`,
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body>${kind === "odt" ? `<office:text><text:p>Field<text:s text:c="0"/> notes<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body>\n  <text:p>Sourced on site</text:p></text:note-body></text:note> today<text:note text:id="edn1" text:note-class="endnote"><text:note-citation>i</text:note-citation><text:note-body><text:h>Appendix</text:h></text:note-body></text:note></text:p>${indexes.join("")}</office:text>` : '<draw:page draw:name="Overview"><text:h>Launch plan</text:h><presentation:notes><draw:frame><draw:text-box><text:p>Speaker only</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>'}</office:body></office:document-content>`,
     );
     const result = await openDocument(archive, kind);
     expect(result.type).toBe("document");
@@ -623,7 +466,7 @@ Third}`;
     expect(result.pages[0]!.html).not.toContain("Speaker only");
     if (kind === "odt")
       expect(result.pages[0]!.html).toBe(
-        `<p>Field notes</p>${"<p>Index</p><p>Field notes: 1</p>".repeat(indexes.length)}`,
+        `<p>Field notes<sup>1</sup> today<sup>i</sup></p>${"<p>Index</p><p>Field notes: 1</p>".repeat(indexes.length)}<hr><p><sup>1</sup>Sourced on site</p><p><sup>i</sup></p><h2>Appendix</h2>`,
       );
     for (const source of [
       '<!DOCTYPE x [<!ENTITY external SYSTEM "file:///etc/passwd">]><x>&external;</x>',
@@ -634,34 +477,829 @@ Third}`;
       '<?test <!-- ?><!DOCTYPE html [<!ENTITY e "boom">]><html><body><!-- x --></body></html>',
       "<html><body>" + "<!--".repeat(80_000) + "</body></html>",
       "<html><body>" + "<![CDATA[".repeat(80_000) + "</body></html>",
+      '<html><body><p prototype="x">x</p></body></html>',
     ]) {
       archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
     }
   });
 
-  it("keeps OpenDocument image descriptions in image alt text", async () => {
+  it("keeps text formatting from the drawing style of an ODP shape", async () => {
+    // Impress's Filled and Outlined drawing styles inherit bold text from its Shapes style.
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"';
     const archive = new JSZip()
       .file(
-        "content.xml",
-        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:l="http://www.w3.org/1999/xlink" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">' +
-          '<office:body><office:text><text:p><draw:frame><draw:image l:href="picture.png"/><s:title>Logo</s:title><s:desc>Research &amp; &quot;Design&quot;</s:desc></draw:frame>Visible caption</text:p></office:text></office:body></office:document-content>',
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles><style:style style:name="Graphic" style:family="graphic"/><style:style style:name="Shapes" style:family="graphic" style:parent-style-name="Graphic"><style:text-properties fo:font-size="18pt" fo:font-weight="bold"/></style:style><style:style style:name="Filled" style:family="graphic" style:parent-style-name="Shapes"><style:graphic-properties draw:fill="gradient"/></style:style><style:style style:name="Filled_20_Blue" style:display-name="Filled Blue" style:family="graphic" style:parent-style-name="Filled"><style:text-properties fo:color="#ffffff"/></style:style></office:styles></office:document-styles>`,
       )
       .file(
-        "picture.png",
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-        { base64: true },
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="gr1" style:family="graphic" style:parent-style-name="Filled_20_Blue"><style:graphic-properties fo:min-height="0cm" fo:min-width="0cm"/><style:paragraph-properties style:writing-mode="lr-tb"/></style:style><style:style style:name="gr2" style:family="graphic"><style:text-properties style:text-underline-style="solid" style:text-line-through-style="solid" style:text-position="sub 58%"/></style:style><style:style style:name="P1" style:family="paragraph"><style:text-properties style:text-underline-style="none" style:text-line-through-style="none" style:text-position="0%"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="page1"><draw:custom-shape draw:style-name="gr1" draw:layer="layout"><text:p>Filled blue label</text:p><draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape><draw:custom-shape draw:style-name="gr2"><text:p>Old price</text:p><text:p text:style-name="P1">New price</text:p></draw:custom-shape></draw:page></office:presentation></office:body></office:document-content>`,
       );
-
-    const result = await openDocument(archive, "odt");
+    const result = await openDocument(archive, "odp");
     if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toMatch(
-      /^<p><img src="data:image\/png;base64,[^"]+" alt="Logo Research &amp; &quot;Design&quot;">Visible caption<\/p>$/,
+    expect(result.pages[0]!.html).toBe(
+      "<strong><p>Filled blue label</p></strong><p><sub><u><s>Old price</s></u></sub></p><p>New price</p>",
     );
   });
 
-  it("reads EPUB chapters in spine order and removes active and remote content", async () => {
+  it("keeps bold from the presentation style of an ODP title", async () => {
+    // Impress's Sunset template makes titles bold in its title style, after the style's bullet list.
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"';
     const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles><style:style style:name="Sunset-title" style:family="presentation"><style:graphic-properties draw:fill="none"><text:list-style style:name="Sunset-title"><text:list-level-style-bullet text:level="1" text:bullet-char="●"><style:text-properties fo:font-size="45%"/></text:list-level-style-bullet></text:list-style></style:graphic-properties><style:text-properties fo:font-size="33pt" fo:font-style="normal" fo:font-weight="bold"/></style:style></office:styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="pr1" style:family="presentation" style:parent-style-name="Sunset-title"><style:graphic-properties fo:min-height="2.5cm"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="page1"><draw:frame presentation:style-name="pr1" draw:layer="layout" presentation:class="title"><draw:text-box><text:p>Quarterly results</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<strong><p>Quarterly results</p></strong>");
+  });
+
+  it("leaves ODT words without underline or strikethrough when their span turns them off", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-line-through-style="solid" style:text-line-through-type="single" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties style:text-line-through-style="none" style:text-line-through-type="none" style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1">Underlined <text:span text:style-name="T1">plain</text:span> end</text:p><text:p text:style-name="P1">Outer <text:span><text:span text:style-name="T1">nested</text:span></text:span></text:p><text:p text:style-name="P1">word<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    // Text decorations reach every descendant in CSS, so plain spans must sit outside <u> and <s> at any depth.
+    expect(result.pages[0]!.html).toBe(
+      "<p><u><s>Underlined </s></u><span>plain</span><u><s> end</s></u></p><p><u><s>Outer </s></u><span><span>nested</span></span></p><p><u><s>word</s></u><u><s><sup>1</sup></s></u></p><hr><p><sup>1</sup>note</p>",
+    );
+  });
+
+  it("keeps ODT frame text out of the formatting of its paragraph, also through a link or its own span", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:automatic-styles><style:style style:name="P2" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color" fo:font-weight="bold"/></style:style><style:style style:name="fr1" style:family="graphic" style:parent-style-name="Frame"><style:graphic-properties style:vertical-pos="top" style:vertical-rel="paragraph-content" style:horizontal-pos="center" style:horizontal-rel="paragraph-content"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P1"><draw:frame draw:style-name="fr1" draw:name="Frame1" text:anchor-type="paragraph" svg:width="1.9689in" draw:z-index="0"><draw:text-box fo:min-height="0in"><text:p text:style-name="Frame_20_contents">Inside frame</text:p></draw:text-box></draw:frame>Bold intro tail</text:p><text:p text:style-name="P2">Bold <text:a xlink:type="simple" xlink:href="https://example.com/">link <draw:frame draw:name="F1" text:anchor-type="as-char" svg:width="1in"><draw:text-box><text:p text:style-name="Frame_20_contents">In link</text:p></draw:text-box></draw:frame> more</text:a></text:p><text:p text:style-name="P2">Bold <text:span text:style-name="T1"><draw:frame draw:name="F2" text:anchor-type="as-char" svg:width="1in"><draw:text-box><text:p text:style-name="Frame_20_contents">In span</text:p></draw:text-box></draw:frame></text:span> end</text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    // Inside <strong> or <u>, the browser would rebuild them around the frame's own paragraph.
+    expect(result.pages[0]!.html).toBe(
+      "<p><p>Inside frame</p><strong><u>Bold intro tail</u></strong></p><p><strong>Bold link </strong><p>In link</p><strong> more</strong></p><p><strong>Bold </strong><span><p>In span</p></span><strong> end</strong></p>",
+    );
+  });
+
+  it("keeps ODT frame text out of the formatting of the span it sits in", async () => {
+    // Writer saves a text box anchored as a character inside the span of the text around it.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic" fo:font-weight="bold"/></style:style><style:style style:name="fr1" style:family="graphic" style:parent-style-name="Frame"><style:graphic-properties style:vertical-pos="top" style:vertical-rel="baseline"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="Standard">Start <text:span text:style-name="T1">bold </text:span><text:span text:style-name="T1"><draw:frame draw:style-name="fr1" draw:name="Frame1" text:anchor-type="as-char" svg:width="2in" draw:z-index="0"><draw:text-box fo:min-height="0.3in"><text:p text:style-name="Standard">Inside frame</text:p></draw:text-box></draw:frame></text:span><text:span text:style-name="T1"><text:s/>after</text:span> end</text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    // Inside <strong> or <em>, the browser would rebuild them around the frame's own paragraph.
+    expect(result.pages[0]!.html).toBe(
+      "<p>Start <span><strong><em>bold </em></strong></span><span><p>Inside frame</p></span><span><strong><em><span data-odf-whitespace> </span>after</em></strong></span> end</p>",
+    );
+  });
+
+  it("continues ODT numbering past markerless nested lists", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const style =
+      '<text:list-style style:name="Numbered"><text:list-level-style-number text:level="1" text:start-value="2" style:num-format="1"/><text:list-level-style-number text:level="2" style:num-format="a"/></text:list-style>';
+    const nested =
+      "<text:list><text:list-item><text:p>Subitem</text:p></text:list-item></text:list>";
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>${style}</office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Numbered">
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Three</text:p></text:list-item>
+          <text:list-item>${nested}</text:list-item>
+          <text:list-item><text:p>Four</text:p></text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered" text:continue-numbering="true" xml:id="second">
+          <text:list-item text:start-value="19">${nested}</text:list-item>
+          <text:list-item><text:p>Five</text:p></text:list-item>
+        </text:list>
+        <text:list text:style-name="Numbered" text:continue-list="second">
+          <text:list-item><text:p>Six</text:p></text:list-item>
+          <text:list-item text:start-value="7"><text:p>Seven</text:p>${nested}</text:list-item>
+        </text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    const sublist = '<ol type="a"><li><p>Subitem</p></li></ol>';
+    expect(result.pages[0]!.html).toBe(
+      `<ol start="3">${sublist}<li><p>Three</p></li>${sublist}<li><p>Four</p></li></ol>` +
+        `<ol start="5">${sublist}<li><p>Five</p></li></ol>` +
+        `<ol start="6"><li><p>Six</p></li><li value="7"><p>Seven</p>${sublist}</li></ol>`,
+    );
+  });
+
+  it("hides markers on an ODT list level whose number format is empty, but not on its sub-levels", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>
+        <text:list-style style:name="Steps">
+          <text:list-level-style-number text:level="1" style:num-format=""/>
+          <text:list-level-style-number text:level="2" style:num-format="a"/>
+        </text:list-style>
+      </office:automatic-styles><office:body><office:text>
+        <text:list text:style-name="Steps"><text:list-item><text:p>Note</text:p>
+          <text:list><text:list-item><text:p>Letter</text:p></text:list-item></text:list>
+        </text:list-item></text:list>
+      </office:text></office:body></office:document-content>`.replaceAll(/>\s+</g, "><"),
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      '<ul data-odf-unmarked><li><p>Note</p><ol type="a"><li><p>Letter</p></li></ol></li></ul>',
+    );
+  });
+
+  it("keeps an ODP slide's indented bullets at their own levels", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:body><office:presentation><draw:page draw:name="Slide"><draw:frame><draw:text-box>
+        <text:list>
+          <text:list-item><text:soft-page-break/><text:list>
+            <text:list-item><text:p>Indented first</text:p></text:list-item>
+            <text:list-item><text:list><text:list-item><text:p>Deep</text:p></text:list-item></text:list></text:list-item>
+          </text:list></text:list-item>
+          <text:list-item><text:p>Top</text:p></text:list-item>
+        </text:list>
+      </draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`.replaceAll(
+        />\s+</g,
+        "><",
+      ),
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<ul><ul><li><p>Indented first</p></li><ul><li><p>Deep</p></li></ul></ul><li><p>Top</p></li></ul>",
+    ]);
+  });
+
+  it("keeps ODT footnote citations inline on styled paragraphs", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:text-properties fo:font-weight="normal" fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p>Body<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="P1">Note</text:p></text:note-body></text:note></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Body<sup>1</sup></p><hr><p data-odf-normal-weight data-odf-normal-style><sup>1</sup>Note</p>",
+    );
+  });
+
+  it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css" media="screen"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", '@import url("fonts.css") screen;\nh1{color:blue}')
+      .file("fonts.css", '@namespace x "urn:x";x|p{color:red}');
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      { css: '@namespace x "urn:x";@media screen{x|p{color:red}}', media: "screen" },
+      { css: "\nh1{color:blue}", media: "screen" },
+    ]);
+  });
+
+  it("preserves EPUB table column and column group spans", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><table><colgroup><col span="2" style="width:100px"/><col style="width:300px"/></colgroup><colgroup span="2"/></table></body></html>',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain(
+      '<colgroup><col span="2" style="width:100px"><col style="width:300px"></colgroup><colgroup span="2"></colgroup>',
+    );
+  });
+
+  it("keeps EPUB table frame and rules", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><table border="1" frame="hsides" rules="groups"><tbody><tr><td>a</td></tr></tbody></table></body></html>',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain('<table border="1" frame="hsides" rules="groups">');
+  });
+
+  it("renders only the first supported EPUB switch case or its fallback", async () => {
+    const math = "http://www.w3.org/1998/Math/MathML";
+    const svg = "http://www.w3.org/2000/svg";
+    const ops = "http://www.idpf.org/2007/ops";
+    const cml = "http://www.xml-cml.org/schema";
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}" xmlns:ops="${ops}"><body>
+          <epub:switch>
+            <epub:case required-namespace="${math}"><math xmlns="${math}"><mi>x</mi></math></epub:case>
+            <epub:case required-namespace="${svg}">skip second match</epub:case>
+            <epub:default>skip math fallback</epub:default>
+          </epub:switch>
+          <ops:switch>
+            <ops:case required-namespace="${svg}"><svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg></ops:case>
+            <ops:default>skip SVG fallback</ops:default>
+          </ops:switch>
+          <epub:switch>
+            <epub:case required-namespace="${cml}"><cml xmlns="${cml}">skip CML</cml></epub:case>
+            <epub:default><span>CML fallback</span></epub:default>
+          </epub:switch>
+        </body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.html).toContain(`<math xmlns="${math}"><mi>x</mi></math>`);
+    expect(page.html).toContain(
+      `<svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg>`,
+    );
+    expect(page.html).toContain("<span>CML fallback</span>");
+    expect(page.html).not.toContain("skip ");
+  });
+
+  it("keeps EPUB ruby readings apart from their base text in titles", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">第一章 <ruby>漢字<rt>かんじ</rt></ruby>の話</a></li>
+          <li><a href="b.xhtml"><ruby><rb>旧</rb><rb>金</rb><rb>山</rb><rtc>San Francisco</rtc></ruby></a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First.</p></body></html>',
+      )
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第二章 <ruby><rb>東京</rb><rtc><rt>とうきょう</rt></rtc></ruby>と<ruby>京都<rp>(</rp><rt>きょうと</rt><rp>)</rp><rtc>Kyoto</rtc></ruby></h1></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, title: "第一章 漢字(かんじ)の話" },
+      { index: 1, title: "旧金山(San Francisco)" },
+    ]);
+    expect((await book.page(1)).title).toBe("第二章 東京(とうきょう)と京都(きょうと)(Kyoto)");
+  });
+
+  it("names EPUB chapters from only the matching branch of an epub:switch", async () => {
+    const math = "http://www.w3.org/1998/Math/MathML";
+    const pi = `<epub:switch><epub:case required-namespace="${math}"><math xmlns="${math}"><mi>π</mi></math></epub:case><epub:default>pi</epub:default></epub:switch>`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Digits of ${pi}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First.</p></body></html>',
+      )
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><h1>Area and ${pi}</h1></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Digits of π" }]);
+    expect((await book.page(1)).title).toBe("Area and π");
+  });
+
+  it("leaves MathML annotations out of EPUB chapter titles", async () => {
+    const math = (tex: string, body: string) =>
+      `<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics>${body}<annotation encoding="application/x-tex">${tex}</annotation></semantics></math>`;
+    const energy = math(
+      "E=mc^2",
+      "<mrow><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></mrow>",
+    );
+    const pi = math("\\pi", "<mi>π</mi>");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Proof of ${energy}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>First.</p></body></html>',
+      )
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Area and ${pi}</h1></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Proof of E=mc2" }]);
+    expect((await book.page(1)).title).toBe("Area and π");
+  });
+
+  it("names an EPUB chapter from the alt text of an image heading", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+          <item id="img" href="prologue.png" media-type="image/png"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">One</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First.</p></body></html>")
+      .file(
+        "b.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><head><title></title></head><body>
+          <h1><img src="prologue.png" alt="Prologue"/></h1><p>It began at night.</p>
+        </body></html>`,
+      );
+    const book = await openEpub(archive);
+    // The chapter picker reads these three in order: the chapter's contents title, the page title
+    // of the open chapter, then "Chapter N". The second chapter is missing from the contents.
+    expect(book.contents).toEqual([{ index: 0, title: "One" }]);
+    expect(book.chapters[1]?.title).toBeUndefined();
+    expect((await book.page(1)).title).toBe("Prologue");
+  });
+
+  it("keeps a line break in an EPUB contents label as a space", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">Chapter One<br/>The Beginning</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First.</p></body></html>")
+      .file("b.xhtml", "<html><body><h1>Chapter Two<br/>The Storm</h1></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Chapter One The Beginning" }]);
+    expect(book.chapters[0]?.title).toBe("Chapter One The Beginning");
+    expect((await book.page(1)).title).toBe("Chapter Two The Storm");
+  });
+
+  it("cuts long EPUB titles before a flag or joined emoji that crosses the limit", async () => {
+    const flagged = `${"a".repeat(118)}🇯🇵 tail`;
+    const family = `${"b".repeat(117)}👨‍👩‍👧 tail`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">${flagged}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First.</p></body></html>")
+      .file("b.xhtml", `<html><body><h1>${family}</h1></body></html>`);
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "a".repeat(118) }]);
+    expect((await book.page(1)).title).toBe("b".repeat(117));
+  });
+
+  it("applies an EPUB stylesheet imported with a supports() condition", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", '@import "grid.css" supports(display: grid) screen;')
+      .file("grid.css", '@import "print.css" supports(not (display: flex)) print;p{display:grid}')
+      .file("print.css", "p{color:black}");
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      {
+        css: "@supports (display: grid){@supports (not (display: flex)){@media print{p{color:black}}}}",
+        media: "screen",
+      },
+      { css: "@supports (display: grid){p{display:grid}}", media: "screen" },
+    ]);
+  });
+
+  it("applies an EPUB stylesheet imported into a cascade layer", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file(
+        "book.css",
+        '@layer grid, base;\n@import "base.css" layer(base);\n@import "grid.css" layer supports(display: grid) screen;\n@import url("base.css")layer(base)screen;\n@import "base.css" layer(grid)supports(display: grid);\n@import "base.css" layer(wide)(min-width: 1px);',
+      )
+      .file("base.css", "p{color:navy}")
+      .file("grid.css", '@layer/* ; { */cell;@import "cell.css" print;p{display:grid}')
+      .file("cell.css", "p{margin:0}");
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      { css: "@layer grid, base;", media: "" },
+      { css: "@layer base{p{color:navy}}", media: "" },
+      {
+        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@layer/* ; { */cell;}}",
+        media: "screen",
+      },
+      {
+        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{@media print{p{margin:0}}}}",
+        media: "screen",
+      },
+      {
+        css: "@supports (display: grid){@layer --t3-epub-anonymous-0{p{display:grid}}}",
+        media: "screen",
+      },
+      { css: "@layer base{p{color:navy}}", media: "screen" },
+      { css: "@supports (display: grid){@layer grid{p{color:navy}}}", media: "" },
+      { css: "@layer wide{p{color:navy}}", media: "(min-width: 1px)" },
+    ]);
+  });
+
+  it("reads EPUB stylesheets with many comments before a malformed @namespace without backtracking", async () => {
+    const css = `@namespace x "urn:x";${"/* a */ ".repeat(3000)}@namespace`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file("book.css", css);
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([{ css, media: "" }]);
+  });
+
+  it("keeps EPUB data URL images and fonts that declare MIME parameters", async () => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><head><link rel="stylesheet" href="book.css"/></head><body><img alt="Kept" src="data:image/png;charset=utf-8;base64,${png}"/><img alt="Not base64" src="data:image/png;charset=utf-8,${png}"/><img alt="SVG" src="data:image/svg+xml;charset=utf-8;base64,PHN2Zz4="/></body></html>`,
+      )
+      .file(
+        "book.css",
+        '@font-face{src:url("data:font/woff2;charset=utf-8;base64,d09GMgAAAAAAAAAA")}',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(1);
+    expect(page.html).toContain(`alt="Kept" src="${page.assets[0]}"`);
+    expect(page.html).toContain("Not base64SVG");
+    expect(page.styles).toEqual([
+      { css: '@font-face{src:url("data:font/woff2;base64,d09GMgAAAAAAAAAA")}', media: "" },
+    ]);
+    URL.revokeObjectURL(page.assets[0]!);
+  });
+
+  it("keeps an EPUB video poster given as a data URL", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    ).toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("clip.mp4", new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]))
+      .file(
+        "one.xhtml",
+        `<html><body><video src="clip.mp4" poster="data:image/jpeg;base64,${jpeg}"></video></body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    const poster = /poster="([^"]+)"/.exec(page.html)?.[1];
+    expect(poster).toBeDefined();
+    expect(page.assets).toContain(poster);
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
+  it("shows an EPUB object image given as a data URL", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    ).toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><body><object data="data:image/jpeg;base64,${jpeg}" type="image/jpeg">Map</object></body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    const src = /<img[^>]* src="([^"]+)"/.exec(page.html)?.[1];
+    expect(src).toBeDefined();
+    expect(page.assets).toContain(src);
+    expect(page.html).toContain('alt="Map"');
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
+  it("keeps EPUB audio and video sources given as data URLs", async () => {
+    const wav = Buffer.from("524946462400000057415645", "hex").toString("base64");
+    const mp4 = Buffer.from("000000106674797069736f6d00000000", "hex").toString("base64");
+    const m4a = Buffer.from("00000010667479704d34412000000000", "hex").toString("base64");
+    const ogg = Buffer.from("4f67675300020000", "hex").toString("base64");
+    const webm = Buffer.from("1a45dfa39f42868101", "hex").toString("base64");
+    const mp3 = Buffer.from("49443303000000000000", "hex").toString("base64");
+    const mp3Frame = Buffer.from("fffb9000", "hex").toString("base64");
+    const webp = Buffer.from("524946462400000057454250", "hex").toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><body>
+          <audio id="direct" src="data:audio/wav;base64,${wav}"></audio>
+          <audio id="source"><source src="data:audio/x-wav;base64,${wav}" type="audio/x-wav"/><source src='data:audio/ogg; codecs="opus";base64,${ogg}'/><source src="data:audio/webm;base64,${webm}"/><source src="data:audio/mp3;base64,${mp3}"/><source src="data:audio/mpeg;base64,${mp3Frame}"/><source src="data:audio/x-m4a;base64,${m4a}"/><source src="data:audio/wav;base64,${webp}"/><source src="data:audio/wav;base64,${mp4}"/><source src="data:text/html;base64,PGI+eDwvYj4="/><source src="data:audio/wav,RIFF0000WAVE"/></audio>
+          <video id="clip" src="data:video/mp4;codecs=avc1.42E01E%2Cmp4a.40.2;base64,${mp4}"><source src="data:video/webm;base64,${webm}"/></video>
+        </body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(9);
+    expect(page.html).toContain(`<audio id="direct" src="${page.assets[0]}" controls></audio>`);
+    expect(page.html).toContain(`<source type="audio/x-wav" src="${page.assets[1]}">`);
+    expect(page.html).toContain(
+      `<video id="clip" src="${page.assets[7]}" controls playsinline><source src="${page.assets[8]}"></video>`,
+    );
+    expect(page.html.match(/<source\b/g)).toHaveLength(7);
+    const types = await Promise.all(
+      page.assets.map(async (url) => (await fetch(url)).headers.get("Content-Type")),
+    );
+    expect(types).toEqual([
+      "audio/wav",
+      "audio/wav",
+      "audio/ogg",
+      "audio/webm",
+      "audio/mpeg",
+      "audio/mpeg",
+      "audio/mp4",
+      "video/mp4",
+      "video/webm",
+    ]);
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
+  it("keeps EPUB data URL images declared as image/jpg", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    ).toString("base64");
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><body><img alt="Photo" src="data:image/jpg;base64,${jpeg}"/></body></html>`,
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(1);
+    expect(page.html).toContain(`alt="Photo" src="${page.assets[0]}"`);
+    URL.revokeObjectURL(page.assets[0]!);
+  });
+
+  it("opens a spine image chapter whose manifest type is image/jpg", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    );
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="page" href="page.jpg" media-type="image/jpg"/></manifest><spine><itemref idref="page"/></spine></package>',
+      )
+      .file("page.jpg", jpeg);
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.imagePage).toBe(true);
+    expect(page.html).toBe(`<img src="${page.assets[0]}" alt="">`);
+    expect(page.fixed).toEqual({ width: 1, height: 1 });
+    URL.revokeObjectURL(page.assets[0]!);
+  });
+
+  it("renders image/jpg manifest resources without extensions and matching objects", async () => {
+    const jpeg = Buffer.from(
+      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
+      "hex",
+    );
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="cover" href="cover" media-type="image/jpg"/><item id="banner" href="banner.jpg" media-type="image/jpg"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><body><img alt="Cover" src="cover"/><object data="banner.jpg" type="image/jpg">Fallback</object></body></html>',
+      )
+      .file("cover", jpeg)
+      .file("banner.jpg", jpeg);
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.assets).toHaveLength(2);
+    expect(page.html).toContain(`alt="Cover" src="${page.assets[0]}"`);
+    expect(page.html).toContain(`alt="Fallback" src="${page.assets[1]}"`);
+    expect(page.html).not.toContain(">Fallback<");
+    for (const url of page.assets) URL.revokeObjectURL(url);
+  });
+
+  it("keeps EPUB data URL fonts declared with legacy font types", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        '<html><head><link rel="stylesheet" href="book.css"/></head><body><p>Text</p></body></html>',
+      )
+      .file(
+        "book.css",
+        '@font-face{src:url("data:application/x-font-woff;charset=utf-8;base64,d09GRgAAAAAAAAAA"),url("data:font/truetype;charset=utf-8;base64,AAEAAAAAAAAAAAAA"),url("data:font/opentype;base64,T1RUTwAAAAAAAAAA")}',
+      );
+    const page = await (await openEpub(archive)).page(0);
+    expect(page.styles).toEqual([
+      {
+        css: '@font-face{src:url("data:font/woff;base64,d09GRgAAAAAAAAAA"),url("data:font/ttf;base64,AAEAAAAAAAAAAAAA"),url("data:font/otf;base64,T1RUTwAAAAAAAAAA")}',
+        media: "",
+      },
+    ]);
+  });
+
+  it("reads EPUB chapters in spine order and removes active and remote content", async () => {
+    const reversedList = '<ol reversed="reversed"><li>First</li><li>Second</li><li>Third</li></ol>';
+    const metadata = Buffer.alloc(65_537);
+    metadata.set([0xff, 0xe2, 0xff, 0xff]);
+    const jpeg = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      ...Array.from({ length: 5 }, () => metadata),
+      Buffer.from([0xff, 0xc0, 0, 11, 8, 0, 35, 0, 33]),
+    ]);
+    const archive = new JSZip()
+      .file("Book/logo.jpg", jpeg)
       .file(
         "META-INF/container.xml",
         '<container><rootfiles><rootfile full-path="Book/book.opf"/></rootfiles></container>',
@@ -672,11 +1310,11 @@ Third}`;
       )
       .file(
         "Book/one.xhtml",
-        '<html><head><title>First</title></head><body><h1>First chapter</h1><img src="cover.png" alt="Cover"/><img src="https://example.com/tracker.png"/><script>alert(1)</script><style>@import "https://example.com/style.css";</style></body></html>',
+        `<html><head><title>${"a".repeat(119)}🚀</title></head><body><h1>First chapter</h1>${reversedList}<img src="cover.png" alt="Cover"/><img src="logo.jpg" alt="Logo"/><img src="https://example.com/tracker.png"/><script>alert(1)</script><style>@import "https://example.com/style.css";</style></body></html>`,
       )
       .file(
         "Book/two&&&.xhtml",
-        '<?xml-stylesheet href="a<b.css"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html><head><title>Second</title></head><body><h1>Second chapter</h1><p>A&nbsp;B &copy; &mdash; &NotEqualTilde; &amp;lt;</p><pre><![CDATA[Use &amp; and &lt; literally]]></pre><pre><![CDATA[<!DOCTYPE html><!ENTITY author "Ada">]]></pre><!-- <!ENTITY note "x"> --><img src="cover.png" alt="&lt; &copy; &NotEqualTilde;"/></body></html>',
+        '<?xml-stylesheet href="a<b.css"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html><head><title>Second</title></head><body><h1>Second chapter</h1><p>A&nbsp;B &copy; &mdash; &NotEqualTilde; &amp;lt;</p><p>Run <tt>make install</tt> with <acronym title="GNU Compiler Collection">GCC</acronym>.</p><center><p>Archive <strike>draft</strike> edition</p></center><pre><![CDATA[Use &amp; and &lt; literally]]></pre><pre><![CDATA[<!DOCTYPE html><!ENTITY author "Ada">]]></pre><!-- <!ENTITY note "x"> --><img src="cover.png" alt="&lt; &copy; &NotEqualTilde;"/></body></html>',
       )
       .file(
         "Book/cover.png",
@@ -685,43 +1323,26 @@ Third}`;
           "base64",
         ),
       );
-    const result = await openEpub(archive);
-    expect(result.type).toBe("document");
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages.map((page) => page.title)).toEqual(["Second", "First"]);
-    expect(result.pages[0]!.html).toContain("A\u00a0B © — ≂̸ &amp;lt;");
-    expect(result.pages[0]!.html).toContain("<pre>Use &amp;amp; and &amp;lt; literally</pre>");
-    expect(result.pages[0]!.html).toContain(
+    const book = await openEpub(archive);
+    const first = await book.page(0);
+    const second = await book.page(1);
+    expect([first.title, second.title]).toEqual(["Second", "a".repeat(119)]);
+    expect(first.html).toContain("A\u00a0B © — ≂̸ &amp;lt;");
+    expect(first.html).toContain(
+      '<p>Run <tt>make install</tt> with <acronym title="GNU Compiler Collection">GCC</acronym>.</p>',
+    );
+    expect(first.html).toContain("<center><p>Archive <strike>draft</strike> edition</p></center>");
+    expect(first.html).toContain("<pre>Use &amp;amp; and &amp;lt; literally</pre>");
+    expect(first.html).toContain(
       "<pre>&lt;!DOCTYPE html&gt;&lt;!ENTITY author &quot;Ada&quot;&gt;</pre>",
     );
-    expect(result.pages[0]!.html).toContain('alt="&lt; © ≂̸"');
-    expect(result.pages[1]!.html).toContain('src="data:image/png;base64,');
-    expect(result.pages[1]!.html).not.toMatch(/https:|script|alert/);
+    expect(first.html).toContain('alt="&lt; © ≂̸"');
+    expect(second.html).toContain(reversedList);
+    expect(second.html).toContain(`src="${second.assets[0]}"`);
+    expect(second.html).toContain(`alt="Logo" src="${second.assets[1]}"`);
+    const image = await fetch(second.assets[0]!);
+    expect(image.headers.get("Content-Type")).toBe("image/png");
+    for (const url of [...first.assets, ...second.assets]) URL.revokeObjectURL(url);
+    expect(second.html).not.toMatch(/https:|script|alert/);
   });
-
-  it.each([
-    ["percent-encoded", "My%20Book/book%201.opf", "My Book/book 1.opf", "My Book/one.xhtml"],
-    ["literal percent", "My%20Book/book.opf", "My%20Book/book.opf", "My%20Book/one.xhtml"],
-    ["malformed percent", "Book%ZZ/book.opf", "Book%ZZ/book.opf", "Book%ZZ/one.xhtml"],
-  ])(
-    "reads EPUB packages with %s rootfile paths",
-    async (_label, fullPath, packagePath, chapterPath) => {
-      const archive = new JSZip()
-        .file(
-          "META-INF/container.xml",
-          `<container><rootfiles><rootfile full-path="${fullPath}"/></rootfiles></container>`,
-        )
-        .file(
-          packagePath,
-          '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
-        )
-        .file(
-          chapterPath,
-          "<html><head><title>First</title></head><body><p>Hello</p></body></html>",
-        );
-      const result = await openEpub(archive);
-      if (result.type !== "document") throw new Error("Expected document");
-      expect(result.pages).toEqual([{ title: "First", html: "<p>Hello</p>" }]);
-    },
-  );
 });

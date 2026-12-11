@@ -237,9 +237,8 @@ export class SourceSelection {
     const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
     const { anchor: anchorOffset, focus: focusOffset } = this.#ends;
     const clipped =
-      anchorOffset !== focusOffset &&
-      (Math.min(anchorOffset, focusOffset) < mounted.start ||
-        Math.max(anchorOffset, focusOffset) > mounted.end);
+      Math.min(anchorOffset, focusOffset) < mounted.start ||
+      Math.max(anchorOffset, focusOffset) > mounted.end;
     if (this.#pressed && anchor.node === focus.node && anchor.offset === focus.offset) {
       // Chromium stops extending a drag once a script collapses its selection, so a drag whose
       // ends are both unmounted keeps what the browser has left of it.
@@ -284,6 +283,11 @@ export class SourceSelection {
     const mounted = this.#read(root, false);
     this.#pressed = false;
     this.#clicking = false;
+    if (this.#ends?.anchor === 0 && this.#ends.focus === text.length) {
+      const range = document.getSelection()?.getComposedRanges({ shadowRoots: [root] })[0];
+      // Redrawing Select All's range here would cancel the click that clears it.
+      if (range && !rowOf(range.startContainer) && !rowOf(range.endContainer)) return;
+    }
     this.#draw(root, mounted);
   }
 

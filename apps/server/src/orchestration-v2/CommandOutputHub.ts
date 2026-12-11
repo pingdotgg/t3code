@@ -6,10 +6,11 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import {
-  appendTerminalOutput,
-  EMPTY_TERMINAL_OUTPUT,
+  appendTerminalOutputScreen,
+  EMPTY_TERMINAL_OUTPUT_SCREEN,
+  formatTerminalOutput,
   normalizeTerminalOutput,
-  type TerminalOutputState,
+  type TerminalOutputScreenState,
   TERMINAL_OUTPUT_TAIL_CHARS,
   terminalOutputResumeText,
 } from "@t3tools/shared/terminalOutput";
@@ -79,7 +80,9 @@ function persistedCommandOutput(output: string | undefined): {
     // Cut at a newline to avoid splitting escape sequences.
     source = output.slice(output.length - MAX_FINAL_SOURCE_CHARS);
     const newline = source.indexOf("\n");
-    if (newline !== -1 && newline + 1 < source.length) source = source.slice(newline + 1);
+    if (newline !== -1 && source.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
+      source = source.slice(newline + 1);
+    }
   }
   const normalized = normalizeTerminalOutput(source);
   return {
@@ -106,8 +109,8 @@ function setBounded<V>(
 export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const tails = new Map<string, TerminalOutputState>();
-  const finished = new Map<string, TerminalOutputState>();
+  const tails = new Map<string, TerminalOutputScreenState>();
+  const finished = new Map<string, TerminalOutputScreenState>();
   const subscribers = new Map<string, Set<Subscriber>>();
 
   const wakeAll = (key: string, chunk: string) =>
@@ -131,7 +134,10 @@ export const make = Effect.gen(function* () {
     Effect.suspend(() => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
-      const tail = appendTerminalOutput(tails.get(key) ?? EMPTY_TERMINAL_OUTPUT, chunk);
+      const tail = appendTerminalOutputScreen(
+        tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN,
+        chunk,
+      );
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
         for (const subscriber of subscribers.get(oldest) ?? []) {
@@ -179,13 +185,16 @@ export const make = Effect.gen(function* () {
         let snapshotOutput: string | undefined;
         let lost: Cause.Cause<unknown> | undefined;
         let settled: Extract<OrchestrationV2TurnItem, { type: "command_execution" }> | undefined;
-        const observe = (item: OrchestrationV2TurnItem | undefined) =>
+        let streamObserved = false;
+        const observe = (item: OrchestrationV2TurnItem | undefined, fromStream = false) =>
           Effect.suspend(() => {
             if (item === undefined || item.type !== "command_execution") return Effect.void;
             if (!isOrchestrationV2WorkActive(item.status)) {
               settled = item;
+              if (fromStream) streamObserved = true;
             } else if (item.output !== undefined && item.output !== snapshotOutput) {
               snapshotOutput = item.output;
+              if (fromStream) streamObserved = true;
             } else {
               return Effect.void;
             }
@@ -202,7 +211,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Stream.runForEach((stored) =>
               stored.event.type === "turn-item.updated" && stored.event.payload.id === target.itemId
-                ? observe(stored.event.payload)
+                ? observe(stored.event.payload, true)
                 : Effect.void,
             ),
             // A lost event stream cannot settle the row; end with an error.
@@ -221,7 +230,9 @@ export const make = Effect.gen(function* () {
             message: "No such command.",
           });
         }
-        yield* observe(item);
+        if (!streamObserved) {
+          yield* observe(item);
+        }
         yield* Queue.offer(wake, undefined);
 
         let lastFrameAt: number | undefined;
@@ -247,10 +258,11 @@ export const make = Effect.gen(function* () {
           const tail = tails.get(key) ?? finished.get(key);
           if (settled !== undefined) {
             if (settled.output === undefined && tail !== undefined) {
+              const formatted = formatTerminalOutput(tail);
               return {
                 kind: "replace",
-                text: tail.text,
-                truncated: tail.truncated,
+                text: formatted.text,
+                truncated: formatted.truncated,
                 running: false,
               };
             }

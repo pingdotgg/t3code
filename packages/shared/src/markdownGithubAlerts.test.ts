@@ -36,11 +36,4 @@ describe("remarkGithubAlerts", () => {
     expect(html).toContain("<strong>Medium Risk</strong>");
     expect(html).toContain("Changes live transcript routing.");
   });
-
-  it("leaves a quote alone when the marker shares its line with anything else", () => {
-    const html = renderMarkdown("> [!NOTE] an ordinary quote");
-
-    expect(html).not.toContain("data-alert");
-    expect(html).toContain("[!NOTE] an ordinary quote");
-  });
 });

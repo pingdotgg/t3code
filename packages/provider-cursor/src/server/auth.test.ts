@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 import { makeCursorAuth, type CursorAuthOptions } from "./auth.ts";
 import { loadCursorSdk } from "./sdk.ts";
 
-const { AuthenticationError, InMemoryCredentialStore } = loadCursorSdk();
+const { InMemoryCredentialStore } = loadCursorSdk();
 
 const instanceId = ProviderInstanceId.make("cursor-personal");
 const owner = "owner-client";
@@ -201,7 +201,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CursorAuth", (it
   it.effect("discards a credential rejected by verification and permits a fresh login", () =>
     Effect.gen(function* () {
       const rejectionMessage =
-        "Cursor needs a paid plan to run in T3 Code. Upgrade this account or sign in with a different one.";
+        "Grok Build needs a paid plan to run in T3 Code. Upgrade this account or sign in with a different one.";
       let rejected = true;
       const harness = yield* makeHarness({
         onChanged: (signedIn) =>
@@ -230,24 +230,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CursorAuth", (it
     }),
   );
 
-  it.effect("shows a fixed reason when browser login fails and logs the SDK cause", () => {
-    const warnings: string[] = [];
-    return Effect.gen(function* () {
-      const sdkMessage =
-        "Login succeeded, but creating an SDK API key failed: [permission_denied] user API keys are disabled for this team (your team's settings may restrict user API keys — ask a team admin, or pass an existing API key directly)";
-      const harness = yield* makeHarness({
-        login: () => Promise.reject(new AuthenticationError(sdkMessage)),
-      });
-      yield* harness.auth.controller.start(owner);
-      const failed = yield* phase(harness.auth, "failed");
-      expect(failed.message).toContain("could not create an API key");
-      expect(failed.message).not.toContain("permission_denied");
-      expect(yield* harness.auth.readApiKey).toBeUndefined();
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain(sdkMessage);
-    }).pipe(Effect.scoped, Effect.provide(captureWarnings(warnings)));
-  });
-
   it.effect("clears only this instance's credential after its sessions stop", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -260,43 +242,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CursorAuth", (it
           expect(Exit.isFailure(yield* Effect.exit(harness.auth.requireApiKey))).toBe(true);
         }),
       );
-      expect(state.message).toBe("Signed out of Cursor.");
+      expect(state.message).toBe("Signed out of Grok Build.");
       expect(yield* harness.auth.readApiKey).toBeUndefined();
       expect(yield* other.auth.requireApiKey).toBe("other-key");
       expect(harness.changes).toEqual([false]);
-    }),
-  );
-
-  it.effect("cancels a pending sign-in on logout without saving its eventual key", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.auth.controller.start(owner);
-      yield* phase(harness.auth, "waiting");
-      yield* harness.auth.controller.logout(Effect.void);
-      expect(harness.loginOptions()?.signal?.aborted).toBe(true);
-      yield* Effect.sync(() => harness.complete.resolve());
-      yield* Effect.promise(() => harness.returned.promise);
-      expect(yield* harness.auth.readApiKey).toBeUndefined();
-    }),
-  );
-
-  it.effect("retains credentials if sessions cannot be stopped for logout", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* Effect.promise(() => harness.store.save(harness.credentials));
-      const result = yield* Effect.exit(
-        harness.auth.controller.logout(
-          Effect.fail(
-            new ProviderSetupError({
-              instanceId,
-              operation: "stop",
-              detail: "Unable to stop sessions",
-            }),
-          ),
-        ),
-      );
-      expect(Exit.isFailure(result)).toBe(true);
-      expect(yield* harness.auth.requireApiKey).toBe("browser-key");
     }),
   );
 

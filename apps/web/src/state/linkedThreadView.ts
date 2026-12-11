@@ -11,7 +11,11 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { TurnItemSource } from "../components/chat/timelineRowContext";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
@@ -44,7 +48,10 @@ export function useLinkedThreadOpener(
   const viaEnvironmentId = panelRef.environmentId;
   const own = useEnvironment(thread?.environmentId ?? null);
   const connected = own?.connection.phase === "connected";
-  const links = useLinkedEnvironments(thread === undefined || connected ? null : viaEnvironmentId);
+  const links = useLinkedEnvironments(
+    thread === undefined || connected ? null : viaEnvironmentId,
+    thread?.environmentId,
+  );
   if (thread === undefined) return null;
   const resolved = resolveLinkedThreadOpen({
     environmentId: thread.environmentId,
@@ -203,7 +210,8 @@ export function useConnectLinkedEnvironment(
     setPrefill(prefill);
     void navigate({ to: "/settings/connections" });
   };
-  const connect = async () => {
+  /** `unasked` leaves a pairing code to the notice's button instead of opening Settings. */
+  const connect = async (options?: { readonly unasked?: boolean }) => {
     setState({ phase: "connecting" });
     const startedOn = router.state.location.href;
     let tabClosed = false;
@@ -216,7 +224,12 @@ export function useConnectLinkedEnvironment(
             if (!surfaces.some((tab) => tab.id === surface.id)) tabClosed = true;
           });
     // Pairing takes a moment; a user who has gone elsewhere since is not moved again.
-    const stayed = () => !tabClosed && router.state.location.href === startedOn;
+    const stayed = () =>
+      !tabClosed &&
+      router.state.location.href === startedOn &&
+      (panelRef === null ||
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef)?.id ===
+          surface.id);
     const outcome = await connectLinkedEnvironment({
       label: surface.label,
       requestPairing: async () => {
@@ -248,9 +261,10 @@ export function useConnectLinkedEnvironment(
     if (outcome.type === "connected") {
       setState({ phase: "idle" });
       if (tabClosed) return outcome;
+      const shouldNavigate = stayed();
       // The thread opens where every thread on a connected environment does, so its tab is done.
       if (panelRef !== null) useRightPanelStore.getState().closeSurface(panelRef, surface.id);
-      if (!stayed()) return outcome;
+      if (!shouldNavigate) return outcome;
       void navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(scopeThreadRef(surface.environmentId, surface.threadId)),
@@ -265,7 +279,7 @@ export function useConnectLinkedEnvironment(
       host: outcome.host,
     };
     setState({ phase: "manual", prefill });
-    if (stayed()) addWithCode(prefill);
+    if (stayed() && options?.unasked !== true) addWithCode(prefill);
     return outcome;
   };
   return { state, connect, addWithCode };

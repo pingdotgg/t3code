@@ -10,10 +10,7 @@ export type ComposerChangeKind = "insert" | "delete" | "other";
 const CLIPBOARD_EDIT_META = "composerClipboardEdit";
 const COMPOSITION_REPLACE_META = "composerCompositionReplace";
 
-/**
- * Tag custom paste/cut dispatches; ProseMirror only tags its built-in paths.
- * Not `uiEvent`: Tiptap's paste rules would style the already parsed paste a second time.
- */
+/** Tag custom paste/cut dispatches; ProseMirror only tags its built-in paths. */
 export function markAsClipboardEdit(tr: Transaction, event: "paste" | "cut"): Transaction {
   return tr.setMeta(CLIPBOARD_EDIT_META, event);
 }
@@ -34,16 +31,13 @@ function changeKindOf(tr: Transaction): ComposerChangeKind | null {
   if (tr.getMeta(CLIPBOARD_EDIT_META) != null) return "other";
   // IME input replaces its own range on each keystroke; it is still typing.
   if (tr.getMeta("composition") != null || tr.getMeta(COMPOSITION_REPLACE_META)) return "insert";
-  let kind: ComposerChangeKind | null = null;
-  for (const step of tr.steps) {
-    if (!(step instanceof ReplaceStep)) return "other";
-    const inserts = step.slice.size > 0;
-    const deletes = step.to > step.from;
-    const stepKind = inserts && !deletes ? "insert" : deletes && !inserts ? "delete" : "other";
-    if (kind !== null && kind !== stepKind) return "other";
-    kind = stepKind;
-  }
-  return kind;
+  // Multi-step edits (such as wrapping a selection) are distinct commands, not typing.
+  if (tr.steps.length !== 1) return "other";
+  const [step] = tr.steps;
+  if (!(step instanceof ReplaceStep)) return "other";
+  const inserts = step.slice.size > 0;
+  const deletes = step.to > step.from;
+  return inserts && !deletes ? "insert" : deletes && !inserts ? "delete" : "other";
 }
 
 /** Must run before the transaction is applied. */
