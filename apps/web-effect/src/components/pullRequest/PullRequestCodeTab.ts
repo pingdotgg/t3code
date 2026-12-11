@@ -5,6 +5,7 @@ import {
   DiffLayout,
   PullRequestCommit,
   PullRequestDetail,
+  PullRequestOmittedFileStat,
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
   SourceControlProviderKind,
@@ -30,6 +31,7 @@ import {
   Rows3,
   Settings2,
   TextWrap,
+  TriangleAlert,
 } from "lucide";
 
 import { isCommentSendKey } from "../../lib/keybindings.ts";
@@ -183,6 +185,14 @@ export const PullRequestCodeTabModel = Schema.Struct({
   files: Schema.Array(PullRequestFile),
   truncated: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.String),
+  /** Files the diff withheld as too large, which show a notice until loaded one at a time. */
+  withheldPaths: Schema.optional(Schema.Array(Schema.String)),
+  /** The server reads a withheld file on its own (`path`); older ones cannot. */
+  withheldReadable: Schema.optional(Schema.Boolean),
+  /** A withheld file's own read, while it loads or when it failed or had no text diff. */
+  withheldStatus: Schema.optional(
+    Schema.Record(Schema.String, Schema.Literals(["loading", "error", "empty"])),
+  ),
   settings: DiffSettings,
   wrapOverride: Schema.NullOr(Schema.Boolean),
   /** Seeded from the setting once, as apps/web: the toolbar's choice holds for this tab. */
@@ -218,7 +228,16 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
     truncated: Schema.Boolean,
     nextCursor: Schema.NullOr(Schema.String),
     append: Schema.Boolean,
+    omitted: Schema.optional(Schema.Array(PullRequestOmittedFileStat)),
+    withheldReadable: Schema.optional(Schema.Boolean),
   },
+  PressedLoadWithheld: { path: Schema.String },
+  SucceededLoadWithheld: {
+    commit: Schema.NullOr(Schema.String),
+    path: Schema.String,
+    patch: Schema.String,
+  },
+  FailedLoadWithheld: { commit: Schema.NullOr(Schema.String), path: Schema.String },
   FailedLoadDiff: { commit: Schema.NullOr(Schema.String), message: Schema.String },
   SucceededLoadViewed: { paths: Schema.Array(Schema.String) },
   ChangedDiffSettings: { settings: DiffSettings },
@@ -330,6 +349,8 @@ export class LoadPullRequestDiff extends Command.Service<LoadPullRequestDiff>()(
                   truncated: result.truncated,
                   nextCursor: result.nextCursor,
                   append: cursor !== null,
+                  omitted: result.omittedFileStats ?? [],
+                  withheldReadable: result.withheldFilesReadable === true,
                 }),
               onFailure: (error) =>
                 PullRequestCodeTabMessage.FailedLoadDiff({
@@ -340,6 +361,81 @@ export class LoadPullRequestDiff extends Command.Service<LoadPullRequestDiff>()(
           );
     }),
   );
+}
+
+/** apps/web's withheld file read: one file the paged diff left out as too large, on its own. */
+export class LoadWithheldFile extends Command.Service<LoadWithheldFile>()(
+  "pullRequests/LoadWithheldFile",
+  {
+    args: {
+      reference: PullRequestRefArgs,
+      commit: Schema.NullOr(Schema.String),
+      path: Schema.String,
+    },
+    success: PullRequestCodeTabMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference, commit, path }) =>
+        api
+          .pullRequestDiff({
+            ...toPullRequestRef(reference),
+            ...(commit === null ? {} : { commit }),
+            path,
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: (result) =>
+                PullRequestCodeTabMessage.SucceededLoadWithheld({
+                  commit,
+                  path,
+                  patch: result.patch,
+                }),
+              onFailure: () => PullRequestCodeTabMessage.FailedLoadWithheld({ commit, path }),
+            }),
+          );
+    }),
+  );
+}
+
+/** A file whose patch has no hunk: its diff was withheld, or it has no text change. */
+const hasHunks = (file: PullRequestFile) => /^@@ /m.test(file.patch);
+
+/**
+ * apps/web's withheld files: each one the page names gets a row, from the patch's own header
+ * when it has one, else from its stats.
+ */
+function withWithheldFiles(
+  files: ReadonlyArray<PullRequestFile>,
+  omitted: ReadonlyArray<PullRequestOmittedFileStat>,
+): ReadonlyArray<PullRequestFile> {
+  const present = new Set(files.map((file) => file.path));
+  const stats = new Map(omitted.map((stat) => [stat.path, stat]));
+  return [
+    // A withheld file's header carries no lines to count, so its stats come from the page.
+    ...files.map((file) => {
+      const stat = stats.get(file.path);
+      return stat === undefined || hasHunks(file)
+        ? file
+        : { ...file, additions: stat.additions, deletions: stat.deletions };
+    }),
+    ...omitted.flatMap((stat) =>
+      present.has(stat.path)
+        ? []
+        : [
+            {
+              path: stat.path,
+              previousPath: null,
+              changeType: "modified" as const,
+              patch: "",
+              additions: stat.additions,
+              deletions: stat.deletions,
+            },
+          ],
+    ),
+  ];
 }
 
 class LoadFilesViewed extends Command.Service<LoadFilesViewed>()("pullRequests/LoadFilesViewed", {
@@ -652,10 +748,14 @@ export const PullRequestCodeTab = Html.component({
         : step;
     },
     update: {
-      SucceededLoadDiff: ($, { commit, patch, truncated, nextCursor, append }) => {
+      SucceededLoadDiff: (
+        $,
+        { commit, patch, truncated, nextCursor, append, omitted = [], withheldReadable },
+      ) => {
         if (commit !== $.model.commit) return $;
-        const parsed = splitPullRequestPatch(patch);
+        const parsed = withWithheldFiles(splitPullRequestPatch(patch), omitted);
         const files = reviewOrder(append ? [...$.model.files, ...parsed] : parsed);
+        const withheld = omitted.map((stat) => stat.path);
         const { seekPath } = $.model;
         // apps/web loads pages until the restored file is in, even once the user has scrolled.
         const seeking =
@@ -667,6 +767,12 @@ export const PullRequestCodeTab = Html.component({
           files,
           truncated,
           nextCursor,
+          withheldPaths: append ? [...($.model.withheldPaths ?? []), ...withheld] : withheld,
+          // The first page says whether the server reads withheld files one at a time.
+          withheldReadable: append
+            ? ($.model.withheldReadable ?? false)
+            : (withheldReadable ?? false),
+          ...(append ? {} : { withheldStatus: {} }),
           seekPath: seeking ? seekPath : null,
           // Gone from every page: the tab stays at the top, as apps/web clamps.
           restoreTop: (restoreTop) =>
@@ -676,6 +782,30 @@ export const PullRequestCodeTab = Html.component({
         });
         return seeking ? step.run(loadDiff($.props, commit, nextCursor)) : step;
       },
+      PressedLoadWithheld: ($, { path }) =>
+        $.model.withheldStatus?.[path] === "loading"
+          ? $
+          : $.evolve({ withheldStatus: { ...$.model.withheldStatus, [path]: "loading" } }).run(
+              LoadWithheldFile.make({ reference: $.props.reference, commit: $.model.commit, path }),
+            ),
+      SucceededLoadWithheld: ($, { commit, path, patch }) => {
+        if (commit !== $.model.commit) return $;
+        const loaded = splitPullRequestPatch(patch).find(
+          (file) => file.path === path && hasHunks(file),
+        );
+        const { [path]: _done, ...others } = $.model.withheldStatus ?? {};
+        if (loaded === undefined) {
+          return $.evolve({ withheldStatus: { ...others, [path]: "empty" } });
+        }
+        return $.evolve({
+          withheldStatus: others,
+          files: $.model.files.map((file) => (file.path === path ? loaded : file)),
+        });
+      },
+      FailedLoadWithheld: ($, { commit, path }) =>
+        commit !== $.model.commit
+          ? $
+          : $.evolve({ withheldStatus: { ...$.model.withheldStatus, [path]: "error" } }),
       FailedLoadDiff: ($, { commit, message }) =>
         commit !== $.model.commit
           ? $
@@ -1684,8 +1814,40 @@ export const PullRequestCodeTab = Html.component({
         );
 
       // apps/web's Pierre file header: the row toggles the file, the stat and the viewed box sit right.
+      // apps/web WithheldFileNotice: a diff too large for the page, loaded on its own on request.
+      const withheldNotice = (path: string) => {
+        const status = model.withheldStatus?.[path] ?? null;
+        return h.div
+          .class("flex items-center gap-2 bg-warning/8 px-3 py-2 text-xs text-warning-foreground")
+          .children(
+            LucideIcon(h, TriangleAlert).attr("class", "size-3.5 shrink-0 text-warning"),
+            h.span.children(
+              status === "error"
+                ? m(msg("Couldn't load this diff."))
+                : status === "empty"
+                  ? m(msg("No text diff for this file."))
+                  : m(msg("Diff too large to display.")),
+            ),
+            model.withheldReadable === true &&
+              status !== "empty" &&
+              Button(h, {
+                size: "micro",
+                variant: "warning-outline",
+                disabled: status === "loading",
+                onPress: PullRequestCodeTabMessage.PressedLoadWithheld({ path }),
+              }).children(
+                status === "loading"
+                  ? m(msg("Loading..."))
+                  : status === "error"
+                    ? m(msg("Retry"))
+                    : m(msg("Load diff")),
+              ),
+          );
+      };
+
       const fileSection = (file: PullRequestFile) => {
         const folded = isFolded(model, file.path);
+        const withheld = !hasHunks(file) && (model.withheldPaths ?? []).includes(file.path);
         const isViewed = viewed.has(file.path);
         const draft = model.draft?.path === file.path ? model.draft : null;
         const shownPath = file.previousPath ? `${file.previousPath} → ${file.path}` : file.path;
@@ -1754,49 +1916,51 @@ export const PullRequestCodeTab = Html.component({
             ),
           folded
             ? null
-            : h.div.class("t3-pierre-diff").children(
-                // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
-                h.pre.class("sr-only").children(file.patch.slice(0, 4000)),
-                conversation === undefined
-                  ? h.div
-                      .key(
-                        `diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`,
-                      )
-                      .onMount(
-                        RenderAnnotatedReviewDiff({
-                          fileName: file.path,
-                          diffStr: ignoreWhitespace
-                            ? hideWhitespaceChanges(file.patch)
-                            : file.patch,
-                          theme: h.props.theme,
-                          diffStyle: layout === "split" ? "split" : "unified",
-                          wrap,
-                          commentable: selectable,
-                          contents: contentsOf(file),
-                          annotations: annotationsOf(file.path),
-                        }).pipe(
-                          Mount.map((event: ReviewDiffEvent) =>
-                            event._tag !== "ThreadAction"
-                              ? PullRequestCodeTabMessage.PressedGutter({
-                                  path: file.path,
-                                  side: event.range.side === "deletions" ? "left" : "right",
-                                  start: event.range.start,
-                                  end: event.range.end,
-                                  selected: event._tag === "Selected",
-                                })
-                              : event.action === "fix"
-                                ? PullRequestCodeTabMessage.PressedFixThread({
-                                    threadId: event.threadId,
+            : withheld
+              ? withheldNotice(file.path)
+              : h.div.class("t3-pierre-diff").children(
+                  // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
+                  h.pre.class("sr-only").children(file.patch.slice(0, 4000)),
+                  conversation === undefined
+                    ? h.div
+                        .key(
+                          `diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`,
+                        )
+                        .onMount(
+                          RenderAnnotatedReviewDiff({
+                            fileName: file.path,
+                            diffStr: ignoreWhitespace
+                              ? hideWhitespaceChanges(file.patch)
+                              : file.patch,
+                            theme: h.props.theme,
+                            diffStyle: layout === "split" ? "split" : "unified",
+                            wrap,
+                            commentable: selectable,
+                            contents: contentsOf(file),
+                            annotations: annotationsOf(file.path),
+                          }).pipe(
+                            Mount.map((event: ReviewDiffEvent) =>
+                              event._tag !== "ThreadAction"
+                                ? PullRequestCodeTabMessage.PressedGutter({
+                                    path: file.path,
+                                    side: event.range.side === "deletions" ? "left" : "right",
+                                    start: event.range.start,
+                                    end: event.range.end,
+                                    selected: event._tag === "Selected",
                                   })
-                                : PullRequestCodeTabMessage.PressedResolveThread({
-                                    threadId: event.threadId,
-                                    resolved: event.action === "resolve",
-                                  }),
+                                : event.action === "fix"
+                                  ? PullRequestCodeTabMessage.PressedFixThread({
+                                      threadId: event.threadId,
+                                    })
+                                  : PullRequestCodeTabMessage.PressedResolveThread({
+                                      threadId: event.threadId,
+                                      resolved: event.action === "resolve",
+                                    }),
+                            ),
                           ),
-                        ),
-                      )
-                  : SlottedDiff(file, conversation),
-              ),
+                        )
+                    : SlottedDiff(file, conversation),
+                ),
           draft !== null ? draftForm(draft) : null,
         );
       };
@@ -2072,6 +2236,7 @@ export const PullRequestCodeTab = Html.component({
   .pipe(
     Component.provide(LoadPullRequestDiff.layer),
     Component.provide(LoadFilesViewed.layer),
+    Component.provide(LoadWithheldFile.layer),
     Component.provide(SetFileViewed.layer),
     Component.provide(PostLineComment.layer),
     Component.provide(BuildCodeLineComment.layer),

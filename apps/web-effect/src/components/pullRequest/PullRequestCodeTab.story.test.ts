@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/co
 import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
 
@@ -10,6 +11,7 @@ import { Toast } from "../../ui/index.ts";
 import {
   BuildCodeLineComment,
   LoadPullRequestDiff,
+  LoadWithheldFile,
   PullRequestCodeTab,
   PullRequestCodeTabEvents,
   PullRequestCodeTabMessage,
@@ -20,6 +22,7 @@ import {
 import { TrackCodeTop, type CodeTop } from "./codeViewTop.ts";
 import { PullRequestDetailPanelMessage } from "./pullRequestDetailSchema.ts";
 import { ReviewThreadId } from "./pullRequestWrites.ts";
+import { RenderAnnotatedReviewDiff } from "../../lib/pierreDiff.ts";
 
 it("what a conversation card under a line sends goes to the panel that holds its state", () => {
   const s = Story.start(PullRequestCodeTab, {
@@ -396,4 +399,73 @@ it.effect(
         },
       );
     }),
+);
+
+it.effect("a file too large for the diff loads on its own when asked, as apps/web (#37007)", () =>
+  Effect.gen(function* () {
+    const reference = {
+      environmentId: EnvironmentId.make("memory"),
+      projectId: ProjectId.make("proj-1"),
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: 142,
+    };
+    const s = yield* HtmlScene.make(PullRequestCodeTab, {
+      reference,
+      theme: "dark",
+      headSha: null,
+      commits: [],
+      reviewThreads: [],
+      pendingComments: [],
+      canInlineComment: false,
+      canRangeComment: false,
+      canMarkViewed: false,
+    });
+    s.resolve(
+      LoadPullRequestDiff,
+      PullRequestCodeTabMessage.SucceededLoadDiff({
+        commit: null,
+        patch: PATCH,
+        truncated: true,
+        nextCursor: null,
+        append: false,
+        omitted: [{ path: "src/big.json", additions: 9000, deletions: 3 }],
+        withheldReadable: true,
+      }),
+    );
+    const big = HtmlLocator.role("region", { name: "src/big.json" });
+    const loaded = PATCH.replaceAll("src/a.ts", "src/big.json");
+    s.expectMount(TrackCodeTop({ restore: null }))
+      .click(Locator.inside(big, HtmlLocator.role("button", { name: "Expand diff" })))
+      .resolve(RememberCodePlace, Component.noop)
+      .expect(big)
+      .toHaveText(/Diff too large to display\./)
+      .click(HtmlLocator.role("button", { name: "Load diff" }))
+      .expectExact(LoadWithheldFile.make({ reference, commit: null, path: "src/big.json" }))
+      .expect(HtmlLocator.role("button", { name: "Loading..." }))
+      .toBeDisabled()
+      .resolve(
+        LoadWithheldFile,
+        PullRequestCodeTabMessage.SucceededLoadWithheld({
+          commit: null,
+          path: "src/big.json",
+          patch: loaded,
+        }),
+      )
+      .expect(Locator.text("Diff too large to display."))
+      .toBeAbsent()
+      // Its own diff renders in place of the notice.
+      .expectMount(
+        RenderAnnotatedReviewDiff({
+          fileName: "src/big.json",
+          diffStr: loaded,
+          theme: "dark",
+          diffStyle: "unified",
+          wrap: true,
+          commentable: true,
+          contents: { ...reference, commit: null, previousPath: null },
+          annotations: [],
+        }),
+      );
+  }),
 );
