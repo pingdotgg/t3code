@@ -782,6 +782,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
         const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const fileSystem = yield* FileSystem.FileSystem;
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
@@ -801,11 +802,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                           message: error.message,
                         }),
                     ),
-                    Effect.flatMap(
+                    Effect.map(
                       Option.match({
-                        onNone: () => Effect.undefined,
-                        onSome: (folder) =>
-                          Effect.succeed({ worktreePath: folder, branch: null, undo: Effect.void }),
+                        onNone: () => undefined,
+                        onSome: (folder) => ({
+                          worktreePath: folder,
+                          branch: null,
+                          undo: fileSystem.remove(folder).pipe(Effect.ignore),
+                        }),
                       }),
                     ),
                   )
