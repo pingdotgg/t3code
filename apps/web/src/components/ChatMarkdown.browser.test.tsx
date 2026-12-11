@@ -761,7 +761,7 @@ describe("ChatMarkdown workspace file opens", () => {
       .spyOn(useRightPanelStore.getState(), "openFile")
       .mockImplementation(() => {});
     await using screen = await renderText(
-      "[A](physics/notes/a.md) and [B](physics/notes/b.md) and [Other](/elsewhere/c.md:9)",
+      "[a.md](physics/notes/a.md) and [b.md](physics/notes/b.md) and [Other](/elsewhere/c.md:9)",
       { cwd: "/school/physics", threadRef },
     );
     const [first, second, other] = screen.container.querySelectorAll("a");

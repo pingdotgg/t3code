@@ -66,13 +66,13 @@ it("keeps the breadcrumb with the rendered page while the next route loads", asy
   const navigation = router.navigate({ to: "/settings/appearance" });
   try {
     await act(() => loading.promise);
-    await expect.element(breadcrumb).toHaveTextContent("General");
+    await expect.element(breadcrumb.getByText("General")).toBeVisible();
     await expect.element(page.getByText("General body")).toBeVisible();
   } finally {
     pending.resolve();
     await act(() => navigation);
   }
 
-  await expect.element(breadcrumb).toHaveTextContent("Appearance");
+  await expect.element(breadcrumb.getByText("Appearance")).toBeVisible();
   await expect.element(page.getByText("Appearance body")).toBeVisible();
 });
