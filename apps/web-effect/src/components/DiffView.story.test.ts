@@ -104,6 +104,22 @@ it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in
   assert.isNull(s.current.model.previewFind);
 });
 
+it("diff.toggle leaves a folder with no diff as it was, as apps/web (#52359, #52915)", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .shared(RightPanelStore, emptyStore("rightPanel"))
+    .keepPending("config")
+    .keepPending("diffContext")
+    .send(DiffViewMessage.ChangedGitRepository({ isRepository: false }))
+    .send(DiffViewMessage.ReceivedDiffToggle({ show: true }))
+    .emitted(DiffViewEvents.RequestedClose());
+  assert.notInclude(
+    s.current.model.surfaces.map((surface) => surface.id),
+    "diff",
+  );
+  s.send(DiffViewMessage.ReceivedDiffToggle({ show: false })).expectNone();
+  assert.notStrictEqual(s.current.model.activeId, "diff");
+});
+
 it("a commit link opens its commit in the Diff tab unless a panel action came first (#48573)", () => {
   const scope = "commit:0123456789abcdef0123456789abcdef01234567";
   const sha = scope.slice(7);

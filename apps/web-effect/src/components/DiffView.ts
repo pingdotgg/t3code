@@ -1789,6 +1789,10 @@ export const DiffViewNoDeps = Html.component({
     ReceivedDiffToggle: ($, { show }) => {
       const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
       if (!show && active?.kind === "diff") return $.emit(DiffViewEvents.RequestedClose());
+      // apps/web's onToggleDiff: a folder with no diff keeps the panel as it was.
+      if (!surfaceAvailability($.props, $.model).diff) {
+        return show ? $.emit(DiffViewEvents.RequestedClose()) : $;
+      }
       return openSurface($, DIFF_SURFACE);
     },
     ReceivedPreviewFind: ($) => {
