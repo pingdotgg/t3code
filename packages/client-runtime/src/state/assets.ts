@@ -159,11 +159,9 @@ export function makeRevisionedAssetUrlFamily(
   ) => Atom.Atom<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>,
   now: () => number = Date.now,
 ) {
-  // Outside the nodes: a node is dropped once unmounted, and the next read of
-  // its revision must still see the revisions minted since. Never pruned on
-  // purpose: pruning would forget the revision and re-mint on the next mount.
-  // It holds one short entry per file shown, and goes with the registry.
-  const mintedUnder = new WeakMap<AtomRegistry.AtomRegistry, Map<string, string | null>>();
+  // The backing query survives view unmounts until its idle TTL expires.
+  // Once it is evicted, its next request is already a fresh mint.
+  const mintedUnder = new WeakMap<object, Map<string, string | null>>();
   // Also per resource: a new revision builds a new node, which must keep the URL on screen.
   const shownUnder = new WeakMap<
     AtomRegistry.AtomRegistry,
@@ -173,17 +171,20 @@ export function makeRevisionedAssetUrlFamily(
     const [environmentId, resource, revision] = parseRevisionedAssetUrlKey(key);
     const resourceKey = JSON.stringify([environmentId, resource]);
     const query = createUrl({ environmentId, input: { resource } });
+    const cache = query.initialValueTarget ?? query;
+    const cacheKey = Atom.isSerializable(cache) ? cache[Atom.SerializableTypeId].key : cache;
     return Atom.transform(
       query,
       (get) => {
-        let minted = mintedUnder.get(get.registry);
+        const current = get.once(query);
+        const node = get.registry.getNodes().get(cacheKey) ?? get.registry.ensureNode(query);
+        let minted = mintedUnder.get(node);
         if (minted === undefined) {
           minted = new Map();
-          mintedUnder.set(get.registry, minted);
+          mintedUnder.set(node, minted);
         }
         const firstRead = !minted.has(resourceKey);
         let pending = minted.get(resourceKey) !== revision;
-        const current = get.once(query);
         if (pending && (firstRead || isSettled(current))) {
           pending = false;
           minted.set(resourceKey, revision);
