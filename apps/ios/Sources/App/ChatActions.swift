@@ -55,8 +55,8 @@ extension ChatController {
         else { return nil }
         let directory = chat.cwd
         let thread = chat.threadID
-        return UIAction(title: String(localized: "Insert in Terminal…") + "\n" + chat.checkoutLabel,
-                        image: UIImage(named: "t3-terminal")) { [weak chat, weak timeline] _ in
+        let title = String(localized: "Insert in Terminal…") + "\n" + chat.checkoutLabel
+        return UIAction(title: title) { [weak chat, weak timeline] _ in
             guard let chat, let timeline, chat.timeline === timeline, timeline.parent === chat,
                   chat.threadID == thread, chat.terminalSocket == socket, chat.cwd.utf8.elementsEqual(directory.utf8),
                   chat.threadTools?.isReviewingCommand != true, isCurrent() else { return }

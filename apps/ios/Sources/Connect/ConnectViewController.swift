@@ -68,6 +68,9 @@ final class ConnectViewController: UITableViewController {
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(reloadList), for: .valueChanged)
         refreshControl = refresh
+        // Hosted sign-in can return before the app is active enough to refresh the list.
+        NotificationCenter.default.addObserver(self, selector: #selector(watchRequests),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -99,9 +102,9 @@ final class ConnectViewController: UITableViewController {
         }
     }
 
-    private func watchRequests() {
+    @objc private func watchRequests() {
         hostWatch?.cancel()
-        guard listing, let session = acceptedSession, viewIfLoaded?.window != nil else { return }
+        guard listing, let session = acceptedSession, operation == nil, viewIfLoaded?.window != nil else { return }
         hostWatch = Task { [weak self] in
             while !Task.isCancelled, self != nil {
                 await self?.refreshRequests(for: session)
@@ -284,7 +287,7 @@ final class ConnectViewController: UITableViewController {
             var menu: [UIMenuElement] = []
             let registered = rows.compactMap { row -> UIAction? in
                 guard case .environment(let machine) = row, machine.linkedAt != nil else { return nil }
-                return UIAction(title: visibleApprovalText(machine.label), subtitle: machine.environmentId, attributes: .destructive) {
+                return UIAction(title: machineName(machine), attributes: .destructive) {
                     [weak self] _ in self?.confirmDeregister(machine)
                 }
             }
@@ -538,10 +541,10 @@ final class ConnectViewController: UITableViewController {
     private func confirmDeregister(_ machine: LinkedEnvironment) {
         guard let session = acceptedSession, client.session == session, !requests.busy else { return }
         let id = machine.environmentId
-        let name = visibleApprovalText(machine.label)
-        let identity = [accountEmail, name, id].compactMap { $0 }.joined(separator: "\n")
+        let name = machineName(machine)
+        let identity = [accountEmail, id].compactMap { $0 }.joined(separator: "\n")
         let warning = String(localized: "This removes the server and its managed tunnel from your T3 Connect account. Direct connections and drafts on this phone stay in place.")
-        let alert = paneConfirmation(title: String(localized: "Deregister server?"), message: identity + "\n\n" + warning)
+        let alert = paneConfirmation(title: String(localized: "Deregister server?") + "\n" + name, message: identity + "\n\n" + warning)
         let remove = String(localized: "Deregister")
         alert.addAction(UIAlertAction(title: remove, style: .destructive) { [weak self] _ in
             self?.run(remove) { page in
@@ -561,16 +564,21 @@ final class ConnectViewController: UITableViewController {
         refreshConnections()
     }
 
-    private func machineControl(_ environment: LinkedEnvironment, content: inout UIListContentConfiguration) -> UIView {
+    // Keep the same machine name on the switch, in the removal menu and at confirmation.
+    private func machineName(_ environment: LinkedEnvironment) -> String {
         let id = environment.environmentId
-        let saved = accounts.saved.first { $0.id == id }
-        // The approval code identifies the phone and can be identical on several machines.
         let linkedIDs = rows.compactMap { row -> String? in
             guard case .environment(let other) = row, other.label == environment.label, other.environmentId != id else { return nil }
             return other.environmentId
         }
         let savedIDs = accounts.saved.filter { $0.name == environment.label && $0.id != id }.map(\.id)
-        let name = MachineInbox.distinctName(environment.label, id: id, otherIDs: linkedIDs + savedIDs)
+        return visibleApprovalText(MachineInbox.distinctName(environment.label, id: id, otherIDs: linkedIDs + savedIDs))
+    }
+
+    private func machineControl(_ environment: LinkedEnvironment, content: inout UIListContentConfiguration) -> UIView {
+        let id = environment.environmentId
+        let saved = accounts.saved.first { $0.id == id }
+        let name = machineName(environment)
         content.text = name
         if let saved, saved.name != environment.label {
             content.text = name + " · " + accounts.machineName(saved)
