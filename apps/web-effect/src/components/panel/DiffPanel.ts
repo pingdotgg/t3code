@@ -618,7 +618,7 @@ const shownDiff = (
   if (isToolCallScope(model.scope)) {
     const edit = toolCallOf(props, model.scope);
     if (edit === null) return null;
-    const { files, truncated } = toolCallDiff(edit);
+    const { files, truncated } = toolCallDiff(edit, props.cwd);
     return { ...NO_GIT, files, truncated };
   }
   const git = gitSourceOf(model.scope) !== null;

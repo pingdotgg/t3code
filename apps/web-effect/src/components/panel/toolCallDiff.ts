@@ -21,6 +21,7 @@ export interface ToolCallEdit {
  */
 export const toolCallDiff = (
   edit: ToolCallEdit,
+  workspaceRoot?: string,
 ): {
   readonly files: ReadonlyArray<PatchFile>;
   readonly content: { readonly before: string; readonly after: string } | null;
@@ -47,16 +48,99 @@ export const toolCallDiff = (
       truncated,
     };
   }
-  // Git quotes a name with spaces or quotes; the patch parser reads it the same way.
-  const side = (prefix: "a" | "b") =>
-    /[\s"]/.test(edit.fileName)
-      ? JSON.stringify(`${prefix}/${edit.fileName}`)
-      : `${prefix}/${edit.fileName}`;
-  const header = `diff --git ${side("a")} ${side("b")}\n`;
+  const header = `diff --git ${gitSide("a", edit.fileName)} ${gitSide("b", edit.fileName)}\n`;
   const whole = patch.startsWith("diff --git ")
     ? patch
     : patch.startsWith("--- ")
-      ? `${header}${patch}`
-      : `${header}--- ${side("a")}\n+++ ${side("b")}\n${patch}`;
-  return { files: splitPatchByFile(whole), content: null, truncated };
+      ? withSectionHeaders(patch)
+      : `${header}--- ${gitSide("a", edit.fileName)}\n+++ ${gitSide("b", edit.fileName)}\n${patch}`;
+  return {
+    files: splitPatchByFile(relativeHeaderPaths(whole, workspaceRoot)),
+    content: null,
+    truncated,
+  };
 };
+
+// Git quotes a name with spaces or quotes; the patch parser reads it the same way.
+const gitSide = (prefix: "a" | "b", name: string) =>
+  /[\s"]/.test(name) ? JSON.stringify(`${prefix}/${name}`) : `${prefix}/${name}`;
+
+/**
+ * ACP joins files with an empty line and no `diff --git`, which the panel splits files by, so each
+ * `---`/`+++` pair at the start or after an empty line gets one, named from its own lines.
+ */
+function withSectionHeaders(patch: string) {
+  const lines = patch.split("\n");
+  const named = (line: string) => {
+    const name = line.slice(4).split("\t")[0]!.trim();
+    const bare = name.startsWith('"') ? name : name.replace(/^[ab]\//, "");
+    return bare === "/dev/null" ? null : bare.startsWith('"') ? bare.slice(1, -1) : bare;
+  };
+  return lines
+    .flatMap((line, index) => {
+      const next = lines[index + 1];
+      if (
+        !line.startsWith("--- ") ||
+        next === undefined ||
+        !next.startsWith("+++ ") ||
+        (index > 0 && lines[index - 1] !== "")
+      ) {
+        return [line];
+      }
+      const before = named(line);
+      const after = named(next);
+      const name = after ?? before ?? "";
+      return [`diff --git ${gitSide("a", before ?? name)} ${gitSide("b", after ?? name)}`, line];
+    })
+    .join("\n");
+}
+
+/**
+ * apps/web's relativeHeaderPaths: Claude records absolute paths, so files under the workspace are
+ * named relative to it, as other diffs do. Only headers change: from the start, `diff --git`,
+ * `Index:`, or `---`/`+++` after an empty line.
+ */
+function relativeHeaderPaths(patch: string, workspaceRoot: string | undefined) {
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(workspaceRoot ?? "");
+  const segments = workspaceRoot?.split(windows ? /[\\/]+/ : /\/+/);
+  while (segments?.at(-1) === "") segments.pop();
+  if (!patch || !segments?.some(Boolean)) return patch;
+  const separator = windows ? String.raw`[\\/]+` : "/+";
+  const headerPrefix = (quoted: boolean) => {
+    const root = segments
+      .map((segment) => (quoted ? JSON.stringify(segment).slice(1, -1) : segment))
+      .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join(separator);
+    return new RegExp(`^(${quoted ? '"' : ""}(?:[ab]/)?)${root}${separator}`, windows ? "i" : "");
+  };
+  const rawPrefix = headerPrefix(false);
+  const quotedPrefix = headerPrefix(true);
+  const relative = (name: string) =>
+    name.replace(name.startsWith('"') ? quotedPrefix : rawPrefix, "$1");
+  let inHeader = true;
+  return patch
+    .split("\n")
+    .map((line, index, lines) => {
+      if (line.startsWith("diff --git ")) {
+        inHeader = true;
+        // Split the names as the patch parser does, so a name containing a space stays whole.
+        const names =
+          /^diff --git ("a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+?)$/.exec(line);
+        return names ? `diff --git ${relative(names[1]!)} ${relative(names[2]!)}` : line;
+      }
+      if (line.startsWith("Index: ")) {
+        inHeader = true;
+        return "Index: " + relative(line.slice("Index: ".length));
+      }
+      if (line.startsWith("@@")) inHeader = false;
+      else if (
+        lines[index - 1] === "" &&
+        line.startsWith("--- ") &&
+        lines[index + 1]?.startsWith("+++ ")
+      )
+        inHeader = true;
+      const name = inHeader ? /^(---|\+\+\+)(\s+)(.*)$/.exec(line) : null;
+      return name ? `${name[1]}${name[2]}${relative(name[3]!)}` : line;
+    })
+    .join("\n");
+}
