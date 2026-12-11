@@ -16,7 +16,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 import * as Metric from "effect/Metric";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 import { CheckpointRef, GitCommandError, VcsProcessExitError } from "@t3tools/contracts";
@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as CheckpointShadowRepo from "./checkpointShadowRepo.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { readGitIndexIdentity } from "./GitVcsDriverCore.ts";
@@ -1390,6 +1391,315 @@ it.effect.each([
       assert.strictEqual(rebuilt === 0, reuses);
       yield* checkpoints.git(["fsck", "--connectivity-only"]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+const CHECKPOINT_SCRATCH_ROOM = 256 * 1024 * 1024;
+
+// On Linux the scratch folder is a tmpfs, so it is on another filesystem than the shadow repository.
+const makeScratchSandbox = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.makeTempDirectoryScoped({
+    ...((yield* fs.exists("/dev/shm")) ? { directory: "/dev/shm" } : {}),
+    prefix: "t3-checkpoint-scratch-",
+  });
+});
+
+const captureIndexFilesIn = Effect.fn("captureIndexFilesIn")(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!(yield* fs.exists(directory))) return [];
+  return (yield* fs.readDirectory(directory, { recursive: true })).filter((entry) =>
+    path.basename(entry).startsWith("t3-checkpoint-index-"),
+  );
+});
+
+const makeScratchCaptureDriver = Effect.fn("makeScratchCaptureDriver")(function* (options: {
+  readonly scratchDir: string | null;
+  readonly freeBytes?: number;
+  readonly onRun?: (
+    input: VcsProcess.VcsProcessInput,
+  ) => ReturnType<VcsProcess.VcsProcess["Service"]["run"]> | undefined;
+}) {
+  const liveProcess = yield* VcsProcess.VcsProcess;
+  const config = yield* ServerConfig.ServerConfig;
+  let rebuilt = 0;
+  const indexFiles = new Set<string>();
+  const driver = yield* GitVcsDriver.makeVcsDriverShape({
+    checkpointScratchFreeBytes: () => Effect.succeed(options.freeBytes ?? CHECKPOINT_SCRATCH_ROOM),
+  }).pipe(
+    Effect.provideService(VcsProcess.VcsProcess, {
+      run: (input) => {
+        if (input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION) {
+          if (input.args.includes("read-tree")) rebuilt++;
+          const indexFile = input.env?.GIT_INDEX_FILE;
+          if (indexFile !== undefined) indexFiles.add(indexFile);
+        }
+        return options.onRun?.(input) ?? liveProcess.run(input);
+      },
+    }),
+    Effect.provideService(ServerConfig.ServerConfig, {
+      ...config,
+      checkpointScratchDir: options.scratchDir,
+    }),
+  );
+  const takeRebuilt = () => {
+    const count = rebuilt;
+    rebuilt = 0;
+    return count;
+  };
+  return { driver, indexFiles, takeRebuilt };
+});
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "checkpoint scratch folder",
+  () => {
+    it.effect.each([
+      { name: "a private folder with room", scratch: "private", room: 0, inScratch: true },
+      {
+        name: "a private folder one byte short of room",
+        scratch: "private",
+        room: -1,
+        inScratch: false,
+      },
+      { name: "a folder other users can read", scratch: "shared", room: 0, inScratch: false },
+      { name: "a symlink to a private folder", scratch: "symlink", room: 0, inScratch: false },
+      { name: "a folder whose parent is missing", scratch: "orphan", room: 0, inScratch: false },
+      { name: "no scratch folder", scratch: "none", room: 0, inScratch: false },
+    ] as const)(
+      "checkpoint capture keeps its index in the scratch folder only when it is usable: $name",
+      ({ scratch, room, inScratch }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sandbox = yield* makeScratchSandbox;
+          const scratchDir = path.join(sandbox, scratch === "orphan" ? "missing" : "", "scratch");
+          const target = path.join(sandbox, "target");
+          if (scratch === "shared") {
+            yield* fs.makeDirectory(scratchDir);
+            yield* fs.chmod(scratchDir, 0o755);
+          }
+          if (scratch === "symlink") {
+            yield* fs.makeDirectory(target);
+            yield* fs.chmod(target, 0o700);
+            yield* fs.symlink(target, scratchDir);
+          }
+          const { driver, indexFiles, takeRebuilt } = yield* makeScratchCaptureDriver({
+            scratchDir: scratch === "none" ? null : scratchDir,
+            freeBytes: CHECKPOINT_SCRATCH_ROOM + room,
+          });
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-repo-" });
+          const { checkpointRef, checkpoints } = yield* makeCheckpointFixture(driver, cwd);
+
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          assert.strictEqual(takeRebuilt(), 1);
+          yield* fs.writeFileString(path.join(cwd, "file.txt"), "edited\n");
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+          assert.strictEqual(takeRebuilt(), 0, "the second capture reuses the kept index");
+          assert.strictEqual(
+            (yield* checkpoints.git(["show", `${checkpointRef}:file.txt`])).stdout,
+            "edited\n",
+          );
+          assert.isNotEmpty([...indexFiles]);
+          for (const indexFile of indexFiles) {
+            assert.isTrue(
+              inScratch
+                ? indexFile.startsWith(`${scratchDir}${path.sep}`)
+                : path.dirname(indexFile) === checkpoints.repoDir,
+              indexFile,
+            );
+          }
+          const shadowEntries = yield* fs.readDirectory(checkpoints.repoDir);
+          assert.strictEqual(shadowEntries.includes("t3-checkpoint-indexes"), !inScratch);
+          assert.deepStrictEqual(yield* captureIndexFilesIn(checkpoints.repoDir), []);
+          assert.deepStrictEqual(yield* captureIndexFilesIn(sandbox), []);
+          if (scratch === "symlink") assert.deepStrictEqual(yield* fs.readDirectory(target), []);
+        }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    );
+
+    it.effect.each(["failure", "interrupt"] as const)(
+      "checkpoint capture through the scratch folder leaves no capture index on $0",
+      (stop) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const scratchDir = (yield* Path.Path).join(yield* makeScratchSandbox, "scratch");
+          const reached = yield* Deferred.make<void>();
+          let stopping = false;
+          const { driver } = yield* makeScratchCaptureDriver({
+            scratchDir,
+            onRun: (input) =>
+              stopping && input.args.includes("write-tree")
+                ? Deferred.succeed(reached, undefined).pipe(
+                    Effect.andThen(
+                      stop === "interrupt"
+                        ? Effect.never
+                        : Effect.fail(
+                            new VcsProcessExitError({
+                              operation: input.operation,
+                              command: input.command,
+                              cwd: input.cwd,
+                              exitCode: 128,
+                              detail: "write-tree failed.",
+                            }),
+                          ),
+                    ),
+                  )
+                : undefined,
+          });
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-repo-" });
+          const { checkpointRef, checkpoints } = yield* makeCheckpointFixture(driver, cwd);
+          // The stopped capture claims the index this one keeps.
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          stopping = true;
+          const fiber = yield* driver.checkpoints
+            .captureCheckpoint({ cwd, checkpointRef })
+            .pipe(Effect.exit, Effect.forkScoped);
+          yield* Deferred.await(reached);
+          if (stop === "interrupt") yield* Fiber.interrupt(fiber);
+          const result = yield* Fiber.await(fiber);
+          stopping = false;
+
+          assert.isTrue(
+            stop === "interrupt"
+              ? Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)
+              : Exit.isSuccess(result) && Exit.isFailure(result.value),
+          );
+          assert.deepStrictEqual(yield* captureIndexFilesIn(scratchDir), []);
+          assert.deepStrictEqual(yield* captureIndexFilesIn(checkpoints.repoDir), []);
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          assert.deepStrictEqual(yield* captureIndexFilesIn(scratchDir), []);
+        }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    );
+
+    it.effect("removing a scope's capture indexes clears them from the scratch folder too", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const scratchDir = path.join(yield* makeScratchSandbox, "scratch");
+        const onDisk = yield* makeScratchCaptureDriver({ scratchDir: null });
+        const inScratch = yield* makeScratchCaptureDriver({ scratchDir });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-repo-" });
+        const { checkpointRef, checkpoints } = yield* makeCheckpointFixture(onDisk.driver, cwd);
+        const capture = (driver: CheckpointTestDriver) =>
+          driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+        // Each driver keeps the scope's index where it captures.
+        yield* capture(onDisk.driver);
+        yield* capture(inScratch.driver);
+        onDisk.takeRebuilt();
+        inScratch.takeRebuilt();
+
+        yield* CheckpointCaptureIndex.removeForScopes(fs, path, scratchDir, checkpoints.repoDir, [
+          checkpointRef.slice(0, checkpointRef.lastIndexOf("/") + 1),
+        ]);
+
+        yield* capture(onDisk.driver);
+        yield* capture(inScratch.driver);
+        assert.strictEqual(onDisk.takeRebuilt(), 1);
+        assert.strictEqual(inScratch.takeRebuilt(), 1);
+      }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    );
+
+    it.effect.each([
+      { name: "another user owns", untrust: "owner" },
+      { name: "other users can read", untrust: "mode" },
+      { name: "is a symlink", untrust: "symlink" },
+    ] as const)(
+      "removing a scope's capture indexes leaves a scratch folder that $name untouched",
+      ({ untrust }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sandbox = yield* makeScratchSandbox;
+          const target = path.join(sandbox, "scratch");
+          const onDisk = yield* makeScratchCaptureDriver({ scratchDir: null });
+          const inScratch = yield* makeScratchCaptureDriver({ scratchDir: target });
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-repo-" });
+          const { checkpointRef, checkpoints } = yield* makeCheckpointFixture(onDisk.driver, cwd);
+          yield* onDisk.driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          yield* inScratch.driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          onDisk.takeRebuilt();
+          const scratchDir = untrust === "symlink" ? path.join(sandbox, "link") : target;
+          if (untrust === "symlink") yield* fs.symlink(target, scratchDir);
+          if (untrust === "mode") yield* fs.chmod(target, 0o755);
+          const owner = Option.getOrThrow((yield* fs.lstat(target)).uid);
+          const kept = (yield* fs.readDirectory(target, { recursive: true })).toSorted();
+          assert.isTrue(kept.some((entry) => entry.includes(`t3-checkpoint-indexes${path.sep}`)));
+
+          yield* CheckpointCaptureIndex.removeForScopes(fs, path, scratchDir, checkpoints.repoDir, [
+            checkpointRef.slice(0, checkpointRef.lastIndexOf("/") + 1),
+          ]).pipe(
+            Effect.provideService(HostProcess.UserId, untrust === "owner" ? owner + 1 : owner),
+          );
+
+          assert.deepStrictEqual(
+            (yield* fs.readDirectory(target, { recursive: true })).toSorted(),
+            kept,
+          );
+          yield* onDisk.driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          assert.strictEqual(onDisk.takeRebuilt(), 1, "the shadow repository's kept index is gone");
+        }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    );
+
+    it.effect.each([
+      { name: "differs from the scratch folder's owner", serverUid: (owner: number) => owner + 1 },
+      { name: "is unknown", serverUid: () => undefined },
+    ])(
+      "checkpoint capture keeps its index in the shadow repository when the server's uid $name",
+      ({ serverUid }) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const scratchDir = path.join(yield* makeScratchSandbox, "scratch");
+          yield* fs.makeDirectory(scratchDir);
+          yield* fs.chmod(scratchDir, 0o700);
+          const owner = Option.getOrThrow((yield* fs.lstat(scratchDir)).uid);
+          const { driver, indexFiles } = yield* makeScratchCaptureDriver({ scratchDir }).pipe(
+            Effect.provideService(HostProcess.UserId, serverUid(owner)),
+          );
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-repo-" });
+          const { checkpointRef, checkpoints } = yield* makeCheckpointFixture(driver, cwd);
+
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+          assert.isNotEmpty([...indexFiles]);
+          for (const indexFile of indexFiles) {
+            assert.strictEqual(path.dirname(indexFile), checkpoints.repoDir);
+          }
+          assert.deepStrictEqual(yield* fs.readDirectory(scratchDir), []);
+        }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    );
+
+    it.effect(
+      "checkpoint capture keeps its index in the shadow repository when the repository's scratch folder is a symlink",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sandbox = yield* makeScratchSandbox;
+          const scratchDir = path.join(sandbox, "scratch");
+          const elsewhere = path.join(sandbox, "elsewhere");
+          yield* fs.makeDirectory(elsewhere);
+          const { driver, indexFiles } = yield* makeScratchCaptureDriver({ scratchDir });
+          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-scratch-repo-" });
+          const { checkpointRef, checkpoints } = yield* makeCheckpointFixture(driver, cwd);
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          const repoFolders = yield* fs.readDirectory(scratchDir);
+          assert.lengthOf(repoFolders, 1);
+          const repoFolder = path.join(scratchDir, ...repoFolders);
+          yield* fs.remove(repoFolder, { recursive: true });
+          yield* fs.symlink(elsewhere, repoFolder);
+          indexFiles.clear();
+
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+          assert.isNotEmpty([...indexFiles]);
+          for (const indexFile of indexFiles) {
+            assert.strictEqual(path.dirname(indexFile), checkpoints.repoDir);
+          }
+          assert.deepStrictEqual(yield* fs.readDirectory(elsewhere), []);
+        }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+    );
+  },
 );
 
 it.effect.each(["sha1"] as const)(
