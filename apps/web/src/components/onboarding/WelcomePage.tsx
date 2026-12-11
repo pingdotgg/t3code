@@ -19,10 +19,10 @@ import {
   freeModelsUnavailable,
   freeStartChecked,
   freeStartModel,
+  freeStartNeedsRefresh,
   freeStartProvider,
   HOST_PREREQUISITE_NAMES,
   installBlockedBy,
-  isProviderReadyForPrompt,
 } from "@t3tools/client-runtime/state/first-agent";
 import {
   isAtomCommandInterrupted,
@@ -333,8 +333,7 @@ export function WelcomePage({
     const current = appAtomRegistry
       .get(serverEnvironment.providersValueAtom(environmentId))
       ?.find((item) => item.instanceId === provider.instanceId);
-    if (!current || !isProviderReadyForPrompt(current) || freeStartModel(current) !== model)
-      return false;
+    if (!current || freeStartModel(current) !== model) return false;
     keepChoicesRef.current = true;
     return finish(scopeProjectRef(project.environmentId, project.id), undefined, 0, {
       instanceId: provider.instanceId,
@@ -956,7 +955,7 @@ function AgentsSection({
     if (signal.aborted) return;
     if (installed) {
       setFreeStart({ instanceId, phase: "starting" });
-      if (previous.enabled && previous.installed && !previous.auth.type) {
+      if (freeStartNeedsRefresh(previous)) {
         void refreshProviders({ environmentId, input: { instanceId } });
       }
       const ready = await setup.waitFor(

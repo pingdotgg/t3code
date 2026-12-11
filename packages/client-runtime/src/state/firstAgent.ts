@@ -23,7 +23,7 @@ export const HOST_PREREQUISITE_NAMES: Record<HostPrerequisiteKind, string> = {
   npm: "npm",
 };
 
-export function isProviderReadyForPrompt(provider: ServerProvider): boolean {
+function isProviderReadyForPrompt(provider: ServerProvider): boolean {
   return (
     provider.enabled &&
     provider.installed &&
@@ -41,7 +41,7 @@ export function freeStartProvider(
       if (attempt && provider.instanceId !== attempt) return false;
       if (provider.driver !== "opencode" || provider.auth.status === "authenticated") return false;
       if (!provider.installed) return provider.setup?.canInstall === true;
-      if (provider.status === "error") return false;
+      if (!attempt && provider.status === "error") return false;
       if (provider.enabled && (!attempt || provider.auth.type))
         return provider.auth.type === "opencode-free";
       return (parseSemver(provider.version ?? "")?.major ?? 0) >= 2;
@@ -53,6 +53,7 @@ export function freeStartProvider(
 export function freeStartModel(provider: ServerProvider): string | null {
   if (
     provider.driver !== "opencode" ||
+    !isProviderReadyForPrompt(provider) ||
     provider.auth.type !== "opencode-free" ||
     provider.auth.status === "authenticated"
   )
@@ -74,12 +75,18 @@ export function freeModelsUnavailable(provider: ServerProvider): boolean {
   );
 }
 
+export function freeStartNeedsRefresh(provider: ServerProvider): boolean {
+  return (
+    provider.enabled && provider.installed && (provider.status === "error" || !provider.auth.type)
+  );
+}
+
 export function freeStartChecked(provider: ServerProvider, previous: ServerProvider): boolean {
-  // A retry must wait for a new account check even if the old catalog was ready.
-  if (provider.enabled && provider.installed && !provider.auth.type) {
+  // A failed account or model check ends this attempt, but can't answer a retry.
+  if (freeStartNeedsRefresh(provider)) {
     return !previous.installed || provider.checkedAt !== previous.checkedAt;
   }
-  return isProviderReadyForPrompt(provider) || freeModelsUnavailable(provider);
+  return provider.enabled && provider.installed;
 }
 
 export function installBlockedBy(
@@ -193,7 +200,7 @@ export function createFreeStartCommand<E>(
       yield* Effect.tryPromise({ try: loadDrafts, catch: () => "drafts-unavailable" as const });
       const project = yield* projects.openScratch.run(registry, { environmentId, input: {} });
       const current = registry.get(providers)?.find((item) => item.instanceId === instanceId);
-      const model = current && isProviderReadyForPrompt(current) && freeStartModel(current);
+      const model = current && freeStartModel(current);
       return model ? { project, modelSelection: { instanceId, model } } : null;
     }, Effect.timeout("2 minutes")),
   };
