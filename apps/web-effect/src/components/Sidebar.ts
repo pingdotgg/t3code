@@ -2194,7 +2194,11 @@ export const SidebarNoDeps = SidebarDef.make({
                 .attr("id", "sidebar-thread-list")
                 .attr("role", derived.searching ? "listbox" : "presentation")
                 .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
-                .class("relative flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2")
+                // overflow-x-hidden: touch hit areas (Button's 44px ::after) at the right edge
+                // must not give the list a sideways scroll, as apps/web.
+                .class(
+                  "relative flex min-h-0 flex-1 flex-col gap-px overflow-x-hidden overflow-y-auto p-2",
+                )
                 .children(listChildren),
               model.folderDropActive === true &&
                 FolderDropOverlay(
