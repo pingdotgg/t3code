@@ -16,17 +16,25 @@ export const makeIsServerInternalPath = Effect.gen(function* () {
     Effect.promise(() => NodeFSP.realpath(value).catch(() => path.resolve(value)));
   return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (
     filePath: string,
-    includeDescendants = false,
+    sourceKind?: "directory" | "symlink",
   ) {
     const [file, stateDir, secretsDir] = yield* Effect.all(
-      [realPath(filePath), realPath(config.stateDir), realPath(config.secretsDir)],
+      [
+        // Entry mutations have already resolved the parent. A leaf link is moved or
+        // removed by name, so its location determines protection, not its target.
+        sourceKind === "symlink" ? Effect.succeed(filePath) : realPath(filePath),
+        realPath(config.stateDir),
+        realPath(config.secretsDir),
+      ],
       { concurrency: "unbounded" },
     );
     return (
-      (includeDescendants &&
+      (sourceKind === "directory" &&
         (isWithinRoot(path, stateDir, file) || isWithinRoot(path, secretsDir, file))) ||
       isWithinRoot(path, file, secretsDir) ||
-      (path.dirname(file) === stateDir && path.basename(file).includes(".sqlite")) ||
+      (path.dirname(file) === stateDir &&
+        (path.basename(file).includes(".sqlite") ||
+          path.basename(file).toLowerCase() === path.basename(config.secretsDir).toLowerCase())) ||
       // macOS does not resolve `/dev/fd/N` to the open file's path.
       isWithinRoot(path, file, "/dev/fd")
     );

@@ -658,16 +658,21 @@ export const make = Effect.gen(function* () {
     const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
     // A move or recursive delete also affects resources inside the source folder.
     // lstat leaves a final symlink alone, even when it points at a repository.
-    const includeDirectory =
-      isInsideRealRoot(realWorkspaceRoot, realTargetPath) &&
-      options?.mutatingSource === true &&
-      (yield* Effect.tryPromise({
-        try: async () => (await NodeFSP.lstat(realTargetPath)).isDirectory(),
-        catch: operationError(input, realTargetPath, "stat"),
-      }));
+    const sourceStat =
+      isInsideRealRoot(realWorkspaceRoot, realTargetPath) && options?.mutatingSource === true
+        ? yield* Effect.tryPromise({
+            try: () => NodeFSP.lstat(realTargetPath),
+            catch: operationError(input, realTargetPath, "stat"),
+          })
+        : undefined;
+    const sourceKind = sourceStat?.isSymbolicLink()
+      ? "symlink"
+      : sourceStat?.isDirectory()
+        ? "directory"
+        : undefined;
     const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolder")((checkedPath: string) =>
       Effect.tryPromise({
-        try: () => isInGitFolder(checkedPath, includeDirectory),
+        try: () => isInGitFolder(checkedPath, sourceKind === "directory"),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -681,7 +686,7 @@ export const make = Effect.gen(function* () {
     );
     if (
       !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
-      (yield* isServerInternalPath(realTargetPath, includeDirectory)) ||
+      (yield* isServerInternalPath(realTargetPath, sourceKind)) ||
       (yield* inGitFolder(realTargetPath)) ||
       (yield* inGitFolder(namedTargetPath))
     ) {
@@ -692,7 +697,7 @@ export const make = Effect.gen(function* () {
         resolvedPath: realTargetPath,
       });
     }
-    return { relativePath: target.relativePath, realTargetPath };
+    return { relativePath: target.relativePath, realTargetPath, sourceStat };
   });
 
   // Authorize before resolving aliases or reserving the workspace for a mutation.
@@ -851,10 +856,7 @@ export const make = Effect.gen(function* () {
     const source = yield* resolveWriteTarget(input, { keepLeafLink: true, mutatingSource: true });
     const destinationInput = { cwd: input.cwd, relativePath: input.destinationPath };
     const destination = yield* resolveWriteTarget(destinationInput, { keepLeafLink: true });
-    const sourceStat = yield* Effect.tryPromise({
-      try: () => NodeFSP.lstat(source.realTargetPath),
-      catch: operationError(input, source.realTargetPath, "stat"),
-    });
+    const sourceStat = source.sourceStat!;
     if (
       sourceStat.isDirectory() &&
       destination.realTargetPath.startsWith(source.realTargetPath + path.sep)

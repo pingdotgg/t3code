@@ -538,7 +538,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const fileSystem = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const cwd = yield* makeTempDir;
-          const outsideDir = yield* makeTempDir;
+          const outsideDir = (yield* ServerConfig.ServerConfig).secretsDir;
           yield* writeTextFile(outsideDir, "existing.md", "outside\n");
           yield* fileSystem.symlink(outsideDir, path.join(cwd, "linked-dir"));
           yield* fileSystem.symlink(
@@ -581,7 +581,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           });
           expect(yield* fileSystem.exists(path.join(cwd, "renamed-link"))).toBe(false);
 
-          expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.md"]);
+          yield* fileSystem.symlink(cwd, path.join(outsideDir, "inside-link"));
+          const blocked = yield* workspaceFileSystem
+            .deleteEntry({ cwd: outsideDir, relativePath: "inside-link", kind: "file" })
+            .pipe(Effect.flip);
+          expect(blocked).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
+          expect(yield* fileSystem.readLink(path.join(outsideDir, "inside-link"))).toBe(cwd);
           expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.md"))).toBe(
             "outside\n",
           );
@@ -766,7 +771,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           { concurrency: "unbounded" },
         );
         expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
-        expect(yield* fs.readDirectory(sub)).toHaveLength(2);
+        yield* service.moveEntry({ cwd: sub, relativePath: "out", destinationPath: "Out" });
+        const names = yield* fs.readDirectory(sub);
+        expect(names).toContain("Out");
+        expect(names).toHaveLength(2);
       }),
     );
 
