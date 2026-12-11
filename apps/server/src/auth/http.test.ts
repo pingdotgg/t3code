@@ -5,6 +5,7 @@ import {
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
+  AuthBrowserHostServeScope,
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -149,7 +150,33 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
             requestContext,
           );
           expect(environmentBSession.status).toBe(200);
-          expect(await environmentBSession.json()).toMatchObject({ authenticated: true });
+          const devSession = (await environmentBSession.json()) as { permissions: string[] };
+          expect(devSession).toMatchObject({ authenticated: true });
+
+          // No client session serves as a browser host; one that operates previews pairs a browser.
+          expect(devSession.permissions).not.toContain(AuthBrowserHostServeScope);
+          const browserPairing = await environmentA.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { scopes: [AuthBrowserHostServeScope] },
+              { cookie: devCookieHeader },
+            ),
+            requestContext,
+          );
+          expect(browserPairing.status).toBe(200);
+          const browserToken = await environmentA.handler(
+            new Request("http://127.0.0.1/oauth/token", {
+              method: "POST",
+              body: new URLSearchParams({
+                grant_type: AuthTokenExchangeGrantType,
+                subject_token: ((await browserPairing.json()) as { credential: string }).credential,
+                subject_token_type: AuthEnvironmentBootstrapTokenType,
+                requested_token_type: AuthAccessTokenType,
+              }),
+            }),
+            requestContext,
+          );
+          expect(await browserToken.json()).toMatchObject({ scope: AuthBrowserHostServeScope });
 
           const pairingResponse = await environmentA.handler(
             postJson(
