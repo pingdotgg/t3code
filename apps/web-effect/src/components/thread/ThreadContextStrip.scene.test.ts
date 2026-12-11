@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   GitRefName,
   IssueTrackerKind,
   ProjectId,
@@ -7,6 +8,8 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the machine menu's kit child
+import { Menu, MenuEvents } from "effect/ui/kit";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -74,5 +77,69 @@ it.effect(
 
       const several = yield* strip([issue("ABC-12"), issue("ABC-13")]);
       several.expect(HtmlLocator.role("button", { name: "2 linked issues" })).toHaveText("+2");
+    }),
+);
+
+it.effect(
+  "a git project that could be cloned onto another machine names its machine, a menu that adds it there, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const buildBox = EnvironmentId.make("build-box");
+      const cloneable = (granted: ReadonlyArray<EnvironmentId>) =>
+        HtmlScene.make(ThreadContextStrip, {
+          environmentId: memoryEnvironmentId,
+          threadId: ThreadId.make("thread-1"),
+          cwd: "/work/app",
+          worktreePath: null,
+          branch: "feature/relay",
+          machine: null,
+          addToMachine: {
+            project: {
+              id: ProjectId.make("proj-1"),
+              environmentId: memoryEnvironmentId,
+              title: "app",
+              workspaceRoot: "/work/app",
+              repositoryIdentity: {
+                canonicalKey: "github.com/pingdotgg/app",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "git@github.com:pingdotgg/app.git",
+                },
+              },
+              defaultProvider: null,
+              defaultModel: null,
+            },
+            source: { label: "This Mac", kind: "desktop" },
+            candidates: [{ environmentId: buildBox, label: "Build box", machine: "server" }],
+          },
+          pullRequests: [],
+          issues: [],
+        }).pipe(
+          Effect.map((s) =>
+            s
+              .shared(I18n, { locale: "en" })
+              .expectMount(CollapseContextStripLabels({}))
+              .loaded("vcs", status)
+              .loaded("cloneAccess", granted)
+              .keepPending("facts"),
+          ),
+        );
+      // A session that may not clone there keeps the strip as it was.
+      const refused = yield* cloneable([]);
+      refused.expect(HtmlLocator.role("button", { name: "This Mac" })).toBeAbsent();
+
+      const s = yield* cloneable([buildBox]);
+      s.expect(HtmlLocator.role("button", { name: "This Mac" }))
+        .toExist()
+        .childEmit(
+          Menu,
+          "machine-menu",
+          MenuEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" }),
+        )
+        .expect(HtmlLocator.role("menuitemradio", { name: "This Mac" }))
+        .toExist()
+        .expect(HtmlLocator.role("menuitem", { name: "Add to another machine" }))
+        .toExist();
     }),
 );

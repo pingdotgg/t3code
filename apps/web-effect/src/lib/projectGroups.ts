@@ -214,6 +214,21 @@ export const showsProjectMachine = (
   );
 };
 
+/** The machines holding a checkout of `project`'s logical project (useLogicalProjectEnvironments). */
+export const projectMachineIds = (
+  project: ProjectItem,
+  projects: ReadonlyArray<ProjectItem>,
+  settings: ProjectGroupingSettings,
+): ReadonlySet<EnvironmentId> => {
+  const key = logicalKeyOf(project, settings);
+  return new Set([
+    project.environmentId,
+    ...projects
+      .filter((other) => logicalKeyOf(other, settings) === key)
+      .map((other) => other.environmentId),
+  ]);
+};
+
 const logicalKeyOf = (project: ProjectItem, settings: ProjectGroupingSettings) =>
   deriveLogicalProjectKeyFromSettings(
     {

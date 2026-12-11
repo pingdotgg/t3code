@@ -1,6 +1,10 @@
 import * as Effect from "effect/Effect";
 import { Component, Mount } from "effect/ui";
 
+/** apps/web's ADD_TO_MACHINE_LABEL_CLASS: the action reads quieter than the machines. */
+export const ADD_TO_MACHINE_LABEL =
+  "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
+
 /** apps/web's ComposerControl at size xs: a control in the composer's context strip. */
 export const STRIP_CONTROL =
   "relative inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";

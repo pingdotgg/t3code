@@ -167,6 +167,7 @@ import {
 import { WorktreeRepositoriesControl } from "./newThread/WorktreeRepositoriesControl.ts";
 import {
   CollapseContextStripLabels,
+  ADD_TO_MACHINE_LABEL,
   LOCKED_ROW,
   STRIP_CONTROL,
 } from "./newThread/contextStripLabels.ts";
@@ -2114,10 +2115,6 @@ const launchStep = (
 const PROJECT_SLOT = "\uE000";
 
 /** apps/web's locked strip row, such as a machine with no other to pick. */
-
-/** apps/web's ADD_TO_MACHINE_LABEL_CLASS: the action reads quieter than the machines. */
-const ADD_TO_MACHINE_LABEL =
-  "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
 
 /** apps/web's composer context strip control. */
 

@@ -433,6 +433,22 @@ export const ThreadViewProps = Schema.Struct({
         machine: Schema.NullOr(
           Schema.Struct({ label: Schema.String, kind: Schema.optional(EnvironmentMachineKind) }),
         ),
+        /** The machines a git project could be cloned onto, for "Add to another machine". */
+        addToMachine: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              project: ProjectItem,
+              source: Schema.Struct({ label: Schema.String, kind: EnvironmentMachineKind }),
+              candidates: Schema.Array(
+                Schema.Struct({
+                  environmentId: EnvironmentId,
+                  label: Schema.String,
+                  machine: EnvironmentMachineKind,
+                }),
+              ),
+            }),
+          ),
+        ),
       }),
     ),
   ),
@@ -636,6 +652,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   /** `terminalId`: the terminal the drawer opens on. */
   RequestedOpenTerminal: { terminalId: Schema.optional(Schema.String) },
   RequestedNewThreadInProject: {},
+  /** The composer strip cloned the project onto another machine; a new thread opens there. */
+  RequestedNewThreadInClone: { project: ScopedProjectRef },
   /** The header menu's "New thread on <branch>": a new thread in this project on that branch. */
   RequestedNewThreadOnBranch: { branch: Schema.String },
   RequestedDeleteThread: {},
@@ -2651,6 +2669,8 @@ const ThreadViewBase = Html.component({
           }),
         ),
       PressedNewThreadInProject: ($) => $.emit(ThreadViewEvents.RequestedNewThreadInProject()),
+      ReadiedCloneToMachine: ($, { project }) =>
+        $.emit(ThreadViewEvents.RequestedNewThreadInClone({ project })),
       PressedOpenProjectSettings: ($) => $.emit(ThreadViewEvents.RequestedOpenProjectSettings()),
       // Escape anywhere in the thread: find closes and the composer takes focus, as apps/web.
       ToggledFind: ($) =>
@@ -3762,6 +3782,7 @@ const ThreadViewBase = Html.component({
             worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
             branch: h.props.fallbackThread?.branch ?? null,
             machine: h.props.contextStrip.machine,
+            addToMachine: h.props.contextStrip.addToMachine ?? null,
             pullRequests: h.props.fallbackThread?.pullRequests ?? [],
             pullRequest: h.props.fallbackThread?.pullRequest ?? null,
             issues: h.props.fallbackThread?.issues ?? [],
@@ -3778,6 +3799,8 @@ const ThreadViewBase = Html.component({
                 });
               case "FailedAction":
                 return ThreadViewMessage.FailedAction({ message: event.message });
+              case "RequestedNewThreadInClone":
+                return ThreadViewMessage.ReadiedCloneToMachine({ project: event.project });
             }
           },
         });

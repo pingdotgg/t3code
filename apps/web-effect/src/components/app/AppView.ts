@@ -79,9 +79,10 @@ import { environmentUnreachable } from "./appRouting.ts";
 import {
   historyProjectKeyOf,
   projectDisplayTitle,
+  projectMachineIds,
   showsProjectMachine,
 } from "../../lib/projectGroups.ts";
-import type { EnvironmentEntry } from "../../services/Environments.ts";
+import { type EnvironmentEntry, environmentDisplayLabel } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
 import type { AskDraft } from "../pullRequest/pullRequestHandoff.ts";
@@ -513,6 +514,42 @@ export function AppView(
   const request = model.request;
   const listFind = (page: "PullRequests" | "Issues") =>
     request?.ask._tag === "FindInList" && request.ask.page === page ? request.seq : null;
+  // apps/web's useAddProjectTargets before the session's clone permission, which the strip reads:
+  // connected machines without the project, for a project with a git remote.
+  const addToMachineOf = (project: ProjectItem) => {
+    if (!project.repositoryIdentity?.locator.remoteUrl) return null;
+    const holding = projectMachineIds(project, model.projects, model.projectGrouping);
+    const candidates = draftEnvironments
+      .flatMap((env) =>
+        holding.has(env.environmentId) || env.machine === undefined
+          ? []
+          : [
+              {
+                environmentId: env.environmentId,
+                label: environmentDisplayLabel(env, draftEnvironments),
+                machine: env.machine,
+                pinned: env.pinned === true,
+              },
+            ],
+      )
+      .sort(
+        (a, b) =>
+          Number(b.pinned) - Number(a.pinned) ||
+          a.label.localeCompare(b.label) ||
+          a.environmentId.localeCompare(b.environmentId),
+      )
+      .map(({ pinned: _pinned, ...target }) => target);
+    if (candidates.length === 0) return null;
+    const source = model.environments.find((env) => env.environmentId === project.environmentId);
+    return {
+      project,
+      source: {
+        label: source?.label ?? project.environmentId,
+        kind: model.environmentMachines.get(project.environmentId) ?? "server",
+      },
+      candidates,
+    };
+  };
   const stripMachineOf = (project: ProjectItem) => {
     if (!showsProjectMachine(project, model.projects, model.projectGrouping, primaryId)) {
       return null;
@@ -559,7 +596,14 @@ export function AppView(
         ? {}
         : { historyProjectKey: historyProjectKeyOf(project, model.projectGrouping) }),
       environmentLabel: environment?.label ?? model.serverSummary?.environmentLabel,
-      ...(project === null ? {} : { contextStrip: { machine: stripMachineOf(project) } }),
+      ...(project === null
+        ? {}
+        : {
+            contextStrip: {
+              machine: stripMachineOf(project),
+              addToMachine: addToMachineOf(project),
+            },
+          }),
       cwd: project?.workspaceRoot ?? (resolved ? (model.serverSummary?.cwd ?? "") : ""),
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
       scripts: project?.scripts,
@@ -601,6 +645,8 @@ export function AppView(
         return AppMessage.RequestedToggleTerminal();
       case "RequestedOpenTerminal":
         return AppMessage.RequestedOpenTerminal();
+      case "RequestedNewThreadInClone":
+        return AppMessage.RequestedNewThreadInProject({ project: event.project });
       case "RequestedNewThreadInProject":
         return AppMessage.RequestedNewThreadInProject({
           project:

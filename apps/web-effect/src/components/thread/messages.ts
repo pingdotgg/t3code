@@ -99,6 +99,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   CancelledCustomSnooze: {},
   PressedSnoozeOptions: {},
   PressedNewThreadInProject: {},
+  ReadiedCloneToMachine: { project: ScopedProjectRef },
   PressedOpenProjectSettings: {},
   ToggledFind: {},
   ReceivedRequest: { seq: Schema.Number, ask: ThreadAsk },
