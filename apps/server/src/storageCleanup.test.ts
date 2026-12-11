@@ -1155,10 +1155,12 @@ const mergedTaskFolderWithNestedCheckout = (
   unregisteredGitlinkFiles: boolean,
   withTeardown?: "gitlink" | "ignored checkout",
   deleteWhileEdited = false,
+  capNestedGitlinksBytes?: number,
 ) =>
   runCleanupTest(
     Effect.gen(function* () {
       const ignoredNestedCheckout = withTeardown === "ignored checkout";
+      const git = yield* GitVcsDriver.GitVcsDriver;
       const {
         service,
         fs,
@@ -1175,7 +1177,19 @@ const mergedTaskFolderWithNestedCheckout = (
         worktreeOnDelete: true,
         worktreeAfterDays: null,
         worktreeSettledAfterDays: null,
-      });
+      }).pipe(
+        capNestedGitlinksBytes === undefined
+          ? (effect) => effect
+          : Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) =>
+                git.execute(
+                  input.operation === "StorageCleanup.nestedGitlinks"
+                    ? { ...input, maxOutputBytes: capNestedGitlinksBytes }
+                    : input,
+                ),
+            }),
+      );
       const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
       yield* command(remote, ["init", "--bare", "-b", "main"]);
       yield* command(repo, ["remote", "add", "origin", remote]);
@@ -1198,6 +1212,10 @@ const mergedTaskFolderWithNestedCheckout = (
       if (unregisteredGitlinkFiles) {
         const commit = (yield* command(folder, ["rev-parse", "HEAD"])).stdout.trim();
         yield* command(repo, ["update-index", "--add", "--cacheinfo", `160000,${commit},other`]);
+      }
+      if (capNestedGitlinksBytes !== undefined) {
+        yield* fs.writeFileString(`${repo}/a-before-nested.txt`, "pad\n");
+        yield* command(repo, ["add", "a-before-nested.txt"]);
       }
       if (withTeardown) {
         yield* fs.writeFileString(
@@ -1320,7 +1338,7 @@ if (operation === "create") {
 
 it.live(
   "removes a merged task folder whose outer repository records a tracked folder as a gitlink",
-  () => mergedTaskFolderWithNestedCheckout(false),
+  () => mergedTaskFolderWithNestedCheckout(false, undefined, false, 64),
 );
 
 it.live(

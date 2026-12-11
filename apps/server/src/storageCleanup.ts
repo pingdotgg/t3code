@@ -22,6 +22,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
@@ -1031,17 +1032,31 @@ const make = Effect.gen(function* () {
     nestedCheckouts: ReadonlySet<string>,
   ) {
     if (nestedCheckouts.size === 0) return false;
-    const index = yield* git.execute({
+    const gitlinks: Array<string> = [];
+    // Large monorepos exceed a buffered ls-files cap; stream and keep only gitlink rows.
+    yield* git.execute({
       operation: "StorageCleanup.nestedGitlinks",
       cwd,
-      args: ["ls-files", "--stage", "-z"],
-      maxOutputBytes: 16 * 1024 * 1024,
+      args: ["-c", "core.quotePath=false", "ls-files", "--stage"],
+      maxOutputBytes: 64 * 1024,
+      appendTruncationMarker: true,
+      keepLineCallbacksAfterTruncation: true,
+      progress: {
+        onStdoutLine: (line) =>
+          Effect.sync(() => {
+            if (!line.startsWith("160000 ")) return;
+            const tab = line.indexOf("\t");
+            if (tab === -1) return;
+            const raw = line.slice(tab + 1);
+            gitlinks.push(
+              raw.startsWith('"') && raw.endsWith('"') ? unquoteGitPatchPath(raw) : raw,
+            );
+          }),
+      },
     });
-    if (index.stdoutTruncated) return false;
     let nested = false;
-    for (const entry of index.stdout.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue;
-      const file = entry.slice(entry.indexOf("\t") + 1);
+    for (const file of gitlinks) {
+      if (file.includes("\uFFFD")) return false;
       if (nestedCheckouts.has(file)) nested = true;
       else if (yield* fs.exists(path.join(cwd, file))) return false;
     }
