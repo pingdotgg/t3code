@@ -690,7 +690,12 @@ describe("mobile task permissions", () => {
       await useSelectedThreadRequests().onSubmitUserInput();
       expect(state.answer).toHaveBeenCalledWith({
         environmentId: "secondary",
-        input: { threadId: "thread", requestId: "input", answers: { language: "TypeScript" } },
+        input: {
+          threadId: "thread",
+          requestId: "input",
+          answers: { language: "TypeScript" },
+          creationSource: "mobile",
+        },
       });
     },
   );
