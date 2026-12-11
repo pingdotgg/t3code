@@ -6562,6 +6562,18 @@ const openAttachment = ($: ComposerStep, id: string) => {
 const retryUpload = ($: ComposerStep, entry: PendingAttachment) =>
   uploadFile($, entry.file, { pendingId: entry.id, retry: true });
 
+const retryPending = ($: ComposerStep, id: string) => {
+  const entry = $.model.pending.find((candidate) => candidate.id === id);
+  if (entry === undefined || entry.status !== "failed") return $.model;
+  return $.evolve({
+    uploading: (n) => n + 1,
+    pending: (list) =>
+      list.map((candidate) =>
+        candidate.id === id ? { ...candidate, status: "uploading", error: null } : candidate,
+      ),
+  }).run(retryUpload($, entry));
+};
+
 /**
  * apps/web's codexFeedbackOffered: on a Codex model, alone and with nothing but the prompt in the
  * draft, `/feedback [reason]` reports the session to OpenAI instead of sending. A reply stays.
@@ -8162,17 +8174,7 @@ export const ComposerNoDeps = ComposerDef.make({
               list.map((entry) => ({ ...entry, notSaved: unsaved.includes(entry.id) })),
           })
         : $.model,
-    PressedRetryAttachment: ($, { id }) => {
-      const entry = $.model.pending.find((candidate) => candidate.id === id);
-      if (entry === undefined || entry.status !== "failed") return $.model;
-      return $.evolve({
-        uploading: (n) => n + 1,
-        pending: (list) =>
-          list.map((candidate) =>
-            candidate.id === id ? { ...candidate, status: "uploading", error: null } : candidate,
-          ),
-      }).run(retryUpload($, entry));
-    },
+    PressedRetryAttachment: ($, { id }) => retryPending($, id),
     RemovedPendingAttachment: ($, { id }) => {
       const removed = $.model.pending.find((entry) => entry.id === id);
       const gone = new Set(removed?.replaces ?? []);
@@ -8488,6 +8490,9 @@ export const ComposerNoDeps = ComposerDef.make({
       // A rewound message's file, still uploading or failed, opens from its staged copy.
       const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));
       if (staged !== undefined) {
+        // apps/web's FileContextChip: a failed file's name carries the retry.
+        if (staged.type !== "image" && staged.status === "failed")
+          return retryPending($, staged.id);
         if (staged.type !== "image") return openAttachment($, staged.id);
         return staged.previewUrl === null
           ? $.run(MakeLocalPreview.make({ id: staged.id, file: staged.file, open: true }))

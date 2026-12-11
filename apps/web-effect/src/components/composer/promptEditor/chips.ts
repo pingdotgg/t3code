@@ -15,14 +15,17 @@ import {
   MessageCircle,
   MessagesSquare,
   MousePointerClick,
+  Paperclip,
   Pencil,
   Quote,
+  RefreshCw,
   Server,
   Terminal,
   type IconNode,
 } from "lucide";
 
 import { messagesFor } from "../../../i18n/messages.ts";
+import { middleTruncateName } from "../../../lib/attachmentName.ts";
 import { LINUX_PATH, MACHINE_LUCIDE_ICONS } from "../../../lib/machineGlyphs.ts";
 import { citationPath } from "../../../lib/markdown/citations.ts";
 import { fileTypeIconStyle } from "../../../ui/fileTypeIcon.ts";
@@ -70,7 +73,7 @@ interface ChipState {
   readonly locale: string | undefined;
 }
 
-type ChipEvent =
+export type ChipEvent =
   | { readonly _tag: "PressedCitationComment"; readonly start: number }
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
@@ -119,6 +122,7 @@ const CHIP_ACTION =
   "ml-[0.17em] inline-flex size-[1em] shrink-0 cursor-pointer items-center justify-center rounded-sm text-current transition-colors hover:bg-(--context-chip-accent,var(--color-foreground))/17 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [&_svg]:size-[0.85em]";
 
 const ACCENT: Record<string, string> = {
+  neutral: "[--context-chip-accent:currentColor]",
   mention: "[--context-chip-accent:var(--context-chip-mention)]",
   skill: "[--context-chip-accent:var(--context-chip-skill)]",
   model: "[--context-chip-accent:var(--context-chip-model)]",
@@ -195,6 +199,15 @@ const el = <K extends keyof HTMLElementTagNameMap>(
   element.append(...children);
   return element;
 };
+
+/** apps/web's AttachmentReferenceLabel: an attachment where it sits in the text, by name. */
+const attachmentLabel = (name: string, suffix: string | null) =>
+  el(
+    "span",
+    CHIP_LABEL,
+    middleTruncateName(name),
+    ...(suffix === null ? [] : [el("span", "ms-[0.33em] text-3xs", suffix)]),
+  );
 
 const chipShell = (tag: "span" | "button" | "a", kind: string): HTMLElement => {
   const chip = document.createElement(tag);
@@ -319,73 +332,36 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     if (record?.reattach === true && size !== null) return drawReattach(record, label, size, m);
     if (record?.details !== undefined)
       return drawDetails(record.details, kind, contextId, label, m);
-    // apps/web's ImageChipButton and FileChip: an attachment's chip shows its size and opens it.
+    // apps/web's ImageChipButton and FileChip: an attachment's chip is its name in the text's own
+    // color, and opens it.
     const opens = record !== undefined && size !== null && (kind === "image" || kind === "file");
-    const chip = chipShell(opens ? "button" : "span", record ? kind : "unresolved");
+    if (opens) return drawAttachment(record, kind, contextId, label, size, m);
+    const chip = chipShell("span", record ? kind : "unresolved");
     if (!record) chip.dataset.state = "unresolved";
     chip.title =
       record?.title ??
       (record
         ? label
         : m(msg("This context is no longer available. Remove it or attach it again.")));
-    // apps/web's FileChipContent draws a file by its type, as a mention chip does.
-    const typeStyle =
-      record && kind === "file" && record.video !== true ? fileTypeIconStyle(label, 14) : null;
-    const typeGlyph = typeStyle === null ? null : el("span", "inline-block shrink-0 self-center");
-    typeGlyph?.setAttribute("aria-hidden", "true");
-    typeGlyph?.setAttribute("style", typeStyle ?? "");
     const glyph =
-      record?.previewUrl && kind === "image"
-        ? Object.assign(document.createElement("img"), {
-            src: record.previewUrl,
-            alt: "",
-            className: "size-[1em] shrink-0 self-center rounded-sm object-cover",
-          })
-        : record?.machine !== undefined && kind === "environment"
-          ? machineIcon(record.machine)
-          : (typeGlyph ?? icon(record?.video === true ? Film : (CONTEXT_ICON[kind] ?? FileIcon)));
-    if (opens) {
-      // apps/web's upload status suffix and failed state; it shows no progress before 150 ms, and
-      // this upload reports none.
-      const failed = record.upload === "failed";
-      const suffix = failed ? m(msg("upload failed")) : null;
-      // apps/web marks only a file chip invalid; an image chip keeps its colour.
-      if (failed && kind !== "image") {
-        chip.dataset.state = "invalid";
-        chip.classList.add(...CHIP_INVALID.split(" "));
-      }
-      const accessible =
-        kind === "image"
-          ? m(msg`Image attachment, ${{ name: label }}, ${{ size }}`)
-          : record.video === true
-            ? m(msg`Preview video attachment, ${{ name: label }}, ${{ size }}`)
-            : m(msg`File attachment, ${{ name: label }}, ${{ size }}`);
-      chip.setAttribute(
-        "aria-label",
-        kind === "image" || suffix === null ? accessible : `${accessible}, ${suffix}`,
-      );
-      chip.title = [
-        record.title ?? label,
-        size,
-        ...(failed ? ["", record.uploadError ?? m(msg("Upload failed"))] : []),
-      ].join("\n");
-      chip.append(
-        glyph,
-        el(
-          "span",
-          `${CHIP_LABEL} flex items-baseline gap-[0.33em]`,
-          el("span", "min-w-0 max-w-72 overflow-x-clip text-ellipsis whitespace-nowrap", label),
-          el("span", "shrink-0 text-3xs text-current", size),
-          ...(suffix === null ? [] : [el("span", "text-3xs text-current", suffix)]),
-        ),
-      );
-      chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
-    } else {
-      if (record?.ariaLabel !== undefined) chip.setAttribute("aria-label", record.ariaLabel);
-      chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
-    }
-    // Paste and drop still add chips while dictation makes the editor read-only; a focused chip
-    // removes itself.
+      record?.machine !== undefined && kind === "environment"
+        ? machineIcon(record.machine)
+        : icon(
+            record !== undefined && kind === "file"
+              ? record.video === true
+                ? Film
+                : Paperclip
+              : (CONTEXT_ICON[kind] ?? FileIcon),
+          );
+    if (record?.ariaLabel !== undefined) chip.setAttribute("aria-label", record.ariaLabel);
+    chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
+    removableWhileReadOnly(chip);
+    return chip;
+  }
+
+  // Paste and drop still add chips while dictation makes the editor read-only; a focused chip
+  // removes itself.
+  function removableWhileReadOnly(chip: HTMLElement) {
     chip.tabIndex = -1;
     chip.addEventListener("keydown", (event) => {
       if (context.isEditable() || (event.key !== "Backspace" && event.key !== "Delete")) return;
@@ -394,6 +370,58 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       event.preventDefault();
       context.removeChip(pos, node.nodeSize);
     });
+  }
+
+  function drawAttachment(
+    record: PromptEditorRecord,
+    kind: string,
+    contextId: string,
+    label: string,
+    size: string,
+    m: ReturnType<typeof messagesFor>,
+  ): HTMLElement {
+    const chip = chipShell("button", "neutral");
+    // apps/web's upload status suffix and failed state; it shows no progress before 150 ms, and
+    // this upload reports none.
+    const failed = record.upload === "failed";
+    const suffix = failed ? m(msg("upload failed")) : null;
+    // apps/web marks only a file chip invalid; its press retries, as the file has no tile.
+    const retries = failed && kind !== "image";
+    if (retries) {
+      chip.dataset.state = "invalid";
+      chip.classList.add(...CHIP_INVALID.split(" "));
+    }
+    const accessible =
+      kind === "image"
+        ? m(msg`Image attachment, ${{ name: label }}, ${{ size }}`)
+        : retries
+          ? m(msg`Retry upload for ${{ name: label }}`)
+          : record.video === true
+            ? m(msg`Preview video attachment, ${{ name: label }}, ${{ size }}`)
+            : m(msg`File attachment, ${{ name: label }}, ${{ size }}`);
+    chip.setAttribute(
+      "aria-label",
+      kind === "image" || suffix === null ? accessible : `${accessible}, ${suffix}`,
+    );
+    chip.title = [
+      record.title ?? label,
+      size,
+      ...(failed ? ["", record.uploadError ?? m(msg("Upload failed"))] : []),
+    ].join("\n");
+    chip.append(
+      icon(
+        kind === "image"
+          ? ImageIcon
+          : retries
+            ? RefreshCw
+            : record.video === true
+              ? Film
+              : Paperclip,
+      ),
+      attachmentLabel(label, suffix),
+    );
+    chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
+    removableWhileReadOnly(chip);
     return chip;
   }
 
@@ -442,16 +470,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       `${m(msg`File attachment, ${{ name }}, ${{ size }}`)}, ${suffix}`,
     );
     chip.title = m(msg`${{ name }} was not saved with this draft. Attach it again to send it.`);
-    chip.append(
-      icon(CircleDashed),
-      el(
-        "span",
-        `${CHIP_LABEL} flex items-baseline gap-[0.33em]`,
-        el("span", "min-w-0 max-w-72 overflow-x-clip text-ellipsis whitespace-nowrap", label),
-        el("span", "shrink-0 text-3xs text-current", size),
-        el("span", "text-3xs text-current", suffix),
-      ),
-    );
+    chip.append(icon(CircleDashed), attachmentLabel(label, suffix));
     return chip;
   }
 

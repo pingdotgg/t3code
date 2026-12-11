@@ -8,6 +8,7 @@ import { msg } from "gt-i18n";
 import { LoaderCircle, Pause, Play, TriangleAlert } from "lucide";
 
 import { DEFAULT_LOCALE, messagesFor } from "../../i18n/messages.ts";
+import { middleTruncateName } from "../../lib/attachmentName.ts";
 import { MARKDOWN_AUDIO_TAG } from "../../lib/markdown/images.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { LucideIcon } from "../../ui/index.ts";
@@ -27,17 +28,6 @@ const CHIP_ACTION =
   "ml-[0.17em] inline-flex size-[1em] shrink-0 cursor-pointer items-center justify-center rounded-sm text-current transition-colors hover:bg-(--context-chip-accent,var(--color-foreground))/17 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [&_svg]:size-[0.85em]";
 const CHIP_LABEL =
   "block min-w-0 self-baseline overflow-x-clip text-ellipsis whitespace-nowrap underline decoration-transparent decoration-1 underline-offset-[0.2em] transition-colors motion-reduce:transition-none [:is(button:enabled,a):hover>&]:decoration-current";
-
-/** apps/web middleTruncateAttachmentName. */
-export function middleTruncateName(name: string, maxCharacters = 36): string {
-  const characters = Array.from(name);
-  if (characters.length <= maxCharacters) return name;
-  const available = maxCharacters - 1;
-  const suffixLength = Math.min(available - 1, available >= 18 ? 14 : Math.ceil(available / 2));
-  const prefixLength = available - suffixLength;
-  const suffix = suffixLength === 0 ? "" : characters.slice(-suffixLength).join("");
-  return `${characters.slice(0, prefixLength).join("")}…${suffix}`;
-}
 
 const audioTime = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;

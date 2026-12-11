@@ -21,9 +21,6 @@ const AttachmentImageMessage = UiSchema.TaggedEnum({
   Pressed: {},
 });
 
-/** The minted URL, so the message's inline chip shows the same thumbnail without minting again. */
-export const AttachmentImageEvents = UiSchema.TaggedEnum({ ResolvedUrl: { url: Schema.String } });
-
 class ResolveImage extends Command.Service<ResolveImage>()("t3/thread/ResolveImage", {
   args: { attachmentId: Schema.String, name: Schema.String },
   success: AttachmentImageMessage,
@@ -67,7 +64,6 @@ export const AttachmentImage = Html.component({
   }),
   model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
   message: AttachmentImageMessage,
-  events: AttachmentImageEvents,
   reads: { i18n: I18n },
 })
   .make({
@@ -81,8 +77,7 @@ export const AttachmentImage = Html.component({
             ResolveImage.make({ attachmentId: $.props.attachmentId, name: $.props.name }),
           ),
     update: {
-      SucceededResolveImage: ($, { url }) =>
-        $.evolve({ url }).emit(AttachmentImageEvents.ResolvedUrl({ url })),
+      SucceededResolveImage: ($, { url }) => $.evolve({ url }),
       FailedResolveImage: ($) => $.evolve({ url: null, failed: true }),
       Pressed: ($) => {
         const gallery = $.props.gallery ?? [$.props];

@@ -19,6 +19,7 @@ export const CHIP_LABEL =
   "block min-w-0 max-w-72 self-baseline overflow-x-clip text-ellipsis whitespace-nowrap underline decoration-transparent decoration-1 underline-offset-[0.2em] transition-colors motion-reduce:transition-none [button:hover>&]:decoration-current";
 
 export const CHIP_ACCENT: Readonly<Record<string, string>> = {
+  neutral: "[--context-chip-accent:currentColor]",
   mention: "[--context-chip-accent:var(--context-chip-mention)]",
   skill: "[--context-chip-accent:var(--context-chip-skill)]",
   terminal: "[--context-chip-accent:var(--context-chip-terminal)]",

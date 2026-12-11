@@ -4,10 +4,12 @@ import {
   CircleDashed,
   createElement,
   File as FileIcon,
+  Film,
   Image as ImageIcon,
   MessageCircle,
   MessagesSquare,
   MousePointerClick,
+  Paperclip,
   Server,
   Terminal,
   Video,
@@ -30,15 +32,13 @@ export const MarkdownContextChip = Schema.Struct({
   icon: Schema.String,
   /** A path whose file-type icon the chip shows. */
   fileIcon: Schema.NullOr(Schema.String),
-  /** Drawn after the label, smaller, such as an attachment's size. */
-  extra: Schema.NullOr(Schema.String),
+  /** Drawn in place of the link's text, such as an attachment's middle-truncated name. */
+  displayLabel: Schema.optional(Schema.String),
   title: Schema.NullOr(Schema.String),
   ariaLabel: Schema.NullOr(Schema.String),
   pressable: Schema.Boolean,
   /** Drawn elsewhere, such as an audio file's player: the reference leaves the text. */
   hidden: Schema.Boolean,
-  /** An image's minted URL, drawn as a thumbnail in place of the icon (apps/web ImageChipButton). */
-  thumbnail: Schema.optional(Schema.String),
 });
 export type MarkdownContextChip = typeof MarkdownContextChip.Type;
 
@@ -53,6 +53,8 @@ const ICONS: Readonly<Record<string, IconNode>> = {
   thread: MessagesSquare,
   environment: Server,
   video: Video,
+  film: Film,
+  paperclip: Paperclip,
   unresolved: CircleDashed,
 };
 
@@ -71,17 +73,6 @@ function chipIcon(chip: MarkdownContextChip): Element {
   }
   const node = ICONS[chip.fileIcon === null ? chip.icon : "file"] ?? FileIcon;
   return createElement(node, { width: "14", height: "14", "aria-hidden": "true" });
-}
-
-/** apps/web ImageChipButton's preview: the image at the text's size, its icon if it fails. */
-function chipThumbnail(src: string, fallback: Element): HTMLImageElement {
-  const img = document.createElement("img");
-  img.src = src;
-  img.alt = "";
-  img.className = "size-[1em] shrink-0 self-center rounded-sm object-cover";
-  img.dataset.contextChipThumbnail = "";
-  img.addEventListener("error", () => img.replaceWith(fallback), { once: true });
-  return img;
 }
 
 /** Each `t3-context:` link in `node` becomes its chip; a link with no chip stays a link. */
@@ -116,15 +107,8 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
     const text = document.createElement("span");
     text.className = CHIP_LABEL;
     text.dataset.slot = "context-chip-label";
-    text.textContent = label;
-    if (chip.extra !== null) {
-      const extra = document.createElement("span");
-      extra.className = "ms-[0.33em] text-3xs";
-      extra.textContent = chip.extra;
-      text.append(extra);
-    }
-    const icon = chipIcon(chip);
-    element.append(chip.thumbnail === undefined ? icon : chipThumbnail(chip.thumbnail, icon), text);
+    text.textContent = chip.displayLabel ?? label;
+    element.append(chipIcon(chip), text);
     anchor.replaceWith(element);
   }
 }

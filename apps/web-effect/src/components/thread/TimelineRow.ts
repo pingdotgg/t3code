@@ -123,6 +123,7 @@ import {
   formatRelativeTimeLabel,
   formatUpcomingTimestamp,
 } from "../../lib/time.ts";
+import { middleTruncateName } from "../../lib/attachmentName.ts";
 import { MountPierreDiff, RenderReviewDiff } from "../../lib/pierreDiff.ts";
 import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import {
@@ -361,7 +362,6 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   PressedOpenSubagent: { target: SubagentTarget, intent: SideThreadIntent },
   RightClickedSubagent: { target: SubagentTarget, x: Schema.Number, y: Schema.Number },
   PressedImage: { attachmentId: Schema.String },
-  ResolvedImageUrl: { attachmentId: Schema.String, url: Schema.String },
   PressedVideo: { attachmentId: Schema.String, name: Schema.String },
   PressedAttachment: { attachmentId: Schema.String, name: Schema.String, download: Schema.Boolean },
   SettledAttachment: { name: Schema.String, download: Schema.Boolean, opened: Schema.Boolean },
@@ -540,8 +540,6 @@ const TimelineRowModel = Schema.Struct({
   /** The save-to-workspace dialog shows; the path is where it last saved, for the next opening. */
   savingPlan: Schema.Boolean,
   lastPlanPath: Schema.String,
-  /** A sent image's minted URL, from its tile, which its inline chip shows as a thumbnail. */
-  imageUrls: Schema.Record(Schema.String, Schema.String),
   /** apps/web useTallEnoughToFold: the message's body is tall enough to fold. */
   bodyTall: Schema.Boolean,
   /** A context chip in the message's markdown whose details show, over its element. */
@@ -662,6 +660,8 @@ function matches(props: TimelineRowProps, text: string) {
   const query = props.findQuery.trim().toLowerCase();
   return query.length > 0 && text.toLowerCase().includes(query);
 }
+
+const USER_FILE_CARDS_FOLD_AT = 4;
 
 function toggle(model: Model, id: string, fallback: boolean) {
   const open = model.expanded[id] ?? fallback;
@@ -1195,6 +1195,8 @@ function renderUserMessage(
     mediaCount + files.length + unknown.length === 0 &&
     onlyReferencesTo(audio);
   const bubbleless = mediaOnly || fileCardsOnly || audioOnly;
+  // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
+  const filesAboveText = ownShape && !fileCardsOnly && !audioOnly && files.length > 0;
 
   const mediaBlock =
     mediaCount > 0 &&
@@ -1261,11 +1263,6 @@ function renderUserMessage(
                   sentIn,
                   ...attachToOf(props),
                 },
-                onEmit: (event) =>
-                  TimelineRowMessage.ResolvedImageUrl({
-                    attachmentId: image.attachmentId,
-                    url: event.url,
-                  }),
               }),
             ),
         ),
@@ -1299,7 +1296,6 @@ function renderUserMessage(
       kind: chip?.kind ?? "unresolved",
       icon: chip?.kind ?? "unresolved",
       fileIcon: null,
-      extra: null,
       title: null,
       ariaLabel: null,
       pressable: false,
@@ -1313,15 +1309,16 @@ function renderUserMessage(
       };
     }
     const attachmentId = chip.attachmentId;
+    // apps/web ImageChipButton and FileChip: an attachment where it sits in the text is its name in
+    // the text's own color; the file itself shows as a tile or card.
     if (chip.kind === "image" && attachmentId !== null) {
       const image = images.find((candidate) => candidate.attachmentId === attachmentId);
       const size = formatAttachmentSize(image?.sizeBytes ?? 0, m, locale);
-      // apps/web ImageChipButton: the image's thumbnail once its tile has minted a URL.
-      const thumbnail = model.imageUrls[attachmentId];
       return {
         ...plain,
-        ...(thumbnail === undefined ? {} : { thumbnail }),
-        extra: size,
+        kind: "neutral",
+        icon: "image",
+        displayLabel: middleTruncateName(label),
         ariaLabel: m(msg`Image attachment, ${{ name: label }}, ${{ size }}`),
         pressable: true,
       };
@@ -1338,10 +1335,9 @@ function renderUserMessage(
       const video = file.media === "video";
       return {
         ...plain,
-        kind: video ? "video" : "file",
-        icon: video ? "video" : "file",
-        fileIcon: video ? null : file.name,
-        extra: size,
+        kind: "neutral",
+        icon: video ? "film" : "paperclip",
+        displayLabel: middleTruncateName(label),
         title: `${name}\n${size}`,
         ariaLabel: video
           ? m(msg`Video attachment, ${{ label: name }}, ${{ size }}`)
@@ -1418,12 +1414,13 @@ function renderUserMessage(
       );
   };
 
-  const fileCard = (file: FileRef) => {
+  const fileCard = (file: FileRef, className?: string) => {
     const name = fileLabel(file, m);
     return h.div
       .key(`card:${file.attachmentId}`)
       .class(
         "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+        className,
       )
       .children(
         PlainButton(h, {
@@ -1458,6 +1455,37 @@ function renderUserMessage(
           ),
         downloadButton(h, m, file),
       );
+  };
+
+  // apps/web UserFileCards: past four files a message shows three and folds the rest.
+  const filesFold = toggle(model, "files", false);
+  const fileCards = (lastCardClassName?: string) => {
+    const foldable = files.length > USER_FILE_CARDS_FOLD_AT;
+    const shown = foldable && !filesFold.open ? files.slice(0, USER_FILE_CARDS_FOLD_AT - 1) : files;
+    const hiddenCount = files.length - shown.length;
+    return [
+      ...shown.map((file, index) =>
+        fileCard(file, index === shown.length - 1 && !foldable ? lastCardClassName : undefined),
+      ),
+      foldable &&
+        Button(h, { variant: "ghost-muted", size: "xs", onPress: filesFold.onPress })
+          .key("files-fold")
+          .attr("aria-expanded", filesFold.open ? "true" : "false")
+          .attr("data-scroll-anchor-ignore", "")
+          .children(
+            filesFold.open
+              ? m(msg("Show less"))
+              : m(
+                  msg`${plural(
+                    { count: hiddenCount },
+                    {
+                      one: gtPart`Show ${{ count: hiddenCount }} more`,
+                      other: gtPart`Show ${{ count: hiddenCount }} more`,
+                    },
+                  )}`,
+                ),
+          ),
+    ];
   };
 
   // apps/web: touch shows actions all the time and a narrow lane has no room beside the bubble,
@@ -1539,12 +1567,18 @@ function renderUserMessage(
           ),
       isSteer && props.continuesSteer !== true && steerMarker(h, m, row),
       mediaAboveText && h.div.class("flex max-w-[80%] justify-end").children(mediaBlock),
+      filesAboveText &&
+        h.div
+          .class("flex max-w-[80%] flex-col items-end gap-1")
+          .children(fileCards("rounded-br-md")),
       h.div
         .attr("data-user-message-bubble", "")
         .class(
           "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
           BUBBLE_CHIP_INK,
-          mediaAboveText || props.groupedWithPrevious === true ? "rounded-tr-md" : "",
+          mediaAboveText || filesAboveText || props.groupedWithPrevious === true
+            ? "rounded-tr-md"
+            : "",
           props.groupedWithNext === true ? "rounded-br-md" : "",
           guest ? "bg-guest-surface" : bubbleless ? "" : "bg-message",
           folded ? (foldOpen ? "w-full" : "") : bubbleless ? "" : "p-3",
@@ -1597,12 +1631,11 @@ function renderUserMessage(
                     }),
                   ),
                 ),
-              fileCardsOnly &&
-                h.div.class("flex flex-col items-end gap-1").children(files.map(fileCard)),
+              fileCardsOnly && h.div.class("flex flex-col items-end gap-1").children(fileCards()),
               !fileCardsOnly &&
-                (unchippedFiles.length > 0 || unknown.length > 0) &&
+                ((!filesAboveText && unchippedFiles.length > 0) || unknown.length > 0) &&
                 h.div.class("mb-2 flex flex-col gap-1").children(
-                  unchippedFiles.map(fileRow),
+                  (filesAboveText ? [] : unchippedFiles).map(fileRow),
                   unknown.map((file) =>
                     h.div
                       .key(`other:${file.attachmentId}`)
@@ -4523,7 +4556,6 @@ const initialTimelineRowModel = () => ({
   approvalMenuOpen: false,
   savingPlan: false,
   lastPlanPath: "",
-  imageUrls: {},
   bodyTall: false,
   chipPopover: null,
 });
@@ -4804,10 +4836,6 @@ const timelineRowCommonUpdate = defineCommonUpdate({
           }),
         );
   },
-  ResolvedImageUrl: ($, { attachmentId, url }) =>
-    $.model.imageUrls[attachmentId] === url
-      ? $
-      : $.evolve({ imageUrls: (urls) => ({ ...urls, [attachmentId]: url }) }),
   PressedVideo: ($, { attachmentId, name }) =>
     $.run(
       ExpandImages.make({

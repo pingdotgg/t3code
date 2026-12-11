@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { projectThreadSnapshot } from "../../domain/thread/timeline.ts";
 import {
   attachmentMessage,
+  filesWithWordsMessage,
   snapShotMessage,
   threadId,
 } from "../../domain/thread/timeline.test-fixtures.ts";
@@ -111,6 +112,39 @@ it.effect("a sent Snap Shot shows its app and window, and its accessibility data
     yield* play.click(HtmlLocator.role("button", { name: "View accessibility data" }));
     yield* play.expect(Locator.text("Downloads folder, 3 items")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Copy snapshot" })).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        Layer.mergeAll(Confirmations.layer, ImageLightbox.layer, assets),
+      ),
+    ),
+  ),
+);
+
+it.effect("files sent with words sit above the bubble as cards, folded past four", () =>
+  Effect.gen(function* () {
+    const files = projectThreadSnapshot(filesWithWordsMessage).rows.find(
+      (candidate) => candidate._tag === "UserMessage",
+    )!;
+    const play = yield* HtmlPlay.make(Hosted, {
+      row: files,
+      threadId,
+      theme: "dark",
+      busy: false,
+      findQuery: "",
+      readOnly: false,
+      guestShareId: null,
+      timestampFormat: "locale",
+      cwd: "/repo",
+    });
+
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview a.pdf" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview c.pdf" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview d.pdf" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Show 2 more" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview e.pdf" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Show less" })).toExist();
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(

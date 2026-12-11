@@ -155,6 +155,36 @@ export const fileMessage = projectWith([
   }),
 ]);
 
+/** Five files sent with words, which sit above the bubble as cards, the last two folded. */
+export const filesWithWordsMessage = (() => {
+  const files = ["a", "b", "c", "d", "e"].map((id) => ({
+    ...notes,
+    contextId: `file_${id}`,
+    label: `${id}.pdf`,
+    attachmentId: id,
+    name: `${id}.pdf`,
+  }));
+  return projectWith([
+    item(0, {
+      id: "user-files",
+      type: "user_message",
+      messageId: "msg-files",
+      inputIntent: "turn_start",
+      text: `Summarize ${reference(files[0]!)} and the rest`,
+      attachments: files.map((record) => ({
+        type: record.kind,
+        id: record.attachmentId,
+        name: record.name,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+      })),
+      context: { version: 1, records: files },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
 /** A Snap Shot capture sent alone, which shows its app and window over the image. */
 export const snapShotMessage = (() => {
   const capture = image("capture", "Finder window.png");
