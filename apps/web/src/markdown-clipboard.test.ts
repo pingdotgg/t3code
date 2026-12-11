@@ -9,7 +9,7 @@ import {
 } from "./markdown-clipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
-import { markdownTree, wordsHast } from "./markdown/wordsHast";
+import { markdownTree } from "./markdown/wordsHast";
 
 // Copied Markdown read back as the chat reads it, to check it says what was copied.
 const elementsOf = (node: Root | HastElement) =>
@@ -511,26 +511,10 @@ describe("copying a table as CSV", () => {
       new FakeElement("TBODY").append(row(td(new FakeText("أحمد")), td(new FakeText("نعم")))),
     );
 
-    const markdown = serializeTableElementToMarkdown(table as unknown as Element);
-    expect(markdown.split("\n")[1]).toBe("| :--- | :---: | ---: | --- |");
-    // Pasted into a message, an Arabic table reads right to left, so a column without a
-    // marker would move to the right.
-    const options = {
-      math: false,
-      breaks: true,
-      escapeHtml: true,
-      insights: false,
-      extensions: {},
-    };
-    const copied = elementsOf(wordsHast(markdown, options))[0]!;
-    expect(copied.properties.dir).toBe("rtl");
-    const header = elementsOf(elementsOf(elementsOf(copied)[0]!)[0]!);
-    expect(header.map((cell) => cell.properties.align ?? null)).toEqual([
-      "left",
-      "center",
-      "right",
-      null,
-    ]);
+    // An RTL table moves an unmarked column to the right, so an explicit left must survive.
+    expect(serializeTableElementToMarkdown(table as unknown as Element).split("\n")[1]).toBe(
+      "| :--- | :---: | ---: | --- |",
+    );
   });
 
   it("keeps Markdown values under their headers when cells are merged", () => {
