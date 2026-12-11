@@ -111,8 +111,7 @@ export function PullRequestFilterSearchScreen() {
   const selectedLabels = controls.filters.labels?.flat() ?? [];
   const author = controls.filters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
-  const rows = pullRequestFilterChoices({
-    selected,
+  const search = {
     suggestions,
     hosted: hosted.values.flatMap((options) =>
       kind === "labels"
@@ -120,7 +119,10 @@ export function PullRequestFilterSearchScreen() {
         : options.authors.map((candidate) => candidate.login),
     ),
     query,
-  });
+  };
+  const rows = pullRequestFilterChoices({ ...search, selected });
+  // Pinned selections keep `rows` non-empty, so the no-match message follows the search alone.
+  const matches = pullRequestFilterChoices({ ...search, selected: [] });
   const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
   // A label picked from an earlier search keeps its dot once the host answers a new query without it.
   const [seenColors, setSeenColors] = useState(hostedColors);
@@ -170,8 +172,11 @@ export function PullRequestFilterSearchScreen() {
               />
             ))}
           </GroupedSection>
-        ) : hosted.waiting ? (
-          <ListMessage key="waiting" icon="magnifyingglass" title={m(msg("Searching…"))} />
+        ) : null}
+        {matches.length > 0 ? null : hosted.waiting ? (
+          rows.length > 0 ? null : (
+            <ListMessage key="waiting" icon="magnifyingglass" title={m(msg("Searching…"))} />
+          )
         ) : (
           <ListMessage
             key="empty"

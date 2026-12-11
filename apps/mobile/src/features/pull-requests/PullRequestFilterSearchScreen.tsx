@@ -93,8 +93,7 @@ export function PullRequestFilterSearchScreen({
   const selectedLabels = controls.filters.labels?.flat() ?? [];
   const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
-  const rows = pullRequestFilterChoices({
-    selected,
+  const search = {
     suggestions,
     hosted: (settled ? hosted.values : []).flatMap((options) =>
       kind === "labels"
@@ -102,7 +101,11 @@ export function PullRequestFilterSearchScreen({
         : options.authors.map((candidate) => candidate.login),
     ),
     query,
-  });
+  };
+  const rows = pullRequestFilterChoices({ ...search, selected });
+  // Pinned selections keep `rows` non-empty, so the no-match message follows the search alone.
+  const matches = pullRequestFilterChoices({ ...search, selected: [] });
+  const searching = hosted.waiting || !settled;
   const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
   // A label picked from an earlier search keeps its dot once the host answers a new query without it.
   const [seenColors, setSeenColors] = useState(hostedColors);
@@ -133,6 +136,27 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
+  const feedback = searching ? (
+    <AppActivityIndicator className="my-8" />
+  ) : (
+    <EmptyState
+      title={
+        hosted.failed
+          ? gt`Couldn't search the host`
+          : kind === "labels"
+            ? gt`No matching labels`
+            : gt`No matching authors`
+      }
+      detail={
+        hosted.failed
+          ? gt`The host didn't answer. Try again in a moment.`
+          : kind === "labels"
+            ? gt`Search the labels of the repositories this list covers.`
+            : gt`Search people by name or handle on the repositories' hosts.`
+      }
+      variant="plain"
+    />
+  );
   const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
   return (
     <PullRequestSearchSheet
@@ -179,28 +203,9 @@ export function PullRequestFilterSearchScreen({
               onPress={() => choose(item)}
             />
           )}
-          ListEmptyComponent={
-            hosted.waiting || !settled ? (
-              <AppActivityIndicator className="my-8" />
-            ) : (
-              <EmptyState
-                title={
-                  hosted.failed
-                    ? gt`Couldn't search the host`
-                    : kind === "labels"
-                      ? gt`No matching labels`
-                      : gt`No matching authors`
-                }
-                detail={
-                  hosted.failed
-                    ? gt`The host didn't answer. Try again in a moment.`
-                    : kind === "labels"
-                      ? gt`Search the labels of the repositories this list covers.`
-                      : gt`Search people by name or handle on the repositories' hosts.`
-                }
-                variant="plain"
-              />
-            )
+          ListEmptyComponent={feedback}
+          ListFooterComponent={
+            rows.length > 0 && matches.length === 0 && !searching ? feedback : null
           }
         />
       )}
