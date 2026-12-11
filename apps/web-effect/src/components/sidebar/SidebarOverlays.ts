@@ -3,7 +3,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { isPinShortcut } from "../settings/connections/environmentPin.ts";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentMachineKind, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part, part as gtPart } from "gt-i18n";
@@ -15,6 +15,7 @@ import {
   CircleAlert,
   Folder,
   FolderPlus,
+  ListTree,
   Pin,
   PinOff,
   Search,
@@ -897,6 +898,113 @@ export function GuestShareDialog(h: H, m: M, share: NonNullable<SidebarModel["gu
                   onPress: SidebarMessage.PressedCreateGuestShare(),
                 }).children(m(msg("Create link"))),
           ),
+        ],
+      }),
+  });
+}
+
+/**
+ * apps/web's ThreadGroupDialog: name a group to add threads to, joining a listed one by its name or
+ * a press; or rename a group, or ungroup its threads.
+ */
+export function ThreadGroupDialog(
+  h: H,
+  m: M,
+  dialog: NonNullable<SidebarModel["groupDialog"]>,
+  groups: ReadonlyArray<ThreadGroup>,
+) {
+  const removing = dialog.kind === "dissolve";
+  const name = dialog.name.trim();
+  const named =
+    dialog.kind === "add"
+      ? groups.find((group) => group.name.toLowerCase() === name.toLowerCase())
+      : undefined;
+  const title =
+    dialog.kind === "rename"
+      ? m(msg("Rename group"))
+      : removing
+        ? m(msg("Ungroup threads"))
+        : m(msg("Add to group"));
+  // Groups that do not already hold every thread, matching the typed text.
+  const joinable =
+    dialog.kind === "add"
+      ? groups.filter((group) => group.name.toLowerCase().includes(name.toLowerCase()))
+      : [];
+  return Dialog.Root(h, {
+    key: "thread-group",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => SidebarMessage.ClosedGroupDialog() }),
+    view: (parts) =>
+      Dialog.Content(h, parts, {
+        size: "md",
+        children: [
+          h.form
+            .class("flex min-h-0 flex-col")
+            .on("submit", () => SidebarMessage.SubmittedGroupDialog({}), { preventDefault: true })
+            .children(
+              Dialog.Header(h).children(
+                Dialog.Title(h, parts).children(
+                  h.span
+                    .class("flex items-center gap-2")
+                    .children(LucideIcon(h, ListTree, { size: 16 }), title),
+                ),
+                removing &&
+                  Dialog.Description(h, parts).children(
+                    m(msg("Threads stay in their current lists.")),
+                  ),
+              ),
+              Dialog.Panel(h).children(
+                removing
+                  ? null
+                  : Input(h, {
+                      value: dialog.name,
+                      onUpdate: (value) => SidebarMessage.UpdatedGroupName({ value }),
+                    })
+                      .attr("autofocus", "")
+                      .attr("aria-label", m(msg("Group name")))
+                      .attr("placeholder", m(msg("Group name")))
+                      .attr("maxlength", "80"),
+                joinable.length > 0 &&
+                  h.div.class("mt-3 flex flex-col").children(
+                    joinable.map((group) =>
+                      PlainButton(h, {
+                        onPress: SidebarMessage.SubmittedGroupDialog({ group }),
+                      })
+                        .key(group.id)
+                        .class(
+                          "flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent",
+                        )
+                        .children(
+                          LucideIcon(h, ListTree, { size: 16 }).attr(
+                            "class",
+                            "size-4 shrink-0 text-muted-foreground",
+                          ),
+                          h.span.class("truncate").children(group.name),
+                        ),
+                    ),
+                  ),
+              ),
+              Dialog.Footer(h).children(
+                Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: SidebarMessage.ClosedGroupDialog(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  size: "sm",
+                  disabled: !removing && name === "",
+                  element: h.button.attr("type", "submit"),
+                }).children(
+                  removing
+                    ? title
+                    : dialog.kind === "rename"
+                      ? m(msg("Save"))
+                      : named !== undefined
+                        ? m(msg("Add to group"))
+                        : m(msg("Create group")),
+                ),
+              ),
+            ),
         ],
       }),
   });

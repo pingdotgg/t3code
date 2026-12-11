@@ -1,3 +1,5 @@
+import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import type { ThreadGroup } from "@t3tools/contracts";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
@@ -291,6 +293,8 @@ export interface Ctx {
   readonly m: M;
   /** Environments whose server offers links, which a thread can continue over. */
   readonly linkEnvironments: ReadonlyArray<string>;
+  /** The machines with Labs → Thread groups on, whose threads the group actions offer. */
+  readonly threadGroupEnvironments: ReadonlyArray<string>;
 }
 
 /** Props as the sidebar reads them: an explicit prop wins over the client setting. */
@@ -394,6 +398,11 @@ export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Input
       scratchRootsOf(props, model, inputs.queries.configs),
     ),
     m: messagesFor(inputs.reads.i18n.locale),
+    threadGroupEnvironments: inputs.queries.configs.flatMap(({ args, result }) =>
+      AsyncResult.isSuccess(result) && result.value.settings.threadGroupsEnabled === true
+        ? [args.environmentId]
+        : [],
+    ),
     linkEnvironments: inputs.queries.configs.flatMap(({ args, result }) =>
       AsyncResult.isSuccess(result) && offersLinkedEnvironments(result.value)
         ? [args.environmentId]
@@ -1049,10 +1058,68 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
         !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       canTurnIntoProject: canTurnIntoProject(ctx, thread),
       supportsAutoSettleOptOut: ctx.model.environment.autoSettleOptOut,
+      ...(ctx.threadGroupEnvironments.includes(thread.ref.environmentId)
+        ? { grouped: thread.group !== undefined }
+        : {}),
     },
     ctx.m,
   );
 }
+
+/** Every thread in group `groupId`, archived ones included: a rename or ungroup covers them all. */
+const groupMembersOf = (ctx: Ctx, groupId: string) =>
+  [...ctx.props.threads, ...(ctx.props.archivedThreads ?? [])].filter(
+    (thread) => thread.group?.id === groupId,
+  );
+
+/** The groups the sidebar lists, by name, as apps/web's dialog offers them. */
+export const listedGroups = (ctx: Ctx) =>
+  [...threadGroups(ctx.props.threads).values()]
+    .flatMap((members) => (members[0]?.group === undefined ? [] : [members[0].group]))
+    .toSorted((a, b) => a.name.localeCompare(b.name));
+
+/** apps/web's ThreadGroupDialog submit: join, create, rename or ungroup. */
+export const submittedGroupDialog = (picked: ThreadGroup | undefined) =>
+  SidebarDef.update(($) => {
+    const dialog = $.model.groupDialog;
+    if (dialog === null || dialog === undefined) return $.model;
+    const ctx = ctxFor($);
+    const name = dialog.name.trim();
+    const close = { groupDialog: null };
+    if (dialog.kind !== "add") {
+      const group = dialog.group;
+      if (group === null || (dialog.kind === "rename" && name === "")) return $.model;
+      const target = dialog.kind === "rename" ? { id: group.id, name } : null;
+      return $.evolve(close).run(
+        ...operationsRun(
+          groupMembersOf(ctx, group.id).map((thread) =>
+            SidebarOperation.SetThreadGroup({
+              thread: thread.ref,
+              group: target,
+              expectedGroup: thread.group ?? null,
+            }),
+          ),
+        ),
+      );
+    }
+    // Typing an existing name joins that group: two groups with one name are hard to tell apart.
+    const target =
+      picked ?? listedGroups(ctx).find((group) => group.name.toLowerCase() === name.toLowerCase());
+    if (target === undefined && name === "") return $.model;
+    const threads = dialog.threads.map((ref) => ({
+      thread: ref,
+      expectedGroup: threadOf(ctx.derived, ref)?.group ?? null,
+    }));
+    return $.evolve(close).run(
+      ...operationsRun(
+        target === undefined
+          ? [SidebarOperation.JoinNewThreadGroup({ threads, name })]
+          : threads.map(({ thread, expectedGroup }) =>
+              SidebarOperation.SetThreadGroup({ thread, group: target, expectedGroup }),
+            ),
+      ),
+    );
+  });
 
 function pickPreset(ctx: Ctx, presetId: string): string | null {
   const now = new Date(ctx.derived.now);
@@ -1092,6 +1159,30 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
     if (open.target === "project") return $.combine(projectMenuAction(open.project, menuItemId));
     if (open.target === "draft") return $.combine(draftMenuAction(open.draft, menuItemId));
     const refs = open.target === "bulk" ? $.model.selection : [open.thread];
+    if (menuItemId === "group") {
+      return $.evolve({
+        menu: null,
+        groupDialog: { kind: "add", threads: refs, group: null, name: "" },
+      });
+    }
+    if (menuItemId === "ungroup") {
+      return $.combine(
+        closeAndRun(
+          refs.flatMap((ref) => {
+            const group = threadOf(ctx.derived, ref)?.group;
+            return group === undefined
+              ? []
+              : [
+                  SidebarOperation.SetThreadGroup({
+                    thread: ref,
+                    group: null,
+                    expectedGroup: group,
+                  }),
+                ];
+          }),
+        ),
+      );
+    }
     if (menuItemId.startsWith("snooze:")) {
       if (menuItemId === "snooze:custom") {
         return $.evolve({
@@ -1580,6 +1671,7 @@ export const pressedEscape = SidebarDef.update(($) => {
   if (model.menu !== null) return $.evolve({ menu: null });
   if (model.confirm !== null) return $.evolve({ confirm: null });
   if (model.customSnooze !== null) return $.evolve({ customSnooze: null });
+  if (model.groupDialog != null) return $.evolve({ groupDialog: null });
   if (model.renaming !== null) return $.evolve({ renaming: null });
   if (model.addProjectPath !== null) return $.evolve({ addProjectPath: null });
   if (model.projectFilterOpen) return $.evolve({ projectFilterOpen: false, projectQuery: "" });

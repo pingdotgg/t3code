@@ -582,6 +582,44 @@ describe("Sidebar", () => {
     assert.isNull(s.model.menu);
   });
 
+  it("adds a thread to a group named in the dialog, and takes it out again, as apps/web (#51000)", () => {
+    const s = story().loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "group" }))
+      .send(SidebarMessage.UpdatedGroupName({ value: " Launch " }))
+      .send(SidebarMessage.SubmittedGroupDialog({}))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.JoinNewThreadGroup({
+          threads: [{ thread: first!.ref, expectedGroup: null }],
+          name: "Launch",
+        }),
+      ],
+    });
+    assert.isNull(s.model.groupDialog);
+    const group = { id: "g1", name: "Launch" };
+    s.resolve(RunSidebarOperations, Component.noop).props((current) => ({
+      ...current,
+      threads: current.threads.map((row) =>
+        threadKey(row.ref) === threadKey(first!.ref) ? { ...row, group } : row,
+      ),
+    }));
+    s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "ungroup" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.SetThreadGroup({ thread: first!.ref, group: null, expectedGroup: group }),
+      ],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
   it("a row listed for a message match opens find on it, as apps/web", () => {
     const results = {
       matches: [

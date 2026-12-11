@@ -154,6 +154,7 @@ export const SidebarDef = Html.component({
     renaming: null,
     confirm: null,
     customSnooze: null,
+    groupDialog: null,
     dragging: null,
     jumpHints: false,
     error: null,

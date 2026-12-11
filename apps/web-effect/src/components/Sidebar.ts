@@ -111,6 +111,7 @@ import {
 } from "./sidebar/sidebarLogic.ts";
 import {
   ConfirmDialog,
+  ThreadGroupDialog,
   DraftBlock,
   GuestShareDialog,
   SnoozePresetMenu,
@@ -234,6 +235,8 @@ import {
   resolvedProjectScope,
   toggledShelf,
   toggledThreadGroup,
+  submittedGroupDialog,
+  listedGroups,
   unsentDraftProjectKey,
   messageSearchFailed,
   messageSearchOf,
@@ -947,6 +950,7 @@ export const SidebarNoDeps = SidebarDef.make({
       selectionAnchor: null,
       confirm: null,
       customSnooze: null,
+      groupDialog: null,
       undo: null,
       dragging: null,
       jumpHints: false,
@@ -993,6 +997,12 @@ export const SidebarNoDeps = SidebarDef.make({
     ClosedSearchHistory: ($) => $.evolve({ searchHistoryOpen: false }),
     PickedSearchHistory: ($, { value }) => $.combine(pickedSearchHistory(value)),
     ToggledSnoozed: ($) => $.combine(toggledShelf("snoozed")),
+    UpdatedGroupName: ($, { value }) =>
+      $.evolve({
+        groupDialog: (dialog) => (dialog == null ? dialog : { ...dialog, name: value }),
+      }),
+    SubmittedGroupDialog: ($, { group }) => $.combine(submittedGroupDialog(group)),
+    ClosedGroupDialog: ($) => $.evolve({ groupDialog: null }),
     ToggledThreadGroup: ($, { section, groupId }) =>
       $.combine(toggledThreadGroup(section, groupId)),
     ToggledSettled: ($) => $.combine(toggledShelf("settled")),
@@ -2398,6 +2408,8 @@ export const SidebarNoDeps = SidebarDef.make({
             SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),
           model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
           model.confirm !== null && ConfirmDialog(h, m, model.confirm),
+          model.groupDialog != null &&
+            ThreadGroupDialog(h, m, model.groupDialog, listedGroups(ctx)),
           model.customSnooze !== null &&
             CustomSnoozeDialog(h, {
               key: "custom-snooze",

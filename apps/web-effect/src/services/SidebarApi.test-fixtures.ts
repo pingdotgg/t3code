@@ -53,6 +53,7 @@ export const layerMemory = Layer.succeed(SidebarApi, {
   }),
   pinThreadAt: memoryNoop,
   setThreadAutoSettle: memoryNoop,
+  setThreadGroup: memoryNoop,
   regenerateThreadTitle: memoryNoop,
   visitThread: memoryNoop,
   addProject: Effect.fn("SidebarApiMemory.addProject")(function* ({ title }) {

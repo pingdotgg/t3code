@@ -12,6 +12,7 @@ import {
   ThreadId,
   type ThreadWorkspaceDestination,
   WS_METHODS,
+  type ThreadGroup,
 } from "@t3tools/contracts";
 import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
@@ -149,6 +150,7 @@ const SIDEBAR_FAILURES = {
   reorderActiveThread: "Reorder active threads failed",
   pinThread: "Pin thread failed",
   setThreadAutoSettle: "Update auto-settle failed",
+  setThreadGroup: "Some threads could not be updated",
   visitThread: "Dismiss Woke notification failed",
   regenerateThreadTitle: "Regenerate title failed",
   addProject: "Add project failed",
@@ -176,6 +178,7 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "reorderActiveThread",
       "pinThread",
       "setThreadAutoSettle",
+      "setThreadGroup",
       "visitThread",
       "regenerateThreadTitle",
       "addProject",
@@ -284,6 +287,15 @@ export class SidebarApi extends Context.Service<
     readonly setThreadAutoSettle: (input: {
       readonly threadId: ThreadId;
       readonly enabled: boolean;
+    }) => Effect.Effect<void, SidebarError>;
+    /**
+     * apps/web's thread.group.set: joins a group, or leaves one with null. Refused when the thread
+     * is no longer in `expectedGroup`, so a newer change wins.
+     */
+    readonly setThreadGroup: (input: {
+      readonly threadId: ThreadId;
+      readonly group: ThreadGroup | null;
+      readonly expectedGroup: ThreadGroup | null;
     }) => Effect.Effect<void, SidebarError>;
     readonly regenerateThreadTitle: (threadId: ThreadId) => Effect.Effect<void, SidebarError>;
     /** Marks the thread seen as of `visitedAt`, as apps/web dismisses a Woke notification. */
@@ -547,6 +559,13 @@ const make = Effect.gen(function* () {
         threadId,
         ThreadShellUpdates.setAutoSettle({ enabled }),
         Operations.setThreadAutoSettle({ threadId, enabled }),
+      ),
+    setThreadGroup: ({ threadId, group, expectedGroup }) =>
+      threadCommand(
+        "setThreadGroup",
+        threadId,
+        (thread) => ({ ...thread, group }),
+        Operations.setThreadGroup({ threadId, group, expectedGroup }),
       ),
     visitThread: ({ threadId, visitedAt }) =>
       threadCommand(

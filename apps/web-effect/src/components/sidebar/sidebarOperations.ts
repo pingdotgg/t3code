@@ -18,7 +18,7 @@ import { encodeComposerContextFragment } from "@t3tools/shared/composerContextCl
 
 import { threadPath } from "../../model.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
-import type { SidebarOperation } from "./sidebarSchema.ts";
+import { SidebarOperation } from "./sidebarSchema.ts";
 import { draftIdOfComposerKey, removeDraftSession } from "./draftSessions.ts";
 
 const HOSTED_APP_URL = import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
@@ -126,7 +126,24 @@ export const makeOperationRunner = Effect.gen(function* () {
           concurrency: "unbounded",
           discard: true,
         })
-      : runOne(operation, targetOf(operation));
+      : operation._tag === "JoinNewThreadGroup"
+        ? // One id for every machine: a group is joined across environments by id.
+          Effect.flatMap(Effect.sync(crypto.randomUUID.bind(crypto)), (id) =>
+            Effect.forEach(
+              operation.threads,
+              ({ thread, expectedGroup }) =>
+                runOne(
+                  SidebarOperation.SetThreadGroup({
+                    thread,
+                    group: { id, name: operation.name },
+                    expectedGroup,
+                  }),
+                  { _tag: "Thread", ref: thread },
+                ),
+              { concurrency: "unbounded", discard: true },
+            ),
+          )
+        : runOne(operation, targetOf(operation));
 });
 
 const onThread = <E>(
@@ -182,6 +199,17 @@ function runOperation(
     case "SetAutoSettle":
       return onThread(target, (threadId) =>
         api.setThreadAutoSettle({ threadId, enabled: operation.enabled }),
+      );
+    // Split per thread where the operation is dispatched, so each runs on its own machine.
+    case "JoinNewThreadGroup":
+      return Effect.void;
+    case "SetThreadGroup":
+      return onThread(target, (threadId) =>
+        api.setThreadGroup({
+          threadId,
+          group: operation.group,
+          expectedGroup: operation.expectedGroup,
+        }),
       );
     case "RegenerateTitle":
       return onThread(target, (threadId) => api.regenerateThreadTitle(threadId));

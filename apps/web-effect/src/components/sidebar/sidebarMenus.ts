@@ -1,3 +1,4 @@
+import type { ThreadGroup } from "@t3tools/contracts";
 import {
   resolveSnoozePresets,
   type SnoozePreset,
@@ -29,7 +30,10 @@ export type SidebarMenuIcon =
   | "folder-plus"
   /** apps/web's plain folder, for moving a thread's workspace. */
   | "move-folder"
-  | "monitor-up";
+  | "monitor-up"
+  /** apps/web's thread group entries. */
+  | "list-tree"
+  | "ungroup";
 
 export interface SidebarMenuItem {
   readonly id: string;
@@ -68,6 +72,39 @@ export interface ThreadMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Servers without the opt-out ignore a per-thread auto-settle choice. */
   readonly supportsAutoSettleOptOut?: boolean;
+  /** Whether the thread is in a group; undefined while its machine has Thread groups off. */
+  readonly grouped?: boolean;
+  /** The groups the palette lists to join; the sidebar opens the group dialog instead. */
+  readonly groups?: ReadonlyArray<ThreadGroup>;
+}
+
+/**
+ * apps/web's buildGroupMenuItems: the groups to join, or with none listed the entry that opens
+ * the dialog for a new group, and Remove from group for a grouped thread.
+ */
+function groupMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<SidebarMenuItem> {
+  if (state.grouped === undefined) return [];
+  const groups = state.groups ?? [];
+  return [
+    groups.length === 0
+      ? {
+          id: "group",
+          label: state.grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          icon: "list-tree",
+        }
+      : {
+          id: "groups",
+          label: state.grouped ? resolve(msg("Move to group")) : resolve(msg("Add to group")),
+          icon: "list-tree",
+          children: [
+            ...groups.map((group) => ({ id: `group:${group.id}`, label: group.name })),
+            { id: "group", label: resolve(msg("New group…")), separatorBefore: true },
+          ],
+        },
+    ...(state.grouped
+      ? [{ id: "ungroup", label: resolve(msg("Remove from group")), icon: "ungroup" as const }]
+      : []),
+  ];
 }
 
 export function currentSnoozePresets(
@@ -170,6 +207,7 @@ function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Side
     ...(state.canShareWithGuest
       ? [{ id: "share-guest", label: resolve(msg("Share with guest")), icon: "user-plus" as const }]
       : []),
+    ...groupMenuItems(state, resolve),
     ...(state.canMoveWorkspace
       ? [
           {

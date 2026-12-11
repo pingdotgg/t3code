@@ -7,6 +7,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
   SidebarProjectSortOrder,
+  ThreadGroup,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -238,6 +239,20 @@ export const SidebarModel = Schema.Struct({
   ),
   /** The threads the shared custom snooze dialog is open for. */
   customSnooze: Schema.NullOr(Schema.Struct({ threads: Schema.Array(ScopedThreadRef) })),
+  /**
+   * apps/web's ThreadGroupDialog: adding threads to a group (`add`), or renaming or ungrouping a
+   * group's members. `name` is the field as typed.
+   */
+  groupDialog: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        kind: Schema.Literals(["add", "rename", "dissolve"]),
+        threads: Schema.Array(ScopedThreadRef),
+        group: Schema.NullOr(ThreadGroup),
+        name: Schema.String,
+      }),
+    ),
+  ),
   undo: Schema.NullOr(
     Schema.Struct({
       token: Schema.Number,
@@ -377,6 +392,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** A recent search, by its `search:<index>` value, or `clear` to forget them all. */
   PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
+  UpdatedGroupName: { value: Schema.String },
+  /** The group dialog's submit; `group` joins that listed group instead of the typed name. */
+  SubmittedGroupDialog: { group: Schema.optional(ThreadGroup) },
+  ClosedGroupDialog: {},
   /** A thread group's heading chevron, in the section it lists in. */
   ToggledThreadGroup: {
     section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
@@ -636,6 +655,19 @@ export const SidebarOperation = UiSchema.TaggedEnum({
   ReorderActive: { thread: ScopedThreadRef, orderKey: Schema.String },
   RestoreUnsettled: { thread: ScopedThreadRef, restoreUnsettledAt: Schema.NullOr(Schema.String) },
   SetAutoSettle: { thread: ScopedThreadRef, enabled: Schema.Boolean },
+  /** apps/web's Create group: the threads join a new group with a fresh id and `name`. */
+  JoinNewThreadGroup: {
+    threads: Schema.Array(
+      Schema.Struct({ thread: ScopedThreadRef, expectedGroup: Schema.NullOr(ThreadGroup) }),
+    ),
+    name: Schema.String,
+  },
+  /** Joins `group`, or leaves its group with null; refused once it left `expectedGroup`. */
+  SetThreadGroup: {
+    thread: ScopedThreadRef,
+    group: Schema.NullOr(ThreadGroup),
+    expectedGroup: Schema.NullOr(ThreadGroup),
+  },
   RegenerateTitle: { thread: ScopedThreadRef },
   /** Marks the thread seen as of its wake, which dismisses its Woke status. */
   VisitThread: { thread: ScopedThreadRef, visitedAt: Schema.String },
