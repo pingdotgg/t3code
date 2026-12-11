@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
 import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
@@ -38,6 +39,17 @@ it.effect("checks bundle ownership before looking up the upload", () =>
     Effect.provide(
       Layer.merge(HandoffImport.layer, PendingUploadOwners.layer).pipe(
         Layer.provide(Layer.mock(HandoffGit.HandoffGit)({})),
+        Layer.provide(
+          Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+            scratchRoot: Effect.succeedNone,
+            settledScratchRoot: Effect.succeedNone,
+            ensureScratchProject: Effect.die("Unexpected scratch project creation"),
+            isScratchProject: () => Effect.succeed(false),
+            folderForThread: () => Effect.succeedNone,
+            namedProjectsRoot: "/unused",
+            createNamedProject: () => Effect.die("Unexpected project creation"),
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-import-" })),
         Layer.provide(NodeServices.layer),

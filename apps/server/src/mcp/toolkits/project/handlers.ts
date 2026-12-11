@@ -781,38 +781,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const fileSystem = yield* FileSystem.FileSystem;
         const bundle = input.bundle;
         const workspace =
           bundle === undefined
-            ? worktreePath === undefined && (yield* folders.isScratchProject(input.projectId))
-              ? // A conversation moved into "No project" gets its own folder, like a new thread there.
-                folders
-                  .folderForThread({
-                    projectId: input.projectId,
-                    threadId: input.source.threadId,
-                    text: input.title,
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (error) =>
-                        new OrchestratorMcpFailure({
-                          code: "orchestration_error",
-                          message: error.message,
-                        }),
-                    ),
-                    Effect.map(
-                      Option.match({
-                        onNone: () => undefined,
-                        onSome: (folder) => ({
-                          worktreePath: folder,
-                          branch: null,
-                          undo: fileSystem.remove(folder).pipe(Effect.ignore),
-                        }),
-                      }),
-                    ),
-                  )
+            ? worktreePath === undefined
+              ? handoffs.prepareScratch({
+                  projectId: input.projectId,
+                  threadId: input.source.threadId,
+                  title: input.title,
+                })
               : undefined
             : handoffs.applyBundle({
                 projectId: input.projectId,

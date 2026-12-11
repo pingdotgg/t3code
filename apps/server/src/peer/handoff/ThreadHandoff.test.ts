@@ -239,9 +239,9 @@ const layerFolders = (scratch?: { readonly projectId: string; readonly root: str
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
     namedProjectsRoot: "/p",
     isScratchProject: (projectId) => Effect.succeed(projectId === scratch?.projectId),
-    folderForThread: ({ threadId: id }) =>
+    folderForThread: ({ projectId, threadId: id }) =>
       Effect.gen(function* () {
-        if (scratch === undefined) return Option.none();
+        if (scratch?.projectId !== projectId) return Option.none();
         const folder = `${scratch.root}/${id.replace(/[^A-Za-z0-9]/g, "-")}`;
         yield* FileSystem.FileSystem.pipe(
           Effect.flatMap((fileSystem) => fileSystem.makeDirectory(folder, { recursive: true })),
@@ -295,7 +295,11 @@ const serveBox = (
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(
+        HandoffImport.layer.pipe(
+          Layer.provide(Layer.merge(HandoffGit.layer, layerFolders(scratch))),
+        ),
+      ),
       Layer.provide(
         layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
