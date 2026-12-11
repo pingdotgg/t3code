@@ -183,6 +183,8 @@ import {
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { CopyText } from "./panel/clipboard.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
+import { LinkResolution, ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
+import { OpenExternal } from "./pullRequest/listShared.ts";
 import { MachineIcon } from "./settings/AgentsMachineIcon.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
@@ -499,6 +501,10 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   ReceivedOperateAccess: { environmentId: EnvironmentId, granted: Schema.Boolean },
   PressedToggleTerminal: {},
   PressedToggleRightPanel: {},
+  /** apps/web's composer chips: a file opens in the draft's right panel, a pull request in its tab. */
+  RequestedComposerOpenFile: { path: Schema.String },
+  RequestedComposerOpenChangeRequest: { url: Schema.String },
+  ResolvedComposerChangeRequest: { resolution: LinkResolution },
   /** The right panel acted on `panelRequest`. */
   HandledPanelRequest: { seq: Schema.Number },
   /** A pull request's ask from the right panel, for this draft's composer. */
@@ -1391,6 +1397,22 @@ const toggleRightPanel = (
   if (rightPanelOpenIn(panelStoresOf($.reads), key)) return { patch: {}, write };
   const seq = ($.model.panelRequest?.seq ?? 0) + 1;
   return { patch: { panelRequest: { seq, ask: PanelAsk.Focus() } }, write };
+};
+
+/** Asks the draft's right panel for `ask`, opening the panel when it is closed. */
+const askDraftPanel = (
+  $: { readonly model: NewThreadModel; readonly reads: PanelStoreReads },
+  key: string | null,
+  ask: PanelAsk,
+) => {
+  if (key === null) return null;
+  const seq = ($.model.panelRequest?.seq ?? 0) + 1;
+  return {
+    patch: { panelRequest: { seq, ask } },
+    write: rightPanelOpenIn(panelStoresOf($.reads), key)
+      ? null
+      : RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+  };
 };
 
 /** The panel shortcuts a draft handles itself, as App does a thread's. */
@@ -2769,6 +2791,62 @@ export const NewThreadViewNoDeps = Html.component({
       }
       const toggle = toggleRightPanel($, key);
       return toggle === null ? $.model : $.evolve(toggle.patch).run(toggle.write);
+    },
+    RequestedComposerOpenFile: ($, { path }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const asked = askDraftPanel(
+        $,
+        draftPanelKeyOf($.model, project),
+        PanelAsk.OpenFile({ path, line: 1 }),
+      );
+      if (asked === null) return $.model;
+      const step = $.evolve(asked.patch);
+      return asked.write === null ? step : step.run(asked.write);
+    },
+    RequestedComposerOpenChangeRequest: ($, { url }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const threadId = $.model.draftThreadId;
+      if (threadId === null) return $.run(OpenExternal.make({ url }));
+      return $.run(
+        ResolveChangeRequestLink.make({
+          url,
+          environmentId: $.model.selectedEnvironmentId,
+          threadId,
+          pullRequestsInApp: Option.match(AsyncResult.value($.queries.clientSettings), {
+            onNone: () => true,
+            onSome: (settings) => settings.pullRequestLinksOpenInApp,
+          }),
+          issuesSupported: Option.exists(
+            AsyncResult.value($.queries.config),
+            (config) => config.environment.capabilities.issues === true,
+          ),
+          ...(project === undefined ? {} : { projectId: project.id }),
+        }).pipe(
+          Command.map((resolution) =>
+            NewThreadMessage.ResolvedComposerChangeRequest({ resolution }),
+          ),
+        ),
+      );
+    },
+    // A draft has no commits of its own to look up: a commit link opens its pull request, else
+    // the browser.
+    ResolvedComposerChangeRequest: ($, { resolution }) => {
+      const ask =
+        resolution._tag === "Ask"
+          ? resolution.ask
+          : resolution._tag === "Commit"
+            ? resolution.fallback
+            : null;
+      if (ask === null) {
+        return resolution._tag === "Commit"
+          ? $.run(OpenExternal.make({ url: resolution.url }))
+          : $.model;
+      }
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const asked = askDraftPanel($, draftPanelKeyOf($.model, project), ask);
+      if (asked === null) return $.model;
+      const step = $.evolve(asked.patch);
+      return asked.write === null ? step : step.run(asked.write);
     },
     HandledPanelRequest: ($, { seq }) =>
       $.model.panelRequest?.seq === seq ? $.evolve({ panelRequest: null }) : $.model,
@@ -4730,6 +4808,12 @@ export const NewThreadViewNoDeps = Html.component({
                           return NewThreadMessage.HandledComposerRequest({ seq: event.seq });
                         case "RequestedStop":
                           return undefined;
+                        case "RequestedOpenFile":
+                          return NewThreadMessage.RequestedComposerOpenFile({ path: event.path });
+                        case "RequestedOpenChangeRequest":
+                          return NewThreadMessage.RequestedComposerOpenChangeRequest({
+                            url: event.url,
+                          });
                       }
                     },
                   }),
@@ -4984,6 +5068,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       CopyProjectFiles.layer,
       StartCloneToMachine.layer,
       ReadDraftAttachments.layer,
+      ResolveChangeRequestLink.layer,
     ),
   ),
 );

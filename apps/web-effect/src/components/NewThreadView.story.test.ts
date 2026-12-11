@@ -27,8 +27,10 @@ import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { DraftId } from "../routes.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
-import { emptyStore } from "./app/appState.ts";
+import { emptyStore, withRightPanelOpen } from "./app/appState.ts";
 import { CopyText } from "./panel/clipboard.ts";
+import { LinkResolution, ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
+import { PanelAsk } from "./panel/panelRequest.ts";
 import type { DraftRef } from "../services/ComposerApi.ts";
 import {
   ApproveWorktreeLayout,
@@ -676,6 +678,54 @@ describe("NewThreadView", () => {
       assert.strictEqual(isLaunch(args) ? args.threadId : null, threadId);
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
     }),
+  );
+
+  it.effect(
+    "opens a composer chip's file or pull request in the draft's right panel, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("draft-thread");
+        const key = scopedThreadKey({ environmentId: memoryEnvironmentId, threadId });
+        const s = yield* Story.make(NewThreadViewNoDeps, {
+          ...props,
+          projects: [project("app", "/workspace/app")],
+          draftId: DraftId.make("never-saved"),
+        });
+        s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+          .shared(SidebarClock, AFTER_RESET)
+          .shared(RightPanelStore, emptyStore("rightPanel"))
+          .shared(TerminalStore, emptyStore("terminal"))
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .loaded("repositories", NO_REPOSITORIES)
+          .loaded("status", plainFolder)
+          .expectExact(MintDraftThread)
+          .resolve(MintDraftThread, NewThreadMessage.MintedDraftThread({ threadId }));
+
+        const opened = RightPanelStore.set(withRightPanelOpen(emptyStore("rightPanel"), key, true));
+        s.send(NewThreadMessage.RequestedComposerOpenFile({ path: "src/app.ts" }))
+          .expectExact(opened)
+          .resolve(opened, Component.noop);
+        assert.deepStrictEqual(
+          s.model.panelRequest?.ask,
+          PanelAsk.OpenFile({ path: "src/app.ts", line: 1 }),
+        );
+
+        const url = "https://github.com/acme/app/pull/7";
+        s.send(NewThreadMessage.RequestedComposerOpenChangeRequest({ url })).expectExact(
+          ResolveChangeRequestLink,
+        );
+        const ask = PanelAsk.OpenPullRequest({
+          host: "github.com",
+          repository: "acme/app",
+          number: 7,
+        });
+        s.resolve(ResolveChangeRequestLink, LinkResolution.Ask({ ask }))
+          .expectExact(opened)
+          .resolve(opened, Component.noop);
+        assert.deepStrictEqual(s.model.panelRequest?.ask, ask);
+      }),
   );
 
   it.effect("copies a branch's name from its context menu", () =>

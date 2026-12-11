@@ -9,7 +9,7 @@ import {
   WS_METHODS,
   type IssueTrackerConnectionList,
   type OrchestrationProjectShell,
-  type ProjectId,
+  ProjectId,
 } from "@t3tools/contracts";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import * as Effect from "effect/Effect";
@@ -199,6 +199,8 @@ export class ResolveChangeRequestLink extends Command.Service<ResolveChangeReque
       threadId: ThreadId,
       pullRequestsInApp: Schema.Boolean,
       issuesSupported: Schema.Boolean,
+      /** A draft's project, for a thread the shell does not list yet. */
+      projectId: Schema.optional(ProjectId),
     },
     success: LinkResolution,
   },
@@ -208,7 +210,7 @@ export class ResolveChangeRequestLink extends Command.Service<ResolveChangeReque
       // Optional so a client without the shell sync (play tests) opens links in the browser.
       const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
       const rpc = yield* Effect.serviceOption(T3Rpc.T3Rpc);
-      return ({ url, environmentId, threadId, pullRequestsInApp, issuesSupported }) =>
+      return ({ url, environmentId, threadId, pullRequestsInApp, issuesSupported, projectId }) =>
         Effect.gen(function* () {
           const snapshot = Option.isNone(shells)
             ? Option.none()
@@ -234,7 +236,7 @@ export class ResolveChangeRequestLink extends Command.Service<ResolveChangeReque
           const ask = changeRequestLinkAsk({
             url,
             environmentId,
-            projectId: clicked?.projectId ?? host?.projectId,
+            projectId: clicked?.projectId ?? host?.projectId ?? projectId,
             projects: shell.projects,
             pullRequestsInApp,
             issuesSupported,
