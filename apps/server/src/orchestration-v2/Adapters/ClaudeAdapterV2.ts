@@ -6073,6 +6073,7 @@ interface ActiveClaudeTurnContext {
   // Set while this turn's latest compaction status reports a failure, with
   // Claude's error text when it sent one.
   compactionFailure: { readonly message: string | undefined } | null;
+  replayUntilLive: boolean;
   // The title a `session_title_changed` frame reported; a `/rename` result applies it to the thread.
   nativeSessionTitle: string | null;
   // Steers end segments whose usage is excluded from the final result; bill them too, oldest first.
@@ -12552,6 +12553,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           if (context === (yield* Ref.get(activeTurn))) {
+            if (context.replayUntilLive) {
+              if (isClaudeRootTurnFrame(message)) {
+                if (
+                  message.type === "user" ||
+                  (message.type === "assistant" &&
+                    message.error === undefined &&
+                    (optionalClaudeUsageTokenCount(message.message.usage?.output_tokens) ?? 0) ===
+                      0)
+                ) {
+                  return;
+                }
+                context.replayUntilLive = false;
+              } else if (
+                message.type === "result" ||
+                (message.type === "system" &&
+                  message.subtype === "status" &&
+                  message.status !== null)
+              ) {
+                context.replayUntilLive = false;
+              }
+            }
             // The next tool round's request carries every notice held so far.
             if (
               message.type === "user" &&
@@ -13048,6 +13070,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               },
             });
             context.compaction = null;
+            // Claude Code re-emits kept messages after an auto mid-turn compaction with
+            // new outer uuids but original message ids and no live usage.
+            if (message.compact_metadata.trigger === "auto") {
+              context.replayUntilLive = true;
+            }
             return;
           }
 
@@ -15819,6 +15846,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimit: null,
               compactionFailure: null,
+              replayUntilLive: false,
               nativeSessionTitle: null,
               steeredSegmentUsage: [],
               steersClosed: false,
