@@ -1134,16 +1134,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         />
         {desktopWslState.enabled ? (
           <SettingsRow
-<<<<<<< HEAD
-            title={gt("WSL only")}
-            description={gt("Run only the WSL backend. RuCode restarts when this changes.")}
-||||||| 163c174803
-            title={gt("WSL only")}
-            description={gt("Run only the WSL backend. RuCode restarts when this changes.")}
-=======
             title={gt`WSL only`}
             description={gt`Run only the WSL backend. RuCode restarts when this changes.`}
->>>>>>> 48308f146c
             className="bg-muted/20 pl-7 sm:pl-8"
             control={
               <Switch
@@ -1577,24 +1569,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
-<<<<<<< HEAD
-                    ? gt(
-                        "Let your other devices connect to RuCode over the network. Pair devices to give them access. RuCode will restart.",
-                      )
-                    : gt(
-                        "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. RuCode will restart.",
-                      )}
-||||||| 163c174803
-                    ? gt(
-                        "Let your other devices connect to RuCode over the network. Pair devices to give them access. RuCode will restart.",
-                      )
-                    : gt(
-                        "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. RuCode will restart.",
-                      )}
-=======
                     ? gt`Let your other devices connect to RuCode over the network. Pair devices to give them access. RuCode will restart.`
                     : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. RuCode will restart.`}
->>>>>>> 48308f146c
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1652,57 +1628,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <AlertDialogDescription>
                   {pendingWslChange?.kind === "disable"
                     ? pendingWslChange.wasWslOnly
-<<<<<<< HEAD
-                      ? gt(
-                          "RuCode will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
-                        )
-                      : gt(
-                          "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in RuCode until you re-enable WSL.",
-                        )
-||||||| 163c174803
-                      ? gt(
-                          "RuCode will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.",
-                        )
-                      : gt(
-                          "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in RuCode until you re-enable WSL.",
-                        )
-=======
                       ? gt`RuCode will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL.`
                       : gt`The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in RuCode until you re-enable WSL.`
->>>>>>> 48308f146c
                     : pendingWslChange?.kind === "distro"
-<<<<<<< HEAD
-                      ? gt(
-                          "RuCode will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
-                        )
-||||||| 163c174803
-                      ? gt(
-                          "RuCode will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.",
-                        )
-=======
                       ? gt`RuCode will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted.`
->>>>>>> 48308f146c
                       : pendingWslChange?.kind === "enable"
                         ? gt`Run the WSL backend alongside the Windows one, or stop the Windows backend and use only WSL? You can change this later from Settings.`
                         : pendingWslChange?.nextValue
-<<<<<<< HEAD
-                          ? gt(
-                              "RuCode will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
-                            )
-                          : gt(
-                              "RuCode will restart and bring the Windows backend back up alongside WSL.",
-                            )}
-||||||| 163c174803
-                          ? gt(
-                              "RuCode will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.",
-                            )
-                          : gt(
-                              "RuCode will restart and bring the Windows backend back up alongside WSL.",
-                            )}
-=======
                           ? gt`RuCode will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again.`
                           : gt`RuCode will restart and bring the Windows backend back up alongside WSL.`}
->>>>>>> 48308f146c
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

@@ -429,12 +429,12 @@ export default function ProjectScriptsControl({
           part="row"
           panel={isPanel}
           className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
-          aria-label={isPanel ? gt("Add project script") : gt("Add action")}
+          aria-label={isPanel ? gt`Add project script` : gt`Add action`}
           data-toolbar-control=""
           onClick={openAddDialog}
         />
       }
-      label={isPanel ? gt("Add project script") : gt("Add action")}
+      label={isPanel ? gt`Add project script` : gt`Add action`}
     >
       <PlusIcon className="size-3.5" />
       <span
@@ -443,7 +443,7 @@ export default function ProjectScriptsControl({
           isPanel && cn("not-sr-only ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS),
         )}
       >
-        {isPanel ? gt("Add project script") : gt("Add action")}
+        {isPanel ? gt`Add project script` : gt`Add action`}
       </span>
     </SharedTooltipTrigger>
   );
@@ -675,61 +675,7 @@ export default function ProjectScriptsControl({
           </div>
         </div>
       ) : (
-<<<<<<< HEAD
         addRow
-||||||| 163c174803
-        <SharedTooltipTrigger
-          render={
-            <ThreadDetailsControl
-              size="xs"
-              variant={isPanel ? "ghost" : "outline"}
-              part="row"
-              panel={isPanel}
-              className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
-              aria-label={isPanel ? gt("Add project script") : gt("Add action")}
-              data-toolbar-control=""
-              onClick={openAddDialog}
-            />
-          }
-          label={isPanel ? gt("Add project script") : gt("Add action")}
-        >
-          <PlusIcon className="size-3.5" />
-          <span
-            className={cn(
-              "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-              isPanel && cn("not-sr-only ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS),
-            )}
-          >
-            {isPanel ? gt("Add project script") : gt("Add action")}
-          </span>
-        </SharedTooltipTrigger>
-=======
-        <SharedTooltipTrigger
-          render={
-            <ThreadDetailsControl
-              size="xs"
-              variant={isPanel ? "ghost" : "outline"}
-              part="row"
-              panel={isPanel}
-              className={isPanel ? undefined : "w-7 sm:w-6 @3xl/header-actions:w-auto!"}
-              aria-label={isPanel ? gt`Add project script` : gt`Add action`}
-              data-toolbar-control=""
-              onClick={openAddDialog}
-            />
-          }
-          label={isPanel ? gt`Add project script` : gt`Add action`}
-        >
-          <PlusIcon className="size-3.5" />
-          <span
-            className={cn(
-              "sr-only @3xl/header-actions:not-sr-only @3xl/header-actions:ml-0.5",
-              isPanel && cn("not-sr-only ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS),
-            )}
-          >
-            {isPanel ? gt`Add project script` : gt`Add action`}
-          </span>
-        </SharedTooltipTrigger>
->>>>>>> 48308f146c
       )}
 
       <ProjectScriptEditorDialog

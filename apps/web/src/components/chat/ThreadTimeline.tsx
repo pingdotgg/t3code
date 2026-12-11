@@ -38,19 +38,8 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
-<<<<<<< HEAD
   const snapshotCards = usePluginThreadCards(threadDetailRef)?.cards;
   const pluginCards = snapshotCards?.filter((card) => pluginCardRenderer(card.kind) !== null);
-  const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
-    ...entriesInput,
-    visibleTurnItems,
-  });
-||||||| 163c174803
-  const serverEntries = useIncrementalTimelineEntries(activeThreadKey, {
-    ...entriesInput,
-    visibleTurnItems,
-  });
-=======
   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,
@@ -60,7 +49,6 @@ export function ThreadTimeline({
     },
     remembered,
   );
->>>>>>> 48308f146c
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
     loading: entries.length === 0 && syncing,

@@ -56,21 +56,14 @@ const detail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
-<<<<<<< HEAD
-  comment: vi.fn(async (_value: unknown) => ({ _tag: "Success" })),
-  setState: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
-  update: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
-  snapshot: vi.fn(async (_note: unknown, _signal: AbortSignal) => ({ attachments: [] })),
-||||||| 163c174803
-  comment: vi.fn(async (_value: unknown) => ({ _tag: "Success" })),
-=======
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
+  setState: vi.fn(async (_value: unknown): Promise<unknown> => ({ _tag: "Success" })),
   update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
->>>>>>> 48308f146c
+  snapshot: vi.fn(async (_note: unknown, _signal: AbortSignal) => ({ attachments: [] })),
 }));
 const { noteStates, noteDetail } = vi.hoisted(() => {
   const noteStates = [
@@ -116,35 +109,21 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
     useAtomCommand: ((command, options) =>
       command.label === issueEnvironment.comment.label
         ? state.comment
-<<<<<<< HEAD
         : command.label === issueEnvironment.setState.label
           ? state.setState
           : command.label === issueEnvironment.update.label
             ? state.update
             : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
-||||||| 163c174803
-        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
-=======
-        : command.label === issueEnvironment.update.label
-          ? state.update
-          : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
->>>>>>> 48308f146c
   };
 });
-<<<<<<< HEAD
 vi.mock(import("~/state/notes"), async (original) => ({
   ...(await original()),
   fetchNoteSnapshot: state.snapshot as never,
 }));
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
-||||||| 163c174803
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
-=======
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
 }));
->>>>>>> 48308f146c
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -199,18 +178,11 @@ vi.mock(import("~/state/issues"), async (original) => {
     issueEnvironment: {
       ...actual.issueEnvironment,
       detail: (({ input }: { input: { key: string } }) =>
-<<<<<<< HEAD
-        noteAtoms.get(input.key) ??
-        (input.key === "SUP-12" ? serviceDeskAtom : detailAtom)) as never,
-||||||| 163c174803
-        input.key === "SUP-12" ? serviceDeskAtom : detailAtom) as never,
-=======
         input.key === "SUP-12"
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : detailAtom) as never,
->>>>>>> 48308f146c
+            : (noteAtoms.get(input.key) ?? detailAtom)) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },

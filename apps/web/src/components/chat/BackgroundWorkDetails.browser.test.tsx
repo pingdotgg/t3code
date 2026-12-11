@@ -25,7 +25,7 @@ vi.mock(import("./CommandOutputPanel"), () => ({
 }));
 const commandOutput = (text: string) =>
   Atom.make(
-    AsyncResult.success<CommandOutputView, never>({
+    AsyncResult.success<CommandOutputView, Error>({
       output: { ...EMPTY_TERMINAL_OUTPUT, text },
       running: true,
     }),
@@ -107,7 +107,6 @@ it("offers to open a subagent running in a linked environment", async () => {
     .toBeVisible();
 });
 
-<<<<<<< HEAD
 const CODEX_COMMAND = "codex exec -s read-only - < prompt.md";
 const CODEX_CHILD_ID = ThreadId.make("codex-run:thread:codex-1");
 
@@ -255,74 +254,89 @@ it("renders a command that is not a Codex run, and a subagent, as before", async
   );
   await page.getByRole("button", { name: "Open subagent", exact: true }).click();
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ThreadId.make("child"));
-||||||| 163c174803
-=======
+});
+
+const backgroundCommandView = (width: number) => (
+  <div style={{ width }}>
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread"),
+        tasks: [
+          {
+            taskId: "shell-task",
+            itemId: TurnItemId.make("shell-item"),
+            kind: "command",
+            description: "sleep 600 && echo done",
+            command: "sleep 600 && echo done",
+            awaited: true,
+          },
+        ],
+        // A running command whose output can stream, as OpenCode reports a background shell.
+        turnItems: [
+          {
+            id: TurnItemId.make("shell-item"),
+            threadId: ThreadId.make("thread"),
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: null,
+            startedAt: null,
+            completedAt: null,
+            updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+            type: "command_execution",
+            input: "sleep 600 && echo done",
+          },
+        ],
+        stopDisabled: false,
+        stopping: false,
+        onStop: async () => undefined,
+        onOpenThread: () => undefined,
+      })}
+    />
+  </div>
+);
+
 it("offers Details for a task the line already shows only when the line is cut off", async () => {
-  const view = (width: number) => (
-    <div style={{ width }}>
-      <ThreadNow
-        attention={null}
-        goal={null}
-        work={backgroundWorkNowItem({
-          environmentId: EnvironmentId.make("test"),
-          threadId: ThreadId.make("thread"),
-          tasks: [
-            {
-              taskId: "shell-task",
-              itemId: TurnItemId.make("shell-item"),
-              kind: "command",
-              description: "sleep 600 && echo done",
-              command: "sleep 600 && echo done",
-              awaited: true,
-            },
-          ],
-          // A running command whose output can stream, as OpenCode reports a background shell.
-          turnItems: [
-            {
-              id: TurnItemId.make("shell-item"),
-              threadId: ThreadId.make("thread"),
-              runId: null,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              status: "running",
-              title: null,
-              startedAt: null,
-              completedAt: null,
-              updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-              type: "command_execution",
-              input: "sleep 600 && echo done",
-            },
-          ],
-          stopDisabled: false,
-          stopping: false,
-          onStop: async () => undefined,
-          onOpenThread: () => undefined,
-        })}
-      />
-    </div>
-  );
-  await using screen = await render(view(600));
+  await using screen = await render(backgroundCommandView(600));
   await expect.element(page.getByText("Waiting · sleep 600 && echo done")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Details", exact: true }))
     .not.toBeInTheDocument();
 
-  await screen.rerender(view(160));
+  await screen.rerender(backgroundCommandView(160));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(page.getByRole("dialog").getByText("sleep 600 && echo done")).toBeVisible();
   await page.getByRole("button", { name: "Close", exact: true }).click();
 
   // Once the command prints, Details shows its output even when the line fits.
   commandOutputAtom = commandOutput("ready\n");
-  await screen.rerender(view(600));
+  await screen.rerender(backgroundCommandView(600));
   commandOutputAtom = commandOutput("");
-  await screen.rerender(view(601));
+  await screen.rerender(backgroundCommandView(601));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   await expect.element(page.getByText("Command output stream")).toBeVisible();
->>>>>>> 48308f146c
+});
+
+it("offers Details when output cannot be loaded and the line fits", async () => {
+  const original = commandOutputAtom;
+  using _output = {
+    [Symbol.dispose]: () => {
+      commandOutputAtom = original;
+    },
+  };
+  commandOutputAtom = Atom.make<AsyncResult.AsyncResult<CommandOutputView, Error>>(
+    AsyncResult.fail(new Error("Offline")),
+  );
+  await using screen = await render(backgroundCommandView(600));
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect.element(page.getByRole("dialog", { name: "Background work" })).toBeVisible();
 });

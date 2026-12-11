@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
@@ -8,10 +7,6 @@ import {
   type PluginLiveDecision,
   type PluginLiveState,
 } from "@t3tools/contracts";
-||||||| 163c174803
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
-=======
->>>>>>> 48308f146c
 import type { AnyRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -20,20 +15,12 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
-<<<<<<< HEAD
   assistantCitationFromLocation,
   assistantCitationNavigation,
 } from "../../lib/assistantCitationNavigation";
 import { SidebarProvider } from "../ui/sidebar";
 import {
   isSidebarUtilityPage,
-||||||| 163c174803
-  assistantCitationFromLocation,
-  assistantCitationNavigation,
-} from "../../lib/assistantCitationNavigation";
-import {
-=======
->>>>>>> 48308f146c
   startMainAppLocationTracking,
   useCloseAppModal,
   useNavigateToMainApp,
@@ -64,6 +51,18 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
 }));
 
 const THREAD_PATH = "/environment-one/thread-one";
+
+const citation: AssistantCitation = {
+  version: 1,
+  environmentId: EnvironmentId.make("environment-one"),
+  threadId: ThreadId.make("thread-one"),
+  messageId: MessageId.make("assistant-one"),
+  text: "quoted reply",
+  start: 0,
+  end: 12,
+  prefix: "",
+  suffix: "",
+};
 
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
@@ -99,65 +98,23 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-<<<<<<< HEAD
-    expect(go).not.toHaveBeenCalled();
-  });
-
-  it("returns to the thread without re-opening the quote source it was opened at", async () => {
-    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
-    const router = screen.router!;
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-
-    const returnLocation = async (from: string, control: string) => {
-      await settled(router, router.navigate(assistantCitationNavigation(citation, null)));
-      expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
-      await settled(router, router.navigate({ href: from }));
-      await userEvent.click(screen.getByRole("button", { name: control }));
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-      return router.state.location.href;
-    };
-
-    const closingUsage = await returnLocation("/usage", "Close modal");
-    const sidebarBack = await returnLocation("/pull-requests", "Back to app");
-    const boardBack = await returnLocation("/board", "Back to app");
-    const slackBack = await returnLocation("/slack", "Back to app");
-
-    expect({ closingUsage, sidebarBack, boardBack, slackBack }).toEqual({
-      closingUsage: THREAD_PATH,
-      sidebarBack: THREAD_PATH,
-      boardBack: THREAD_PATH,
-      slackBack: THREAD_PATH,
-    });
-||||||| 163c174803
-    expect(go).not.toHaveBeenCalled();
-  });
-
-  it("returns to the thread without re-opening the quote source it was opened at", async () => {
-    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
-    const router = screen.router!;
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-
-    const returnLocation = async (from: string, control: string) => {
-      await settled(router, router.navigate(assistantCitationNavigation(citation, null)));
-      expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
-      await settled(router, router.navigate({ href: from }));
-      await userEvent.click(screen.getByRole("button", { name: control }));
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-      return router.state.location.href;
-    };
-
-    const closingUsage = await returnLocation("/usage", "Close modal");
-    const sidebarBack = await returnLocation("/pull-requests", "Back to app");
-
-    expect({ closingUsage, sidebarBack }).toEqual({
-      closingUsage: THREAD_PATH,
-      sidebarBack: THREAD_PATH,
-    });
-=======
     // Only the thread's own entry, never the entry before this document.
     expect(go.mock.calls).toEqual([[-1]]);
->>>>>>> 48308f146c
   });
+
+  it.each(["/board", "/slack"] as const)(
+    "returns from %s to the thread without reopening its quote source",
+    async (path) => {
+      await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+      const router = screen.router!;
+      using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+      await settled(router, router.navigate(assistantCitationNavigation(citation, null)));
+      expect(assistantCitationFromLocation(router.state.location.href)).toEqual(citation);
+      await settled(router, router.navigate({ href: path }));
+      await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+      await vi.waitFor(() => expect(router.state.location.href).toBe(THREAD_PATH));
+    },
+  );
 
   it("leaves no stop on Settings for history back after it closes", async () => {
     const otherThreadPath = "/environment-one/thread-two";

@@ -3986,12 +3986,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     openPictureInPicture,
     openDevTools,
     pickElement,
-<<<<<<< HEAD
     setReviewPins,
-||||||| 163c174803
-=======
     readArtifact,
->>>>>>> 48308f146c
     updateAnnotationVoice,
     prepareWebview,
     reapplyZoom,

@@ -39,14 +39,8 @@ import {
 import { NOTES_TRACKER } from "../issue/noteCapture.logic";
 import { noteDayKey } from "../notes/noteGrouping.logic";
 import { searchProviderSkills } from "../../providerSkillSearch";
-<<<<<<< HEAD
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { useServerConfigs, useVisibleThreadShells } from "~/state/entities";
-||||||| 163c174803
-import { useVisibleThreadShells } from "~/state/entities";
-=======
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
->>>>>>> 48308f146c
+import { useProjects, useServerConfigs, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { useIssueList, type IssueListTarget } from "~/state/issues";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -215,16 +209,10 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
-<<<<<<< HEAD
   const multiWordNoteQuery = isMultiWordNoteQuery(composerTrigger);
   const searchOtherMentions = isPathTrigger && !multiWordNoteQuery;
   const environmentThreadShells = useVisibleThreadShells(searchOtherMentions);
-||||||| 163c174803
-  const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
-=======
-  const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
->>>>>>> 48308f146c
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(

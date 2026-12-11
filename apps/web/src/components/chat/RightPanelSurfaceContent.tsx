@@ -33,18 +33,12 @@ import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-<<<<<<< HEAD
-import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
-import { SlackInbox } from "../slack/SlackInbox";
-||||||| 163c174803
-import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
-=======
 import {
   loadIssueDetailPanel,
   loadPullRequestDetailPanel,
   loadThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
->>>>>>> 48308f146c
+import { SlackInbox } from "../slack/SlackInbox";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -156,16 +150,8 @@ export function RightPanelSurfaceContent(props: {
       if (!pullRequest.supported) {
         return (
           <PullRequestsUnavailableState
-<<<<<<< HEAD
-            title={gt("Pull requests unavailable")}
-            error={gt("Update this environment's RuCode server to browse pull requests.")}
-||||||| 163c174803
-            title={gt("Pull requests unavailable")}
-            error={gt("Update this environment's RuCode server to browse pull requests.")}
-=======
             title={gt`Pull requests unavailable`}
             error={gt`Update this environment's RuCode server to browse pull requests.`}
->>>>>>> 48308f146c
           />
         );
       }
@@ -226,16 +212,8 @@ export function RightPanelSurfaceContent(props: {
       if (!props.issuesSupported) {
         return (
           <PullRequestsUnavailableState
-<<<<<<< HEAD
-            title={gt("Issues unavailable")}
-            error={gt("Update this environment's RuCode server to browse issues.")}
-||||||| 163c174803
-            title={gt("Issues unavailable")}
-            error={gt("Update this environment's RuCode server to browse issues.")}
-=======
             title={gt`Issues unavailable`}
             error={gt`Update this environment's RuCode server to browse issues.`}
->>>>>>> 48308f146c
           />
         );
       }
@@ -278,8 +256,13 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     case "pull-requests":
-<<<<<<< HEAD
-      return <ThreadPullRequestsPanel threadRef={threadRef} />;
+      return (
+        <Suspense fallback={null}>
+          <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
+    case "subagents":
+      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "slack":
       return (
         <SlackInbox
@@ -291,17 +274,6 @@ export function RightPanelSurfaceContent(props: {
           onBack={() => useRightPanelStore.getState().setSlackConversation(threadRef, null)}
         />
       );
-||||||| 163c174803
-      return <ThreadPullRequestsPanel threadRef={threadRef} />;
-=======
-      return (
-        <Suspense fallback={null}>
-          <ThreadPullRequestsPanel threadRef={threadRef} />
-        </Suspense>
-      );
-    case "subagents":
-      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
->>>>>>> 48308f146c
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

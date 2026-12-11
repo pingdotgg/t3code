@@ -34,17 +34,11 @@ import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
-<<<<<<< HEAD
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
-import { noteChipFromRecord, noteStashRecord } from "~/lib/noteContext";
-||||||| 163c174803
-import { formatInlineContextReference } from "~/lib/composerContextReferences";
-=======
 import {
   formatInlineContextReference,
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
->>>>>>> 48308f146c
+import { noteChipFromRecord, noteStashRecord } from "~/lib/noteContext";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
@@ -190,14 +184,9 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
-<<<<<<< HEAD
   const setComposerDraftSlackContexts = useComposerDraftStore((store) => store.setSlackContexts);
   const setComposerDraftNoteContexts = useComposerDraftStore((store) => store.setNoteContexts);
   const addComposerDraftNoteContexts = useComposerDraftStore((store) => store.addNoteContexts);
-  const [isStashMenuOpen, setIsStashMenuOpen] = useState(false);
-||||||| 163c174803
-  const [isStashMenuOpen, setIsStashMenuOpen] = useState(false);
-=======
   const [openMenuAnchor, setOpenMenuAnchor] = useState<{
     readonly prompt: string;
     readonly composerMenuOpen: boolean;
@@ -212,7 +201,6 @@ export function useComposerStash(input: {
       setOpenMenuAnchor(composerMenuOpen ? null : { prompt, composerMenuOpen });
     }
   }
->>>>>>> 48308f146c
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
@@ -227,40 +215,6 @@ export function useComposerStash(input: {
   };
 
   // Stable, so the check after the verify await sees a question that opened during it.
-<<<<<<< HEAD
-  const refuseContextInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
-    // An answer to an agent's question carries no machines or Slack conversations, so
-    // restoring here would drop them.
-    if (pendingUserInputs.length === 0) return false;
-    const hasMachines = menuEntry.records?.some((record) => record.kind === "environment");
-    const hasSlack = menuEntry.records?.some((record) => record.kind === "slack");
-    const hasNotes = menuEntry.records?.some((record) => noteChipFromRecord(record) !== null);
-    if (!hasMachines && !hasSlack && !hasNotes) return false;
-    toastManager.add({
-      type: "error",
-      title: hasMachines
-        ? m(msg("Stashed machines can't go in an answer"))
-        : hasSlack
-          ? m(msg("Stashed Slack conversations can't go in an answer"))
-          : m(msg("Stashed notes can't go in an answer")),
-      description: m(msg("Restore this prompt after the agent's question is answered.")),
-    });
-||||||| 163c174803
-  const refuseMachinesInAnswer = useStableCallback((menuEntry: PromptStashEntry) => {
-    // An answer to an agent's question carries no machines, so restoring here would drop them.
-    if (
-      pendingUserInputs.length > 0 &&
-      menuEntry.records?.some((record) => record.kind === "environment")
-    ) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("Stashed machines can't go in an answer")),
-        description: m(msg("Restore this prompt after the agent's question is answered.")),
-      });
-      return true;
-    }
-    return false;
-=======
   const refuseRestoreDuringQuestion = useStableCallback((menuEntry: PromptStashEntry) => {
     if (pendingUserInputs.length === 0 && activePendingProgress === null) return false;
     const restoreAfterQuestion = m(
@@ -272,13 +226,24 @@ export function useComposerStash(input: {
         title: m(msg("Stashed machines can't go in an answer")),
         description: restoreAfterQuestion,
       });
+    } else if (menuEntry.records?.some((record) => record.kind === "slack")) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Stashed Slack conversations can't go in an answer")),
+        description: restoreAfterQuestion,
+      });
+    } else if (menuEntry.records?.some((record) => noteChipFromRecord(record) !== null)) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Stashed notes can't go in an answer")),
+        description: restoreAfterQuestion,
+      });
     } else {
       toastManager.add({
         type: "error",
         title: restoreAfterQuestion,
       });
     }
->>>>>>> 48308f146c
     return true;
   });
 
@@ -292,13 +257,6 @@ export function useComposerStash(input: {
       });
       return;
     }
-<<<<<<< HEAD
-    if (refuseContextInAnswer(menuEntry)) return;
-    setIsStashMenuOpen(false);
-||||||| 163c174803
-    if (refuseMachinesInAnswer(menuEntry)) return;
-    setIsStashMenuOpen(false);
-=======
     if (refuseRestoreDuringQuestion(menuEntry)) return;
     // Taking the entry now would leave its images nowhere to land once they finish saving.
     const savingImages = usePromptStashStore
@@ -312,7 +270,6 @@ export function useComposerStash(input: {
       return;
     }
     closeStashMenu();
->>>>>>> 48308f146c
 
     // An expired upload restores as a needs-reattach row instead of a reference
     // the next send would fail to verify. Verify BEFORE taking: the take
@@ -335,13 +292,7 @@ export function useComposerStash(input: {
     if (
       isRevertingCheckpoint() ||
       !isComposerDraftTargetOpen(composerTargetKey(composerDraftTarget)) ||
-<<<<<<< HEAD
-      refuseContextInAnswer(menuEntry)
-||||||| 163c174803
-      refuseMachinesInAnswer(menuEntry)
-=======
       refuseRestoreDuringQuestion(menuEntry)
->>>>>>> 48308f146c
     ) {
       return;
     }
@@ -833,27 +784,6 @@ export function useComposerStash(input: {
         });
       }
 
-<<<<<<< HEAD
-      promptRef.current = "";
-      clearComposerDraftPromptAndImages(stashTarget);
-      clearComposerDraftTerminalContexts(stashTarget);
-      setComposerDraftThreadContexts(stashTarget, []);
-      setComposerDraftEnvironmentContexts(stashTarget, []);
-      setComposerDraftSlackContexts(stashTarget, []);
-      setComposerDraftNoteContexts(stashTarget, []);
-      setComposerDraftReplyTo(stashTarget, null);
-      for (const comment of composerReviewComments) {
-        removeComposerDraftReviewComment(stashTarget, comment.id);
-||||||| 163c174803
-      promptRef.current = "";
-      clearComposerDraftPromptAndImages(stashTarget);
-      clearComposerDraftTerminalContexts(stashTarget);
-      setComposerDraftThreadContexts(stashTarget, []);
-      setComposerDraftEnvironmentContexts(stashTarget, []);
-      setComposerDraftReplyTo(stashTarget, null);
-      for (const comment of composerReviewComments) {
-        removeComposerDraftReviewComment(stashTarget, comment.id);
-=======
       // A queued edit's cancel can settle after the user switched threads; the live refs then
       // belong to the thread on screen.
       const clearComposer = () => {
@@ -863,6 +793,8 @@ export function useComposerStash(input: {
         clearComposerDraftTerminalContexts(stashTarget);
         setComposerDraftThreadContexts(stashTarget, []);
         setComposerDraftEnvironmentContexts(stashTarget, []);
+        setComposerDraftSlackContexts(stashTarget, []);
+        setComposerDraftNoteContexts(stashTarget, []);
         setComposerDraftReplyTo(stashTarget, null);
         for (const comment of composerReviewComments) {
           removeComposerDraftReviewComment(stashTarget, comment.id);
@@ -890,7 +822,6 @@ export function useComposerStash(input: {
         if (!moved) return;
       } else {
         clearComposer();
->>>>>>> 48308f146c
       }
       pulseStashBadge();
 

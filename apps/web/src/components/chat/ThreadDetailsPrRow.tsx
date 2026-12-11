@@ -4,12 +4,8 @@ import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
-<<<<<<< HEAD
 import { ReviewAskMenuItem, useReviewAskRowEntry } from "../reviewAsk/ReviewAskMenuItem";
-||||||| 163c174803
-=======
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
->>>>>>> 48308f146c
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";

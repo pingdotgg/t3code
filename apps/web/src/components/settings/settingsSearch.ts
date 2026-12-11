@@ -660,20 +660,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
-<<<<<<< HEAD
     id: "reviewdesk-whose-turn",
     title: msg("Whose turn from reviewdesk"),
     to: "/settings/labs",
     scope: "environment",
     searchTerms: [msg("beta reviewdesk merge request review queue your turn waiting")],
-||||||| 163c174803
-=======
+  },
+  {
     id: "mcp-gateway-beta",
     title: msg("MCP gateway"),
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
->>>>>>> 48308f146c
   },
   {
     id: "simlock-hosts",

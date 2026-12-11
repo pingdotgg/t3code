@@ -984,17 +984,7 @@ export function useThreadComposerState(input: {
     }
     if (serverConfig.environment.capabilities.sideChats !== true) {
       return resolve(
-<<<<<<< HEAD
-        msg("Update this environment's {product} server to use side chats.", {
-          product: "RuCode",
-        }),
-||||||| 163c174803
-        msg("Update this environment's {product} server to use side chats.", {
-          product: "RuCode",
-        }),
-=======
         msg`Update this environment's ${{ product: "RuCode" }} server to use side chats.`,
->>>>>>> 48308f146c
       );
     }
     if (selectedThreadCreation !== null) {

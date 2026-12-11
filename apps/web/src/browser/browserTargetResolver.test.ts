@@ -1,15 +1,5 @@
-<<<<<<< HEAD
 import { EnvironmentId, type DesktopPortForward } from "@t3tools/contracts";
-import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-||||||| 163c174803
-import { EnvironmentId } from "@t3tools/contracts";
-import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-=======
-import { EnvironmentId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
->>>>>>> 48308f146c
 
 const readPreparedConnection = vi.fn();
 const readPortForwards = vi.fn<() => ReadonlyArray<DesktopPortForward>>();

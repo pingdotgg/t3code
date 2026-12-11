@@ -850,14 +850,10 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-<<<<<<< HEAD
             {note === null ? (
               <InlineButton
                 className={cn("shrink-0 font-medium", currentState.toneClassName)}
-                aria-label={gt("Open {issue} on {provider}", {
-                  issue: detail.displayKey,
-                  provider: tracker.providerName,
-                })}
+                aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
                 render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
                 onClick={(event) => {
                   event.preventDefault();
@@ -872,36 +868,6 @@ export function IssueDetailPanel({
                 {detail.displayKey}
               </span>
             )}
-||||||| 163c174803
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt("Open {issue} on {provider}", {
-                issue: detail.displayKey,
-                provider: tracker.providerName,
-              })}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
-=======
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
->>>>>>> 48308f146c
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -1055,9 +1021,8 @@ export function IssueDetailPanel({
                 ) : null}
               </span>
             </PullRequestMetaRow>
-<<<<<<< HEAD
             {note === null ? (
-              <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt("Assignees")}>
+              <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Assignees`}>
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                   {detail.assignees.length === 0 ? (
                     <span className="text-muted-foreground">
@@ -1075,7 +1040,7 @@ export function IssueDetailPanel({
                       detail={detail}
                       allowed={canAssign}
                       disabledReason={
-                        blocked ?? gt("Changing assignees needs triage access on this tracker.")
+                        blocked ?? gt`Changing assignees needs triage access on this tracker.`
                       }
                     />
                   ) : null}
@@ -1089,57 +1054,6 @@ export function IssueDetailPanel({
                 canEdit={canEdit}
               />
             )}
-||||||| 163c174803
-            <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt("Assignees")}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {detail.assignees.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <T context="no assignees">None</T>
-                  </span>
-                ) : (
-                  detail.assignees.map((actor) => (
-                    <PullRequestActorLabel key={actor.login} actor={actor} />
-                  ))
-                )}
-                {detail.capabilities.assignees ? (
-                  <IssueAssigneePicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    detail={detail}
-                    allowed={canAssign}
-                    disabledReason={
-                      blocked ?? gt("Changing assignees needs triage access on this tracker.")
-                    }
-                  />
-                ) : null}
-              </span>
-            </PullRequestMetaRow>
-=======
-            <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Assignees`}>
-              <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {detail.assignees.length === 0 ? (
-                  <span className="text-muted-foreground">
-                    <T context="no assignees">None</T>
-                  </span>
-                ) : (
-                  detail.assignees.map((actor) => (
-                    <PullRequestActorLabel key={actor.login} actor={actor} />
-                  ))
-                )}
-                {detail.capabilities.assignees ? (
-                  <IssueAssigneePicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    detail={detail}
-                    allowed={canAssign}
-                    disabledReason={
-                      blocked ?? gt`Changing assignees needs triage access on this tracker.`
-                    }
-                  />
-                ) : null}
-              </span>
-            </PullRequestMetaRow>
->>>>>>> 48308f146c
           </div>
         </div>
 
@@ -1230,14 +1144,14 @@ export function IssueDetailPanel({
           </PullRequestSection>
         ) : null}
 
-<<<<<<< HEAD
         {note === null ? (
           <PullRequestSection
             key={`activity:${detail.url}`}
+            openKey={`${scrollKey}:activity`}
             title={
               detail.commentCount > 0
-                ? gt("Activity ({count})", { count: detail.commentCount })
-                : gt("Activity")
+                ? gt`Activity (${{ count: detail.commentCount }})`
+                : gt`Activity`
             }
           >
             <div className="flex flex-col gap-3">
@@ -1248,86 +1162,15 @@ export function IssueDetailPanel({
                   className="self-start"
                   disabled={!canLoadOlder}
                   onClick={() => void loadOlder()}
-||||||| 163c174803
-        <PullRequestSection
-          key={`activity:${detail.url}`}
-          title={
-            detail.commentCount > 0
-              ? gt("Activity ({count})", { count: detail.commentCount })
-              : gt("Activity")
-          }
-        >
-          <div className="flex flex-col gap-3">
-            {nextCursor !== null ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="self-start"
-                disabled={!canLoadOlder}
-                onClick={() => void loadOlder()}
-              >
-                {loadingOlder ? <T>Loading…</T> : <T>Load older comments</T>}
-              </Button>
-            ) : null}
-            {timeline.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <T>Nothing has happened here yet.</T>
-              </p>
-            ) : null}
-            {timeline.map((item) =>
-              item.kind === "comment" ? (
-                <article
-                  key={`c:${item.comment.id}`}
-                  className={cn(
-                    "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
-                    item.comment.internal && "border-warning/32 bg-warning-surface",
-                  )}
-=======
-        <PullRequestSection
-          key={`activity:${detail.url}`}
-          openKey={`${scrollKey}:activity`}
-          title={
-            detail.commentCount > 0
-              ? gt`Activity (${{ count: detail.commentCount }})`
-              : gt`Activity`
-          }
-        >
-          <div className="flex flex-col gap-3">
-            {nextCursor !== null ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="self-start"
-                disabled={!canLoadOlder}
-                onClick={() => void loadOlder()}
-              >
-                {loadingOlder ? <T>Loading…</T> : <T>Load older comments</T>}
-              </Button>
-            ) : null}
-            {detail.commentsUnavailable ? (
-              <p className="text-sm text-muted-foreground">
-                <T>Comments could not be loaded.</T>
-              </p>
-            ) : timeline.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                <T>Nothing has happened here yet.</T>
-              </p>
-            ) : null}
-            {timeline.map((item) =>
-              item.kind === "comment" ? (
-                <article
-                  key={`c:${item.comment.id}`}
-                  className={cn(
-                    "flex flex-col gap-2 rounded-lg border border-border/60 p-3",
-                    item.comment.internal && "border-warning/32 bg-warning-surface",
-                  )}
->>>>>>> 48308f146c
                 >
-<<<<<<< HEAD
                   {loadingOlder ? <T>Loading…</T> : <T>Load older comments</T>}
                 </Button>
               ) : null}
-              {timeline.length === 0 ? (
+              {detail.commentsUnavailable ? (
+                <p className="text-sm text-muted-foreground">
+                  <T>Comments could not be loaded.</T>
+                </p>
+              ) : timeline.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   <T>Nothing has happened here yet.</T>
                 </p>
@@ -1346,7 +1189,7 @@ export function IssueDetailPanel({
                         <PullRequestActorLabel actor={item.comment.author} />
                         {item.comment.internal ? (
                           <Badge size="sm" variant="warning">
-                            {gt("Internal note")}
+                            {gt`Internal note`}
                           </Badge>
                         ) : null}
                         {item.comment.url ? (
@@ -1374,90 +1217,9 @@ export function IssueDetailPanel({
                       </PullRequestMetaLine>
                     </h3>
                     <PullRequestCommentBody
+                      expandedKey={`${scrollKey}:${item.comment.id}`}
                       text={item.comment.body}
                       cwd={cwd}
-||||||| 163c174803
-                  <h3>
-                    <PullRequestMetaLine className="text-xs text-muted-foreground">
-                      <PullRequestActorLabel actor={item.comment.author} />
-                      {item.comment.internal ? (
-                        <Badge size="sm" variant="warning">
-                          {gt("Internal note")}
-                        </Badge>
-                      ) : null}
-                      {item.comment.url ? (
-                        <InlineButton
-                          tone="muted"
-                          render={
-                            <a href={item.comment.url} target="_blank" rel="noopener noreferrer" />
-                          }
-                          onClick={(event) => {
-                            event.preventDefault();
-                            void openLink(item.comment.url!, { event }).catch(console.error);
-                          }}
-                        >
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
-                        </InlineButton>
-                      ) : (
-                        <span>
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
-                        </span>
-                      )}
-                    </PullRequestMetaLine>
-                  </h3>
-                  <PullRequestCommentBody
-                    text={item.comment.body}
-                    cwd={cwd}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                  />
-                  {item.comment.reactions !== undefined ? (
-                    <IssueReactionBar
-                      reactions={item.comment.reactions}
-                      canReact={canReact}
-                      subjectId={item.comment.id}
-=======
-                  <h3>
-                    <PullRequestMetaLine className="text-xs text-muted-foreground">
-                      <PullRequestActorLabel actor={item.comment.author} />
-                      {item.comment.internal ? (
-                        <Badge size="sm" variant="warning">
-                          {gt`Internal note`}
-                        </Badge>
-                      ) : null}
-                      {item.comment.url ? (
-                        <InlineButton
-                          tone="muted"
-                          render={
-                            <a href={item.comment.url} target="_blank" rel="noopener noreferrer" />
-                          }
-                          onClick={(event) => {
-                            event.preventDefault();
-                            void openLink(item.comment.url!, { event }).catch(console.error);
-                          }}
-                        >
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
-                        </InlineButton>
-                      ) : (
-                        <span>
-                          {formatRelativeTimeLabel(item.comment.createdAt, undefined, messages)}
-                        </span>
-                      )}
-                    </PullRequestMetaLine>
-                  </h3>
-                  <PullRequestCommentBody
-                    expandedKey={`${scrollKey}:${item.comment.id}`}
-                    text={item.comment.body}
-                    cwd={cwd}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                  />
-                  {item.comment.reactions !== undefined ? (
-                    <IssueReactionBar
-                      reactions={item.comment.reactions}
-                      canReact={canReact}
-                      subjectId={item.comment.id}
->>>>>>> 48308f146c
                       environmentId={environmentId}
                       threadRef={threadRef}
                     />

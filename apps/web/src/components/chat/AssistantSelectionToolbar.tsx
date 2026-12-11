@@ -5,13 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-<<<<<<< HEAD
-import { MessageSquareTextIcon, QuoteIcon } from "lucide-react";
-||||||| 163c174803
-import { QuoteIcon } from "lucide-react";
-=======
-import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
->>>>>>> 48308f146c
+import { MessageSquareTextIcon, MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
 import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -26,12 +20,7 @@ import {
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { Button } from "../ui/button";
-<<<<<<< HEAD
-import { Group } from "../ui/group";
-||||||| 163c174803
-=======
 import { usePortalContainer } from "../ui/portal-container";
->>>>>>> 48308f146c
 import { BackgroundThreadContext } from "./backgroundThread";
 
 export function AssistantSelectionToolbar({
@@ -43,16 +32,11 @@ export function AssistantSelectionToolbar({
 }: {
   viewport: HTMLElement | null;
   threadRef: ScopedThreadRef;
-<<<<<<< HEAD
-  onCite: (
+  onCite?: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
     intent: "cite" | "comment",
   ) => boolean;
-||||||| 163c174803
-  onCite: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
-=======
-  onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
   /** Reads a reply aloud from the start of the selection. */
@@ -60,7 +44,6 @@ export function AssistantSelectionToolbar({
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
->>>>>>> 48308f146c
 }) {
   const gt = useGT();
   const [selection, setSelection] = useState<{
@@ -74,14 +57,8 @@ export function AssistantSelectionToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
-<<<<<<< HEAD
-||||||| 163c174803
-  const gt = useGT();
-=======
-  const gt = useGT();
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
->>>>>>> 48308f146c
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
@@ -205,24 +182,11 @@ export function AssistantSelectionToolbar({
       ) {
         return;
       }
-<<<<<<< HEAD
-      const first = toolbar.querySelector<HTMLButtonElement>("button:not(:disabled)");
-      if (!first) return;
-||||||| 163c174803
-      if (toolbar.disabled) return;
-=======
       const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
       if (!action) return;
->>>>>>> 48308f146c
       event.preventDefault();
       event.stopPropagation();
-<<<<<<< HEAD
-      first.focus({ preventScroll: true });
-||||||| 163c174803
-      toolbar.focus({ preventScroll: true });
-=======
       action.focus({ preventScroll: true });
->>>>>>> 48308f146c
     };
     // Tab belongs to the foreground chat; a background timeline only follows its selection.
     if (!backgroundThread) view.document.addEventListener("keydown", focusActions, true);
@@ -241,19 +205,9 @@ export function AssistantSelectionToolbar({
     actionsRef.current?.cancel();
     setSelection(null);
   };
-<<<<<<< HEAD
   const choose = (intent: "cite" | "comment") => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor, intent)) return;
-    window.getSelection()?.removeAllRanges();
-||||||| 163c174803
-  const cite = () => {
-    if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
-    window.getSelection()?.removeAllRanges();
-=======
-  const cite = () => {
-    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
+    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor, intent)) return;
     view.getSelection()?.removeAllRanges();
->>>>>>> 48308f146c
     dismiss();
   };
   const askInSideChat = () => {
@@ -271,31 +225,11 @@ export function AssistantSelectionToolbar({
   };
   if (!onCite && !onAskInSideChat && !readable) return null;
   return createPortal(
-<<<<<<< HEAD
-    <Group
-||||||| 163c174803
-    <Button
-=======
     <div
->>>>>>> 48308f146c
       ref={toolbarRef}
-<<<<<<< HEAD
-      aria-label={gt("Selected text")}
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
-      style={{ left: selection.position.x, top: selection.position.y }}
-||||||| 163c174803
-      type="button"
-      size="xs"
-      variant="glass"
-      disabled={tooLong}
-      aria-label={tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")}
-      className="fixed z-50 max-w-[calc(100vw-1rem)]"
-      style={{ left: selection.position.x, top: selection.position.y }}
-=======
-      role="toolbar"
-      aria-label={gt`Selection actions`}
+      role="group"
+      aria-label={gt`Selected text`}
       className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
->>>>>>> 48308f146c
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -305,41 +239,6 @@ export function AssistantSelectionToolbar({
         }
       }}
     >
-<<<<<<< HEAD
-      <Button
-        size="xs"
-        variant="glass"
-        disabled={tooLong}
-        aria-label={
-          tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
-        }
-        onClick={() => choose("cite")}
-      >
-        <QuoteIcon aria-hidden="true" className="size-3.5" />
-        {tooLong
-          ? gt("Shorten selection")
-          : gt("Cite", { $context: "verb, button that quotes the selected text" })}
-      </Button>
-      <Button
-        size="xs"
-        variant="glass"
-        disabled={tooLong}
-        aria-label={gt("Comment on selection")}
-        onClick={() => choose("comment")}
-      >
-        <MessageSquareTextIcon aria-hidden="true" className="size-3.5" />
-        {gt("Comment")}
-      </Button>
-    </Group>,
-    document.body,
-||||||| 163c174803
-      <QuoteIcon aria-hidden="true" className="size-3.5" />
-      {tooLong
-        ? gt("Shorten selection")
-        : gt("Cite", { $context: "verb, button that quotes the selected text" })}
-    </Button>,
-    document.body,
-=======
       {onCite ? (
         <Button
           type="button"
@@ -347,12 +246,25 @@ export function AssistantSelectionToolbar({
           variant="ghost"
           disabled={tooLong}
           aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
-          onClick={cite}
+          onClick={() => choose("cite")}
         >
           <QuoteIcon aria-hidden="true" />
           {tooLong
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      ) : null}
+      {onCite ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={tooLong}
+          aria-label={gt`Comment on selection`}
+          onClick={() => choose("comment")}
+        >
+          <MessageSquareTextIcon aria-hidden="true" />
+          {gt`Comment`}
         </Button>
       ) : null}
       {onAskInSideChat ? (
@@ -369,6 +281,5 @@ export function AssistantSelectionToolbar({
       ) : null}
     </div>,
     portalContainer ?? document.body,
->>>>>>> 48308f146c
   );
 }

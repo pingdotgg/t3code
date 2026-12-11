@@ -52,13 +52,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
-<<<<<<< HEAD
-        <MessageAuthorHeading>RuCode</MessageAuthorHeading>
-        <div data-thread-find-text="true">
-||||||| 163c174803
-        <MessageAuthorHeading>RuCode</MessageAuthorHeading>
-        <div data-thread-find-text="true">
-=======
         <MessageAuthorHeading>RuCode</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
@@ -71,7 +64,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
           }}
         >
->>>>>>> 48308f146c
           <AssistantCitationSource
             messageId={row.message.id}
             {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}

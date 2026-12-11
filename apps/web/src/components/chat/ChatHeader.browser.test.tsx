@@ -30,7 +30,6 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
-<<<<<<< HEAD
 const pairSnapshot = vi.hoisted(() => ({
   atom: null as unknown as Atom.Writable<AsyncResult.AsyncResult<DispatchPairSnapshot, unknown>>,
 }));
@@ -45,13 +44,8 @@ vi.mock(import("@t3tools/client-runtime/state/dispatch-pair"), async (importOrig
   };
 });
 
-import { render, stubGlobal } from "../../../test/render";
-import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
-||||||| 163c174803
-import { render, stubGlobal } from "../../../test/render";
-=======
 import { render } from "../../../test/render";
->>>>>>> 48308f146c
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
@@ -115,38 +109,6 @@ it.each(["blur", "Enter"] as const)(
     expect(persisted.title).toBe("My edited title");
   },
 );
-<<<<<<< HEAD
-
-it("opens the thread menu on a desktop title click without waiting", async () => {
-  openMenu.mockClear();
-  using _bridge = stubGlobal("desktopBridge", {});
-  await using screen = await render(header("New thread"));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).click();
-  expect(openMenu).toHaveBeenCalledOnce();
-});
-
-it("keeps the Escape that cancels a rename from also reaching window shortcuts", async () => {
-  persisted.title = "New thread";
-  await using screen = await render(header(persisted.title));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
-  const input = screen.getByRole("textbox", { name: "Thread title" });
-  await input.fill("Unsaved title");
-
-  // The thread find bar closes from a window keydown listener that skips handled events.
-  const windowEscapes: boolean[] = [];
-  const recordEscape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") windowEscapes.push(event.defaultPrevented);
-  };
-  window.addEventListener("keydown", recordEscape);
-  using _listener = {
-    [Symbol.dispose]: () => window.removeEventListener("keydown", recordEscape),
-  };
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(input).not.toBeInTheDocument();
-  expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([true]);
-});
 
 describe("in a dispatch pair", () => {
   const environmentId = EnvironmentId.make("environment");
@@ -359,37 +321,3 @@ describe("in a dispatch pair", () => {
     expect(group.element()).toBe(shown);
   });
 });
-||||||| 163c174803
-
-it("opens the thread menu on a desktop title click without waiting", async () => {
-  openMenu.mockClear();
-  using _bridge = stubGlobal("desktopBridge", {});
-  await using screen = await render(header("New thread"));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).click();
-  expect(openMenu).toHaveBeenCalledOnce();
-});
-
-it("keeps the Escape that cancels a rename from also reaching window shortcuts", async () => {
-  persisted.title = "New thread";
-  await using screen = await render(header(persisted.title));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
-  const input = screen.getByRole("textbox", { name: "Thread title" });
-  await input.fill("Unsaved title");
-
-  // The thread find bar closes from a window keydown listener that skips handled events.
-  const windowEscapes: boolean[] = [];
-  const recordEscape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") windowEscapes.push(event.defaultPrevented);
-  };
-  window.addEventListener("keydown", recordEscape);
-  using _listener = {
-    [Symbol.dispose]: () => window.removeEventListener("keydown", recordEscape),
-  };
-  await userEvent.keyboard("{Escape}");
-
-  await expect.element(input).not.toBeInTheDocument();
-  expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([true]);
-});
-=======
->>>>>>> 48308f146c

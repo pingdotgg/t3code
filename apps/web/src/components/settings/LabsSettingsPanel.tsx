@@ -49,12 +49,8 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <ReviewAskRow />
         <PromptSuggestionsRow />
-<<<<<<< HEAD
         <WhoseTurnCardRow />
-||||||| 163c174803
-=======
         <McpGatewayRow />
->>>>>>> 48308f146c
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -295,17 +291,7 @@ function WorkflowsRow() {
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
-<<<<<<< HEAD
-      description={gt(
-        "Run multi-step workflows from files in the workflows folder of this server's RuCode home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
-      )}
-||||||| 163c174803
-      description={gt(
-        "Run multi-step workflows from files in the workflows folder of this server's RuCode home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
-      )}
-=======
       description={gt`Run multi-step workflows from files in the workflows folder of this server's RuCode home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
->>>>>>> 48308f146c
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}
@@ -535,17 +521,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-<<<<<<< HEAD
-      description={gt(
-        "On a Mac, clone new worktrees from a checkout cached in the RuCode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-      )}
-||||||| 163c174803
-      description={gt(
-        "On a Mac, clone new worktrees from a checkout cached in the RuCode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-      )}
-=======
       description={gt`On a Mac, clone new worktrees from a checkout cached in the RuCode home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
->>>>>>> 48308f146c
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

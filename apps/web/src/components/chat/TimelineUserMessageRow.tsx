@@ -1039,15 +1039,9 @@ function UserTimelineRow({
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
           <MessageAuthorHeading>
-<<<<<<< HEAD
             {supervisor !== null
               ? supervisorLabel
-              : gt("You", { $context: "author of the user's own message" })}
-||||||| 163c174803
-            {gt("You", { $context: "author of the user's own message" })}
-=======
-            {gt({ context: "author of the user's own message" })`You`}
->>>>>>> 48308f146c
+              : gt({ context: "author of the user's own message" })`You`}
           </MessageAuthorHeading>
           {mediaBlock}
         </div>
@@ -1071,21 +1065,11 @@ function UserTimelineRow({
           <MessageAuthorHeading>
             {folded
               ? senderLabel
-<<<<<<< HEAD
               : supervisor !== null
                 ? supervisorLabel
                 : userMessage.guestName === undefined
-                  ? gt("You", { $context: "author of the user's own message" })
-                  : gt("{name} (guest)", { name: userMessage.guestName })}
-||||||| 163c174803
-              : userMessage.guestName === undefined
-                ? gt("You", { $context: "author of the user's own message" })
-                : gt("{name} (guest)", { name: userMessage.guestName })}
-=======
-              : userMessage.guestName === undefined
-                ? gt({ context: "author of the user's own message" })`You`
-                : gt`${{ name: userMessage.guestName }} (guest)`}
->>>>>>> 48308f146c
+                  ? gt({ context: "author of the user's own message" })`You`
+                  : gt`${{ name: userMessage.guestName }} (guest)`}
           </MessageAuthorHeading>
         )}
         {supervisor !== null ? (

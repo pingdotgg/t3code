@@ -53,7 +53,6 @@ interface ThreadDetailsContext {
 }
 
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
-<<<<<<< HEAD
 // A running pair makes Machine load the default, since its load is what the person is watching.
 function defaultVisible(
   item: ThreadDetailsItem,
@@ -62,16 +61,7 @@ function defaultVisible(
 ) {
   if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
   if (item.id === "machineLoad" && context?.pairRunning === true) return true;
-||||||| 163c174803
-function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  return item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
-=======
-function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
   if (item.id === "repositories") return settings.threadDetailsItems.gitActions ?? true;
->>>>>>> 48308f146c
   return item.defaultVisible;
 }
 
@@ -95,18 +85,11 @@ export function setThreadDetailsItem(
   context?: ThreadDetailsContext,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-<<<<<<< HEAD
-  return visible === defaultVisible(item, settings, context)
-    ? rest
-    : { ...rest, [item.id]: visible };
-||||||| 163c174803
-  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
-=======
-  const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  const next =
+    visible === defaultVisible(item, settings, context) ? rest : { ...rest, [item.id]: visible };
   return item.id === "gitActions" && rest.repositories === undefined
     ? { ...next, repositories: settings.threadDetailsItems.gitActions ?? true }
     : next;
->>>>>>> 48308f146c
 }
 
 export function isDefaultThreadDetailsVisibility(

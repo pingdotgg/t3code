@@ -20,16 +20,10 @@ import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
-<<<<<<< HEAD
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     target.closest("[data-side-chat-pane], [data-side-chat-pane-layer]") !== null
   );
-||||||| 163c174803
-  return target instanceof Element && target.closest("[data-side-chat-pane]") !== null;
-=======
-  return isElementOfAnyWindow(target) && target.closest("[data-side-chat-pane]") !== null;
->>>>>>> 48308f146c
 }
 
 /**

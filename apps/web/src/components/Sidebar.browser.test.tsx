@@ -19,8 +19,8 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   IssueTrackerKind,
-  ProjectId,
   type PluginThreadCards,
+  ProjectId,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -49,23 +49,21 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
-<<<<<<< HEAD
-import { readLocalApi } from "../localApi";
 import {
   useDispatchDecisionCounts,
   useDispatchDecisionThreadKeys,
   useThreadCliSession,
 } from "../pluginCards/live/liveAtoms";
 import { usePluginThreadCards } from "../pluginCards/core/usePluginCards";
-||||||| 163c174803
-import { readLocalApi } from "../localApi";
-=======
->>>>>>> 48308f146c
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -107,6 +105,7 @@ vi.mock("./sidebar/SidebarChrome", () => ({
     <output data-testid="hidden-decision-count">{hiddenDecisionCount}</output>
   ),
 }));
+
 vi.mock("../pluginCards/live/liveAtoms", { spy: true });
 vi.mock("../pluginCards/core/usePluginCards", { spy: true });
 // The live plugin state comes over a connection these tests never open.
@@ -177,289 +176,6 @@ describe("sidebar header new thread", () => {
   });
 });
 
-<<<<<<< HEAD
-describe("sidebar waiting filter", () => {
-  const listProject = project("active");
-  const shell = (id: string, overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
-    makeThreadFixture({
-      environmentId: listProject.environmentId,
-      projectId: listProject.id,
-      id: ThreadId.make(id),
-      title: id,
-      ...overrides,
-    });
-  const keyOf = (thread: EnvironmentThreadShell) =>
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-  const approval = shell("approval", { hasPendingApprovals: true });
-  const decided = shell("decided", {
-    settledOverride: "settled",
-    settledAt: "2026-01-01T00:00:00.000Z",
-  });
-  const limited = shell("limited", {
-    runtime: {
-      status: "failed",
-      activeRunId: null,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      providerName: "Codex",
-      lastError: "Plan limit reached",
-      lastErrorClass: "usage_limit",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    },
-  });
-  const ready = shell("ready");
-
-  function setup(
-    threads: EnvironmentThreadShell[],
-    decisionKeys: ReadonlySet<string>,
-    decisionCounts: ReadonlyMap<string, number> = new Map([...decisionKeys].map((key) => [key, 1])),
-  ) {
-    const stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
-    vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(decisionKeys);
-    stack.defer(() => vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(new Set()));
-    vi.mocked(useDispatchDecisionCounts).mockReturnValue(decisionCounts);
-    stack.defer(() => vi.mocked(useDispatchDecisionCounts).mockReturnValue(new Map()));
-    vi.mocked(useProjects).mockReturnValue([listProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: { environmentId: listProject.environmentId, projectId: listProject.id },
-      defaultProjectFallbackReady: true,
-      handleNewThread: vi.fn().mockResolvedValue(null),
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
-    // Settled and snoozed shelves place a thread only once its environment's config is loaded.
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          listProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
-    );
-    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
-    return stack;
-  }
-
-  const ui = () => (
-    <SidebarProvider>
-      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-    </SidebarProvider>
-  );
-  const rowKeys = (container: HTMLElement) =>
-    [...container.querySelectorAll<HTMLElement>("[data-thread-item]")]
-      .map((row) => row.dataset.threadItem)
-      .toSorted();
-  const settledShelf = (container: HTMLElement) =>
-    container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!;
-  async function setSettledShelf(container: HTMLElement, expanded: boolean) {
-    const shelf = settledShelf(container);
-    if ((shelf.getAttribute("aria-expanded") === "true") !== expanded) {
-      await act(() => shelf.click());
-    }
-  }
-
-  it("counts approval and decision rows, not limited ones, and filters the list to them in place", async () => {
-    using _stack = setup([approval, decided, limited, ready], new Set([keyOf(decided)]));
-    await using screen = await render(ui());
-    await setSettledShelf(screen.container, true);
-    const allKeys = [approval, decided, limited, ready].map(keyOf).toSorted();
-    await vi.waitFor(() => expect(rowKeys(screen.container)).toEqual(allKeys));
-
-    const waiting = screen.getByRole("button", { name: "2 waiting", exact: true });
-    await expect.element(waiting).toHaveAttribute("aria-pressed", "false");
-    await userEvent.click(waiting);
-
-    await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
-    expect(rowKeys(screen.container)).toEqual([approval, decided].map(keyOf).toSorted());
-    const decidedRow = screen.container.querySelector<HTMLElement>(
-      `[data-thread-item="${keyOf(decided)}"]`,
-    )!;
-    expect(decidedRow.textContent).toContain("Decision");
-    expect(
-      settledShelf(screen.container).compareDocumentPosition(decidedRow) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    await userEvent.click(waiting);
-    expect(rowKeys(screen.container)).toEqual(allKeys);
-
-    // A collapsed Settled shelf still shows its waiting rows while the filter is on.
-    await setSettledShelf(screen.container, false);
-    expect(rowKeys(screen.container)).toEqual([approval, limited, ready].map(keyOf).toSorted());
-    await userEvent.click(waiting);
-    expect(rowKeys(screen.container)).toEqual([approval, decided].map(keyOf).toSorted());
-    await userEvent.click(waiting);
-    expect(rowKeys(screen.container)).toEqual([approval, limited, ready].map(keyOf).toSorted());
-  });
-
-  it("hands the footer the decisions only an archived thread holds, once, and none a row carries", async () => {
-    const archived = shell("archived", { archivedAt: "2026-01-02T00:00:00.000Z" });
-    const decisions = new Map([
-      [keyOf(archived), 2],
-      [keyOf(decided), 1],
-    ]);
-    using _stack = setup([archived, decided, ready], new Set(decisions.keys()), decisions);
-    await using screen = await render(ui());
-
-    await expect.element(screen.getByTestId("hidden-decision-count")).toHaveTextContent("2");
-  });
-
-  it("keeps the control while the filter is on and nothing waits, and hides it once off", async () => {
-    using _stack = setup([approval, ready], new Set());
-    await using screen = await render(ui());
-    const waiting = screen.getByRole("button", { name: "1 waiting", exact: true });
-    await userEvent.click(waiting);
-    expect(rowKeys(screen.container)).toEqual([keyOf(approval)]);
-
-    vi.mocked(useQuietThreadShells).mockReturnValue([shell("approval"), ready]);
-    await screen.rerender(ui());
-
-    expect(rowKeys(screen.container)).toEqual([]);
-    await expect.element(screen.getByText("Nothing needs you")).toBeVisible();
-    const empty = screen.getByRole("button", { name: "0 waiting", exact: true });
-    await expect.element(empty).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(empty);
-
-    expect(screen.getByRole("button", { name: /^\d+ waiting$/ }).elements()).toHaveLength(0);
-    expect(screen.container.textContent).not.toContain("Nothing needs you");
-    expect(rowKeys(screen.container)).toEqual([keyOf(approval), keyOf(ready)].toSorted());
-  });
-});
-
-// regression: #41549 a grouped project's folder New thread went to the primary copy
-describe("sidebar project folder new thread", () => {
-  it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: true,
-      sidebarProjectGroupingMode: "repository",
-    });
-    const primary = EnvironmentId.make("local");
-    const dev1 = EnvironmentId.make("dev1");
-    const repositoryIdentity = {
-      canonicalKey: "github.com/acme/demo-repo",
-      locator: {
-        source: "git-remote" as const,
-        remoteName: "origin",
-        remoteUrl: "https://github.com/acme/demo-repo.git",
-      },
-      displayName: "acme/demo-repo",
-    };
-    const primaryCopy = { ...project("demo-primary"), repositoryIdentity };
-    const dev1Copy = {
-      ...project("demo-dev1"),
-      environmentId: dev1,
-      repositoryIdentity,
-    };
-    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
-    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary, dev1]);
-    vi.mocked(useProjects).mockReturnValue([primaryCopy, dev1Copy]);
-    const dev1Thread = makeThreadFixture({
-      environmentId: dev1,
-      id: ThreadId.make("dev1-thread"),
-      projectId: dev1Copy.id,
-      title: "dev1 work",
-    });
-    vi.mocked(useQuietThreadShells).mockReturnValue([dev1Thread]);
-    const threadRef = scopeThreadRef(dev1, dev1Thread.id);
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
-    const dev1ProjectRef = scopeProjectRef(dev1, dev1Copy.id);
-    const startThread = vi.fn().mockResolvedValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: dev1Thread,
-      defaultProjectRef: dev1ProjectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
-      routeDraftId: null,
-      routeThreadRef: threadRef,
-    });
-
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
-
-    expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
-  });
-});
-
-||||||| 163c174803
-// regression: #41549 a grouped project's folder New thread went to the primary copy
-describe("sidebar project folder new thread", () => {
-  it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
-    const primary = EnvironmentId.make("local");
-    const dev1 = EnvironmentId.make("dev1");
-    const repositoryIdentity = {
-      canonicalKey: "github.com/acme/demo-repo",
-      locator: {
-        source: "git-remote" as const,
-        remoteName: "origin",
-        remoteUrl: "https://github.com/acme/demo-repo.git",
-      },
-      displayName: "acme/demo-repo",
-    };
-    const primaryCopy = { ...project("demo-primary"), repositoryIdentity };
-    const dev1Copy = {
-      ...project("demo-dev1"),
-      environmentId: dev1,
-      repositoryIdentity,
-    };
-    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
-    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary, dev1]);
-    vi.mocked(useProjects).mockReturnValue([primaryCopy, dev1Copy]);
-    const dev1Thread = makeThreadFixture({
-      environmentId: dev1,
-      id: ThreadId.make("dev1-thread"),
-      projectId: dev1Copy.id,
-      title: "dev1 work",
-    });
-    vi.mocked(useQuietThreadShells).mockReturnValue([dev1Thread]);
-    const threadRef = scopeThreadRef(dev1, dev1Thread.id);
-    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
-    const dev1ProjectRef = scopeProjectRef(dev1, dev1Copy.id);
-    const startThread = vi.fn().mockResolvedValue(null);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: dev1Thread,
-      defaultProjectRef: dev1ProjectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
-      routeDraftId: null,
-      routeThreadRef: threadRef,
-    });
-
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
-
-    expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
-  });
-});
-
-=======
->>>>>>> 48308f146c
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
@@ -1379,6 +1095,228 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+  });
+});
+
+describe("sidebar waiting filter", () => {
+  const listProject = project("active");
+  const shell = (id: string, overrides: Parameters<typeof makeThreadFixture>[0] = {}) =>
+    makeThreadFixture({
+      environmentId: listProject.environmentId,
+      projectId: listProject.id,
+      id: ThreadId.make(id),
+      title: id,
+      ...overrides,
+    });
+  const keyOf = (thread: EnvironmentThreadShell) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const approval = shell("approval", { hasPendingApprovals: true });
+  const decided = shell("decided", {
+    settledOverride: "settled",
+    settledAt: "2026-01-01T00:00:00.000Z",
+  });
+  const limited = shell("limited", {
+    runtime: {
+      status: "failed",
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: "Plan limit reached",
+      lastErrorClass: "usage_limit",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  });
+  const ready = shell("ready");
+
+  function setup(
+    threads: EnvironmentThreadShell[],
+    decisionKeys: ReadonlySet<string>,
+    decisionCounts: ReadonlyMap<string, number> = new Map([...decisionKeys].map((key) => [key, 1])),
+  ) {
+    const stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(decisionKeys);
+    stack.defer(() => vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(new Set()));
+    vi.mocked(useDispatchDecisionCounts).mockReturnValue(decisionCounts);
+    stack.defer(() => vi.mocked(useDispatchDecisionCounts).mockReturnValue(new Map()));
+    vi.mocked(useProjects).mockReturnValue([listProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: listProject.environmentId, projectId: listProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    // Settled and snoozed shelves place a thread only once its environment's config is loaded.
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          listProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    return stack;
+  }
+
+  const ui = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  const rowKeys = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>("[data-thread-item]")]
+      .map((row) => row.dataset.threadItem)
+      .toSorted();
+  const settledShelf = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!;
+  async function setSettledShelf(container: HTMLElement, expanded: boolean) {
+    const shelf = settledShelf(container);
+    if ((shelf.getAttribute("aria-expanded") === "true") !== expanded) {
+      await act(() => shelf.click());
+    }
+  }
+
+  it("counts approval and decision rows, not limited ones, and filters the list to them in place", async () => {
+    using _stack = setup([approval, decided, limited, ready], new Set([keyOf(decided)]));
+    await using screen = await render(ui());
+    await setSettledShelf(screen.container, true);
+    const allKeys = [approval, decided, limited, ready].map(keyOf).toSorted();
+    await vi.waitFor(() => expect(rowKeys(screen.container)).toEqual(allKeys));
+
+    const waiting = screen.getByRole("button", { name: "2 waiting", exact: true });
+    await expect.element(waiting).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(waiting);
+
+    await expect.element(waiting).toHaveAttribute("aria-pressed", "true");
+    expect(rowKeys(screen.container)).toEqual([approval, decided].map(keyOf).toSorted());
+    const decidedRow = screen.container.querySelector<HTMLElement>(
+      `[data-thread-item="${keyOf(decided)}"]`,
+    )!;
+    expect(decidedRow.textContent).toContain("Decision");
+    expect(
+      settledShelf(screen.container).compareDocumentPosition(decidedRow) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await userEvent.click(waiting);
+    expect(rowKeys(screen.container)).toEqual(allKeys);
+
+    // A collapsed Settled shelf still shows its waiting rows while the filter is on.
+    await setSettledShelf(screen.container, false);
+    expect(rowKeys(screen.container)).toEqual([approval, limited, ready].map(keyOf).toSorted());
+    await userEvent.click(waiting);
+    expect(rowKeys(screen.container)).toEqual([approval, decided].map(keyOf).toSorted());
+    await userEvent.click(waiting);
+    expect(rowKeys(screen.container)).toEqual([approval, limited, ready].map(keyOf).toSorted());
+  });
+
+  it("hands the footer the decisions only an archived thread holds, once, and none a row carries", async () => {
+    const archived = shell("archived", { archivedAt: "2026-01-02T00:00:00.000Z" });
+    const decisions = new Map([
+      [keyOf(archived), 2],
+      [keyOf(decided), 1],
+    ]);
+    using _stack = setup([archived, decided, ready], new Set(decisions.keys()), decisions);
+    await using screen = await render(ui());
+
+    await expect.element(screen.getByTestId("hidden-decision-count")).toHaveTextContent("2");
+  });
+
+  it("keeps the control while the filter is on and nothing waits, and hides it once off", async () => {
+    using _stack = setup([approval, ready], new Set());
+    await using screen = await render(ui());
+    const waiting = screen.getByRole("button", { name: "1 waiting", exact: true });
+    await userEvent.click(waiting);
+    expect(rowKeys(screen.container)).toEqual([keyOf(approval)]);
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([shell("approval"), ready]);
+    await screen.rerender(ui());
+
+    expect(rowKeys(screen.container)).toEqual([]);
+    await expect.element(screen.getByText("Nothing needs you")).toBeVisible();
+    const empty = screen.getByRole("button", { name: "0 waiting", exact: true });
+    await expect.element(empty).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(empty);
+
+    expect(screen.getByRole("button", { name: /^\d+ waiting$/ }).elements()).toHaveLength(0);
+    expect(screen.container.textContent).not.toContain("Nothing needs you");
+    expect(rowKeys(screen.container)).toEqual([keyOf(approval), keyOf(ready)].toSorted());
+  });
+});
+
+// regression: #41549 a grouped project's folder New thread went to the primary copy
+describe("sidebar project folder new thread", () => {
+  it("starts in the copy of the viewed thread, as the new-thread shortcut does", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarProjectGroupingMode: "repository",
+    });
+    const primary = EnvironmentId.make("local");
+    const dev1 = EnvironmentId.make("dev1");
+    const repositoryIdentity = {
+      canonicalKey: "github.com/acme/demo-repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/demo-repo.git",
+      },
+      displayName: "acme/demo-repo",
+    };
+    const primaryCopy = { ...project("demo-primary"), repositoryIdentity };
+    const dev1Copy = {
+      ...project("demo-dev1"),
+      environmentId: dev1,
+      repositoryIdentity,
+    };
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(primary);
+    stack.defer(() => vi.mocked(usePrimaryEnvironmentId).mockRestore());
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([primary, dev1]);
+    stack.defer(() => vi.mocked(useConnectedEnvironmentIds).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([primaryCopy, dev1Copy]);
+    const dev1Thread = makeThreadFixture({
+      environmentId: dev1,
+      id: ThreadId.make("dev1-thread"),
+      projectId: dev1Copy.id,
+      title: "dev1 work",
+    });
+    vi.mocked(useQuietThreadShells).mockReturnValue([dev1Thread]);
+    const threadRef = scopeThreadRef(dev1, dev1Thread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    const dev1ProjectRef = scopeProjectRef(dev1, dev1Copy.id);
+    const startThread = vi.fn().mockResolvedValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: dev1Thread,
+      defaultProjectRef: dev1ProjectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread: startThread,
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
+
+    expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
   });
 });
 

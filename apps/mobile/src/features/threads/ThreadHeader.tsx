@@ -35,14 +35,10 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-<<<<<<< HEAD
   /** Set while this thread is a role of a run, as the way back to the Run page. */
   readonly onOpenRun?: () => void;
-||||||| 163c174803
-=======
   readonly hasSubagents?: boolean;
   readonly onOpenAgentsInspector?: () => void;
->>>>>>> 48308f146c
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -56,46 +52,16 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-<<<<<<< HEAD
-  const fileActions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
-          icon: "folder",
-          selected: filesVisible,
-          disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
-          onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
-  const actions: AppBarAction[] = props.onOpenRun
-    ? [
-        {
-          accessibilityLabel: gt("Open run"),
-          icon: "flowchart",
-          separateBackground: false,
-          onPress: props.onOpenRun,
-        },
-        ...fileActions,
-      ]
-    : fileActions;
-||||||| 163c174803
-  const actions: AppBarAction[] = props.hasThreadCwd
-    ? [
-        {
-          accessibilityLabel: filesVisible ? gt("Close files") : gt("Open files"),
-          icon: "folder",
-          selected: filesVisible,
-          disabled: !props.gitControls.canOpenFiles,
-          separateBackground: false,
-          onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
-        },
-      ]
-    : [];
-=======
   const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (props.onOpenRun) {
+    actions.push({
+      accessibilityLabel: gt`Open run`,
+      icon: "flowchart",
+      separateBackground: false,
+      onPress: props.onOpenRun,
+    });
+  }
   if (props.hasSubagents && props.onOpenAgentsInspector) {
     actions.push({
       accessibilityLabel: gt`Agents`,
@@ -135,7 +101,6 @@ export function ThreadHeader(props: {
       },
     });
   }
->>>>>>> 48308f146c
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (

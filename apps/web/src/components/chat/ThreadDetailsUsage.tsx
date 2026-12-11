@@ -20,13 +20,7 @@ import {
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-<<<<<<< HEAD
 import { useId, useRef, useState, type JSX, type ReactNode } from "react";
-||||||| 163c174803
-import { useState, type ReactNode } from "react";
-=======
-import { useId, useState, type ReactNode } from "react";
->>>>>>> 48308f146c
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";

@@ -12,7 +12,11 @@ import {
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
+  resolveThreadListRowStatus,
+  shouldRecedeThreadListRow,
+  type ThreadListStatus,
   type ThreadListStatusInput,
+  type ThreadUnseenCompletionInput,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
@@ -775,42 +779,6 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-<<<<<<< HEAD
-/**
- * `delegatedUnderParent` holds the tasks linked environments run for a thread
- * the sidebar lists, by thread key; they show under that thread, as subagents do.
- */
-export function filterSidebarV2VisibleThreads<
-  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
-    projectId: string;
-    handoff?: SidebarThreadSummary["handoff"];
-  },
->(
-  threads: readonly T[],
-  scopedProjectKeys: ReadonlySet<string> | null,
-  delegatedUnderParent: ReadonlySet<string>,
-): T[] {
-  const listed = threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ) &&
-      (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
-  );
-  // Only a continuation the sidebar lists hides its source; otherwise both would vanish.
-  const movedCopies = movedThreadCopyKeys(listed);
-  return listed.filter(
-    (thread) =>
-      !movedCopies.has(
-        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-  );
-}
-
 type SeatRequestFields = Partial<
   Pick<
     SidebarThreadSummary,
@@ -893,45 +861,6 @@ export function resolveNestedPairSeatPlanner(
     ? scopeThreadRef(ref.environmentId, plannerId)
     : ref;
 }
-
-||||||| 163c174803
-/**
- * `delegatedUnderParent` holds the tasks linked environments run for a thread
- * the sidebar lists, by thread key; they show under that thread, as subagents do.
- */
-export function filterSidebarV2VisibleThreads<
-  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
-    projectId: string;
-    handoff?: SidebarThreadSummary["handoff"];
-  },
->(
-  threads: readonly T[],
-  scopedProjectKeys: ReadonlySet<string> | null,
-  delegatedUnderParent: ReadonlySet<string>,
-): T[] {
-  const listed = threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      !isShownUnderParent(
-        { environmentId: thread.environmentId, threadId: thread.id },
-        thread.lineage,
-        delegatedUnderParent,
-      ) &&
-      (scopedProjectKeys === null ||
-        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
-  );
-  // Only a continuation the sidebar lists hides its source; otherwise both would vanish.
-  const movedCopies = movedThreadCopyKeys(listed);
-  return listed.filter(
-    (thread) =>
-      !movedCopies.has(
-        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      ),
-  );
-}
-
-=======
->>>>>>> 48308f146c
 export function buildBulkTitleRegenerationContextMenuItem(input: {
   supportedCount: number;
   actionableCount: number;
@@ -1221,21 +1150,7 @@ export function resolveAdjacentThreadId<T>(input: {
   return currentIndex < threadIds.length - 1 ? (threadIds[currentIndex + 1] ?? null) : null;
 }
 
-<<<<<<< HEAD
-export type SidebarThreadStatus =
-  | "connecting"
-  | "reconnecting"
-  | "offline"
-  | "approval"
-  | "input"
-  | "request"
-  | "decision"
-  | "preparing"
-  | "working"
-  | "waiting"
-  | "failed"
-  | "limited"
-  | "ready";
+export type SidebarThreadStatus = ThreadListStatus | "decision";
 
 export function shouldRecedeSidebarThread(input: {
   status: SidebarThreadStatus;
@@ -1244,188 +1159,42 @@ export function shouldRecedeSidebarThread(input: {
   isActive: boolean;
   isSelected: boolean;
 }): boolean {
-  if (
-    input.isActive ||
-    input.isSelected ||
-    input.status === "input" ||
-    input.status === "request"
-  ) {
-    return false;
-  }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
-    return true;
-  }
-  if (input.status === "ready" || input.status === "approval") {
-    return !input.isUnread && !input.isWoke;
-  }
-  return false;
+  return input.status === "decision"
+    ? false
+    : shouldRecedeThreadListRow({ ...input, status: input.status });
 }
 
-type SidebarThreadStatusInput = Pick<
-  SidebarThreadSummary,
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
-  | "runtime"
-  | "blockedOnThreadWait"
-  | "connectionPhase"
-> & {
-  readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
+type SidebarThreadStatusInput = Omit<ThreadListStatusInput, "remoteWorking"> & {
+  readonly remoteWorking?: ThreadListStatusInput["remoteWorking"];
   readonly hasDispatchDecision?: boolean;
-  /** What a dispatch pair planned from this thread waits on the person for. */
   readonly pairWaiting?: PairWaitingKind | null;
 };
 
-export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
-  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
-    return "approval";
-  }
-  if (
-    thread.hasPendingUserInput ||
-    thread.pendingSubagentRequest === "user_input" ||
-    thread.pairWaiting === "input"
-  ) {
-    return "input";
-  }
-  if (thread.hasDispatchDecision === true || thread.pairWaiting === "decision") {
-    return "decision";
-  }
-  // A guest is waiting on the owner; the agent's own requests come first.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return "request";
-  }
-  const connectionStatus = resolveThreadConnectionStatus(thread);
-  if (connectionStatus !== null) return connectionStatus;
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
-    return "waiting";
-  }
-  if (thread.runtime?.status === "preparing") {
-    return "preparing";
-  }
-  if (
-    thread.runtime !== null &&
-    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
-  ) {
-    return "working";
-  }
-  if (thread.runtime?.status === "idle") {
-    return "waiting";
-  }
-  if (thread.runtime?.status === "failed") {
-    return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
-  }
-  return "ready";
+function sidebarStatusWithPair<T extends SidebarThreadStatusInput>(thread: T) {
+  return {
+    ...thread,
+    remoteWorking: thread.remoteWorking ?? false,
+    hasPendingUserInput: thread.hasPendingUserInput || thread.pairWaiting === "input",
+  };
 }
 
-/** Sidebar row status: a failure the user has already opened settles to ready, like Done. */
-export function resolveSidebarRowStatus(
-  thread: ThreadStatusInput & SidebarThreadStatusInput,
-): SidebarThreadStatus {
-  const status = resolveSidebarThreadStatus(thread);
-  // A runtime failure without a failed run has nothing to date it, so it stays.
-  if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
-  return hasUnseenRunFailure(thread) ? status : "ready";
+function resolveDispatchDecision(thread: SidebarThreadStatusInput, status: ThreadListStatus) {
+  if (status === "approval" || status === "input") return status;
+  return thread.hasDispatchDecision === true || thread.pairWaiting === "decision"
+    ? ("decision" as const)
+    : status;
 }
-
-||||||| 163c174803
-export type SidebarThreadStatus =
-  | "connecting"
-  | "reconnecting"
-  | "offline"
-  | "approval"
-  | "input"
-  | "request"
-  | "preparing"
-  | "working"
-  | "waiting"
-  | "failed"
-  | "limited"
-  | "ready";
-
-export function shouldRecedeSidebarThread(input: {
-  status: SidebarThreadStatus;
-  isUnread: boolean;
-  isWoke: boolean;
-  isActive: boolean;
-  isSelected: boolean;
-}): boolean {
-  if (
-    input.isActive ||
-    input.isSelected ||
-    input.status === "input" ||
-    input.status === "request"
-  ) {
-    return false;
-  }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
-    return true;
-  }
-  if (input.status === "ready" || input.status === "approval") {
-    return !input.isUnread && !input.isWoke;
-  }
-  return false;
-}
-
-type SidebarThreadStatusInput = Pick<
-  SidebarThreadSummary,
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
-  | "runtime"
-  | "blockedOnThreadWait"
-  | "connectionPhase"
-> & {
-  readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
-};
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
-  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
-    return "approval";
-  }
-  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return "input";
-  }
-  // A guest is waiting on the owner; the agent's own requests come first.
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
-    return "request";
-  }
-  const connectionStatus = resolveThreadConnectionStatus(thread);
-  if (connectionStatus !== null) return connectionStatus;
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
-    return "waiting";
-  }
-  if (thread.runtime?.status === "preparing") {
-    return "preparing";
-  }
-  if (
-    thread.runtime !== null &&
-    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
-  ) {
-    return "working";
-  }
-  if (thread.runtime?.status === "idle") {
-    return "waiting";
-  }
-  if (thread.runtime?.status === "failed") {
-    return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
-  }
-  return "ready";
+  return resolveDispatchDecision(thread, resolveThreadListStatus(sidebarStatusWithPair(thread)));
 }
 
-/** Sidebar row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveSidebarRowStatus(
-  thread: ThreadStatusInput & SidebarThreadStatusInput,
+  thread: ThreadUnseenCompletionInput & SidebarThreadStatusInput,
 ): SidebarThreadStatus {
-  const status = resolveSidebarThreadStatus(thread);
-  // A runtime failure without a failed run has nothing to date it, so it stays.
-  if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
-  return hasUnseenRunFailure(thread) ? status : "ready";
+  return resolveDispatchDecision(thread, resolveThreadListRowStatus(sidebarStatusWithPair(thread)));
 }
 
-=======
->>>>>>> 48308f146c
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
@@ -1448,62 +1217,32 @@ export function resolveWindowTitleThreadStatus(
   }
 }
 
-<<<<<<< HEAD
 /**
  * The dot on a closed boring-sidebar folder: the most urgent state among its
  * hidden threads. Waiting threads stay quiet, like their rows.
  */
 export function resolveSidebarFolderDot(
-  threads: ReadonlyArray<ThreadStatusInput & SidebarThreadStatusInput>,
+  threads: ReadonlyArray<ThreadUnseenCompletionInput & SidebarThreadStatusInput>,
 ): "attention" | "failed" | "unread" | "working" | null {
-  const statuses = new Set(threads.map(resolveSidebarRowStatus));
-  if (
-    statuses.has("input") ||
-    statuses.has("approval") ||
-    statuses.has("decision") ||
-    statuses.has("request") ||
-    statuses.has("limited")
-  ) {
-    return "attention";
+  let failed = false;
+  let unread = false;
+  let working = false;
+  for (const thread of threads) {
+    const status = resolveSidebarRowStatus(thread);
+    if (
+      status === "input" ||
+      status === "approval" ||
+      status === "decision" ||
+      status === "request" ||
+      status === "limited"
+    )
+      return "attention";
+    if (status === "failed") failed = true;
+    else if (status === "ready" && hasUnseenCompletion(thread)) unread = true;
+    else if (status === "working" || status === "preparing") working = true;
   }
-  if (statuses.has("failed")) return "failed";
-  // Rows show Done only for ready threads, so the dot follows the same rule.
-  const hasUnread = threads.some(
-    (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
-  );
-  if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
-  return null;
+  return failed ? "failed" : unread ? "unread" : working ? "working" : null;
 }
-||||||| 163c174803
-/**
- * The dot on a closed boring-sidebar folder: the most urgent state among its
- * hidden threads. Waiting threads stay quiet, like their rows.
- */
-export function resolveSidebarFolderDot(
-  threads: ReadonlyArray<ThreadStatusInput & SidebarThreadStatusInput>,
-): "attention" | "failed" | "unread" | "working" | null {
-  const statuses = new Set(threads.map(resolveSidebarRowStatus));
-  if (
-    statuses.has("input") ||
-    statuses.has("approval") ||
-    statuses.has("request") ||
-    statuses.has("limited")
-  ) {
-    return "attention";
-  }
-  if (statuses.has("failed")) return "failed";
-  // Rows show Done only for ready threads, so the dot follows the same rule.
-  const hasUnread = threads.some(
-    (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
-  );
-  if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
-  return null;
-}
-=======
-export { resolveProjectFolderDot as resolveSidebarFolderDot } from "@t3tools/client-runtime/state/thread-list";
->>>>>>> 48308f146c
 
 /**
  * Whether a row status counts toward the header count and the waiting filter.

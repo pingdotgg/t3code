@@ -19,18 +19,10 @@ import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
-<<<<<<< HEAD
-import * as session from "../state/session";
+import { useUiStateStore } from "../uiStateStore";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { dispatchPairAtoms } from "../components/chat/pair/pairState";
-||||||| 163c174803
-import * as session from "../state/session";
-import { Atom } from "effect/reactivity";
-=======
-import { useUiStateStore } from "../uiStateStore";
-import { Atom } from "effect/reactivity";
->>>>>>> 48308f146c
 import type { Project } from "../types";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";

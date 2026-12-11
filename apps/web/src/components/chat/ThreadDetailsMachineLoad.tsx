@@ -3,54 +3,30 @@ import { refereeOverview } from "@t3tools/client-runtime/state/referee";
 import {
   type EnvironmentId,
   type HostPressureLevel,
-<<<<<<< HEAD
+  type HostResourcesSnapshot,
   REFEREE_MODE_AUTO_COMMAND,
   type RefereeAbsent,
   type RefereePresent,
   type RefereeStatus,
-||||||| 163c174803
-=======
-  type HostResourcesSnapshot,
->>>>>>> 48308f146c
   worstHostPressureLevel,
 } from "@t3tools/contracts";
-<<<<<<< HEAD
-import { useGT } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
-||||||| 163c174803
-import { useGT } from "gt-react";
-import { useState } from "react";
-=======
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
->>>>>>> 48308f146c
+import { TriangleAlertIcon } from "lucide-react";
 
 import { formatBytes } from "../../lib/formatBytes";
-<<<<<<< HEAD
 import { refereeStatusAtomFamily } from "../../rpc/referee";
-import { useServerConfigs } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
-||||||| 163c174803
-import { useServerConfigs } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
-=======
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
->>>>>>> 48308f146c
 import { serverEnvironment } from "../../state/server";
-<<<<<<< HEAD
 import { CommandBlock } from "../CommandBlock";
 import { useRefereeModeLabel } from "./refereeCopy";
-||||||| 163c174803
-=======
 import { HiddenThreadContext } from "./backgroundThread";
 import {
   type HostStorageSummary,
   percentOf,
   summarizeHostStorage,
 } from "./ThreadDetailsMachineLoad.logic";
->>>>>>> 48308f146c
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
 
@@ -279,21 +255,11 @@ export function ThreadDetailsMachineLoad({
             value={`${formatBytes(storage.primary.usedBytes)} / ${formatBytes(storage.primary.totalBytes)}`}
             ariaValue={gt`${{ used: formatBytes(storage.primary.usedBytes) }} of ${{ total: formatBytes(storage.primary.totalBytes) }} used, ${{ free: formatBytes(storage.primary.freeBytes) }} free`}
             tooltip={
-<<<<<<< HEAD
-              <span className="text-foreground">
-                {gt("Where RuCode keeps its data and worktrees")}
-              </span>
-||||||| 163c174803
-              <span className="text-foreground">
-                {gt("Where RuCode keeps its data and worktrees")}
-              </span>
-=======
               <DiskTooltip
                 storage={storage}
                 diskPressure={pressure?.disk}
                 pressureFreeBytes={pressure?.diskFreeBytes}
               />
->>>>>>> 48308f146c
             }
           />
         ) : null}

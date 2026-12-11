@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import {
   EnvironmentId,
   IssueTrackerKind,
@@ -10,12 +9,6 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-||||||| 163c174803
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-=======
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -338,7 +331,6 @@ describe("settle and snooze Undo", () => {
     });
   });
 });
-<<<<<<< HEAD
 
 describe("settling threads with linked notes", () => {
   const open = { category: "open", name: "Open" } satisfies IssueState;
@@ -593,130 +585,3 @@ describe("settling threads with linked notes", () => {
     expect(commands.setIssueState).not.toHaveBeenCalled();
   });
 });
-
-describe("archive and delete Undo expiry", () => {
-  const otherThread = { environmentId: target.environmentId, threadId: ThreadId.make("other") };
-  const otherEnvironment = {
-    environmentId: EnvironmentId.make("other-env"),
-    threadId: target.threadId,
-  };
-  const failure = { _tag: "Failure", cause: Cause.fail(new Error("Request failed")) };
-
-  describe.each(["archiveThread", "deleteThread"] as const)("%s", (lifecycle) => {
-    it.each([
-      ["settleThread", "unsettle"],
-      ["snoozeThread", "unsnooze"],
-      ["unpinThread", "pin"],
-    ] as const)(
-      "expires an earlier %s Undo for that thread only, across hook instances",
-      async (handler, inverse) => {
-        const sidebar = useThreadActions();
-        const header = useThreadActions();
-        for (const ref of [otherThread, otherEnvironment, target]) {
-          await (handler === "snoozeThread"
-            ? sidebar.snoozeThread(ref, "2099-01-01T09:00:00.000Z")
-            : sidebar[handler](ref));
-        }
-        const staleUndo = currentUndo();
-        await header[lifecycle](target);
-        await staleUndo();
-        expect(commands[inverse]).toHaveBeenCalledTimes(2);
-        expect(commands[inverse]).not.toHaveBeenCalledWith(
-          expect.objectContaining({
-            environmentId: target.environmentId,
-            input: expect.objectContaining({ threadId: target.threadId }),
-          }),
-        );
-      },
-    );
-
-    it("keeps the earlier Undo when the request fails", async () => {
-      const actions = useThreadActions();
-      await actions.settleThread(target);
-      commands[lifecycle === "archiveThread" ? "archive" : "delete"].mockResolvedValue(failure);
-      await actions[lifecycle](target);
-      expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled" });
-      await currentUndo()();
-      expect(commands.unsettle).toHaveBeenCalledOnce();
-    });
-  });
-
-  it.each([true, false])(
-    "expires the Archived Undo when deleting with shell loaded: %s",
-    async (loaded) => {
-      const actions = useThreadActions();
-      await actions.archiveThread(target);
-      const staleUndo = currentUndo();
-      shellLoaded.current = loaded;
-      await actions.deleteThread(target);
-      expect(useThreadUndoNotice.getState().notice).toBeNull();
-      await staleUndo();
-      expect(commands.unarchive).not.toHaveBeenCalled();
-    },
-  );
-});
-||||||| 163c174803
-
-describe("archive and delete Undo expiry", () => {
-  const otherThread = { environmentId: target.environmentId, threadId: ThreadId.make("other") };
-  const otherEnvironment = {
-    environmentId: EnvironmentId.make("other-env"),
-    threadId: target.threadId,
-  };
-  const failure = { _tag: "Failure", cause: Cause.fail(new Error("Request failed")) };
-
-  describe.each(["archiveThread", "deleteThread"] as const)("%s", (lifecycle) => {
-    it.each([
-      ["settleThread", "unsettle"],
-      ["snoozeThread", "unsnooze"],
-      ["unpinThread", "pin"],
-    ] as const)(
-      "expires an earlier %s Undo for that thread only, across hook instances",
-      async (handler, inverse) => {
-        const sidebar = useThreadActions();
-        const header = useThreadActions();
-        for (const ref of [otherThread, otherEnvironment, target]) {
-          await (handler === "snoozeThread"
-            ? sidebar.snoozeThread(ref, "2099-01-01T09:00:00.000Z")
-            : sidebar[handler](ref));
-        }
-        const staleUndo = currentUndo();
-        await header[lifecycle](target);
-        await staleUndo();
-        expect(commands[inverse]).toHaveBeenCalledTimes(2);
-        expect(commands[inverse]).not.toHaveBeenCalledWith(
-          expect.objectContaining({
-            environmentId: target.environmentId,
-            input: expect.objectContaining({ threadId: target.threadId }),
-          }),
-        );
-      },
-    );
-
-    it("keeps the earlier Undo when the request fails", async () => {
-      const actions = useThreadActions();
-      await actions.settleThread(target);
-      commands[lifecycle === "archiveThread" ? "archive" : "delete"].mockResolvedValue(failure);
-      await actions[lifecycle](target);
-      expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled" });
-      await currentUndo()();
-      expect(commands.unsettle).toHaveBeenCalledOnce();
-    });
-  });
-
-  it.each([true, false])(
-    "expires the Archived Undo when deleting with shell loaded: %s",
-    async (loaded) => {
-      const actions = useThreadActions();
-      await actions.archiveThread(target);
-      const staleUndo = currentUndo();
-      shellLoaded.current = loaded;
-      await actions.deleteThread(target);
-      expect(useThreadUndoNotice.getState().notice).toBeNull();
-      await staleUndo();
-      expect(commands.unarchive).not.toHaveBeenCalled();
-    },
-  );
-});
-=======
->>>>>>> 48308f146c

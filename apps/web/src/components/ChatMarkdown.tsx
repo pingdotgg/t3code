@@ -370,16 +370,9 @@ function CodexArtifactTemplateCard(props: {
   );
 }
 
-<<<<<<< HEAD
-const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 // A source that asks the network for media but names no host, such as `https://`.
 const NETWORK_MEDIA_SOURCE_PATTERN = /^(?:https?:|\/\/)/i;
 
-||||||| 163c174803
-const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
-
-=======
->>>>>>> 48308f146c
 function orderedListGutterStyle(
   itemValues: ReadonlyArray<unknown>,
   start: unknown,

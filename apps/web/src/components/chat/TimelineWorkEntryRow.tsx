@@ -356,15 +356,9 @@ type WorkEntryRowProps = {
   workEntry: TimelineWorkEntry;
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
-<<<<<<< HEAD
-  onToggleEntry?: (() => void) | undefined;
   /** Set inside a command run card, which names the call by its verb and arguments. */
   commandRun?: { readonly showMark: boolean } | undefined;
-||||||| 163c174803
-  onToggleEntry?: (() => void) | undefined;
-=======
   groupAnchorKey?: string;
->>>>>>> 48308f146c
 };
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
@@ -753,89 +747,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       toggle={rowToggleProps}
       wrapLabel={wrapLabel}
       icon={
-<<<<<<< HEAD
         runCall ? (
           runCall.showMark && runCall.markKey ? (
-||||||| 163c174803
-        <span
-          className={iconWrapperClass}
-          role={showFailedIndicator ? "img" : undefined}
-          aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
-        >
-          <ToolActivityIconView
-            icon={entryToolIcon}
-            fallbackName={entryIconName}
-            className="block size-4 shrink-0 stroke-2"
-            muted
-          />
-        </span>
-      }
-      label={
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
-=======
-        <span
-          className={iconWrapperClass}
-          role={showFailedIndicator ? "img" : undefined}
-          aria-label={showFailedIndicator ? gt`Tool call failed` : undefined}
-        >
-          <ToolActivityIconView
-            icon={entryToolIcon}
-            fallbackName={entryIconName}
-            className="block size-4 shrink-0 stroke-2"
-            muted
-          />
-        </span>
-      }
-      label={
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
->>>>>>> 48308f146c
             <span
               className={cn(
                 "flex transition-colors duration-300 ease-out",
                 runCall.running ? "text-info-foreground" : "text-icon-muted",
               )}
             >
-<<<<<<< HEAD
               <CommandRunMarkIcon markKey={runCall.markKey} />
-||||||| 163c174803
-              {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt("Thinking"))
-                      : thoughtPreviewMarkdown(gt("Thought"))
-                  }
-                />
-              ) : threadLabel ? (
-                <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
-              ) : (
-                previewText
-              )}
-=======
-              {isReasoning && !expanded ? (
-                <ChatMarkdown
-                  inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
-                  cwd={ctx.markdownCwd}
-                  parseRawHtml={false}
-                  extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
-                      ? thoughtPreviewMarkdown(gt`Thinking`)
-                      : thoughtPreviewMarkdown(gt`Thought`)
-                  }
-                />
-              ) : threadLabel ? (
-                <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
-              ) : (
-                previewText
-              )}
->>>>>>> 48308f146c
             </span>
           ) : undefined
         ) : commandSummary ? (
@@ -844,7 +764,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <span
             className={iconWrapperClass}
             role={showFailedIndicator ? "img" : undefined}
-            aria-label={showFailedIndicator ? gt("Tool call failed") : undefined}
+            aria-label={showFailedIndicator ? gt`Tool call failed` : undefined}
           >
             <ToolActivityIconView
               icon={entryToolIcon}
@@ -903,8 +823,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     parseRawHtml={false}
                     extensions={
                       workEntry.toolLifecycleStatus === "inProgress"
-                        ? thoughtPreviewMarkdown(gt("Thinking"))
-                        : thoughtPreviewMarkdown(gt("Thought"))
+                        ? thoughtPreviewMarkdown(gt`Thinking`)
+                        : thoughtPreviewMarkdown(gt`Thought`)
                     }
                   />
                 ) : threadLabel ? (

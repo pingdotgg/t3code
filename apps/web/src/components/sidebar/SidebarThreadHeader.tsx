@@ -12,14 +12,10 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-<<<<<<< HEAD
 import { Toggle } from "../ui/toggle";
 import { SidebarProjectGroupingMenu } from "./SidebarProjectGroupingMenu";
-||||||| 163c174803
-=======
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemLabel, MenuSeparator } from "../ui/menu";
 import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
->>>>>>> 48308f146c
 
 export interface SidebarThreadHeaderProps {
   hasProjects: boolean;

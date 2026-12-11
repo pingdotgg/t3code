@@ -4,6 +4,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  EventId,
   ExecutionEnvironmentDescriptor,
   MessageId,
   OrchestrationV2DispatchCommandError,
@@ -237,15 +238,11 @@ export interface FakeThread {
   readonly providerSubagentOf?: ThreadId;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
-<<<<<<< HEAD
   readonly tags?: ReadonlyArray<string>;
-||||||| 163c174803
-=======
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
   readonly woke?: true;
   /** Makes this a thread deleted on the server: the shell leaves it out and its detail says so. */
   readonly deleted?: true;
->>>>>>> 48308f146c
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -307,13 +304,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
-<<<<<<< HEAD
     ...(thread.tags === undefined ? {} : { tags: thread.tags }),
-||||||| 163c174803
-=======
     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
     ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
->>>>>>> 48308f146c
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
@@ -418,11 +411,9 @@ let pendingDispatches: Array<{
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
-<<<<<<< HEAD
 let sessionLost = Deferred.makeUnsafe<never, ConnectionAttemptError>();
 let connectRefusal: ConnectionAttemptError | null = null;
-||||||| 163c174803
-=======
+
 const configSnapshot = () => ({
   version: 1 as const,
   type: "snapshot" as const,
@@ -455,7 +446,6 @@ const subscribeConfig = () =>
       configSubscribers.delete(queue);
     };
   });
->>>>>>> 48308f146c
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -581,51 +571,23 @@ export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-<<<<<<< HEAD
     Effect.suspend(() =>
       connectRefusal !== null
         ? Effect.fail(connectRefusal)
-        : Effect.succeed({
-            prepared: {
-              environmentId: ENVIRONMENT_ID,
-              label: descriptor.label,
-              httpBaseUrl: window.location.origin,
-              socketUrl: window.location.origin.replace(/^http/, "ws"),
-              httpAuthorization: null,
-              target: entry.target,
-            },
-            session,
-            refusedRouteIds: [],
-          }),
-||||||| 163c174803
-    Effect.succeed({
-      prepared: {
-        environmentId: ENVIRONMENT_ID,
-        label: descriptor.label,
-        httpBaseUrl: window.location.origin,
-        socketUrl: window.location.origin.replace(/^http/, "ws"),
-        httpAuthorization: null,
-        target: entry.target,
-      },
-      session,
-      refusedRouteIds: [],
-    }),
-=======
-    // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
-      Effect.as({
-        prepared: {
-          environmentId: ENVIRONMENT_ID,
-          label: descriptor.label,
-          httpBaseUrl: window.location.origin,
-          socketUrl: window.location.origin.replace(/^http/, "ws"),
-          httpAuthorization: null,
-          target: entry.target,
-        },
-        session,
-        refusedRouteIds: [],
-      }),
->>>>>>> 48308f146c
+        : session.ready.pipe(
+            Effect.as({
+              prepared: {
+                environmentId: ENVIRONMENT_ID,
+                label: descriptor.label,
+                httpBaseUrl: window.location.origin,
+                socketUrl: window.location.origin.replace(/^http/, "ws"),
+                httpAuthorization: null,
+                target: entry.target,
+              },
+              session,
+              refusedRouteIds: [],
+            }),
+          ),
     ),
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
@@ -747,7 +709,8 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
     },
   };
 }
-<<<<<<< HEAD
+
+type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
 
 /**
  * Ends the live session and refuses reconnects as blocked, which the app shows as offline, until
@@ -786,23 +749,3 @@ export async function emitThreadEvent(
     } as OrchestrationV2ThreadStreamItem),
   );
 }
-||||||| 163c174803
-
-/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
-export async function emitThreadEvent(
-  threadId: ThreadId,
-  event: Pick<ThreadEvent, "type" | "payload">,
-): Promise<void> {
-  const queue = threadSubscribers.get(threadId);
-  if (!queue) throw new Error(`No live subscription for ${threadId}`);
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
-}
-=======
->>>>>>> 48308f146c

@@ -270,19 +270,7 @@ export function ServerUpdatesAction({
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
-<<<<<<< HEAD
-            gt(
-              "Update the RuCode desktop apps on {servers}? They will close and relaunch on those machines.",
-              { servers: desktopTargets.map((target) => target.serverLabel).join(", ") },
-            ),
-||||||| 163c174803
-            gt(
-              "Update the RuCode desktop apps on {servers}? They will close and relaunch on those machines.",
-              { servers: desktopTargets.map((target) => target.serverLabel).join(", ") },
-            ),
-=======
             gt`Update the RuCode desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
->>>>>>> 48308f146c
             { initialFocus: "confirm" },
           )) ?? true;
         if (!confirmed) return;
@@ -404,19 +392,7 @@ export function ServerUpdateAction({
     if (isDesktopAppUpdate) {
       const confirmed =
         (await requestConfirmDialog(
-<<<<<<< HEAD
-          gt(
-            "Update the RuCode desktop app that runs the {serverLabel}? It will close and relaunch on that machine.",
-            { serverLabel },
-          ),
-||||||| 163c174803
-          gt(
-            "Update the RuCode desktop app that runs the {serverLabel}? It will close and relaunch on that machine.",
-            { serverLabel },
-          ),
-=======
           gt`Update the RuCode desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
->>>>>>> 48308f146c
           { initialFocus: "confirm" },
         )) ?? true;
       if (!confirmed) {

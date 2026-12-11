@@ -18,24 +18,11 @@ import {
   composerSubmissionIntentForKey,
 } from "../../composer-logic";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
-<<<<<<< HEAD
 import {
   type EnvironmentContextRecord,
   type SlackContextRecord,
-  type PreviewAnnotationPayload,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
-import { type ReviewCommentContext } from "../../reviewCommentContext";
-||||||| 163c174803
-import {
-  type EnvironmentContextRecord,
-  type PreviewAnnotationPayload,
-  type ThreadContextRecord,
-} from "@t3tools/contracts";
-import { type ReviewCommentContext } from "../../reviewCommentContext";
-=======
-import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import { composerTargetKey } from "../../composerDraftStore";
 import {
   type ComposerListEdit,

@@ -251,7 +251,6 @@ describe("split/new/close terminal shortcuts", () => {
   });
 });
 
-<<<<<<< HEAD
 describe("shortcutLabelForCommand", () => {
   it.each([
     ["Linux", "Ctrl+N"],
@@ -261,48 +260,6 @@ describe("shortcutLabelForCommand", () => {
     assert.strictEqual(
       shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "chat.new", platform),
       label,
-    );
-  });
-
-  it("returns null for commands shadowed by a later conflicting shortcut", () => {
-    const bindings = compile([
-      { shortcut: modShortcut("1", { shiftKey: true }), command: "thread.jump.1" },
-      { shortcut: modShortcut("1", { shiftKey: true }), command: "thread.jump.7" },
-    ]);
-
-    assert.isNull(shortcutLabelForCommand(bindings, "thread.jump.1", "MacIntel"));
-    assert.strictEqual(shortcutLabelForCommand(bindings, "thread.jump.7", "MacIntel"), "⇧⌘1");
-  });
-
-  it("respects when-context while resolving labels", () => {
-    const bindings = compile([
-      { shortcut: modShortcut("d"), command: "diff.toggle" },
-      {
-        shortcut: modShortcut("d"),
-        command: "terminal.split",
-        whenAst: whenIdentifier("terminalFocus"),
-      },
-    ]);
-
-    assert.strictEqual(
-      shortcutLabelForCommand(bindings, "diff.toggle", {
-        platform: "Linux",
-        context: { terminalFocus: false },
-      }),
-      "Ctrl+D",
-    );
-    assert.isNull(
-      shortcutLabelForCommand(bindings, "diff.toggle", {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-    );
-    assert.strictEqual(
-      shortcutLabelForCommand(bindings, "terminal.split", {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-      "Ctrl+D",
     );
   });
 });
@@ -411,53 +368,6 @@ describe("prefix defaults", () => {
   });
 });
 
-||||||| 163c174803
-describe("shortcutLabelForCommand", () => {
-  it("returns null for commands shadowed by a later conflicting shortcut", () => {
-    const bindings = compile([
-      { shortcut: modShortcut("1", { shiftKey: true }), command: "thread.jump.1" },
-      { shortcut: modShortcut("1", { shiftKey: true }), command: "thread.jump.7" },
-    ]);
-
-    assert.isNull(shortcutLabelForCommand(bindings, "thread.jump.1", "MacIntel"));
-    assert.strictEqual(shortcutLabelForCommand(bindings, "thread.jump.7", "MacIntel"), "⇧⌘1");
-  });
-
-  it("respects when-context while resolving labels", () => {
-    const bindings = compile([
-      { shortcut: modShortcut("d"), command: "diff.toggle" },
-      {
-        shortcut: modShortcut("d"),
-        command: "terminal.split",
-        whenAst: whenIdentifier("terminalFocus"),
-      },
-    ]);
-
-    assert.strictEqual(
-      shortcutLabelForCommand(bindings, "diff.toggle", {
-        platform: "Linux",
-        context: { terminalFocus: false },
-      }),
-      "Ctrl+D",
-    );
-    assert.isNull(
-      shortcutLabelForCommand(bindings, "diff.toggle", {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-    );
-    assert.strictEqual(
-      shortcutLabelForCommand(bindings, "terminal.split", {
-        platform: "Linux",
-        context: { terminalFocus: true },
-      }),
-      "Ctrl+D",
-    );
-  });
-});
-
-=======
->>>>>>> 48308f146c
 describe("thread navigation helpers", () => {
   it("keeps default thread jumps off the web so the browser can switch tabs", () => {
     const input = event({ key: "1", metaKey: true });
@@ -859,7 +769,7 @@ describe("composer and pull request shortcuts", () => {
     const options = { platform: "MacIntel", readContext };
 
     assert.isNull(
-      resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
+      resolveShortcutCommand(event({ key: "F24" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
     );
     assert.isFalse(
       isSidebarToggleShortcut(

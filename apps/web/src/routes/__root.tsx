@@ -199,20 +199,10 @@ function RootRouteBranch() {
     <>
       {/* Pairing links confirm through ConfirmDialogHost, so this mounts alongside it. */}
       {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
-<<<<<<< HEAD
         <>
-          <DesktopAppActivationCoordinator />
           <DesktopWebLinkCoordinator />
           <SshLinkRouteCoordinator />
         </>
-||||||| 163c174803
-        <>
-          <DesktopAppActivationCoordinator />
-          <DesktopWebLinkCoordinator />
-        </>
-=======
-        <DesktopWebLinkCoordinator />
->>>>>>> 48308f146c
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RelayClientInstallDialog />

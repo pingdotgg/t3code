@@ -1,4 +1,4 @@
-import { decodeMsg } from "gt-react";
+import { mFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,30 +11,29 @@ import {
   THREAD_DETAILS_ITEMS,
 } from "./threadDetailsItems";
 
-<<<<<<< HEAD
 const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
-const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
 const machineLoad = THREAD_DETAILS_ITEMS.find((item) => item.id === "machineLoad")!;
 const noChoices = { threadDetailsItems: {}, threadDetailsUsageEnabled: false };
 
-||||||| 163c174803
-const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
-const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
-
-=======
->>>>>>> 48308f146c
 describe("thread details items", () => {
   it.each([
-<<<<<<< HEAD
-    { legacy: false, items: {}, usage: false, context: false, usageMeter: true },
-    { legacy: true, items: {}, usage: true, context: true, usageMeter: true },
-    { legacy: true, items: { usage: false }, usage: false, context: true, usageMeter: true },
+    {
+      legacy: true,
+      items: { usage: false, repositories: false },
+      usage: false,
+      context: true,
+      usageMeter: true,
+      gitActions: true,
+      repositories: false,
+    },
     {
       legacy: false,
-      items: { usage: true, retired: false },
+      items: { usage: true, retired: false, gitActions: false },
       usage: true,
       context: false,
       usageMeter: true,
+      gitActions: false,
+      repositories: false,
     },
     {
       legacy: false,
@@ -42,33 +41,28 @@ describe("thread details items", () => {
       usage: false,
       context: false,
       usageMeter: false,
+      gitActions: true,
+      repositories: true,
     },
-    { legacy: true, items: { usageMeter: false }, usage: true, context: true, usageMeter: false },
-    { legacy: false, items: { usageMeter: true }, usage: false, context: false, usageMeter: true },
-  ])("resolves usage items from overrides and the retired Labs flag: %o", (row) => {
-||||||| 163c174803
-    { legacy: false, items: {}, usage: false, context: false },
-    { legacy: true, items: {}, usage: true, context: true },
-    { legacy: true, items: { usage: false }, usage: false, context: true },
-    { legacy: false, items: { usage: true, retired: false }, usage: true, context: false },
-  ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
-=======
     {
       legacy: true,
-      items: { usage: false, repositories: false },
-      usage: false,
+      items: { usageMeter: false },
+      usage: true,
       context: true,
+      usageMeter: false,
       gitActions: true,
+      repositories: true,
     },
     {
       legacy: false,
-      items: { usage: true, retired: false, gitActions: false },
-      usage: true,
+      items: { usageMeter: true },
+      usage: false,
       context: false,
-      gitActions: false,
+      usageMeter: true,
+      gitActions: true,
+      repositories: true,
     },
   ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
->>>>>>> 48308f146c
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,
       threadDetailsUsageEnabled: row.legacy,
@@ -77,26 +71,31 @@ describe("thread details items", () => {
     expect(visibility.context).toBe(row.context);
     expect(visibility).toMatchObject({ usageMeter: row.usageMeter });
     expect(visibility.servers).toBe(true);
-<<<<<<< HEAD
     expect(visibility.initiative).toBe(true);
-||||||| 163c174803
-=======
     expect(visibility.gitActions).toBe(row.gitActions);
-    expect(visibility.repositories).toBe(false);
->>>>>>> 48308f146c
+    expect(visibility.repositories).toBe(row.repositories);
   });
 
-<<<<<<< HEAD
-  it("stores only choices that differ from the default", () => {
-    const legacyOn = { threadDetailsItems: {}, threadDetailsUsageEnabled: true };
-    expect(setThreadDetailsItem(legacyOn, usage, false)).toEqual({ usage: false });
-    expect(setThreadDetailsItem(legacyOn, usage, true)).toEqual({});
+  it.each([{}, { gitActions: false }])(
+    "keeps Repositories where it was when Git actions changes: %o",
+    (items) => {
+      const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
+      const before = resolveThreadDetailsVisibility(settings);
+      const gitActions = THREAD_DETAILS_ITEMS.find((item) => item.id === "gitActions")!;
+      const after = resolveThreadDetailsVisibility({
+        ...settings,
+        threadDetailsItems: setThreadDetailsItem(settings, gitActions, !before.gitActions),
+      });
+      expect(after.gitActions).toBe(!before.gitActions);
+      expect(after.repositories).toBe(before.repositories);
+    },
+  );
 
+  it("keeps the usage meter beside Usage and stores its visibility override", () => {
     const hidden = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: false };
-    expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
 
     const meter = THREAD_DETAILS_ITEMS.find((item) => item.id === "usageMeter")!;
-    expect(decodeMsg(meter.label)).toBe("Usage meter");
+    expect(mFallback(meter.label)).toBe("Usage meter");
     expect(meter.defaultVisible).toBe(true);
     expect(THREAD_DETAILS_ITEMS[THREAD_DETAILS_ITEMS.indexOf(usage) + 1]).toBe(meter);
     const meterHidden = { ...hidden, threadDetailsItems: { servers: false, usageMeter: false } };
@@ -167,31 +166,6 @@ describe("thread details items", () => {
     );
     expect(isDefaultThreadDetailsVisibility(off, { pairRunning: true })).toBe(false);
   });
-||||||| 163c174803
-  it("stores only choices that differ from the default", () => {
-    const legacyOn = { threadDetailsItems: {}, threadDetailsUsageEnabled: true };
-    expect(setThreadDetailsItem(legacyOn, usage, false)).toEqual({ usage: false });
-    expect(setThreadDetailsItem(legacyOn, usage, true)).toEqual({});
-
-    const hidden = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: false };
-    expect(setThreadDetailsItem(hidden, servers, true)).toEqual({});
-  });
-=======
-  it.each([{}, { gitActions: false }])(
-    "keeps Repositories where it was when Git actions changes: %o",
-    (items) => {
-      const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
-      const before = resolveThreadDetailsVisibility(settings);
-      const gitActions = THREAD_DETAILS_ITEMS.find((item) => item.id === "gitActions")!;
-      const after = resolveThreadDetailsVisibility({
-        ...settings,
-        threadDetailsItems: setThreadDetailsItem(settings, gitActions, !before.gitActions),
-      });
-      expect(after.gitActions).toBe(!before.gitActions);
-      expect(after.repositories).toBe(before.repositories);
-    },
-  );
->>>>>>> 48308f146c
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
     expect(

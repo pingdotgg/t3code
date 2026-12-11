@@ -185,13 +185,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { I18nProvider } from "../../i18n/I18nProvider";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-<<<<<<< HEAD
-import { assetEnvironment } from "../../state/assets";
 import { serverEnvironment } from "../../state/server";
-||||||| 163c174803
-import { assetEnvironment } from "../../state/assets";
-=======
->>>>>>> 48308f146c
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { useProjectScriptEditing } from "../chat/useProjectScriptEditing";
 import type {
@@ -201,13 +195,7 @@ import type {
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
-<<<<<<< HEAD
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { pendingScopedWritesAtom } from "./scopedSettings";
-||||||| 163c174803
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
-=======
->>>>>>> 48308f146c
 import { validateSettingsScopeSearch, type SettingsScopeSearch } from "./settingsScope";
 import { retainSettingsScope, validateSettingsRouteSearch } from "./settingsScopeNavigation";
 
@@ -619,21 +607,6 @@ describe("project settings permissions", () => {
 });
 
 describe("project settings scope", () => {
-<<<<<<< HEAD
-  const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
-  const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
-  const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
-
-  it("offers every environment while no project is selected", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using _screen = await mountSettings({});
-
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).toBeVisible();
-  });
-
   it("shows the machine-wide Actions while no project is selected", async () => {
     setup();
     await using _screen = await mountSettings({});
@@ -642,30 +615,6 @@ describe("project settings scope", () => {
     await expect.element(page.getByRole("switch", { name: "Suggest actions" })).toBeVisible();
   });
 
-||||||| 163c174803
-  const environmentMenu = () => page.getByRole("button", { name: /^Environment scope:/ });
-  const primaryOption = () => page.getByRole("menuitemradio", { name: /^primary/ });
-  const remoteOption = () => page.getByRole("menuitemradio", { name: /^remote/ });
-
-  it("offers every environment while no project is selected", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using _screen = await mountSettings({});
-
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).toBeVisible();
-  });
-
-  it("shows the machine-wide Actions while no project is selected", async () => {
-    setup();
-    await using _screen = await mountSettings({});
-
-    await expect.element(page.getByTestId("project-actions")).toBeInTheDocument();
-  });
-
-=======
->>>>>>> 48308f146c
   it("lists only the selected environment's projects and keeps it when one is opened", async () => {
     setup();
     const [primaryProject, remoteProject] = state.projects;
@@ -721,60 +670,6 @@ describe("project settings scope", () => {
     await vi.waitFor(() =>
       expect(screen.router.state.location.search).toEqual({ project: key, machine: primaryId }),
     );
-  });
-<<<<<<< HEAD
-
-  it("keeps an unknown project recoverable from any environment", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using screen = await mountSettings({ project: "removed-project" });
-
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).toBeVisible();
-    await userEvent.click(remoteOption());
-    await vi.waitFor(() =>
-      expect(screen.router.state.location.search).toEqual({
-        project: "removed-project",
-        machine: remoteId,
-      }),
-    );
-  });
-
-  it.each([
-    [undefined, "This project has no checkout on this environment."],
-    [
-      "removed-checkout",
-      "This checkout is no longer available in the selected project and environment.",
-    ],
-  ])("recovers a stale environment link with checkout %s", async (checkout, message) => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    const key = projectKey();
-    await using screen = await mountSettings({
-      project: key,
-      machine: remoteId,
-      ...(checkout ? { checkout } : {}),
-    });
-
-    await expect.element(page.getByText(message, { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /^Project scope:/ })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Environment scope: remote" }))
-      .toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
-
-    await expect
-      .element(page.getByRole("textbox", { name: "Project name" }))
-      .toHaveValue("Shared repo");
-    expect(screen.router.state.location.search).toEqual({ project: key });
-    await expect
-      .element(page.getByRole("button", { name: "Environment scope: All environments" }))
-      .toBeVisible();
-    await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "Remove project", exact: true }))
-      .toBeEnabled();
   });
 });
 
@@ -1192,198 +1087,4 @@ describe("project action suggestions controller", () => {
       },
     });
   });
-});
-
-it("returns to the project overview after removal, clearing the selection but keeping the environment", async () => {
-  setup();
-  state.projects = [state.projects[1]!];
-  await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
-  const removeProject = [...screen.container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Remove project",
-  )!;
-
-  await userEvent.click(removeProject);
-
-  await vi.waitFor(() => {
-    expect(screen.router.state.location.pathname).toBe("/settings/projects");
-    expect(screen.router.state.location.search).toEqual({ machine: remoteId });
-  });
-});
-
-describe("project name composition", () => {
-  it.each([
-    { isComposing: true, keyCode: 13 },
-    { isComposing: false, keyCode: 229 },
-  ])("does not save a partial name for $isComposing/$keyCode", async (composition) => {
-    setup();
-    await using screen = await mountPanel();
-    const input = nameInput(screen);
-    await userEvent.fill(input, "日本");
-    await act(async () => {
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composition }),
-      );
-    });
-    expect(state.update).not.toHaveBeenCalled();
-    await expect.element(input).toHaveFocus();
-
-    await userEvent.type(input, "語");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.projects.map((project) => project.title)).toEqual(["日本語", "日本語"]);
-    await expect.element(nameInput(screen)).toHaveValue("日本語");
-
-    await userEvent.fill(nameInput(screen), "日本語の名前");
-    await userEvent.keyboard("{Tab}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(4));
-    expect(state.projects.map((project) => project.title)).toEqual([
-      "日本語の名前",
-      "日本語の名前",
-    ]);
-  });
-});
-
-it("shows the saved project name again after an empty name is rejected", async () => {
-  setup();
-  await using screen = await mountPanel();
-  const input = nameInput(screen);
-
-  await userEvent.fill(input, "   ");
-  await userEvent.keyboard("{Enter}");
-
-  await expect.element(input).toHaveValue("Shared repo");
-  expect(state.toast).toHaveBeenCalledWith({
-    type: "warning",
-    title: "Project title cannot be empty",
-  });
-
-  await userEvent.click(input);
-  await userEvent.keyboard("{Tab}");
-  expect(state.toast).toHaveBeenCalledOnce();
-  expect(state.update).not.toHaveBeenCalled();
-||||||| 163c174803
-
-  it("keeps an unknown project recoverable from any environment", async () => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    await using screen = await mountSettings({ project: "removed-project" });
-
-    await userEvent.click(environmentMenu());
-    await expect.element(primaryOption()).toBeVisible();
-    await expect.element(remoteOption()).toBeVisible();
-    await userEvent.click(remoteOption());
-    await vi.waitFor(() =>
-      expect(screen.router.state.location.search).toEqual({
-        project: "removed-project",
-        machine: remoteId,
-      }),
-    );
-  });
-
-  it.each([
-    [undefined, "This project has no checkout on this environment."],
-    [
-      "removed-checkout",
-      "This checkout is no longer available in the selected project and environment.",
-    ],
-  ])("recovers a stale environment link with checkout %s", async (checkout, message) => {
-    setup();
-    state.projects = state.projects.filter((project) => project.environmentId === primaryId);
-    const key = projectKey();
-    await using screen = await mountSettings({
-      project: key,
-      machine: remoteId,
-      ...(checkout ? { checkout } : {}),
-    });
-
-    await expect.element(page.getByText(message, { exact: true })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: /^Project scope:/ })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Environment scope: remote" }))
-      .toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Show all environments" }));
-
-    await expect
-      .element(page.getByRole("textbox", { name: "Project name" }))
-      .toHaveValue("Shared repo");
-    expect(screen.router.state.location.search).toEqual({ project: key });
-    await expect
-      .element(page.getByRole("button", { name: "Environment scope: All environments" }))
-      .toBeVisible();
-    await expect.element(page.getByText(message, { exact: true })).not.toBeInTheDocument();
-    await expect
-      .element(page.getByRole("button", { name: "Remove project", exact: true }))
-      .toBeEnabled();
-  });
-});
-
-it("returns to the project overview after removal, clearing the selection but keeping the environment", async () => {
-  setup();
-  state.projects = [state.projects[1]!];
-  await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
-  const removeProject = [...screen.container.querySelectorAll("button")].find(
-    (button) => button.textContent === "Remove project",
-  )!;
-
-  await userEvent.click(removeProject);
-
-  await vi.waitFor(() => {
-    expect(screen.router.state.location.pathname).toBe("/settings/projects");
-    expect(screen.router.state.location.search).toEqual({ machine: remoteId });
-  });
-});
-
-describe("project name composition", () => {
-  it.each([
-    { isComposing: true, keyCode: 13 },
-    { isComposing: false, keyCode: 229 },
-  ])("does not save a partial name for $isComposing/$keyCode", async (composition) => {
-    setup();
-    await using screen = await mountPanel();
-    const input = nameInput(screen);
-    await userEvent.fill(input, "日本");
-    await act(async () => {
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...composition }),
-      );
-    });
-    expect(state.update).not.toHaveBeenCalled();
-    await expect.element(input).toHaveFocus();
-
-    await userEvent.type(input, "語");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.projects.map((project) => project.title)).toEqual(["日本語", "日本語"]);
-    await expect.element(nameInput(screen)).toHaveValue("日本語");
-
-    await userEvent.fill(nameInput(screen), "日本語の名前");
-    await userEvent.keyboard("{Tab}");
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(4));
-    expect(state.projects.map((project) => project.title)).toEqual([
-      "日本語の名前",
-      "日本語の名前",
-    ]);
-  });
-});
-
-it("shows the saved project name again after an empty name is rejected", async () => {
-  setup();
-  await using screen = await mountPanel();
-  const input = nameInput(screen);
-
-  await userEvent.fill(input, "   ");
-  await userEvent.keyboard("{Enter}");
-
-  await expect.element(input).toHaveValue("Shared repo");
-  expect(state.toast).toHaveBeenCalledWith({
-    type: "warning",
-    title: "Project title cannot be empty",
-  });
-
-  await userEvent.click(input);
-  await userEvent.keyboard("{Tab}");
-  expect(state.toast).toHaveBeenCalledOnce();
-  expect(state.update).not.toHaveBeenCalled();
-=======
->>>>>>> 48308f146c
 });

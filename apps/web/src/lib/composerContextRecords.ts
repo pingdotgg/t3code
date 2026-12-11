@@ -37,14 +37,8 @@ import type {
   ThreadId,
   UnknownContextRecord,
 } from "@t3tools/contracts";
-<<<<<<< HEAD
 import * as Schema from "effect/Schema";
-import { decodeMsg, msg } from "gt-react";
-||||||| 163c174803
-import { decodeMsg, msg } from "gt-react";
-=======
 import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
->>>>>>> 48308f146c
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";

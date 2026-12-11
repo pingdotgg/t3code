@@ -5,20 +5,13 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
 } from "@t3tools/shared/keybindings";
 
-<<<<<<< HEAD
 import { toastManager } from "../components/ui/toast";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   type CommandHandlers,
   type CommandScopeOptions,
   dispatchMenuAction,
-||||||| 163c174803
-import { dispatchMenuAction, registerCommands, registerMenuAction } from "./dispatcher";
-=======
-import {
-  dispatchMenuAction,
   hasCommandForKeyDown,
->>>>>>> 48308f146c
   registerCommands,
   registerMenuAction,
 } from "./dispatcher";
@@ -101,6 +94,47 @@ function prefixSurface(
 }
 
 describe("prefix dispatcher", () => {
+  it("routes a prefix sequence to its own window and leaves other windows unarmed", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const popout = frame.contentWindow as Window & typeof globalThis;
+    const main = vi.fn();
+    const other = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(() => frame.remove());
+    stack.use(vi.spyOn(appAtomRegistry, "get").mockReturnValue(DEFAULT_RESOLVED_KEYBINDINGS));
+    stack.defer(registerCommands({ "thread.nextWaiting": main }));
+    stack.defer(registerCommands({ "thread.nextWaiting": other }, { view: popout }));
+
+    const prefix = new popout.KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      ctrlKey: true,
+      cancelable: true,
+    });
+    popout.dispatchEvent(prefix);
+    expect(prefix.defaultPrevented).toBe(true);
+    expect(press("a").defaultPrevented).toBe(false);
+    const suffix = new popout.KeyboardEvent("keydown", { key: "a", cancelable: true });
+    popout.dispatchEvent(suffix);
+    expect(suffix.defaultPrevented).toBe(true);
+    expect(other).toHaveBeenCalledExactlyOnceWith(suffix);
+    expect(main).not.toHaveBeenCalled();
+
+    const mainPrefix = new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      ctrlKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(mainPrefix);
+    expect(mainPrefix.defaultPrevented).toBe(true);
+    const mainSuffix = press("a");
+    expect(mainSuffix.defaultPrevented).toBe(true);
+    expect(main).toHaveBeenCalledExactlyOnceWith(mainSuffix);
+    expect(other).toHaveBeenCalledOnce();
+  });
+
   it.each(["terminal", "composer"])("captures the prefix and action ahead of the %s", (surface) => {
     using fixture = prefixSurface({ terminal: surface === "terminal" });
     const nextWaiting = vi.fn();

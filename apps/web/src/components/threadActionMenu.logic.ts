@@ -29,12 +29,8 @@ export type ThreadActionMenuId =
   | "regenerate-title"
   | "mark-unread"
   | "share-guest"
-<<<<<<< HEAD
   | "continue-in-terminal"
-||||||| 163c174803
-=======
   | "move-workspace"
->>>>>>> 48308f146c
   | "continue-elsewhere"
   | "copy"
   | "copy-path"
@@ -198,14 +194,13 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
-<<<<<<< HEAD
 // Same source strings as the pair card's menu, so both share one translation.
 const PAIR_ACTION_LABELS: Record<PairAction, string> = {
-  "pause-supervision": msg("Pause supervision", { $context: "dispatch pair action" }),
-  "resume-supervision": msg("Resume supervision", { $context: "dispatch pair action" }),
-  "check-in": msg("Check in now", { $context: "dispatch pair action" }),
-  stop: msg("Stop pair", { $context: "dispatch pair action" }),
-  settle: msg("Settle pair", { $context: "dispatch pair action" }),
+  "pause-supervision": msg({ context: "dispatch pair action" })`Pause supervision`,
+  "resume-supervision": msg({ context: "dispatch pair action" })`Resume supervision`,
+  "check-in": msg({ context: "dispatch pair action" })`Check in now`,
+  stop: msg({ context: "dispatch pair action" })`Stop pair`,
+  settle: msg({ context: "dispatch pair action" })`Settle pair`,
 };
 
 /** The pair action a menu id stands for, or null for any other id. */
@@ -236,15 +231,15 @@ function buildPairMenuItems(
     ...(action.disabledReason === "after-it-stops"
       ? {
           detail: resolve(
-            msg("After it stops", {
-              $context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
-            }),
+            msg({
+              context: "dispatch pair, why Settle pair is unavailable while the pair still runs",
+            })`After it stops`,
           ),
         }
       : {}),
   }));
-||||||| 163c174803
-=======
+}
+
 /** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
 export function buildGroupMenuItems(
   state: {
@@ -289,7 +284,6 @@ export function buildGroupMenuItems(
         ]
       : []),
   ];
->>>>>>> 48308f146c
 }
 
 export function buildThreadActionMenuItems(

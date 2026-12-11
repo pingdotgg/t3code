@@ -5,6 +5,7 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
+import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -51,7 +52,7 @@ interface CommandScope {
 const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
-let prefixArmed = false;
+const armedPrefixWindows = new WeakSet<Window>();
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   return {
@@ -64,9 +65,9 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
 
 export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
   const { target } = event;
-  if (!(target instanceof Element) || !target.closest('[role="alertdialog"]')) return false;
+  if (!isElementOfAnyWindow(target) || !target.closest('[role="alertdialog"]')) return false;
   const activatesButton =
-    target instanceof HTMLButtonElement &&
+    target.tagName === "BUTTON" &&
     !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) &&
     (event.key === "Enter" || event.key === " ");
   if (!activatesButton) event.preventDefault();
@@ -74,39 +75,23 @@ export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
 }
 
 export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+  return isElementOfAnyWindow(target) && target.closest("[data-keybinding-capture]") !== null;
 }
 
-<<<<<<< HEAD
 function scopeCommand(
   scope: CommandScope,
   event: KeyboardEvent,
   extraContext?: Partial<ShortcutMatchContext>,
 ) {
-  const { options } = scope;
+  if (event.isComposing || event.keyCode === 229) return null;
+  const { commands, options } = scope;
   return resolveShortcutCommand(
-||||||| 163c174803
-function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  const { commands, options } = scope;
-  const command = resolveShortcutCommand(
-=======
-function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
-  if (event.isComposing || event.keyCode === 229) return undefined;
-  const { commands, options } = scope;
-  const command = resolveShortcutCommand(
->>>>>>> 48308f146c
     event,
     options.keybindings?.() ?? appAtomRegistry.get(primaryServerKeybindingsAtom),
-<<<<<<< HEAD
-    { context: { ...readFocusContext(event), ...options.context?.(), ...extraContext } },
-||||||| 163c174803
-    { context: { ...readFocusContext(event), ...options.context?.() } },
-=======
     {
-      matchCommand: (candidate) => commands[candidate] !== undefined,
-      readContext: () => ({ ...readFocusContext(event), ...options.context?.() }),
+      ...(extraContext ? {} : { matchCommand: (candidate) => commands[candidate] !== undefined }),
+      readContext: () => ({ ...readFocusContext(event), ...options.context?.(), ...extraContext }),
     },
->>>>>>> 48308f146c
   );
 }
 
@@ -150,7 +135,6 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: 
   return false;
 }
 
-<<<<<<< HEAD
 // stopPropagation alone leaves other window listeners (ChatView's terminal shortcuts, the stash
 // menu) running; this listener is registered first, so it can cut them off.
 function claim(event: KeyboardEvent) {
@@ -158,18 +142,19 @@ function claim(event: KeyboardEvent) {
   event.stopImmediatePropagation();
 }
 
-function handlePrefixKeyDown(event: KeyboardEvent): boolean {
-  if (event.isComposing || isInsideKeybindingCapture(event.target)) {
-    prefixArmed = false;
+function handlePrefixKeyDown(event: KeyboardEvent, view: Window): boolean {
+  if (event.isComposing || event.keyCode === 229 || isInsideKeybindingCapture(event.target)) {
+    armedPrefixWindows.delete(view);
     return false;
   }
 
   const keybindings = appAtomRegistry.get(primaryServerKeybindingsAtom);
-  const context = readFocusContext(event);
-  const command = resolveShortcutCommand(event, keybindings, { context });
-  if (!prefixArmed) {
+  const command = resolveShortcutCommand(event, keybindings, {
+    readContext: () => readFocusContext(event),
+  });
+  if (!armedPrefixWindows.has(view)) {
     if (command !== "prefix.start" || event.repeat) return false;
-    prefixArmed = true;
+    armedPrefixWindows.add(view);
     claim(event);
     return true;
   }
@@ -177,25 +162,27 @@ function handlePrefixKeyDown(event: KeyboardEvent): boolean {
   if (["Control", "Shift", "Alt", "Meta"].includes(event.key)) return false;
   if (command === "prefix.start") {
     if (!event.repeat) {
-      prefixArmed = false;
+      armedPrefixWindows.delete(view);
       return false;
     }
     claim(event);
     return true;
   }
 
-  prefixArmed = false;
+  armedPrefixWindows.delete(view);
   claim(event);
   if (event.key === "Escape") return true;
 
   let bound =
     resolveShortcutCommand(event, keybindings, {
-      context: { ...context, prefixActive: true },
+      readContext: () => ({ ...readFocusContext(event), prefixActive: true }),
     }) !== null;
   for (const scopes of [captureScopes, globalScopes]) {
     for (let index = scopes.length - 1; index >= 0; index -= 1) {
       const scope = scopes[index];
-      if (!scope || (scope.options.when && !scope.options.when(event))) continue;
+      if (!scope || !hears(scope, view) || (scope.options.when && !scope.options.when(event))) {
+        continue;
+      }
       const action = scopeCommand(scope, event, { prefixActive: true });
       if (action === null) continue;
       bound = true;
@@ -214,13 +201,8 @@ function handlePrefixKeyDown(event: KeyboardEvent): boolean {
   return true;
 }
 
-function dispatchCaptureKeyDown(event: KeyboardEvent): void {
-  if (handlePrefixKeyDown(event)) return;
-||||||| 163c174803
-function dispatchCaptureKeyDown(event: KeyboardEvent): void {
-=======
 function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
->>>>>>> 48308f146c
+  if (handlePrefixKeyDown(event, view)) return;
   if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event, view);
 }
@@ -232,24 +214,6 @@ function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
   }
 }
 
-<<<<<<< HEAD
-let keydownInstalled = false;
-function ensureKeydownListener() {
-  if (keydownInstalled || typeof window === "undefined") return;
-  keydownInstalled = true;
-  window.addEventListener("keydown", dispatchCaptureKeyDown, true);
-  window.addEventListener("keydown", dispatchKeyDown);
-  window.addEventListener("blur", () => {
-    prefixArmed = false;
-  });
-||||||| 163c174803
-let keydownInstalled = false;
-function ensureKeydownListener() {
-  if (keydownInstalled || typeof window === "undefined") return;
-  keydownInstalled = true;
-  window.addEventListener("keydown", dispatchCaptureKeyDown, true);
-  window.addEventListener("keydown", dispatchKeyDown);
-=======
 const keydownWindows = new WeakSet<Window>();
 function ensureKeydownListener(view: Window | undefined) {
   if (typeof window === "undefined") return;
@@ -258,7 +222,9 @@ function ensureKeydownListener(view: Window | undefined) {
   keydownWindows.add(target);
   target.addEventListener("keydown", (event) => dispatchCaptureKeyDown(event, target), true);
   target.addEventListener("keydown", (event) => dispatchKeyDown(event, target));
->>>>>>> 48308f146c
+  target.addEventListener("blur", () => {
+    armedPrefixWindows.delete(target);
+  });
 }
 
 function pushScope(list: CommandScope[], scope: CommandScope): () => void {

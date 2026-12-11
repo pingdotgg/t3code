@@ -194,13 +194,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-<<<<<<< HEAD
-      aria-label={gt("RuCode home")}
-||||||| 163c174803
-      aria-label={gt("RuCode home")}
-=======
       aria-label={gt`RuCode home`}
->>>>>>> 48308f146c
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -448,55 +442,26 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handlePullRequestsClick}
             />
           ) : null}
-<<<<<<< HEAD
-          {issuesSupported ? (
-            <>
-              <SidebarUtilityItem
-                icon={<IssueGlyph.issue />}
-                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-                onClick={handleIssuesClick}
-              />
-              <SidebarUtilityItem
-                icon={<NotebookTextIcon />}
-                label={gt("Notes", { $context: "sidebar link to the notes page" })}
-                onClick={handleNotesClick}
-              />
-            </>
-||||||| 163c174803
-          {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
-            />
-=======
           {issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
               onClick={handleIssuesClick}
             />
->>>>>>> 48308f146c
           ) : null}
-<<<<<<< HEAD
+          {issuesSupported ? (
+            <SidebarUtilityItem
+              icon={<NotebookTextIcon />}
+              label={gt({ context: "sidebar link to the notes page" })`Notes`}
+              onClick={handleNotesClick}
+            />
+          ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarJarvisItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarBoardItem
             closeMobileSidebar={closeMobileSidebar}
             hiddenDecisionCount={hiddenDecisionCount}
           />
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
-          />
-||||||| 163c174803
-          <SidebarUtilityItem
-            icon={<ChartNoAxesColumnIcon />}
-            label={gt("Usage")}
-            onClick={handleUsageClick}
-          />
-=======
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
@@ -504,7 +469,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
               onClick={handleUsageClick}
             />
           ) : null}
->>>>>>> 48308f146c
         </>
       )}
       <SidebarThreadUndoNotice />
@@ -521,25 +485,13 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }) {
   return (
     <SidebarFooter>
-<<<<<<< HEAD
-      <SidebarHostPressureWarning />
-      <SidebarProviderUpdatePill />
-      <SidebarUpdateArchitectureWarning />
-      <SidebarUtilityMenu hiddenDecisionCount={hiddenDecisionCount} />
-||||||| 163c174803
-      <SidebarHostPressureWarning />
-      <SidebarProviderUpdatePill />
-      <SidebarUpdateArchitectureWarning />
-      <SidebarUtilityMenu />
-=======
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarHostPressureWarning />
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
-      <SidebarUtilityMenu />
->>>>>>> 48308f146c
+      <SidebarUtilityMenu hiddenDecisionCount={hiddenDecisionCount} />
     </SidebarFooter>
   );
 });

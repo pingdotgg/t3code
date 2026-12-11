@@ -11,29 +11,13 @@ import { Kbd, KbdGroup } from "./ui/kbd";
  * behind the modal. On first open the dialog's own initial focus handles it.
  */
 function claimFocusInOpenDialog(input: HTMLInputElement) {
-<<<<<<< HEAD
   const doc = input.ownerDocument;
-  const dialog = input.closest<HTMLElement>('[role="dialog"]');
   const active = doc.activeElement;
-  if (active === null || active === doc.body || dialog?.contains(active)) {
-    input.focus();
-    // A disabled input cannot take focus. Left on the body, the dialog's focus manager queues a
-    // deferred refocus of the popup that can land after the next view has claimed focus.
-    if (doc.activeElement === doc.body) dialog?.focus();
-||||||| 163c174803
-  const active = input.ownerDocument.activeElement;
-  if (
-    active === null ||
-    active === input.ownerDocument.body ||
-    input.closest('[role="dialog"]')?.contains(active)
-  ) {
-    input.focus();
-=======
-  const active = input.ownerDocument.activeElement;
   const dialog = input.closest<HTMLElement>('[role="dialog"]');
-  if (active === null || active === input.ownerDocument.body || dialog?.contains(active)) {
+  if (active === null || active === doc.body || dialog?.contains(active)) {
     (input.disabled ? dialog : input)?.focus();
->>>>>>> 48308f146c
+    // The dialog can queue a refocus after the next view takes over if focus stays on the body.
+    if (!input.disabled && doc.activeElement === doc.body) dialog?.focus();
   }
 }
 

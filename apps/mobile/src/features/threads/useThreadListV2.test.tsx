@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { createThreadListEnvironmentsAtom } from "../../state/thread-list-environments";
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
+import { useRunsByEnvironment } from "../runs/useEnvironmentRuns";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import { buildThreadListV2ListItems, threadListV2ListItemsAreEqual } from "./threadListV2";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
@@ -23,7 +24,7 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: undefined }));
 vi.mock("../runs/useEnvironmentRuns", () => {
   const noRuns = new Map();
-  return { useRunsByEnvironment: () => noRuns };
+  return { useRunsByEnvironment: vi.fn(() => noRuns) };
 });
 
 it("reuses a large thread list across tab renders and updates when its inputs change", async () => {
@@ -527,6 +528,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
   let latest: ReturnType<typeof useThreadListV2> | undefined;
   function Probe(props: {
     readonly workingShelfEnabled: boolean;
+    readonly showFolders?: boolean;
     readonly environmentId: EnvironmentId | null;
     readonly searchQuery: string;
     readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -549,6 +551,20 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       pendingOrder: null,
       shelfPreferencesLoaded: true,
       workingShelfEnabled: props.workingShelfEnabled,
+      projectFolders: props.showFolders
+        ? {
+            groups: [
+              {
+                key: "online-project",
+                memberProjectRefs: [
+                  { environmentId: onlineEnvId, projectId: threads[1]!.projectId },
+                ],
+              },
+            ],
+            collapsedKeys: new Set(),
+            showAllKeys: new Set(),
+          }
+        : null,
       workingShelfExpanded: false,
       snoozedShelfExpanded: true,
       settledShelfExpanded: true,
@@ -584,6 +600,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       </RegistryContext>,
     ),
   );
+  expect(useRunsByEnvironment).toHaveBeenLastCalledWith([onlineEnvId, offlineEnvId]);
   expect(reorderFlags()).toEqual({
     "single-pinned": true,
     "online-active": false,
@@ -613,6 +630,26 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
     "online-snoozed": false,
     "offline-active": false,
   });
+
+  await act(async () =>
+    root.render(
+      <RegistryContext value={registry}>
+        <Probe
+          workingShelfEnabled={false}
+          showFolders
+          environmentId={null}
+          searchQuery=""
+          pinReorderEnvironmentIds={onlineOnly}
+          activeReorderEnvironmentIds={onlineOnly}
+        />
+      </RegistryContext>,
+    ),
+  );
+  const onlineFolderRow = latest!.items.find(
+    (entry) => entry.type === "v2-thread" && entry.item.thread.id === "online-active",
+  );
+  expect(onlineFolderRow).toMatchObject({ item: { variant: "folder" }, reorderSupported: false });
+  expect(reorderFlags()["single-pinned"]).toBe(true);
 
   // Filtered to offline host with working shelf on: online single-pin reconnect does not rebuild items.
   await act(async () =>

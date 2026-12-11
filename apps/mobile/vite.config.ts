@@ -55,13 +55,7 @@ const reactTests = [
   "src/features/threads/useThreadListV2.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
-<<<<<<< HEAD
-  "src/features/connection/LinkedEnvironmentsSection.test.tsx",
   "src/features/jarvis/JarvisHomeEntry.test.tsx",
-||||||| 163c174803
-  "src/features/connection/LinkedEnvironmentsSection.test.tsx",
-=======
->>>>>>> 48308f146c
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",

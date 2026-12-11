@@ -232,17 +232,15 @@ export function useThreadActionMenu(input: {
         }
         return;
       }
-<<<<<<< HEAD
       const pairAction = pairActionOfMenuId(action);
       if (pairAction !== null) {
         await pairControls.run(pairAction);
-||||||| 163c174803
-=======
+        return;
+      }
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
->>>>>>> 48308f146c
         return;
       }
       const reportFailure = async (

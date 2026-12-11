@@ -1,4 +1,5 @@
 import {
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   OrchestrationMessageContext,
@@ -13,15 +14,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildMessageContext,
-<<<<<<< HEAD
-  composerContextImportLookupIds,
   environmentContextRecord,
-  isSameComposerContextPayload,
-||||||| 163c174803
-  composerContextImportLookupIds,
-  isSameComposerContextPayload,
-=======
->>>>>>> 48308f146c
   previewAnnotationContextRecord,
   previewAnnotationFromRecord,
   previewAnnotationTargetText,
@@ -242,29 +235,6 @@ describe("composerContextRecords", () => {
       ),
     ).toMatchObject({ attachmentId: "persisted-file", contextId: "file_local-file" });
   });
-<<<<<<< HEAD
-  it("does not bind an annotation screenshot to a same-ID file", () => {
-    const context = buildMessageContext({
-      terminalContexts: [],
-      reviewComments: [],
-      previewAnnotations: [annotation],
-      attachments: [
-        {
-          attachment: {
-            type: "file",
-            id: annotation.id,
-            name: "notes.txt",
-            mimeType: "text/plain",
-            sizeBytes: 1,
-            file: null,
-          },
-          attachmentId: "uploaded-file",
-        },
-      ],
-    })!;
-    expect(context.records.map((record) => record.kind)).toEqual(["preview-annotation", "file"]);
-    expect(context.records[0]).not.toHaveProperty("screenshotContextId");
-  });
   it("sends a note's record with the other records and its files after the draft's own", () => {
     const note = {
       version: 1 as const,
@@ -309,73 +279,6 @@ describe("composerContextRecords", () => {
     ]);
     expect(decodeMessageContext(context).records[0]).toEqual(note);
   });
-  it.each(["x", "terminal_x"])(
-    "preserves canonical terminal IDs across repeated imports: %s",
-    (id) => {
-      const threadId = ThreadId.make("t1");
-      const record = terminalContextRecord({
-        id,
-        threadId,
-        terminalId: "default",
-        terminalLabel: "Terminal",
-        lineStart: 1,
-        lineEnd: 1,
-        text: "output",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      });
-      const restored = terminalContextRecord(terminalContextDraftFromRecord(record, threadId));
-      expect(restored).toEqual(record);
-      expect(terminalContextRecord(terminalContextDraftFromRecord(restored, threadId))).toEqual(
-        record,
-      );
-    },
-  );
-||||||| 163c174803
-  it("does not bind an annotation screenshot to a same-ID file", () => {
-    const context = buildMessageContext({
-      terminalContexts: [],
-      reviewComments: [],
-      previewAnnotations: [annotation],
-      attachments: [
-        {
-          attachment: {
-            type: "file",
-            id: annotation.id,
-            name: "notes.txt",
-            mimeType: "text/plain",
-            sizeBytes: 1,
-            file: null,
-          },
-          attachmentId: "uploaded-file",
-        },
-      ],
-    })!;
-    expect(context.records.map((record) => record.kind)).toEqual(["preview-annotation", "file"]);
-    expect(context.records[0]).not.toHaveProperty("screenshotContextId");
-  });
-  it.each(["x", "terminal_x"])(
-    "preserves canonical terminal IDs across repeated imports: %s",
-    (id) => {
-      const threadId = ThreadId.make("t1");
-      const record = terminalContextRecord({
-        id,
-        threadId,
-        terminalId: "default",
-        terminalLabel: "Terminal",
-        lineStart: 1,
-        lineEnd: 1,
-        text: "output",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      });
-      const restored = terminalContextRecord(terminalContextDraftFromRecord(record, threadId));
-      expect(restored).toEqual(record);
-      expect(terminalContextRecord(terminalContextDraftFromRecord(restored, threadId))).toEqual(
-        record,
-      );
-    },
-  );
-=======
->>>>>>> 48308f146c
   it("scopes colliding producer ids and links the annotation to its screenshot record", () => {
     const id = "same.id:1";
     const context = buildMessageContext({

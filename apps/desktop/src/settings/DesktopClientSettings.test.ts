@@ -71,15 +71,7 @@ const clientSettings: ClientSettings = {
   timestampFormat: "24-hour",
   wordWrap: true,
 };
-<<<<<<< HEAD
 
-const encodeClientSettings = Schema.encodeEffect(ClientSettingsSchema);
-const decodeClientSettingsJson = Schema.decodeEffect(Schema.fromJsonString(ClientSettingsSchema));
-||||||| 163c174803
-
-const decodeClientSettingsJson = Schema.decodeEffect(Schema.fromJsonString(ClientSettingsSchema));
-=======
->>>>>>> 48308f146c
 function layer(baseDir: string) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
@@ -194,7 +186,6 @@ describe("DesktopClientSettings", () => {
     ),
   );
 
-<<<<<<< HEAD
   it.effect.each([
     { label: "maps a stored projects layout to folders on", keep: undefined, folders: true },
     { label: "keeps a stored folders choice over the layout", keep: false, folders: false },
@@ -204,10 +195,9 @@ describe("DesktopClientSettings", () => {
         const environment = yield* DesktopEnvironment.DesktopEnvironment;
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        const { boringSidebarEnabled: _unstored, ...encoded } =
-          yield* encodeClientSettings(clientSettings);
         const stored = {
-          ...encoded,
+          timestampFormat: "24-hour",
+          sidebarThreadSortOrder: "created_at",
           ...(keep === undefined ? {} : { boringSidebarEnabled: keep }),
           sidebarLayout: "projects",
           sidebarNeedsYouFirst: true,
@@ -236,30 +226,6 @@ describe("DesktopClientSettings", () => {
     ),
   );
 
-  it.effect.each([
-    { label: "malformed JSON", contents: "{not-json" },
-    { label: "invalid legacy settings", contents: '{"settings":{"fontSizeCode":"large"}}' },
-  ])("reports $label without treating the settings file as absent", (document) =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(environment.clientSettingsPath, document.contents);
-||||||| 163c174803
-  it.effect.each([
-    { label: "malformed JSON", contents: "{not-json" },
-    { label: "invalid legacy settings", contents: '{"settings":{"fontSizeCode":"large"}}' },
-  ])("reports $label without treating the settings file as absent", (document) =>
-    withClientSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopClientSettings.DesktopClientSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(environment.clientSettingsPath, document.contents);
-=======
   it.effect.each([{ label: "malformed JSON", contents: "{not-json" }])(
     "reports $label without treating the settings file as absent",
     (document) =>
@@ -270,7 +236,6 @@ describe("DesktopClientSettings", () => {
           const settings = yield* DesktopClientSettings.DesktopClientSettings;
           yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
           yield* fileSystem.writeFileString(environment.clientSettingsPath, document.contents);
->>>>>>> 48308f146c
 
           const error = yield* settings.get.pipe(Effect.flip);
           assert.instanceOf(error, DesktopClientSettings.DesktopClientSettingsReadError);

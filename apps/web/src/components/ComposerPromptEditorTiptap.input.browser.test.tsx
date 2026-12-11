@@ -1,55 +1,18 @@
-import type { ComposerFileAttachment } from "../composerDraftStore";
+import { type ComposerFileAttachment } from "../composerDraftStore";
 import { formatInlineContextReference } from "../lib/composerContextReferences";
 import { fileContextReference } from "../lib/composerContextRecords";
-import { type NoteChipRef, noteContextId, noteContextReference } from "../lib/noteContext";
 import {
   reconcileAttachmentContextReferences,
   type RetainedContextPayloads,
   useRetainedContextPayloads,
 } from "./chat/composerContextUndo";
-
-<<<<<<< HEAD
-import {
-  ComposerContextId,
-  type ComposerContextRecord,
-  EnvironmentId,
-  ProjectId,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-||||||| 163c174803
-import {
-  ComposerContextId,
-  type ComposerContextRecord,
-  EnvironmentId,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  encodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-=======
-import { type ServerProviderSkill } from "@t3tools/contracts";
->>>>>>> 48308f146c
-import type { Editor } from "@tiptap/core";
+import { type ServerProviderSkill, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { type Editor } from "@tiptap/core";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-<<<<<<< HEAD
-import { cdp, page, userEvent } from "vite-plus/test/browser";
-||||||| 163c174803
-import { cdp, userEvent } from "vite-plus/test/browser";
-=======
-import { userEvent } from "vite-plus/test/browser";
->>>>>>> 48308f146c
-
+import { userEvent, page } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
-
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -58,6 +21,7 @@ import {
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
+import { type NoteChipRef, noteContextId, noteContextReference } from "../lib/noteContext";
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -341,28 +305,10 @@ it.each([true])(
   },
 );
 
-<<<<<<< HEAD
-it.each([
-  { code: "echo @prod.ts next", from: 14, to: 19, expected: "echo @prod.ts( next)" },
-  { code: "echo next @prod.ts", from: 1, to: 11, expected: "(echo next )@prod.ts" },
-])(
-  "wraps selected code next to a literal mention in $code",
-  async ({ code, from, to, expected }) => {
-    await using screen = await mountEditor(`\`\`\`\n${code}\n\`\`\``);
-||||||| 163c174803
-it.each([
-  { code: "echo @prod next", from: 11, to: 16, expected: "echo @prod( next)" },
-  { code: "echo next @prod", from: 1, to: 11, expected: "(echo next )@prod" },
-])(
-  "wraps selected code next to a literal mention in $code",
-  async ({ code, from, to, expected }) => {
-    await using screen = await mountEditor(`\`\`\`\n${code}\n\`\`\``);
-=======
 it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
   "replaces or surrounds selected text: %j",
   async ({ richText, composing, text, expected }) => {
     await using screen = await mountEditor("word", richText);
->>>>>>> 48308f146c
     const { editor } = screen;
     await act(async () => {
       editor.commands.setTextSelection({ from: 1, to: 5 });
@@ -373,178 +319,11 @@ it.each([{ richText: true, composing: false, text: "*", expected: "*word*" }])(
   },
 );
 
-<<<<<<< HEAD
-it.each([
-  { richText: true, composing: true, text: '"', expected: '"' },
-  { richText: true, composing: false, text: "*", expected: "*word*" },
-  { richText: false, composing: false, text: "*", expected: "*" },
-])("replaces or surrounds selected text: %j", async ({ richText, composing, text, expected }) => {
-  await using screen = await mountEditor("word", richText);
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.setTextSelection({ from: 1, to: 5 });
-    if (composing) editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
-    typeText(editor, 1, 5, text);
-  });
-  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
-});
-
-it("keeps replacement behavior at a prose mention boundary", async () => {
-  await using screen = await mountEditor("echo @prod.ts next");
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.setTextSelection({ from: 7, to: 12 });
-    typeText(editor, 7, 12, "(");
-  });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("echo @prod.ts(");
-});
-
-it.each([
-  { value: "Open @./src/app.ts now", chips: 1 },
-  { value: "Open @prod now", chips: 0 },
-])("renders $chips file chips for $value", async ({ value, chips }) => {
-  await using screen = await mountEditor(value);
-  await vi.waitFor(() =>
-    expect(screen.container.querySelectorAll("[data-composer-mention-chip]")).toHaveLength(chips),
-  );
-  expect(serializeEditorDoc(screen.editor.state.doc).value).toBe(value);
-});
-
-// CDP drives Chrome's own IME path, which skips deleting a range bounded by an uneditable chip.
-describe("an IME composition over a selection with a chip", () => {
-  const chip = "[Seed · 2](t3-context://v1/thread/thread_seed)";
-  it.each([
-    { range: "text and the chip after it", anchor: 1, head: 6, composed: `あ ${chip} RIGHT` },
-    { range: "a chip and the text after it", anchor: 5, head: 7, composed: `LEFTあ${chip} RIGHT` },
-    {
-      range: "a chip and the text after it, backward",
-      anchor: 14,
-      head: 7,
-      composed: `LEFT${chip} あ`,
-    },
-  ])("replaces $range as typing would", async ({ anchor, head, composed }) => {
-    const value = `LEFT${chip} ${chip} RIGHT`;
-    await using screen = await mountEditor(`LEFT${chip} ${chip} `);
-    const { editor } = screen;
-    await act(async () => {
-      editor.commands.focus("end");
-    });
-    await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-    await userEvent.keyboard("RIGHT");
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
-    await act(async () => {
-      editor.commands.setTextSelection({ from: anchor, to: head });
-    });
-    await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-    const session = cdp();
-    for (const text of ["u", "u3", "u30", "u304", "u3042"]) {
-      await session.send("Input.imeSetComposition", {
-        text,
-        selectionStart: text.length,
-        selectionEnd: text.length,
-      });
-    }
-    await session.send("Input.insertText", { text: "あ" });
-    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(composed));
-    await act(async () => {
-      editor.commands.undo();
-    });
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
-    expect(editor.state.selection.toJSON()).toEqual({ type: "text", anchor, head });
-  });
-});
-
-it.each([
-  { at: "inside bold", selection: 5, composed: "**bo漢ld** after", bold: ["bo漢ld"] },
-  {
-    at: "over the opening markers",
-    selection: { from: 1, to: 3 },
-    composed: "漢bold** after",
-    bold: [],
-||||||| 163c174803
-it.each([
-  { richText: true, composing: true, text: '"', expected: '"' },
-  { richText: true, composing: false, text: "*", expected: "*word*" },
-  { richText: false, composing: false, text: "*", expected: "*" },
-])("replaces or surrounds selected text: %j", async ({ richText, composing, text, expected }) => {
-  await using screen = await mountEditor("word", richText);
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.setTextSelection({ from: 1, to: 5 });
-    if (composing) editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
-    typeText(editor, 1, 5, text);
-  });
-  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
-});
-
-it("keeps replacement behavior at a prose mention boundary", async () => {
-  await using screen = await mountEditor("echo @prod next");
-  const { editor } = screen;
-  await act(async () => {
-    editor.commands.setTextSelection({ from: 7, to: 12 });
-    typeText(editor, 7, 12, "(");
-  });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("echo @prod(");
-});
-
-// CDP drives Chrome's own IME path, which skips deleting a range bounded by an uneditable chip.
-describe("an IME composition over a selection with a chip", () => {
-  const chip = "[Seed · 2](t3-context://v1/thread/thread_seed)";
-  it.each([
-    { range: "text and the chip after it", anchor: 1, head: 6, composed: `あ ${chip} RIGHT` },
-    { range: "a chip and the text after it", anchor: 5, head: 7, composed: `LEFTあ${chip} RIGHT` },
-    {
-      range: "a chip and the text after it, backward",
-      anchor: 14,
-      head: 7,
-      composed: `LEFT${chip} あ`,
-    },
-  ])("replaces $range as typing would", async ({ anchor, head, composed }) => {
-    const value = `LEFT${chip} ${chip} RIGHT`;
-    await using screen = await mountEditor(`LEFT${chip} ${chip} `);
-    const { editor } = screen;
-    await act(async () => {
-      editor.commands.focus("end");
-    });
-    await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-    await userEvent.keyboard("RIGHT");
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
-    await act(async () => {
-      editor.commands.setTextSelection({ from: anchor, to: head });
-    });
-    await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
-    const session = cdp();
-    for (const text of ["u", "u3", "u30", "u304", "u3042"]) {
-      await session.send("Input.imeSetComposition", {
-        text,
-        selectionStart: text.length,
-        selectionEnd: text.length,
-      });
-    }
-    await session.send("Input.insertText", { text: "あ" });
-    await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(composed));
-    await act(async () => {
-      editor.commands.undo();
-    });
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
-    expect(editor.state.selection.toJSON()).toEqual({ type: "text", anchor, head });
-  });
-});
-
-it.each([
-  { at: "inside bold", selection: 5, composed: "**bo漢ld** after", bold: ["bo漢ld"] },
-  {
-    at: "over the opening markers",
-    selection: { from: 1, to: 3 },
-    composed: "漢bold** after",
-    bold: [],
-=======
 it.each(["Check why __init__ is called twice"])(
   "restores the typed underscores of the draft %j",
   async (value) => {
     await using screen = await mountEditor(value);
     expect(screen.editor.state.doc.textContent).toBe(value);
->>>>>>> 48308f146c
   },
 );
 
@@ -979,52 +758,16 @@ it.each([true])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
-<<<<<<< HEAD
 
-it.each(["other field", "document body"])(
-  "does not reclaim focus when it moves away during dictation and ends on the %s",
-  async (focusTarget) => {
-    const ui = (disabled: boolean) => (
-      <>
-        <Composer value="Draft" richTextEnabled skills={[]} disabled={disabled} />
-        <input aria-label="Other field" />
-      </>
-    );
-    await using screen = await render(ui(false));
-    const editor = editorIn(screen.container);
-    await act(() => editor.view.focus());
-    await screen.rerender(ui(true));
-    const other = screen.container.querySelector("input")!;
-    other.focus();
-    await vi.waitFor(() => expect(document.activeElement).toBe(other));
-    if (focusTarget === "document body") other.blur();
-    await screen.rerender(ui(false));
-    await vi.waitFor(() =>
-      expect(document.activeElement).toBe(focusTarget === "document body" ? document.body : other),
-    );
-  },
-);
-
-it("lets a one-line placeholder's button take clicks and passes the rest to the editor", async () => {
-  const onClick = vi.fn();
-  await using screen = await render(
-    <Composer
-      value=""
-      richTextEnabled
-      skills={[]}
-      placeholder="Run the tests"
-      placeholderSuffix={
-        <button type="button" className="pointer-events-auto" onClick={onClick}>
-          Tab
-        </button>
-      }
-    />,
+it.each([
+  { value: "Open @./src/app.ts now", chips: 1 },
+  { value: "Open @prod now", chips: 0 },
+])("renders $chips file chips for $value", async ({ value, chips }) => {
+  await using screen = await mountEditor(value);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelectorAll("[data-composer-mention-chip]")).toHaveLength(chips),
   );
-  const editor = editorIn(screen.container);
-  await userEvent.click(editor.view.dom, { position: { x: 12, y: 12 } });
-  await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
-  await userEvent.click(screen.getByRole("button", { name: "Tab" }));
-  expect(onClick).toHaveBeenCalledOnce();
+  expect(serializeEditorDoc(screen.editor.state.doc).value).toBe(value);
 });
 
 describe("a note chip in the editor", () => {
@@ -1114,52 +857,3 @@ describe("a note chip in the editor", () => {
     expect(screen.container.querySelector('[data-slot="preview-card-trigger"]')).toBeNull();
   });
 });
-||||||| 163c174803
-
-it.each(["other field", "document body"])(
-  "does not reclaim focus when it moves away during dictation and ends on the %s",
-  async (focusTarget) => {
-    const ui = (disabled: boolean) => (
-      <>
-        <Composer value="Draft" richTextEnabled skills={[]} disabled={disabled} />
-        <input aria-label="Other field" />
-      </>
-    );
-    await using screen = await render(ui(false));
-    const editor = editorIn(screen.container);
-    await act(() => editor.view.focus());
-    await screen.rerender(ui(true));
-    const other = screen.container.querySelector("input")!;
-    other.focus();
-    await vi.waitFor(() => expect(document.activeElement).toBe(other));
-    if (focusTarget === "document body") other.blur();
-    await screen.rerender(ui(false));
-    await vi.waitFor(() =>
-      expect(document.activeElement).toBe(focusTarget === "document body" ? document.body : other),
-    );
-  },
-);
-
-it("lets a one-line placeholder's button take clicks and passes the rest to the editor", async () => {
-  const onClick = vi.fn();
-  await using screen = await render(
-    <Composer
-      value=""
-      richTextEnabled
-      skills={[]}
-      placeholder="Run the tests"
-      placeholderSuffix={
-        <button type="button" className="pointer-events-auto" onClick={onClick}>
-          Tab
-        </button>
-      }
-    />,
-  );
-  const editor = editorIn(screen.container);
-  await userEvent.click(editor.view.dom, { position: { x: 12, y: 12 } });
-  await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
-  await userEvent.click(screen.getByRole("button", { name: "Tab" }));
-  expect(onClick).toHaveBeenCalledOnce();
-});
-=======
->>>>>>> 48308f146c

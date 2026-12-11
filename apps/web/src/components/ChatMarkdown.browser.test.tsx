@@ -1,54 +1,40 @@
-<<<<<<< HEAD
-import { MISSING_FILE_ACCESS_MESSAGE } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-||||||| 163c174803
-import { MISSING_FILE_ACCESS_MESSAGE } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-=======
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { readAloudText } from "@t3tools/shared/read-aloud";
-import { AsyncResult } from "effect/reactivity";
->>>>>>> 48308f146c
+import { AsyncResult, Atom } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-
 import { act, render } from "../../test/render";
 import "../index.css";
-
 import { filesystemEnvironment } from "../state/filesystem";
-<<<<<<< HEAD
-import { environmentThreadDetails } from "../state/threads";
-import { useConfirmBlockMode } from "./chat/confirmBlock/useConfirmBlockMode";
-import { useComposerDraftStore } from "../composerDraftStore";
-import {
-  hostRightPanel,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
-import type { MarkdownExtensions } from "../markdown/wordsHast";
-||||||| 163c174803
-import {
-  hostRightPanel,
-  selectActiveRightPanelSurface,
-  useRightPanelStore,
-} from "../rightPanelStore";
-import type { MarkdownExtensions } from "../markdown/wordsHast";
-=======
 import { useRightPanelStore } from "../rightPanelStore";
->>>>>>> 48308f146c
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
+import ChatMarkdown from "./ChatMarkdown";
+import {
+  chatMarkdownClipboardPayload,
+  serializeRenderedMarkdownFragment,
+} from "../markdown-clipboard";
+import { readAloudController } from "../speech/readAloud";
+import {
+  jumpReadAloudOnClick,
+  readAloudHighlightRoot,
+  readAloudSourceAt,
+} from "../speech/readAloudHighlight";
+import { environmentThreadDetails } from "../state/threads";
+import { useConfirmBlockMode } from "./chat/confirmBlock/useConfirmBlockMode";
+import { useComposerDraftStore } from "../composerDraftStore";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
   filesystemMetadata: vi.fn(),
 }));
+
 const parsedSources = vi.hoisted(() => [] as string[]);
+
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
+
 vi.mock(import("../useNativeFileDrag"), async (original) => {
   const actual = await original();
   return {
@@ -58,6 +44,7 @@ vi.mock(import("../useNativeFileDrag"), async (original) => {
     },
   };
 });
+
 vi.mock(import("../markdown/wordsHast"), async (original) => {
   const actual = await original();
   return {
@@ -102,6 +89,7 @@ vi.mock(import("../state/server"), async (original) => {
     },
   };
 });
+
 vi.mock(import("../state/session"), async (original) => {
   const { AuthStandardClientScopes } = await import("@t3tools/contracts");
   const granted = new Set<string>(AuthStandardClientScopes);
@@ -113,7 +101,9 @@ vi.mock(import("../state/session"), async (original) => {
     readEnvironmentScope: hasScope as never,
   };
 });
+
 const deniedEnvironmentId = vi.hoisted(() => "denied-environment");
+
 vi.mock(import("../state/filesystem"), async (original) => {
   const actual = await original();
   return {
@@ -124,7 +114,9 @@ vi.mock(import("../state/filesystem"), async (original) => {
         : actual.useFilesystemReadAccess(environmentId)) as never,
   };
 });
+
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
@@ -135,13 +127,16 @@ vi.mock(import("../state/entities"), async (original) => {
     }) as never,
   };
 });
+
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
+
 const { renderDiagram } = vi.hoisted(() => ({
   renderDiagram: vi.fn<(source: string) => Promise<string> | undefined>(),
 }));
+
 // Control rendering latency without running Mermaid layout.
 vi.mock(import("./chat/MermaidDiagram"), async (original) => {
   const { use } = await import("react");
@@ -158,6 +153,7 @@ const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
   listeners: new Set<() => void>(),
 }));
+
 vi.mock(import("../hooks/useTheme"), async (original) => {
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
@@ -171,6 +167,7 @@ vi.mock(import("../hooks/useTheme"), async (original) => {
 });
 
 const settingsOverrides = vi.hoisted(() => ({ mathRenderingEnabled: false }));
+
 vi.mock(import("../hooks/useSettings"), async (original) => {
   const actual = await original();
   type Settings = ReturnType<typeof actual.getClientSettings>;
@@ -185,10 +182,12 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
 const readAloudWords = vi.hoisted(() => ({
   emit: (_word: { start: number; end: number } | null) => {},
 }));
+
 // Words for formulas, as Speech Rule Engine says them, when a test renders math.
 const readAloudMath = vi.hoisted(() => ({
   words: undefined as ((tex: string) => string | undefined) | undefined,
 }));
+
 vi.mock(import("../speech/readAloud"), async () => {
   const { createReadAloudController } = await import("@t3tools/client-runtime/read-aloud");
   return {
@@ -214,18 +213,6 @@ vi.mock(import("../speech/readAloud"), async () => {
     ),
   };
 });
-
-import ChatMarkdown from "./ChatMarkdown";
-import {
-  chatMarkdownClipboardPayload,
-  serializeRenderedMarkdownFragment,
-} from "../markdown-clipboard";
-import { readAloudController } from "../speech/readAloud";
-import {
-  jumpReadAloudOnClick,
-  readAloudHighlightRoot,
-  readAloudSourceAt,
-} from "../speech/readAloudHighlight";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
@@ -551,6 +538,22 @@ describe("Markdown fence previews", () => {
 });
 
 describe("ChatMarkdown favicon privacy", () => {
+  it("suppresses private link images while preserving public links across updates", async () => {
+    setup();
+    const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
+    await using screen = await render(markdown("https://example.com"));
+    const { container, rerender } = screen;
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com");
+    for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
+      await rerender(markdown(url));
+      expect(container.querySelectorAll("img")).toHaveLength(0);
+    }
+    await rerender(markdown("https://example.com"));
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com");
+    await rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+    expect(container.querySelector("a svg")).not.toBeNull();
+  });
   it("renders no image for an external link, only a local icon", async () => {
     setup();
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
@@ -1043,6 +1046,50 @@ describe("ChatMarkdown copy of file link labels", () => {
     };
     expect(label(link)).toBe(url);
   });
+});
+
+describe("ChatMarkdown copy of line breaks", () => {
+  it.each([{ text: "first line\nsecond line", user: true }])(
+    "copies each line break once: $text",
+    async ({ text, user }) => {
+      setup();
+      await using screen = await renderText(
+        text,
+        user
+          ? {
+              className: "user-message-markdown",
+              lineBreaks: true,
+              parseRawHtml: false,
+              extensions: { userMessage: true, leadingWhitespace: true },
+            }
+          : undefined,
+      );
+      const range = document.createRange();
+      range.selectNodeContents(screen.container);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+
+      expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
+    },
+  );
+});
+
+it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
+  settingsOverrides.mathRenderingEnabled = true;
+  const markdown = "- alpha $x$ x";
+  await using _screen = await render(
+    <div ref={readAloudHighlightRoot("reply")}>
+      <ChatMarkdown cwd={undefined} text={markdown} />
+    </div>,
+  );
+  const item = document.querySelector("li")!;
+  const last = [...item.childNodes].findLast(
+    (node) => node instanceof Text && node.data.includes("x"),
+  );
+  expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
+    markdown.lastIndexOf("x"),
+  );
 });
 
 describe("ChatMarkdown remote media", () => {
@@ -1551,48 +1598,4 @@ describe("confirm block", () => {
     expect(items.map((item) => item.getAttribute("value"))).toEqual([null, "3"]);
     expect(getComputedStyle(items[0]!.parentElement!).listStyleType).toBe("decimal");
   });
-});
-
-describe("ChatMarkdown copy of line breaks", () => {
-  it.each([{ text: "first line\nsecond line", user: true }])(
-    "copies each line break once: $text",
-    async ({ text, user }) => {
-      setup();
-      await using screen = await renderText(
-        text,
-        user
-          ? {
-              className: "user-message-markdown",
-              lineBreaks: true,
-              parseRawHtml: false,
-              extensions: { userMessage: true, leadingWhitespace: true },
-            }
-          : undefined,
-      );
-      const range = document.createRange();
-      range.selectNodeContents(screen.container);
-      const selection = window.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-
-      expect(chatMarkdownClipboardPayload(selection)?.text).toBe("first line\nsecond line");
-    },
-  );
-});
-
-it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
-  settingsOverrides.mathRenderingEnabled = true;
-  const markdown = "- alpha $x$ x";
-  await using _screen = await render(
-    <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
-  );
-  const item = document.querySelector("li")!;
-  const last = [...item.childNodes].findLast(
-    (node) => node instanceof Text && node.data.includes("x"),
-  );
-  expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
-    markdown.lastIndexOf("x"),
-  );
 });

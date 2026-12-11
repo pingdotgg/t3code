@@ -8,18 +8,12 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-<<<<<<< HEAD
 import { toastManager } from "../ui/toast";
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-||||||| 163c174803
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
-=======
 import {
   DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
->>>>>>> 48308f146c
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { isMacPlatform } from "../../lib/utils";
 import {
@@ -47,71 +41,6 @@ function Harness({ input, ready }: { input: StashInput; ready?: (api: StashApi) 
   ready?.(api);
   return null;
 }
-
-<<<<<<< HEAD
-it("keeps the draft when stashing while a pasted image is still compressing", async () => {
-  const target = DraftId.make("stash-preparing-image");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  addPreparingComposerImages(target, [
-    {
-      id: "pasted",
-      name: "shot.png",
-      file: new File(["png"], "shot.png", { type: "image/png" }),
-      hidden: false,
-    },
-  ]);
-  using _preparing = {
-    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["pasted"])),
-  };
-  const environmentId = EnvironmentId.make("stash-env");
-  const promptRef = { current: "Describe this screenshot" };
-  const input = {
-    environmentId,
-    composerDraftTarget: target,
-    promptRef,
-    readAttachmentDraft: () => ({ images: [], files: [] }),
-    readTerminalContexts: () => [],
-    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-thread") },
-    projectSelectionRequired: false,
-    pendingUserInputs: [],
-    activePendingProgress: null,
-    prompt: promptRef.current,
-    composerMenuOpen: false,
-    isComposerCollapsedMobile: false,
-    composerPreviewAnnotations: [],
-    composerReviewComments: [],
-    composerThreadContexts: [],
-    attachmentTargetKey: target,
-    isComposerDraftTargetOpen: () => true,
-    composerEditorRef: { current: null },
-    isRevertingCheckpoint: () => false,
-    pendingThreadImportsRef: { current: new Map() },
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
-    importContextRecords: () => new Map(),
-    expandMobileComposer: vi.fn(),
-  } satisfies StashInput;
-  await using _screen = await render(<Harness input={input} />);
-
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  await act(() => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
-    );
-  });
-
-  expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(promptRef.current).toBe("Describe this screenshot");
-  expect(countPreparingComposerImages(target)).toBe(1);
-});
 
 it("refuses a Slack stash while an agent question is open and keeps the entry", async () => {
   const target = DraftId.make("stash-slack-question");
@@ -198,203 +127,6 @@ it("refuses a Slack stash while an agent question is open and keeps the entry", 
   usePromptStashStore.getState().takeEntry("stash-slack");
 });
 
-it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
-  const target = DraftId.make("stash-side-chat");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const environmentId = EnvironmentId.make("stash-env");
-  const promptRef = { current: "Side chat question" };
-  const input = {
-    environmentId,
-    composerDraftTarget: target,
-    promptRef,
-    readAttachmentDraft: () => ({ images: [], files: [] }),
-    readTerminalContexts: () => [],
-    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-side-thread") },
-    projectSelectionRequired: false,
-    pendingUserInputs: [],
-    activePendingProgress: null,
-    prompt: promptRef.current,
-    composerMenuOpen: false,
-    isComposerCollapsedMobile: false,
-    composerPreviewAnnotations: [],
-    composerReviewComments: [],
-    composerThreadContexts: [],
-    attachmentTargetKey: target,
-    isComposerDraftTargetOpen: () => true,
-    composerEditorRef: { current: null },
-    isRevertingCheckpoint: () => false,
-    pendingThreadImportsRef: { current: new Map() },
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
-    importContextRecords: () => new Map(),
-    expandMobileComposer: vi.fn(),
-  } satisfies StashInput;
-  // SideThreadPane renders an on-screen side chat this way.
-  await using screen = await render(
-    <BackgroundThreadContext value>
-      <div data-side-chat-pane="stash-side-thread">
-        <textarea aria-label="Side chat composer" />
-        <Harness input={input} />
-      </div>
-    </BackgroundThreadContext>,
-  );
-
-  const composer = screen.container.querySelector("textarea")!;
-  composer.focus();
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
-  await act(() => {
-    composer.dispatchEvent(event);
-  });
-
-  expect(event.defaultPrevented).toBe(true);
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Side chat question",
-    ]);
-  });
-});
-
-||||||| 163c174803
-it("keeps the draft when stashing while a pasted image is still compressing", async () => {
-  const target = DraftId.make("stash-preparing-image");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  addPreparingComposerImages(target, [
-    {
-      id: "pasted",
-      name: "shot.png",
-      file: new File(["png"], "shot.png", { type: "image/png" }),
-      hidden: false,
-    },
-  ]);
-  using _preparing = {
-    [Symbol.dispose]: () => removePreparingComposerImages(target, new Set(["pasted"])),
-  };
-  const environmentId = EnvironmentId.make("stash-env");
-  const promptRef = { current: "Describe this screenshot" };
-  const input = {
-    environmentId,
-    composerDraftTarget: target,
-    promptRef,
-    readAttachmentDraft: () => ({ images: [], files: [] }),
-    readTerminalContexts: () => [],
-    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-thread") },
-    projectSelectionRequired: false,
-    pendingUserInputs: [],
-    activePendingProgress: null,
-    prompt: promptRef.current,
-    composerMenuOpen: false,
-    isComposerCollapsedMobile: false,
-    composerPreviewAnnotations: [],
-    composerReviewComments: [],
-    composerThreadContexts: [],
-    attachmentTargetKey: target,
-    isComposerDraftTargetOpen: () => true,
-    composerEditorRef: { current: null },
-    isRevertingCheckpoint: () => false,
-    pendingThreadImportsRef: { current: new Map() },
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
-    importContextRecords: () => new Map(),
-    expandMobileComposer: vi.fn(),
-  } satisfies StashInput;
-  await using _screen = await render(<Harness input={input} />);
-
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  await act(() => {
-    window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
-    );
-  });
-
-  expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(promptRef.current).toBe("Describe this screenshot");
-  expect(countPreparingComposerImages(target)).toBe(1);
-});
-
-it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async () => {
-  const target = DraftId.make("stash-side-chat");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const environmentId = EnvironmentId.make("stash-env");
-  const promptRef = { current: "Side chat question" };
-  const input = {
-    environmentId,
-    composerDraftTarget: target,
-    promptRef,
-    readAttachmentDraft: () => ({ images: [], files: [] }),
-    readTerminalContexts: () => [],
-    routeThreadRef: { environmentId, threadId: ThreadId.make("stash-side-thread") },
-    projectSelectionRequired: false,
-    pendingUserInputs: [],
-    activePendingProgress: null,
-    prompt: promptRef.current,
-    composerMenuOpen: false,
-    isComposerCollapsedMobile: false,
-    composerPreviewAnnotations: [],
-    composerReviewComments: [],
-    composerThreadContexts: [],
-    attachmentTargetKey: target,
-    isComposerDraftTargetOpen: () => true,
-    composerEditorRef: { current: null },
-    isRevertingCheckpoint: () => false,
-    pendingThreadImportsRef: { current: new Map() },
-    setComposerCursor: vi.fn(),
-    setComposerTrigger: vi.fn(),
-    importContextRecords: () => new Map(),
-    expandMobileComposer: vi.fn(),
-  } satisfies StashInput;
-  // SideThreadPane renders an on-screen side chat this way.
-  await using screen = await render(
-    <BackgroundThreadContext value>
-      <div data-side-chat-pane="stash-side-thread">
-        <textarea aria-label="Side chat composer" />
-        <Harness input={input} />
-      </div>
-    </BackgroundThreadContext>,
-  );
-
-  const composer = screen.container.querySelector("textarea")!;
-  composer.focus();
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
-  await act(() => {
-    composer.dispatchEvent(event);
-  });
-
-  expect(event.defaultPrevented).toBe(true);
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Side chat question",
-    ]);
-  });
-});
-
-=======
->>>>>>> 48308f146c
 function queuedEditInput(
   target: ReturnType<typeof DraftId.make>,
   promptRef: { current: string },
@@ -498,7 +230,6 @@ it("restores a stashed code fragment with its first-line indentation", async () 
   expect(promptRef.current).toBe(original);
 });
 
-<<<<<<< HEAD
 it("a stashed Slack conversation travels with the prompt and comes back on restore", async () => {
   const target = DraftId.make("stash-slack-restore");
   using _draft = {
@@ -540,8 +271,8 @@ it("a stashed Slack conversation travels with the prompt and comes back on resto
   });
   expect(importContextRecords).toHaveBeenCalledWith([slack], null, target);
   expect(promptRef.current).toBe(original);
-||||||| 163c174803
-=======
+});
+
 function RestoreHarness({ input }: { input: StashInput }) {
   const { restoreStashEntryStable, stashQueue } = useComposerStash(input);
   return (
@@ -674,5 +405,4 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
       "Draft stashed from the composer",
     ]);
   });
->>>>>>> 48308f146c
 });

@@ -11,14 +11,8 @@ import type {
   ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
-<<<<<<< HEAD
 import { iter8PageAddress } from "@t3tools/shared/preview";
-import { AsyncResult } from "effect/reactivity";
-||||||| 163c174803
-import { AsyncResult } from "effect/reactivity";
-=======
 import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
->>>>>>> 48308f146c
 
 import { getClientSettings } from "../../hooks/useSettings";
 import {
@@ -48,15 +42,9 @@ import { environmentServerConfigsAtom } from "../../state/server";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
-<<<<<<< HEAD
- * over chat, or focusing an existing panel tab when the reveal is forced. An
- * iter8 page always docks, because its review controls exist only in the panel.
-||||||| 163c174803
- * over chat, or focusing an existing panel tab when the reveal is forced.
-=======
  * over chat unless the open panel already has the tab, or focusing an existing
- * panel tab when the reveal is forced.
->>>>>>> 48308f146c
+ * panel tab when the reveal is forced. An iter8 page always docks because the
+ * review controls live in the panel.
  */
 export function revealServerTabs(
   threadRef: ScopedThreadRef,
@@ -65,12 +53,10 @@ export function revealServerTabs(
 ): void {
   if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
   for (const session of sessions) {
-<<<<<<< HEAD
-    const surface = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-      );
+    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+    const surface = panel?.surfaces.find(
+      (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
+    );
     if (session.navStatus._tag !== "Idle" && iter8PageAddress(session.navStatus.url) !== null) {
       if (surface) useRightPanelStore.getState().revealSurface(threadRef, surface.id);
       else useRightPanelStore.getState().openBrowser(threadRef, session.tabId);
@@ -78,22 +64,6 @@ export function revealServerTabs(
     }
     const force = session.revealRequest?.force === true;
     if (!options.autoShowFloatingPreview && !force) continue;
-||||||| 163c174803
-    const force = session.revealRequest?.force === true;
-    if (!options.autoShowFloatingPreview && !force) continue;
-    const surface = useRightPanelStore
-      .getState()
-      .byThreadKey[scopedThreadKey(threadRef)]?.surfaces.find(
-        (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-      );
-=======
-    const force = session.revealRequest?.force === true;
-    if (!options.autoShowFloatingPreview && !force) continue;
-    const panel = useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
-    const surface = panel?.surfaces.find(
-      (surface) => surface.kind === "preview" && surface.resourceId === session.tabId,
-    );
->>>>>>> 48308f146c
     if (surface && force) {
       useRightPanelStore.getState().revealSurface(threadRef, surface.id);
     } else if (!surface || !panel?.isOpen) {

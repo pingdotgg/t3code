@@ -102,11 +102,6 @@ describe("renderCliShim", () => {
     expect(closedStdin.status).toBe(3);
   });
 
-<<<<<<< HEAD
-  it("keeps the install's RuCode home under sudo, unless one is set", () => {
-||||||| 163c174803
-  it("keeps the install's RuCode home under sudo, unless one is set", () => {
-=======
   // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
   // leaves both ignoring it on top of the TERM the shim ignores.
   it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
@@ -158,7 +153,6 @@ describe("renderCliShim", () => {
   });
 
   it("keeps the install's RuCode home under sudo, unless one is set", () => {
->>>>>>> 48308f146c
     const root = tempRoot();
     writeExecutable(NodePath.join(root, "app"), REPORTER);
     const shim = writeShim(root, {

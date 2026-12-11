@@ -158,7 +158,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
       resolvedTheme={props.resolvedTheme}
       isActive={props.activeItemId === item.id}
       descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-      onHighlight={props.onHighlightedItemChange}
+      onDescriptionDismissedChange={setDescriptionDismissed}
+      onPointerHighlight={onPointerHighlight}
       onSelect={props.onSelect}
     />
   );
@@ -268,7 +269,6 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-<<<<<<< HEAD
             {firstNoteIndex === -1 ? (
               <CommandGroup>{props.items.map(renderItem)}</CommandGroup>
             ) : (
@@ -279,53 +279,19 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   </CommandGroup>
                 )}
                 <CommandGroup>
-                  <CommandGroupLabel>{gt("Notes")}</CommandGroupLabel>
+                  <CommandGroupLabel>{gt`Notes`}</CommandGroupLabel>
                   {props.items.slice(firstNoteIndex, noteGroupEnd).map(renderItem)}
                 </CommandGroup>
                 {noteGroupEnd < props.items.length && (
                   <CommandGroup>
                     {props.items[noteGroupEnd]?.type === "path" && (
-                      <CommandGroupLabel>{gt("Files")}</CommandGroupLabel>
+                      <CommandGroupLabel>{gt`Files`}</CommandGroupLabel>
                     )}
                     {props.items.slice(noteGroupEnd).map(renderItem)}
                   </CommandGroup>
                 )}
               </>
             )}
-||||||| 163c174803
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onHighlight={props.onHighlightedItemChange}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
-=======
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onDescriptionDismissedChange={setDescriptionDismissed}
-                  onPointerHighlight={onPointerHighlight}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
->>>>>>> 48308f146c
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">

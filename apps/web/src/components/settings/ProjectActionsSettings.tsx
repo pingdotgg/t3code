@@ -1,22 +1,12 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-<<<<<<< HEAD
 import {
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type T3ProjectFileScript,
 } from "@t3tools/contracts";
-||||||| 163c174803
-import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { EnvironmentId, type T3ProjectFileScript } from "@t3tools/contracts";
-=======
-import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { scopedSettingsTargetMember } from "./scopedSettings";
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { EnvironmentId, type T3ProjectFileScript } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -55,7 +45,7 @@ import { useScopedSettingsWriteAllowed, useUpdateScopedSettings } from "./useSco
 export function ProjectActionsSettings() {
   const gt = useGT();
   return (
-    <SettingsSection id="project-actions" title={gt("Actions")}>
+    <SettingsSection id="project-actions" title={gt`Actions`}>
       <ProjectActionsEditor />
       <SuggestProjectActionsSetting />
     </SettingsSection>
@@ -182,13 +172,7 @@ function ProjectActionsEditor() {
   };
 
   return (
-<<<<<<< HEAD
     <>
-||||||| 163c174803
-    <SettingsSection id="project-actions" title={gt("Actions")}>
-=======
-    <SettingsSection id="project-actions" title={gt`Actions`}>
->>>>>>> 48308f146c
       <SettingsRow
         serverScoped
         settingKeys={["defaultProjectScripts"]}

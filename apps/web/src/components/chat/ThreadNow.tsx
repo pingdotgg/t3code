@@ -65,13 +65,10 @@ function ThreadNowLine({
       >
         {item.icon}
       </span>
-<<<<<<< HEAD
-      <span className={cn("min-w-0", wrap ? "flex-1 basis-40 wrap-anywhere" : "truncate")}>
-||||||| 163c174803
-      <span className="min-w-0 truncate">
-=======
-      <span ref={textRef} className="min-w-0 truncate">
->>>>>>> 48308f146c
+      <span
+        ref={textRef}
+        className={cn("min-w-0", wrap ? "flex-1 basis-40 wrap-anywhere" : "truncate")}
+      >
         {item.title}
         {item.description ? (
           <>
@@ -113,6 +110,7 @@ export function ThreadNow({
   attention,
   pair = null,
   work,
+  syncPhase = null,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
@@ -120,6 +118,7 @@ export function ThreadNow({
   /** The line a dispatch pair started from this chat puts here. */
   readonly pair?: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
+  readonly syncPhase?: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
@@ -129,6 +128,7 @@ export function ThreadNow({
         <ThreadNowLine item={pair} role={pair.needsPerson ? "alert" : "status"} wrap />
       ) : null}
       {work ? <ThreadNowLine item={work} /> : null}
+      {syncPhase ? <ThreadSyncStatus phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

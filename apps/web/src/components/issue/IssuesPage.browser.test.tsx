@@ -29,16 +29,12 @@ const state = vi.hoisted(() => ({
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
-<<<<<<< HEAD
-  search: null as Record<string, unknown> | null,
+  detailReads: [] as Array<string>,
+  issuesSupported: true,
   listPending: false,
   listError: null as string | null,
   retry: vi.fn(),
-||||||| 163c174803
-=======
-  detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
->>>>>>> 48308f146c
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -66,39 +62,12 @@ vi.mock(import("~/state/environments"), async (original) => ({
       },
     ],
   })) as never,
-  useIssuesSupported: () => true,
+  useIssuesSupported: () => state.issuesSupported,
 }));
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
 }));
-<<<<<<< HEAD
-vi.mock(import("~/state/issues"), async (original) => ({
-  ...(await original()),
-  useIssueList: () => ({
-    answers: useAtomValue(answers),
-    readAnswers: () => state.registry.get(answers),
-    isPending: state.listPending,
-    error: state.listError,
-    refresh: () => {},
-    reload: () => {},
-    retry: state.retry,
-  }),
-}));
-||||||| 163c174803
-vi.mock(import("~/state/issues"), async (original) => ({
-  ...(await original()),
-  useIssueList: () => ({
-    answers: useAtomValue(answers),
-    readAnswers: () => state.registry.get(answers),
-    isPending: false,
-    error: null,
-    refresh: () => {},
-    reload: () => {},
-    retry: () => {},
-  }),
-}));
-=======
 vi.mock(import("~/state/issues"), async (original) => {
   const actual = await original();
   return {
@@ -113,11 +82,11 @@ vi.mock(import("~/state/issues"), async (original) => {
     useIssueList: () => ({
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
-      isPending: false,
-      error: null,
+      isPending: state.listPending,
+      error: state.listError,
       refresh: () => {},
       reload: () => {},
-      retry: () => {},
+      retry: state.retry,
     }),
     useIssueFilterCandidates: () => ({
       labels: [
@@ -135,7 +104,6 @@ vi.mock(import("~/state/issues"), async (original) => {
     }),
   };
 });
->>>>>>> 48308f146c
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const { useAtomCommand } = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -157,16 +125,12 @@ import { IssuesPage } from "./IssuesPage";
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
-<<<<<<< HEAD
+  state.detailReads = [];
   state.search = null;
+  state.issuesSupported = true;
   state.listPending = false;
   state.listError = null;
   state.retry.mockReset();
-||||||| 163c174803
-=======
-  state.detailReads = [];
-  state.search = null;
->>>>>>> 48308f146c
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -316,4 +280,66 @@ it("lists no note when the answers include the notes tracker", async () => {
   );
   await expect.element(page.getByRole("menuitemradio", { name: /github\.com/ })).toBeVisible();
   expect(page.getByRole("menuitemradio", { name: /Notes/ }).query()).toBeNull();
+});
+
+describe("IssuesPage list availability", () => {
+  it.each([
+    {
+      supported: false,
+      pending: true,
+      error: null,
+      content: "Update this environment's RuCode server to browse issues.",
+    },
+    { supported: true, pending: false, error: null, content: "No trackers to read" },
+  ])(
+    "shows $content when no list can be displayed",
+    async ({ supported, pending, error, content }) => {
+      using setupState = setup();
+      state.search = { who: "all", status: "open" };
+      state.issuesSupported = supported;
+      state.listPending = pending;
+      state.listError = error;
+      await using screen = await render(
+        <RegistryContext value={setupState.registry}>
+          <IssuesPage />
+        </RegistryContext>,
+      );
+      await expect.element(screen.getByText(content, { exact: true })).toBeVisible();
+    },
+  );
+
+  it("shows loading until the first issue list arrives", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    state.listPending = true;
+    const view = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(view());
+    const loading = screen.getByRole("status", { name: "Loading pull requests" });
+    await expect.element(loading).toBeVisible();
+    state.listPending = false;
+    setupState.registry.set(answers, [
+      [environmentId, issuePage("9", "Checkout button misaligned", "next")],
+    ]);
+    await screen.rerender(view());
+    await expect.element(screen.getByText("Checkout button misaligned")).toBeVisible();
+    await expect.element(loading).not.toBeInTheDocument();
+  });
+
+  it("shows a failed first read and lets the user retry", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    state.listError = "Could not read GitHub issues";
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("Could not read GitHub issues")).toBeVisible();
+    await screen.getByRole("button", { name: "Retry" }).click();
+    expect(state.retry).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1124,7 +1124,6 @@ export function PreviewView({
         }
       />
 
-<<<<<<< HEAD
       <Iter8ReviewFrame
         environmentId={threadRef.environmentId}
         url={url}
@@ -1162,8 +1161,8 @@ export function PreviewView({
                   <BrowserDeviceToolbar
                     setting={viewport}
                     width={serverToolbarWidth}
-                    aspectRatio={serverAspectRatioLocked ? viewport.width / viewport.height : null}
-                    onAspectRatioChange={(ratio) => setServerAspectRatioLocked(ratio !== null)}
+                    aspectRatio={serverLockedAspectRatio}
+                    onAspectRatioChange={setServerAspectRatio}
                     onChange={(setting) =>
                       commitBrowserViewportChange(
                         { threadRef, tabId: snapshot.tabId, runtimeTabId },
@@ -1191,39 +1190,6 @@ export function PreviewView({
                     navStatus._tag === "Success"
                       ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
                       : null
-||||||| 163c174803
-      <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
-        {runtimeTabId && snapshot && isServerTab ? (
-          <>
-            {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
-              <div className="absolute inset-x-0 top-0 z-10">
-                <BrowserDeviceToolbar
-                  setting={viewport}
-                  width={serverToolbarWidth}
-                  aspectRatio={serverAspectRatioLocked ? viewport.width / viewport.height : null}
-                  onAspectRatioChange={(ratio) => setServerAspectRatioLocked(ratio !== null)}
-                  onChange={(setting) =>
-                    commitBrowserViewportChange(
-                      { threadRef, tabId: snapshot.tabId, runtimeTabId },
-                      setting,
-                    )
-=======
-      <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
-        {runtimeTabId && snapshot && isServerTab ? (
-          <>
-            {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
-              <div className="absolute inset-x-0 top-0 z-10">
-                <BrowserDeviceToolbar
-                  setting={viewport}
-                  width={serverToolbarWidth}
-                  aspectRatio={serverLockedAspectRatio}
-                  onAspectRatioChange={setServerAspectRatio}
-                  onChange={(setting) =>
-                    commitBrowserViewportChange(
-                      { threadRef, tabId: snapshot.tabId, runtimeTabId },
-                      setting,
-                    )
->>>>>>> 48308f146c
                   }
                   visible={visible}
                   onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}

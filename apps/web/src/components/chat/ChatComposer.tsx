@@ -304,23 +304,13 @@ import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
-<<<<<<< HEAD
-import { type ComposerPromptHistoryPosition } from "./composerPromptHistory";
-import { usePendingPluginDecisions, usePendingUserInputDraft } from "./usePendingThreadRequests";
-import type { PendingApproval, PendingUserInput, TimelineEntry } from "../../session-logic";
-import { composerDrawerContent } from "../../pendingUserInput";
-||||||| 163c174803
-import { type ComposerPromptHistoryPosition } from "./composerPromptHistory";
-import { usePendingUserInputDraft } from "./usePendingThreadRequests";
-import type { PendingApproval, PendingUserInput, TimelineEntry } from "../../session-logic";
-=======
 import {
   type ComposerPromptHistory,
   type ComposerPromptHistoryPosition,
 } from "./composerPromptHistory";
-import { usePendingUserInputDraft } from "./usePendingThreadRequests";
+import { usePendingPluginDecisions, usePendingUserInputDraft } from "./usePendingThreadRequests";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
->>>>>>> 48308f146c
+import { composerDrawerContent } from "../../pendingUserInput";
 import {
   composerRunsDraftLocally,
   resolveComposerDispatchMode,
@@ -1163,7 +1153,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))
     : undefined;
-<<<<<<< HEAD
   const runHint =
     runSteering === null
       ? null
@@ -1179,15 +1168,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           stuckRecipient: runSteering.stuckRecipient,
         });
   const runHintText = useRunComposerHintText(runHint, runSteering?.blockedReason ?? null);
-||||||| 163c174803
-=======
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   // One object per open, so a late close from an earlier wizard cannot clear a newer one.
   const [addProviderRequest, setAddProviderRequest] = useState<{
     environmentId: EnvironmentId;
   } | null>(null);
   const openAddProvider = useStableCallback(() => setAddProviderRequest({ environmentId }));
->>>>>>> 48308f146c
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -1230,33 +1216,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     m,
   );
   const sendDisabledReason =
-<<<<<<< HEAD
     runSteering !== null
       ? (externalSendDisabledReason ?? (runComposerHintBlocksSend(runHint) ? runHintText : null))
       : (externalSendDisabledReason ??
-        (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
+        (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
         (activePendingProgress
           ? attachmentBlockReason
           : (attachmentBlockReason ??
             runtimeModeCeilingDenial ??
             (multipleModelSelections === null ? providerSendBlockReason : null))));
-||||||| 163c174803
-    externalSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? gt("Select at least one model.") : null) ??
-    (activePendingProgress
-      ? attachmentBlockReason
-      : (attachmentBlockReason ??
-        runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
-=======
-    externalSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
-    (activePendingProgress
-      ? attachmentBlockReason
-      : (attachmentBlockReason ??
-        runtimeModeCeilingDenial ??
-        (multipleModelSelections === null ? providerSendBlockReason : null)));
->>>>>>> 48308f146c
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus
@@ -1303,7 +1271,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
-<<<<<<< HEAD
   const serverConfigs = useServerConfigs();
   const notesOffered =
     serverConfigs.get(environmentId)?.environment.capabilities.issues === true &&
@@ -1314,10 +1281,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     notesOffered && !hiddenThread && notePickerTargetKey === attachmentTargetKey;
   if (notePickerTargetKey !== null && !notePickerOpen) setNotePickerTargetKey(null);
   const noteMentionAnchor = useRef<number | null>(null);
-||||||| 163c174803
-=======
   const [promptCursorClamper] = useState(createPromptCursorClamper);
->>>>>>> 48308f146c
   const {
     trigger: detectedComposerTrigger,
     setTrigger: setComposerTrigger,
@@ -4871,37 +4835,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           ? isChoiceOnlyPendingQuestion
                             ? gt`Choose an option above`
                             : activePendingProgress.activeQuestion?.options.length === 0
-<<<<<<< HEAD
-                              ? gt("Type your answer")
-                              : gt(
-                                  "Type your own answer, or leave this blank to use the selected option",
-                                )
+                              ? gt`Type your answer`
+                              : gt`Type your own answer, or leave this blank to use the selected option`
                           : runSteering
                             ? runSteering.placeholder
                             : projectSelectionRequired
-                              ? gt("Choose a project above to start a thread")
+                              ? gt`Choose a project above to start a thread`
                               : showProviderUnavailable
-                                ? gt("Enable a provider in Settings to send a message")
+                                ? gt`Enable a provider in Settings to send a message`
                                 : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
-||||||| 163c174803
-                              ? gt("Type your answer")
-                              : gt(
-                                  "Type your own answer, or leave this blank to use the selected option",
-                                )
-                          : projectSelectionRequired
-                            ? gt("Choose a project above to start a thread")
-                            : showProviderUnavailable
-                              ? gt("Enable a provider in Settings to send a message")
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
-=======
-                              ? gt`Type your answer`
-                              : gt`Type your own answer, or leave this blank to use the selected option`
-                          : projectSelectionRequired
-                            ? gt`Choose a project above to start a thread`
-                            : showProviderUnavailable
-                              ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
->>>>>>> 48308f146c
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

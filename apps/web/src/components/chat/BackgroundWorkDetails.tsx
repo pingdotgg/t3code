@@ -90,28 +90,54 @@ export function useCodexRun(
   };
 }
 
+function backgroundTaskSection(
+  task: OrchestrationV2PendingBackgroundTask,
+  turnItems: ThreadStructure["turnItems"],
+  threadId: ThreadId,
+  streamsOutput: boolean,
+) {
+  const item = turnItems.findLast((candidate) =>
+    task.itemId === undefined
+      ? (candidate.nativeItemRef?.nativeId || candidate.id) === (task.nativeItemId ?? task.taskId)
+      : candidate.id === task.itemId,
+  );
+  const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
+  const description = task.description?.trim();
+  const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
+  return {
+    task,
+    command,
+    description: description !== command?.trim() ? description : undefined,
+    itemId,
+    outputItemId: streamsOutput && item?.status === "running" ? itemId : undefined,
+    outputThreadId: task.sourceThreadId ?? item?.threadId ?? threadId,
+    childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
+    remoteChild:
+      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined,
+  };
+}
+
 function BackgroundTask(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly task: OrchestrationV2PendingBackgroundTask;
-  readonly turnItems: ThreadStructure["turnItems"];
-<<<<<<< HEAD
-  readonly streamsOutput: boolean;
-  readonly onOpenThread: (threadId: ThreadId) => void;
-  readonly onClose: () => void;
-||||||| 163c174803
-  readonly onOpenThread: (threadId: ThreadId) => void;
-=======
+  readonly section: ReturnType<typeof backgroundTaskSection>;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
     intent?: SideThreadOpenIntent,
   ) => void;
-  /** The single task's text as the line shows it; without it, Details is always offered. */
-  readonly lineLabel: string | undefined;
->>>>>>> 48308f146c
+  readonly onClose: () => void;
 }) {
-  const { task } = props;
+  const {
+    task,
+    command,
+    description,
+    itemId,
+    outputItemId,
+    outputThreadId,
+    childThreadId,
+    remoteChild,
+  } = props.section;
   const gt = useGT();
   const trigger = useSideThreadTrigger();
   const kindLabel = (kind: string) => {
@@ -129,21 +155,12 @@ function BackgroundTask(props: {
     }
   };
   const [commandOpen, setCommandOpen] = useState(false);
-  const item = props.turnItems.findLast((candidate) =>
-    task.itemId === undefined
-      ? (candidate.nativeItemRef?.nativeId || candidate.id) === (task.nativeItemId ?? task.taskId)
-      : candidate.id === task.itemId,
-  );
-  const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
-  const description = task.description?.trim();
-  const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
-  const outputThreadId = task.sourceThreadId ?? item?.threadId ?? props.threadId;
   const run = useCodexRun(props.environmentId, {
     threadId: outputThreadId,
     itemId,
     text: command,
   });
-  const descriptionTitle = description && description !== command?.trim() ? description : null;
+  const descriptionTitle = description || null;
   const title =
     run !== null
       ? (run.child?.title ?? descriptionTitle ?? gt("Codex run"))
@@ -151,9 +168,6 @@ function BackgroundTask(props: {
         (command
           ? gt("Command", { $context: "title of a background shell command" })
           : kindLabel(task.kind)));
-  const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-  const remoteChild =
-    task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
   const commandHidden = run?.child != null && !commandOpen;
   const indent = run === null ? undefined : "ps-6";
   return (
@@ -213,12 +227,12 @@ function BackgroundTask(props: {
           </div>
         </div>
       ) : null}
-      {itemId && props.streamsOutput && item?.status === "running" ? (
+      {outputItemId ? (
         <div className="font-mono text-xs whitespace-pre-wrap break-words">
           <CommandOutputPanel
             environmentId={props.environmentId}
             threadId={outputThreadId}
-            itemId={itemId}
+            itemId={outputItemId}
           />
         </div>
       ) : null}
@@ -226,10 +240,11 @@ function BackgroundTask(props: {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => {
+          {...trigger((intent) => {
             props.onClose();
-            props.onOpenThread(childThreadId);
-          }}
+            if (intent === "primary") props.onOpenThread(childThreadId);
+            else props.onOpenThread(childThreadId, undefined, intent);
+          })}
         >
           <T>Open subagent</T>
         </Button>
@@ -250,62 +265,39 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+  readonly lineLabel: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const streamsOutput = useCommandOutputStreaming(props.environmentId);
-<<<<<<< HEAD
-||||||| 163c174803
-  const parentRef = scopeThreadRef(props.environmentId, props.threadId);
-=======
-  const parentRef = scopeThreadRef(props.environmentId, props.threadId);
-  const sections = props.tasks.map((task) => {
-    const item = props.turnItems.findLast((candidate) =>
-      task.itemId === undefined
-        ? (candidate.nativeItemRef?.nativeId || candidate.id) === (task.nativeItemId ?? task.taskId)
-        : candidate.id === task.itemId,
-    );
-    const command = task.command ?? (item?.type === "command_execution" ? item.input : undefined);
-    const description = task.description?.trim();
-    const describedApart = !!description && description !== command?.trim();
-    const title = describedApart
-      ? description
-      : command
-        ? gt({ context: "title of a background shell command" })`Command`
-        : kindLabel(task.kind);
-    const itemId = task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
-    const outputItemId = itemId && streamsOutput && item?.status === "running" ? itemId : undefined;
-    const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-    const remoteChild =
-      task.kind === "subagent" && item?.type === "subagent" ? item.remoteChild : undefined;
-    const addsToLine =
-      (describedApart && description !== props.lineLabel) ||
-      (!!command && command.trim() !== props.lineLabel) ||
-      !!childThreadId ||
-      !!remoteChild;
-    return {
-      task,
-      item,
-      command,
-      title,
-      outputItemId,
-      childThreadId,
-      remoteChild,
-      addsToLine,
-    };
-  });
+  const sections = props.tasks.map((task) =>
+    backgroundTaskSection(task, props.turnItems, props.threadId, streamsOutput),
+  );
   const [only] = sections.length === 1 ? sections : [];
+  const addsToLine =
+    only !== undefined &&
+    ((!!only.description && only.description !== props.lineLabel) ||
+      (!!only.command && only.command.trim() !== props.lineLabel) ||
+      only.childThreadId !== undefined ||
+      only.remoteChild != null ||
+      (only.itemId !== undefined &&
+        only.command !== undefined &&
+        parseCodexExecCommand(only.command) !== null));
   const [outputSeenFor, setOutputSeenFor] = useState<TurnItemId | null>(null);
   // Only the output says whether a running command has printed anything, so watch it until the
   // first text arrives, then stop. A silent command sends nothing after the first frame.
   const probedItemId =
-    only && !only.addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : undefined;
+    only && !addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : undefined;
   const probe = useEnvironmentQuery<CommandOutputView, unknown>(
     only && probedItemId
       ? orchestrationEnvironment.v2.commandOutput({
           environmentId: props.environmentId,
           input: {
-            threadId: only.task.sourceThreadId ?? only.item?.threadId ?? props.threadId,
+            threadId: only.outputThreadId,
             itemId: probedItemId,
           },
         })
@@ -315,8 +307,10 @@ export function BackgroundWorkDetails(props: {
     setOutputSeenFor(probedItemId);
   }
   const repeatsLine =
-    !!only && !only.addsToLine && (!only.outputItemId || only.outputItemId !== outputSeenFor);
->>>>>>> 48308f146c
+    !!only &&
+    !addsToLine &&
+    probe.error === null &&
+    (!only.outputItemId || only.outputItemId !== outputSeenFor);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
@@ -337,138 +331,16 @@ export function BackgroundWorkDetails(props: {
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-5">
-<<<<<<< HEAD
-            {props.tasks.map((task) => (
+            {sections.map((section) => (
               <BackgroundTask
-                key={task.taskId}
+                key={section.task.taskId}
                 environmentId={props.environmentId}
                 threadId={props.threadId}
-                task={task}
-                turnItems={props.turnItems}
-                streamsOutput={streamsOutput}
+                section={section}
                 onOpenThread={props.onOpenThread}
                 onClose={() => setOpen(false)}
               />
             ))}
-||||||| 163c174803
-            {props.tasks.map((task) => {
-              const item = props.turnItems.findLast((candidate) =>
-                task.itemId === undefined
-                  ? (candidate.nativeItemRef?.nativeId || candidate.id) ===
-                    (task.nativeItemId ?? task.taskId)
-                  : candidate.id === task.itemId,
-              );
-              const command =
-                task.command ?? (item?.type === "command_execution" ? item.input : undefined);
-              const description = task.description?.trim();
-              const title =
-                description && description !== command?.trim()
-                  ? description
-                  : command
-                    ? gt("Command", { $context: "title of a background shell command" })
-                    : kindLabel(task.kind);
-              const itemId =
-                task.itemId ?? (item?.type === "command_execution" ? item.id : undefined);
-              const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-              const remoteChild =
-                task.kind === "subagent" && item?.type === "subagent"
-                  ? item.remoteChild
-                  : undefined;
-              return (
-                <section key={task.taskId} className="space-y-2 text-sm">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-medium">{title}</h3>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {backgroundWorkHoldsCompletion([task])
-                        ? gt("Waiting", { $context: "status of background work" })
-                        : gt("Running", { $context: "status of background work" })}
-                    </span>
-                  </div>
-                  {command ? (
-                    <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
-                      <ShellCommandBlock command={command} />
-                    </div>
-                  ) : null}
-                  {itemId && streamsOutput && item?.status === "running" ? (
-                    <div className="font-mono text-xs whitespace-pre-wrap break-words">
-                      <CommandOutputPanel
-                        environmentId={props.environmentId}
-                        threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                        itemId={itemId}
-                      />
-                    </div>
-                  ) : null}
-                  {childThreadId ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setOpen(false);
-                        props.onOpenThread(childThreadId);
-                      }}
-                    >
-                      <T>Open subagent</T>
-                    </Button>
-                  ) : remoteChild ? (
-                    <RemoteSubagentOpenButton
-                      parentRef={parentRef}
-                      remoteChild={remoteChild}
-                      title={title}
-                      onOpened={() => setOpen(false)}
-                    />
-                  ) : null}
-                </section>
-              );
-            })}
-=======
-            {sections.map(
-              ({ task, item, command, title, outputItemId, childThreadId, remoteChild }) => (
-                <section key={task.taskId} className="space-y-2 text-sm">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="font-medium">{title}</h3>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {backgroundWorkHoldsCompletion([task])
-                        ? gt({ context: "status of background work" })`Waiting`
-                        : gt({ context: "status of background work" })`Running`}
-                    </span>
-                  </div>
-                  {command ? (
-                    <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
-                      <ShellCommandBlock command={command} />
-                    </div>
-                  ) : null}
-                  {outputItemId ? (
-                    <div className="font-mono text-xs whitespace-pre-wrap break-words">
-                      <CommandOutputPanel
-                        environmentId={props.environmentId}
-                        threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                        itemId={outputItemId}
-                      />
-                    </div>
-                  ) : null}
-                  {childThreadId ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      {...trigger((intent) => {
-                        setOpen(false);
-                        props.onOpenThread(childThreadId, undefined, intent);
-                      })}
-                    >
-                      <T>Open subagent</T>
-                    </Button>
-                  ) : remoteChild ? (
-                    <RemoteSubagentOpenButton
-                      parentRef={parentRef}
-                      remoteChild={remoteChild}
-                      title={title}
-                      onOpened={() => setOpen(false)}
-                    />
-                  ) : null}
-                </section>
-              ),
-            )}
->>>>>>> 48308f146c
           </div>
         </DialogPanel>
       </DialogPopup>

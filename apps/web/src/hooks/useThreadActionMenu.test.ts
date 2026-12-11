@@ -41,7 +41,6 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
-<<<<<<< HEAD
 vi.mock("../components/chat/pair/pairState", () => ({
   usePairForThread: (environmentId: string | null, threadId: string | null) => {
     state.pairLookups.push([environmentId, threadId]);
@@ -70,13 +69,9 @@ vi.mock("../components/chat/pair/usePairActions", () => ({
     };
   },
 }));
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("./useContinueInTerminal", () => ({ useContinueInTerminal: () => vi.fn() }));
 vi.mock("../pluginCards/live/liveAtoms", () => ({ readThreadCliSession: () => null }));
 vi.mock("../components/cliSession.logic", () => ({ isClaudeThread: () => false }));
-||||||| 163c174803
-vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
-=======
 vi.mock("../components/customSnoozeDialogStore", () => ({ requestCustomSnooze: vi.fn() }));
 vi.mock("../components/ThreadGroupDialog", () => ({
   joinableGroups: () => [],
@@ -84,7 +79,6 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
->>>>>>> 48308f146c
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),

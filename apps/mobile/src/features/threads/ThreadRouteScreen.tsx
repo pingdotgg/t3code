@@ -154,17 +154,13 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-<<<<<<< HEAD
 import { RunRouteContext, RunScreen } from "../runs/RunScreen";
 import { runRouteBody, type RunRouteBody } from "../runs/runPage.logic";
 import { useRunForThread } from "../runs/useEnvironmentRuns";
-||||||| 163c174803
-=======
 import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
->>>>>>> 48308f146c
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -776,14 +772,8 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
-<<<<<<< HEAD
   const runRoute = use(RunRouteContext);
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
-||||||| 163c174803
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
-=======
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
->>>>>>> 48308f146c
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
@@ -960,7 +950,6 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
-<<<<<<< HEAD
   const handedOffFrom = selectedThread?.handedOffFrom ?? null;
   const handedOffTo = selectedThread?.handedOffTo ?? null;
   const handedOffFromThread = useThreadShell(
@@ -971,49 +960,20 @@ function ThreadRouteContent(
   const handedOffToThread = useThreadShell(
     handedOffTo === null ? null : scopeThreadRef(handedOffTo.environmentId, handedOffTo.threadId),
   );
-  const headerSubtitle = [
-    selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
-    // A linked environment's delegated task names its parent; other linked work its origin.
-||||||| 163c174803
-  const headerSubtitle = [
-    selectedThreadProject?.title ?? null,
-    selectedEnvironmentConnection?.environmentLabel ?? null,
-    // A linked environment's delegated task names its parent; other linked work its origin.
-=======
   // A linked environment's delegated task names its parent; other linked work its origin.
-  const headerOriginLabel =
->>>>>>> 48308f146c
+  const originLabel =
     delegatedFrom !== null
-<<<<<<< HEAD
-      ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
-      : handedOffFrom !== null
-        ? gt("Handed off from {title}", {
-            title: handedOffFromThread?.title ?? handedOffFrom.title,
-          })
-        : selectedThread?.linkOrigin
-          ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
-          : null,
-    handedOffTo !== null
-      ? gt("Handed off to {title}", { title: handedOffToThread?.title ?? handedOffTo.title })
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-||||||| 163c174803
-      ? gt("Subagent of {title}", { title: delegatedFromThread?.title ?? delegatedFrom.title })
-      : selectedThread?.linkOrigin
-        ? gt("From {origin}", { origin: selectedThread.linkOrigin.label })
-        : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-=======
       ? gt`Subagent of ${{ title: delegatedFromThread?.title ?? delegatedFrom.title }}`
-      : selectedThread?.linkOrigin
-        ? gt`From ${{ origin: selectedThread.linkOrigin.label }}`
-        : null;
->>>>>>> 48308f146c
+      : handedOffFrom !== null
+        ? gt`Handed off from ${{ title: handedOffFromThread?.title ?? handedOffFrom.title }}`
+        : selectedThread?.linkOrigin
+          ? gt`From ${{ origin: selectedThread.linkOrigin.label }}`
+          : null;
+  const handedOffToLabel =
+    handedOffTo === null
+      ? null
+      : gt`Handed off to ${{ title: handedOffToThread?.title ?? handedOffTo.title }}`;
+  const headerOriginLabel = [originLabel, handedOffToLabel].filter(Boolean).join(" · ") || null;
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({

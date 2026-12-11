@@ -41,12 +41,8 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
-<<<<<<< HEAD
   "slack",
-||||||| 163c174803
-=======
   "workflow-run",
->>>>>>> 48308f146c
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -136,13 +132,6 @@ export type RightPanelSurface =
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
-<<<<<<< HEAD
-  | SlackSurface;
-
-const isSlackConversationRef = Schema.is(SlackConversationRef);
-||||||| 163c174803
-  | LinkedThreadSurface;
-=======
   /** A run opened on the Workflows page, titled as the run is for its tab. */
   | {
       id: `workflow-run:${string}`;
@@ -150,8 +139,10 @@ const isSlackConversationRef = Schema.is(SlackConversationRef);
       environmentId: string;
       runId: string;
       title: string;
-    };
->>>>>>> 48308f146c
+    }
+  | SlackSurface;
+
+const isSlackConversationRef = Schema.is(SlackConversationRef);
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -277,13 +268,10 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
-<<<<<<< HEAD
   /** Omitting `conversation` keeps whatever view the Slack surface already shows. */
   openSlack: (ref: ScopedThreadRef, conversation?: SlackConversationRef) => void;
   /** `null` goes back to the list. */
   setSlackConversation: (ref: ScopedThreadRef, conversation: SlackConversationRef | null) => void;
-||||||| 163c174803
-=======
   /**
    * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
    * first time; after that it stays as the user left it.
@@ -292,7 +280,6 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
   ) => void;
->>>>>>> 48308f146c
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -866,13 +853,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
             .map(([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
-<<<<<<< HEAD
-||||||| 163c174803
-              const surfaces = Array.isArray(validThreadState?.surfaces)
-=======
               const renamedSurfaceIds = new Map<unknown, string>();
               const savedIdOf = new Map<RightPanelSurface, unknown>();
->>>>>>> 48308f146c
               const migratedSurfaces = Array.isArray(validThreadState?.surfaces)
                 ? validThreadState.surfaces.flatMap<RightPanelSurface>((surface) => {
                     if (!surface || typeof surface !== "object") return [];
@@ -995,12 +977,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ];
                   })
                 : [];
-              const surfaces = withValidSlackSurface(migratedSurfaces);
               const savedActiveSurfaceId = validThreadState?.activeSurfaceId;
               // A host-less tab and a hosted one for the same pull request now share an id; one
               // stays, the saved active one when it is among them.
               const surfacesById = new Map<string, RightPanelSurface>();
-              for (const surface of migratedSurfaces) {
+              for (const surface of withValidSlackSurface(migratedSurfaces)) {
                 if (
                   !surfacesById.has(surface.id) ||
                   savedIdOf.get(surface) === savedActiveSurfaceId

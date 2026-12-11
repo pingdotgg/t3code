@@ -660,14 +660,6 @@ function startAnnotation(
   adjust.setAttribute("aria-expanded", "false");
   adjust.className +=
     " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
-<<<<<<< HEAD
-  adjust.innerHTML =
-    '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-  adjust.hidden = iter8;
-||||||| 163c174803
-  adjust.innerHTML =
-    '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-=======
   adjust.replaceChildren(
     createSvg(document, [
       "svg",
@@ -686,7 +678,7 @@ function startAnnotation(
       ],
     ]),
   );
->>>>>>> 48308f146c
+  adjust.hidden = iter8;
   composerRow.appendChild(adjust);
 
   const comment = document.createElement("textarea");

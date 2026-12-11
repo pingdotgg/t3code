@@ -44,13 +44,6 @@ describe("web runtime relay telemetry policy", () => {
       server: false,
       exports: false,
     },
-<<<<<<< HEAD
-    {
-      surface: "browser whose server allows it",
-      desktopBridge: undefined,
-      server: true,
-      exports: true,
-    },
     {
       // No RuCode server serves the hosted app, so no one has opted in on its behalf.
       surface: "hosted app until the user opts in",
@@ -58,22 +51,6 @@ describe("web runtime relay telemetry policy", () => {
       location: new URL("https://app.example.test/"),
       exports: false,
     },
-||||||| 163c174803
-    {
-      surface: "browser whose server allows it",
-      desktopBridge: undefined,
-      server: true,
-      exports: true,
-    },
-    {
-      // The hosted app is served by no RuCode server, so nothing can answer for it.
-      surface: "hosted app",
-      desktopBridge: undefined,
-      location: new URL("https://app.example.test/"),
-      exports: true,
-    },
-=======
->>>>>>> 48308f146c
   ])("applies $surface before the first relay span", async (surface) => {
     const { desktopBridge, exports } = surface;
     vi.resetModules();

@@ -7,6 +7,8 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { AppRouteModal } from "../AppRouteModal";
+import { EnvironmentsMap } from "./EnvironmentsMap";
 import { FleetDetails } from "./EnvironmentsMapDetails";
 import {
   buildFleetGraph,
@@ -88,7 +90,6 @@ const hub: FleetEnvironmentInput = {
   outgoing: { state: "loaded", links: hubLinks },
 };
 
-<<<<<<< HEAD
 const renderSettingsMap = (search = "") =>
   render(
     <AppRouteModal label="Settings">
@@ -101,23 +102,7 @@ const renderSettingsMap = (search = "") =>
     { router: `/settings/connections${search}` },
   );
 
-||||||| 163c174803
-const renderSettingsMap = () =>
-  render(
-    <AppRouteModal label="Settings">
-      <EnvironmentsMap
-        onAddEnvironment={() => {}}
-        renderSavedEnvironment={() => null}
-        renderConnectMachine={() => null}
-      />
-    </AppRouteModal>,
-    { router: "/settings/connections" },
-  );
-
-=======
->>>>>>> 48308f146c
 describe("EnvironmentsMap", () => {
-<<<<<<< HEAD
   it("selects the linked machine and shows its boot switch when Settings opens", async () => {
     await using _screen = await renderSettingsMap("?machine=desk");
     const desk = page.getByRole("button", { name: /^Desk/ });
@@ -144,129 +129,8 @@ describe("EnvironmentsMap", () => {
     await expect.element(details.getByRole("switch")).not.toBeInTheDocument();
   });
 
-  it("clears the selection on Esc before Settings closes", async () => {
-    await using _screen = await renderSettingsMap();
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    const browser = page.getByRole("button", { name: "This browser", exact: true });
-
-    await expect.element(settings).toHaveFocus();
-    await browser.click();
-    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    // The close would render in the same commit that cleared the selection.
-    expect(settings.element()).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
-  });
-
-  it("clears the selection on Esc when a click does not focus the machine", async () => {
-    await using _screen = await renderSettingsMap();
-    // Safari leaves focus where it was when a button is clicked.
-    const keepFocus = (event: MouseEvent) => event.preventDefault();
-    document.addEventListener("mousedown", keepFocus, true);
-    using _keepFocus = {
-      [Symbol.dispose]: () => document.removeEventListener("mousedown", keepFocus, true),
-    };
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    const browser = page.getByRole("button", { name: "This browser", exact: true });
-
-    await expect.element(settings).toHaveFocus();
-    await browser.click();
-    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    expect(settings.element()).toHaveAttribute("data-open");
-  });
-
-  it("clears the selection on Esc from the details before Settings closes", async () => {
-    await using _screen = await renderSettingsMap();
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    const browser = page.getByRole("button", { name: "This browser", exact: true });
-    const details = page.getByRole("group", { name: "Details" });
-
-    await expect.element(settings).toHaveFocus();
-    await browser.click();
-    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
-    // Choosing a machine or link inside the details leaves focus on the panel.
-    (details.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    expect(settings.element()).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
-  });
-
-  it("clears a stack's filter on Esc before Settings closes", async () => {
-||||||| 163c174803
-  it("clears the selection on Esc before Settings closes", async () => {
-    await using _screen = await renderSettingsMap();
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    const browser = page.getByRole("button", { name: "This browser", exact: true });
-
-    await expect.element(settings).toHaveFocus();
-    await browser.click();
-    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    // The close would render in the same commit that cleared the selection.
-    expect(settings.element()).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
-  });
-
-  it("clears the selection on Esc when a click does not focus the machine", async () => {
-    await using _screen = await renderSettingsMap();
-    // Safari leaves focus where it was when a button is clicked.
-    const keepFocus = (event: MouseEvent) => event.preventDefault();
-    document.addEventListener("mousedown", keepFocus, true);
-    using _keepFocus = {
-      [Symbol.dispose]: () => document.removeEventListener("mousedown", keepFocus, true),
-    };
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    const browser = page.getByRole("button", { name: "This browser", exact: true });
-
-    await expect.element(settings).toHaveFocus();
-    await browser.click();
-    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    expect(settings.element()).toHaveAttribute("data-open");
-  });
-
-  it("clears the selection on Esc from the details before Settings closes", async () => {
-    await using _screen = await renderSettingsMap();
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    const browser = page.getByRole("button", { name: "This browser", exact: true });
-    const details = page.getByRole("group", { name: "Details" });
-
-    await expect.element(settings).toHaveFocus();
-    await browser.click();
-    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
-    // Choosing a machine or link inside the details leaves focus on the panel.
-    (details.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Escape}");
-
-    await expect.element(browser).toHaveAttribute("aria-pressed", "false");
-    expect(settings.element()).toHaveAttribute("data-open");
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(settings).not.toBeInTheDocument();
-  });
-
-  it("clears a stack's filter on Esc before Settings closes", async () => {
-=======
   it("adds a machine known only through a link as that machine, at its address", async () => {
     const vm = EnvironmentId.make("vm-1");
->>>>>>> 48308f146c
     const graph = buildFleetGraph({
       clientLabel: "This browser",
       environments: [

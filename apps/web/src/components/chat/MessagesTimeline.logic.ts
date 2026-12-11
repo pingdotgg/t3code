@@ -2376,6 +2376,8 @@ export function deriveMessagesTimelineRows(
       const endsGroup = (nextEntry: TimelineEntry | undefined) =>
         !nextEntry ||
         nextEntry.kind !== "work" ||
+        standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
+        isHiddenDeferredTurnAnchor(nextEntry.entry) ||
         nextEntry.entry.sourceActivityKind === "context-compaction" ||
         (nextEntry.entry.itemType === "error" &&
           nextEntry.entry.toolLifecycleStatus === "failed") ||
@@ -2405,69 +2407,15 @@ export function deriveMessagesTimelineRows(
         return false;
       };
       let cursor = index + 1;
-<<<<<<< HEAD
-      while (cursor < timelineEntries.length) {
-        const nextEntry = timelineEntries[cursor];
-        if (endsGroup(nextEntry) || nextEntry?.kind !== "work") break;
-        if (runKey === null ? commandRunKey(nextEntry.entry) !== null : !continuesRun(cursor)) {
-          break;
-||||||| 163c174803
-      while (cursor < timelineEntries.length) {
-        const nextEntry = timelineEntries[cursor];
-        if (
-          !nextEntry ||
-          nextEntry.kind !== "work" ||
-          nextEntry.entry.sourceActivityKind === "context-compaction" ||
-          (nextEntry.entry.itemType === "error" &&
-            nextEntry.entry.toolLifecycleStatus === "failed") ||
-          nextEntry.entry.tone === "error" ||
-          nextEntry.entry.sourceActivityKind === "runtime.error" ||
-          nextEntry.entry.itemType === "system_notice" ||
-          nextEntry.entry.itemType === "notification" ||
-          nextEntry.entry.itemType === "todo_list" ||
-          nextEntry.entry.questionAnswer !== undefined ||
-          isPendingApproval(nextEntry.entry) ||
-          activeWorkEntryIds.has(nextEntry.id) ||
-          collapsedEntryIds.has(nextEntry.id) ||
-          collapsedSupersededEntryIds.has(nextEntry.id) ||
-          foldsByAnchorEntryId.has(nextEntry.id) ||
-          supersededFoldsByAnchorEntryId.has(nextEntry.id) ||
-          (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
-          nextEntry.attempt?.id !== timelineEntry.attempt?.id
-        ) {
-          break;
-=======
       if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
         while (cursor < timelineEntries.length) {
           const nextEntry = timelineEntries[cursor];
-          if (
-            !nextEntry ||
-            nextEntry.kind !== "work" ||
-            standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
-            isHiddenDeferredTurnAnchor(nextEntry.entry) ||
-            nextEntry.entry.sourceActivityKind === "context-compaction" ||
-            (nextEntry.entry.itemType === "error" &&
-              nextEntry.entry.toolLifecycleStatus === "failed") ||
-            nextEntry.entry.tone === "error" ||
-            nextEntry.entry.sourceActivityKind === "runtime.error" ||
-            nextEntry.entry.itemType === "system_notice" ||
-            nextEntry.entry.itemType === "notification" ||
-            nextEntry.entry.itemType === "todo_list" ||
-            nextEntry.entry.questionAnswer !== undefined ||
-            isPendingApproval(nextEntry.entry) ||
-            activeWorkEntryIds.has(nextEntry.id) ||
-            collapsedEntryIds.has(nextEntry.id) ||
-            collapsedSupersededEntryIds.has(nextEntry.id) ||
-            foldsByAnchorEntryId.has(nextEntry.id) ||
-            supersededFoldsByAnchorEntryId.has(nextEntry.id) ||
-            (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
-            nextEntry.attempt?.id !== timelineEntry.attempt?.id
-          ) {
+          if (endsGroup(nextEntry) || nextEntry?.kind !== "work") break;
+          if (runKey === null ? commandRunKey(nextEntry.entry) !== null : !continuesRun(cursor)) {
             break;
           }
           groupedEntries.push(nextEntry.entry);
           cursor += 1;
->>>>>>> 48308f146c
         }
       }
       const visibleGroupedEntries = groupedEntries.filter((entry) =>
@@ -3578,14 +3526,7 @@ export function handoffRunsSignature(runs: ReadonlyArray<HandoffTimelineRun>): s
     .join("\n");
 }
 
-<<<<<<< HEAD
 // Render can rebuild expanded-id sets and filter cards without changing the rows.
-||||||| 163c174803
-// Expanded-id sets can be rebuilt during render; comparing them by content keeps
-// the render-time state update in useIncrementalTimelineRows from repeating forever.
-=======
-// Expanded-id sets can be rebuilt during render without changing which rows are visible.
->>>>>>> 48308f146c
 export function sameRowsInput(
   left: MessagesTimelineRowsInput,
   right: MessagesTimelineRowsInput,

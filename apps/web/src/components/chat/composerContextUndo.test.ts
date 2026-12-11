@@ -1,20 +1,9 @@
-<<<<<<< HEAD
 import {
-  ChatAttachmentId,
   ComposerContextId,
   SlackChannelId,
   type PreviewAnnotationPayload,
   type SlackContextRecord,
 } from "@t3tools/contracts";
-||||||| 163c174803
-import {
-  ChatAttachmentId,
-  ComposerContextId,
-  type PreviewAnnotationPayload,
-} from "@t3tools/contracts";
-=======
-import { type PreviewAnnotationPayload } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ComposerImageAttachment } from "../../composerDraftStore";

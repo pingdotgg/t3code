@@ -20,7 +20,7 @@ function composerCommandMenuPositionsEqual(
 }
 
 // The variable can hold max(...env(...)), which only a laid-out element resolves to pixels.
-function workspaceTopBarHeightPx(): number {
+function workspaceTopBarHeightPx(document: Document): number {
   const probe = document.createElement("div");
   probe.style.cssText = "position:fixed;visibility:hidden;height:var(--workspace-topbar-height)";
   document.body.append(probe);
@@ -60,7 +60,7 @@ export function ComposerCommandMenuLayer(props: {
 
     let topInset = 24;
     const measureTopInset = () => {
-      topInset = clearTopBar ? workspaceTopBarHeightPx() : 24;
+      topInset = clearTopBar ? workspaceTopBarHeightPx(view.document) : 24;
     };
     measureTopInset();
 
@@ -83,19 +83,9 @@ export function ComposerCommandMenuLayer(props: {
       }
       const composerOverlap = rootFontSizePx + 1;
       const spaceAbove = rect.top + composerOverlap;
-<<<<<<< HEAD
-      const bottom = window.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - topInset);
-      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
-||||||| 163c174803
-      const bottom = window.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - 24);
-      const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
-=======
       const bottom = view.innerHeight - spaceAbove;
-      const floorHeight = Math.max(96, spaceAbove - 24);
+      const floorHeight = Math.max(96, spaceAbove - topInset);
       const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, view.innerHeight);
->>>>>>> 48308f146c
       const next = {
         // With too little room above, the menu slides down over the composer instead of past the window top.
         bottom: canOverflowTop ? bottom : Math.min(bottom, view.innerHeight - maxHeight),
@@ -114,16 +104,8 @@ export function ComposerCommandMenuLayer(props: {
     };
 
     updatePosition();
-<<<<<<< HEAD
-    window.addEventListener("resize", onResize);
-    window.addEventListener("scroll", updatePosition, true);
-||||||| 163c174803
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-=======
-    view.addEventListener("resize", updatePosition);
+    view.addEventListener("resize", onResize);
     view.addEventListener("scroll", updatePosition, true);
->>>>>>> 48308f146c
 
     const observed: Element[] = [anchor];
     for (let element = anchor.parentElement; element; element = element.parentElement) {
@@ -133,16 +115,8 @@ export function ComposerCommandMenuLayer(props: {
 
     return () => {
       stopObserving();
-<<<<<<< HEAD
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("scroll", updatePosition, true);
-||||||| 163c174803
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-=======
-      view.removeEventListener("resize", updatePosition);
+      view.removeEventListener("resize", onResize);
       view.removeEventListener("scroll", updatePosition, true);
->>>>>>> 48308f146c
     };
   }, [anchor, canOverflowTop, clearTopBar]);
 

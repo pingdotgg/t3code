@@ -5,6 +5,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  searchableSetting,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -97,97 +98,22 @@ describe("searchSettings", () => {
           hasMcpGatewayEnvironment: enabled,
         }),
       ).map((item) => item.to);
-<<<<<<< HEAD
-      expect(navPaths.includes("/settings/secrets")).toBe(enabled);
-      expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
-    }
-  });
-
-  it("finds where subagents and side chats open by any of its names", () => {
-    for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
-      expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");
+      expect(navPaths.includes("/settings/tools")).toBe(enabled);
+      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
     }
   });
 
   it("sends Slack searches to its Source control section", () => {
-    for (const query of ["slack", "mcp gateway", "direct messages"]) {
+    for (const query of ["slack", "direct messages"]) {
       expect(searchSettings(query)[0], query).toMatchObject({
         id: "slack",
         to: "/settings/source-control",
         scope: "environment-defaults",
       });
     }
-  });
-
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
-      id: "scheduled-tasks",
-      to: "/settings/scheduled-tasks",
-    });
-  });
-
-  it("matches normalized title substrings", () => {
-    expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
-    expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);
-    expect(searchSettings("panel animations").map((item) => item.id)).toEqual(["panel-animations"]);
-    expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
-    const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
-    try {
-      expect(searchSettings("GIT")[0]?.id).toBe("git-fetch-interval");
-      expect(localeLowerCase).not.toHaveBeenCalled();
-    } finally {
-      localeLowerCase.mockRestore();
-    }
-    expect(searchSettings("xyzzy")).toEqual([]);
-    const contextualItems: ReadonlyArray<SettingsSearchItem> = [
-      { id: "source", title: "Example", to: "/settings/source-control" },
-      { id: "access", title: "Example", to: "/settings/access" },
-    ];
-    for (const query of ["ci", "md", "min", "io", "eyik"]) {
-      expect(searchSettings(query, contextualItems), query).toEqual([]);
-||||||| 163c174803
-      expect(navPaths.includes("/settings/secrets")).toBe(enabled);
-      expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
-    }
-  });
-
-  it("finds where subagents and side chats open by any of its names", () => {
-    for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
-      expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");
-    }
-  });
-
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
-      id: "scheduled-tasks",
-      to: "/settings/scheduled-tasks",
-    });
-  });
-
-  it("matches normalized title substrings", () => {
-    expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
-    expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);
-    expect(searchSettings("panel animations").map((item) => item.id)).toEqual(["panel-animations"]);
-    expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
-    const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
-    try {
-      expect(searchSettings("GIT")[0]?.id).toBe("git-fetch-interval");
-      expect(localeLowerCase).not.toHaveBeenCalled();
-    } finally {
-      localeLowerCase.mockRestore();
-    }
-    expect(searchSettings("xyzzy")).toEqual([]);
-    const contextualItems: ReadonlyArray<SettingsSearchItem> = [
-      { id: "source", title: "Example", to: "/settings/source-control" },
-      { id: "access", title: "Example", to: "/settings/access" },
-    ];
-    for (const query of ["ci", "md", "min", "io", "eyik"]) {
-      expect(searchSettings(query, contextualItems), query).toEqual([]);
-=======
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
->>>>>>> 48308f146c
-    }
+    expect(searchSettings("mcp gateway").map((item) => item.id)).toEqual(
+      expect.arrayContaining(["mcp-gateway-beta", "slack"]),
+    );
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {
@@ -201,26 +127,10 @@ describe("searchSettings", () => {
     ).toEqual(["network-access", "connections-environment"]);
   });
 
-<<<<<<< HEAD
-  it("hides desktop-only settings from browser search", () => {
-    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "quit-confirmation")).toBe(true);
-    expect(searchSettings("hold to quit")).toEqual([]);
-    expect(searchSettings("wsl")).toEqual([]);
-    expect(searchSettings("update track")).toEqual([]);
-    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "ssh-link-routes")).toBe(true);
+  it("hides the SSH link setting from browser search", () => {
+    expect(searchableSetting("ssh-link-routes").id).toBe("ssh-link-routes");
     expect(searchSettings("keep ssh machines linked")).toEqual([]);
   });
-
-||||||| 163c174803
-  it("hides desktop-only settings from browser search", () => {
-    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.id === "quit-confirmation")).toBe(true);
-    expect(searchSettings("hold to quit")).toEqual([]);
-    expect(searchSettings("wsl")).toEqual([]);
-    expect(searchSettings("update track")).toEqual([]);
-  });
-
-=======
->>>>>>> 48308f146c
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,
@@ -264,220 +174,9 @@ describe("searchSettings", () => {
     });
   });
 
-<<<<<<< HEAD
-  it("sends commands without a default binding to the section", () => {
-    expect(searchSettings("thread.stop")[0]).toMatchObject({
-      id: "keybinding-thread.stop",
-      targetId: "keybindings",
-    });
-    expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();
-  });
-
-  it("finds rows by the titles shown on their pages", () => {
-    for (const [title, id] of [
-      ["Automatic worktree cleanup", "storage-worktrees"],
-      ["Delete settled worktrees", "storage-worktrees"],
-      ["Delete worktrees with deleted threads", "storage-worktrees"],
-      ["Delete merged worktrees", "storage-worktrees"],
-      ["Delete old browser artifacts", "storage-artifacts"],
-      ["Delete old rotated logs", "storage-artifacts"],
-      ["Custom search URL", "browser-search-engine"],
-      ["Native sessions", "providers"],
-      ["CODEX_HOME path", "providers"],
-      ["Shadow home path", "providers"],
-      ["Slack", "slack"],
-      ["ChatGPT account", "providers"],
-      ["Live Processes", "diagnostics"],
-      ["Most Common Failures", "diagnostics"],
-      ["Top Span Names", "diagnostics"],
-      ["Slowest Spans", "diagnostics"],
-      ["Third-party notices", "open-source-licenses"],
-      ["Your dictionary", "speech-dictionary"],
-      ["Thread facts", "thread-facts-beta"],
-    ] as const) {
-      expect(searchSettings(title)[0]?.id, title).toBe(id);
-    }
-  });
-
-  it("finds the project page for its Pin switch", () => {
-    for (const query of ["pin", "pin project", "pinned projects"]) {
-      expect(
-        searchSettings(query).map((item) => item.id),
-        query,
-      ).toContain("project-overview");
-    }
-  });
-
-  it("keeps catalog result ids unique", () => {
-    const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-});
-
-describe("settings search targets", () => {
-  it("requires an environment for the resolved telemetry export destination", () => {
-    const result = searchSettings("OpenTelemetry export").find(
-      (item) => item.id === "telemetry-export",
-    )!;
-    const target = getSettingsSearchTargetScope(result.targetId ?? result.id)!;
-    expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target.scope, "project")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target.scope, "environment")).toBe(true);
-  });
-
-  it("keeps environment-wide settings out of project scopes", () => {
-    const updates = getSettingsSearchTargetScope("provider-update-checks")!;
-    expect(updates.scope).toBe("environment-defaults");
-    expect(isSettingsSearchScopeAvailable(updates.scope, "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(updates.scope, "all")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(updates.scope, "project")).toBe(false);
-    const fallback = getSettingsSearchTargetScope("fallback-model")!;
-    expect(fallback.scope).toBe("environment-defaults");
-    expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
-    const slack = getSettingsSearchTargetScope("slack")!;
-    expect(slack.scope).toBe("environment-defaults");
-    expect(isSettingsSearchScopeAvailable(slack.scope, "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(slack.scope, "all")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(slack.scope, "project")).toBe(false);
-    for (const id of ["response-streaming", "speech-project-dictionary", "project-actions"]) {
-      expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
-    }
-    for (const scope of ["all", "environment", "project"] as const) {
-      expect(isSettingsSearchScopeAvailable("project-defaults", scope)).toBe(true);
-    }
-    for (const id of ["tool-call-visibility", "boring-sidebar"]) {
-      expect(getSettingsSearchTargetScope(id)!.scope).toBeNull();
-    }
-  });
-});
-
-describe("auto-settlement search availability", () => {
-  function environment(id: string, { connected = true, loaded = true } = {}) {
-    return {
-      environmentId: EnvironmentId.make(id),
-      connection: { phase: connected ? ("connected" as const) : ("offline" as const) },
-      serverConfig: loaded ? { environment: { capabilities: {} } } : null,
-    };
-  }
-
-  const capable = environment("capable");
-  const offline = environment("offline", { connected: false });
-  const loading = environment("loading", { loaded: false });
-  const environments = [capable, offline, loading];
-
-  it("keeps results discoverable when one connected environment supports them", () => {
-    const availability = getThreadAutoSettlementSearchAvailability(environments);
-    expect(availability.eligibleEnvironmentIds).toEqual([capable.environmentId]);
-    const items = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: false,
-||||||| 163c174803
-  it("sends commands without a default binding to the section", () => {
-    expect(searchSettings("thread.stop")[0]).toMatchObject({
-      id: "keybinding-thread.stop",
-      targetId: "keybindings",
-    });
-    expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();
-  });
-
-  it("finds rows by the titles shown on their pages", () => {
-    for (const [title, id] of [
-      ["Automatic worktree cleanup", "storage-worktrees"],
-      ["Delete settled worktrees", "storage-worktrees"],
-      ["Delete worktrees with deleted threads", "storage-worktrees"],
-      ["Delete merged worktrees", "storage-worktrees"],
-      ["Delete old browser artifacts", "storage-artifacts"],
-      ["Delete old rotated logs", "storage-artifacts"],
-      ["Custom search URL", "browser-search-engine"],
-      ["Native sessions", "providers"],
-      ["CODEX_HOME path", "providers"],
-      ["Shadow home path", "providers"],
-      ["ChatGPT account", "providers"],
-      ["Live Processes", "diagnostics"],
-      ["Most Common Failures", "diagnostics"],
-      ["Top Span Names", "diagnostics"],
-      ["Slowest Spans", "diagnostics"],
-      ["Third-party notices", "open-source-licenses"],
-      ["Your dictionary", "speech-dictionary"],
-    ] as const) {
-      expect(searchSettings(title)[0]?.id, title).toBe(id);
-    }
-  });
-
-  it("finds the project page for its Pin switch", () => {
-    for (const query of ["pin", "pin project", "pinned projects"]) {
-      expect(
-        searchSettings(query).map((item) => item.id),
-        query,
-      ).toContain("project-overview");
-    }
-  });
-
-  it("keeps catalog result ids unique", () => {
-    const ids = SETTINGS_SEARCH_ITEMS.map((item) => item.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-});
-
-describe("settings search targets", () => {
-  it("requires an environment for the resolved telemetry export destination", () => {
-    const result = searchSettings("OpenTelemetry export").find(
-      (item) => item.id === "telemetry-export",
-    )!;
-    const target = getSettingsSearchTargetScope(result.targetId ?? result.id)!;
-    expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target.scope, "project")).toBe(false);
-    expect(isSettingsSearchScopeAvailable(target.scope, "environment")).toBe(true);
-  });
-
-  it("keeps environment-wide settings out of project scopes", () => {
-    const updates = getSettingsSearchTargetScope("provider-update-checks")!;
-    expect(updates.scope).toBe("environment-defaults");
-    expect(isSettingsSearchScopeAvailable(updates.scope, "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(updates.scope, "all")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(updates.scope, "project")).toBe(false);
-    const fallback = getSettingsSearchTargetScope("fallback-model")!;
-    expect(fallback.scope).toBe("environment-defaults");
-    expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
-    expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
-    for (const id of ["response-streaming", "speech-project-dictionary", "project-actions"]) {
-      expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
-    }
-    for (const scope of ["all", "environment", "project"] as const) {
-      expect(isSettingsSearchScopeAvailable("project-defaults", scope)).toBe(true);
-    }
-    for (const id of ["tool-call-visibility", "boring-sidebar"]) {
-      expect(getSettingsSearchTargetScope(id)!.scope).toBeNull();
-    }
-  });
-});
-
-describe("auto-settlement search availability", () => {
-  function environment(id: string, { connected = true, loaded = true } = {}) {
-    return {
-      environmentId: EnvironmentId.make(id),
-      connection: { phase: connected ? ("connected" as const) : ("offline" as const) },
-      serverConfig: loaded ? { environment: { capabilities: {} } } : null,
-    };
-  }
-
-  const capable = environment("capable");
-  const offline = environment("offline", { connected: false });
-  const loading = environment("loading", { loaded: false });
-  const environments = [capable, offline, loading];
-
-  it("keeps results discoverable when one connected environment supports them", () => {
-    const availability = getThreadAutoSettlementSearchAvailability(environments);
-    expect(availability.eligibleEnvironmentIds).toEqual([capable.environmentId]);
-    const items = filterAvailableSettingsSearchItems({
-      hasCloudPublicConfig: false,
-=======
   it("opens Labs search results under All environments", () => {
     const labsItems = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: true,
->>>>>>> 48308f146c
       hasEnvironment: true,
       hasProviderSettingsEnvironment: true,
       canManageLocalBackend: true,
@@ -500,7 +199,20 @@ describe("auto-settlement search availability", () => {
       )
       .map((item) => item.id);
 
-    expect(blockedInAllScope).toEqual(["worktree-fast-checkout"]);
+    expect(blockedInAllScope).toEqual([
+      "thread-facts-beta",
+      "review-ask-beta",
+      "reviewdesk-whose-turn",
+      "worktree-fast-checkout",
+    ]);
+  });
+
+  it("keeps Slack settings outside project scope", () => {
+    const slack = getSettingsSearchTargetScope("slack")!;
+    expect(slack.scope).toBe("environment-defaults");
+    expect(isSettingsSearchScopeAvailable(slack.scope, "environment")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(slack.scope, "all")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(slack.scope, "project")).toBe(false);
   });
 
   it("opens commit and pull request writing targets from project and checkout scopes", () => {

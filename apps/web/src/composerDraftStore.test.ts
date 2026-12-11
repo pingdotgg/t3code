@@ -93,25 +93,11 @@ import {
   environmentContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
-<<<<<<< HEAD
 import {
   collectComposerContextReferences,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { type NoteChipRef, noteContextReference } from "./lib/noteContext";
-import {
-  copiedComposerAttachmentFile,
-  rememberCopiedComposerAttachments,
-} from "./lib/copiedComposerAttachments";
-||||||| 163c174803
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import {
-  copiedComposerAttachmentFile,
-  rememberCopiedComposerAttachments,
-} from "./lib/copiedComposerAttachments";
-=======
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
->>>>>>> 48308f146c
 import { formatTerminalContextReference, type TerminalContextDraft } from "./lib/terminalContext";
 import { createDeferredStorage } from "./lib/storage";
 

@@ -73,6 +73,27 @@ describe("buildThreadActionMenuItems", () => {
     },
   );
 
+  it("keeps the pop-out action available alongside fork actions", () => {
+    const actions = [
+      {
+        id: "stop",
+        disabledReason: null,
+      },
+    ] satisfies PairActionItem[];
+    const state = { ...baseState, pair: { slug: "initiative", actions } };
+    const items = buildThreadActionMenuItems({ ...state, canPopout: true });
+    expect(items[0]).toMatchObject({ id: "pair-stop", label: "Stop pair" });
+    expect(items.find((item) => item.id === "popout")).toMatchObject({
+      label: "Pop out into window",
+    });
+    expect(
+      buildThreadActionMenuItems({ ...state, canPopout: true, isPoppedOut: true }).find(
+        (item) => item.id === "popout",
+      ),
+    ).toMatchObject({ label: "Return to main window" });
+    expect(buildThreadActionMenuItems(state).find((item) => item.id === "popout")).toBeUndefined();
+  });
+
   it("offers Continue in terminal only for a Claude thread, and needs permission", () => {
     const continueItem = (state: Partial<ThreadActionMenuState>) =>
       buildThreadActionMenuItems({ ...baseState, ...state }).find(

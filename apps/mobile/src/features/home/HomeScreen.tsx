@@ -878,10 +878,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ? null
       : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
-<<<<<<< HEAD
   const jarvisEntry = useJarvisHomeEntry(props.visible);
-||||||| 163c174803
-=======
   const bottomNotice = (
     <ThreadUndoNotice
       visible={props.visible}
@@ -890,7 +887,6 @@ export function HomeScreen(props: HomeScreenProps) {
       selectionBar={selectionBar}
     />
   );
->>>>>>> 48308f146c
 
   if (!hasAnyThreads) {
     return (
@@ -1021,28 +1017,9 @@ export function HomeScreen(props: HomeScreenProps) {
 
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
-<<<<<<< HEAD
-      <ScreenContent surface="screen">
-        {jarvisEntry}
-        <View
-          className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
-        >
-          {v2ListEmpty}
-        </View>
-      </ScreenContent>
-||||||| 163c174803
-      <ScreenContent surface="screen">
-        <View
-          className="flex-1 items-center justify-center px-4"
-          style={{ paddingBottom: insets.bottom }}
-        >
-          {v2ListEmpty}
-        </View>
-      </ScreenContent>
-=======
       <View className={containerClassName}>
         <ScreenContent surface="screen">
+          {jarvisEntry}
           <View
             className="flex-1 items-center justify-center px-4"
             style={{ paddingBottom: insets.bottom }}
@@ -1052,7 +1029,6 @@ export function HomeScreen(props: HomeScreenProps) {
         </ScreenContent>
         {bottomNotice}
       </View>
->>>>>>> 48308f146c
     );
   }
 

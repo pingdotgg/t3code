@@ -461,38 +461,24 @@ function LinkedRelationshipRow(props: {
     // The read can outlast the user's stay on this thread; a late answer must not pull them back.
     if (router.latestLocation !== location) return;
     if (result._tag === "Failure") {
-<<<<<<< HEAD
       toastManager.add({
         type: "error",
         title:
           handoffLabel === undefined
-            ? gt("Could not open the parent thread")
-            : gt("Could not open the thread"),
+            ? gt`Could not open the parent thread`
+            : gt`Could not open the thread`,
       });
-||||||| 163c174803
-      toastManager.add({ type: "error", title: gt("Could not open the parent thread") });
-=======
-      toastManager.add({ type: "error", title: gt`Could not open the parent thread` });
->>>>>>> 48308f146c
       return;
     }
     // Deleted and unknown threads are absent from the titles.
-<<<<<<< HEAD
     if (result.value[link.threadId] === undefined) {
       toastManager.add({
         type: "info",
         title:
           handoffLabel === undefined
-            ? gt("The parent thread was deleted")
-            : gt("The thread was deleted"),
+            ? gt`The parent thread was deleted`
+            : gt`The thread was deleted`,
       });
-||||||| 163c174803
-    if (result.value[delegatedFrom.threadId] === undefined) {
-      toastManager.add({ type: "info", title: gt("The parent thread was deleted") });
-=======
-    if (result.value[delegatedFrom.threadId] === undefined) {
-      toastManager.add({ type: "info", title: gt`The parent thread was deleted` });
->>>>>>> 48308f146c
       return;
     }
     void navigate({
@@ -536,37 +522,15 @@ function LinkedRelationshipRow(props: {
           <LineageTooltipContent
             title={title}
             hint={
-<<<<<<< HEAD
               handoffLabel !== undefined
                 ? environment === null
                   ? gt("Connect to the linked environment to open this thread")
                   : gt("Open thread on {label}", { label: environment.label })
                 : environment === null
                   ? label
-                    ? gt("Delegated from {label}. Connect to it to open the parent thread.", {
-                        label,
-                      })
-                    : gt(
-                        "Delegated from a linked environment. Connect to it to open the parent thread.",
-                      )
-                  : gt("Open parent agent on {label}", { label: environment.label })
-||||||| 163c174803
-              environment === null
-                ? label
-                  ? gt("Delegated from {label}. Connect to it to open the parent thread.", {
-                      label,
-                    })
-                  : gt(
-                      "Delegated from a linked environment. Connect to it to open the parent thread.",
-                    )
-                : gt("Open parent agent on {label}", { label: environment.label })
-=======
-              environment === null
-                ? label
-                  ? gt`Delegated from ${{ label }}. Connect to it to open the parent thread.`
-                  : gt`Delegated from a linked environment. Connect to it to open the parent thread.`
-                : gt`Open parent agent on ${{ label: environment.label }}`
->>>>>>> 48308f146c
+                    ? gt`Delegated from ${{ label }}. Connect to it to open the parent thread.`
+                    : gt`Delegated from a linked environment. Connect to it to open the parent thread.`
+                  : gt`Open parent agent on ${{ label: environment.label }}`
             }
           />
         </TooltipPopup>
@@ -843,7 +807,6 @@ export function ThreadRelationshipsPanel(props: {
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
-<<<<<<< HEAD
   const handedOffFromLabel = gt("Handed off from");
   const handedOffToLabel = gt("Handed off to");
   const separateHandoffLinks = [
@@ -857,10 +820,7 @@ export function ThreadRelationshipsPanel(props: {
         (row.direction === "to" && !graph.nodes.get(row.link.threadId)?.thread)),
   );
   const hasSeparateRelationships = delegatedFrom !== undefined || separateHandoffLinks.length > 0;
-||||||| 163c174803
-=======
   const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
->>>>>>> 48308f146c
 
   const lineageVisible =
     props.showLineage &&
@@ -870,14 +830,8 @@ export function ThreadRelationshipsPanel(props: {
       runningCount > 0 ||
       remoteActive.length > 0 ||
       remotePrevious.length > 0 ||
-<<<<<<< HEAD
-      hasSeparateRelationships ||
-||||||| 163c174803
-      delegatedFrom !== undefined ||
-=======
       hasProjectionSubagents ||
-      delegatedFrom !== undefined ||
->>>>>>> 48308f146c
+      hasSeparateRelationships ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
@@ -1067,16 +1021,8 @@ export function ThreadRelationshipsPanel(props: {
     const trailingVisibilityClass = (workflowGroup ? canStopWorkflow : canStop)
       ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
       : "";
-<<<<<<< HEAD
-    const project = projects.find((project) => project.id === node?.thread?.projectId);
-    const isSideChat = !isHandoff && node?.thread?.lineage.sideChat === true && !isParent;
-||||||| 163c174803
-    const project = projects.find((project) => project.id === node?.thread?.projectId);
-    const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
-=======
     const project = projects.find((project) => project.id === childThread?.projectId);
-    const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
->>>>>>> 48308f146c
+    const isSideChat = !isHandoff && node?.thread?.lineage.sideChat === true && !isParent;
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
     const openProps =
       isSideChat || (isSubagent && !isParent)

@@ -1,10 +1,3 @@
-<<<<<<< HEAD
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-import { EnvironmentId } from "@t3tools/contracts";
-||||||| 163c174803
-import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId } from "@t3tools/contracts";
-=======
 import {
   buildBoringProjectFolderScopes,
   resolveProjectFolderNewThreadProject,
@@ -19,8 +12,7 @@ import {
   resolveOlderSettledScopes,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts";
->>>>>>> 48308f146c
+import { EnvironmentId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -200,18 +192,16 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
-<<<<<<< HEAD
-  const { threads: listedThreads, workingShelfEnabled } = input;
-  // Keyed by content: the runs atom is rebuilt whenever this array changes identity, and the
-  // thread list changes identity on every streamed update.
-  const environmentKey = [...new Set(listedThreads.map((thread) => thread.environmentId))]
-    .sort()
-    .join("\n");
+  // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
+  const messages = useMessages();
+  const { threads: listedThreads, workingShelfEnabled, projectFolders = null } = input;
+  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
+  // The run subscriptions depend on environment membership, which changes less often than rows.
+  const environmentKey = JSON.stringify(
+    [...new Set(listedThreads.map((thread) => thread.environmentId))].sort(),
+  );
   const environmentIds = useMemo(
-    () =>
-      environmentKey.length === 0
-        ? []
-        : environmentKey.split("\n").map((id) => EnvironmentId.make(id)),
+    () => (JSON.parse(environmentKey) as string[]).map((id) => EnvironmentId.make(id)),
     [environmentKey],
   );
   const runsByEnvironment = useRunsByEnvironment(environmentIds);
@@ -219,14 +209,6 @@ export function useThreadListV2(input: {
     () => foldRunThreads(listedThreads, runsByEnvironment),
     [listedThreads, runsByEnvironment],
   );
-||||||| 163c174803
-  const { threads, workingShelfEnabled } = input;
-=======
-  // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
-  const messages = useMessages();
-  const { threads, workingShelfEnabled, projectFolders = null } = input;
-  const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
->>>>>>> 48308f146c
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],

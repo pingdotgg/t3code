@@ -256,7 +256,7 @@ export function ThreadDirectMarkdownImage(
     <View style={{ alignSelf: "stretch", gap: 6 }}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt("Load image from {host}", { host: load.hostname })}
+        accessibilityLabel={gt`Load image from ${{ host: load.hostname }}`}
         onPress={() => {
           approvedRemoteUris.add(props.uri);
           setTappedUri(props.uri);
@@ -265,7 +265,7 @@ export function ThreadDirectMarkdownImage(
         style={{ width: frameWidth, aspectRatio: 16 / 9 }}
       >
         <Text className="px-3 text-center text-xs text-foreground-muted">
-          {gt("Tap to load image from {host}", { host: load.hostname })}
+          {gt`Tap to load image from ${{ host: load.hostname }}`}
         </Text>
       </Pressable>
       {props.alt ? (

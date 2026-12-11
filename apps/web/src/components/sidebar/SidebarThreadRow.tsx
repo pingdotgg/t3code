@@ -79,15 +79,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-<<<<<<< HEAD
-import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part, n } from "gt-react";
 import { formatJarvisDay, jarvisRowDay } from "./jarvisSidebar.logic";
 import { SidebarJarvisCount, useJarvisWaitingCount } from "./SidebarJarvisCount";
-||||||| 163c174803
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-=======
-import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
->>>>>>> 48308f146c
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { PairWaitingKind } from "../chat/pair/pairState";
@@ -112,23 +106,15 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-  shouldRecedeThreadListRow,
-} from "@t3tools/client-runtime/state/thread-status";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import {
   animateSidebarLayoutChanges,
   resolveSidebarRowAccessibility,
+  resolveSidebarRowStatus,
   type SidebarDropVerb,
   resolveThreadLastVisitedAt,
-<<<<<<< HEAD
   shouldRecedeSidebarThread,
   sidebarStatusCountsAsWaiting,
-||||||| 163c174803
-  shouldRecedeSidebarThread,
-=======
->>>>>>> 48308f146c
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
@@ -949,7 +935,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-<<<<<<< HEAD
   const status = resolveSidebarRowStatus({
     ...thread,
     lastVisitedAt,
@@ -957,18 +942,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     pairWaiting: props.pairWaiting ?? null,
   });
   const cliSession = useThreadCliSession(thread.environmentId, thread.id);
-||||||| 163c174803
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
-=======
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
->>>>>>> 48308f146c
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
     thread.settledOverride !== "settled";
-  const shouldRecede = shouldRecedeThreadListRow({
+  const shouldRecede = shouldRecedeSidebarThread({
     status,
     isUnread,
     isWoke,
@@ -1007,83 +987,37 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               }
             : status === "decision"
               ? {
-<<<<<<< HEAD
-                  label: gt("Decision", { $context: "thread status: dispatch decision waiting" }),
+                  label: gt({ context: "thread status: dispatch decision waiting" })`Decision`,
                   icon: "decision" as const,
                   className: "text-warning-foreground",
-||||||| 163c174803
-                  label: gt("Request", { $context: "thread status: guest request" }),
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
-=======
-                  label: gt({ context: "thread status: guest request" })`Request`,
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
->>>>>>> 48308f146c
                 }
               : status === "request"
                 ? {
-<<<<<<< HEAD
-                    label: gt("Request", { $context: "thread status: guest request" }),
+                    label: gt({ context: "thread status: guest request" })`Request`,
                     icon: "request" as const,
                     className: "text-guest-foreground",
-||||||| 163c174803
-                    label: gt("Limited", { $context: "thread status: usage limited" }),
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
-=======
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
->>>>>>> 48308f146c
                   }
                 : status === "limited"
                   ? {
-<<<<<<< HEAD
-                      label: gt("Limited", { $context: "thread status: usage limited" }),
-||||||| 163c174803
-                      label: gt("Failed", { $context: "thread status" }),
-=======
-                      label: gt({ context: "thread status" })`Failed`,
->>>>>>> 48308f146c
+                      label: gt({ context: "thread status: usage limited" })`Limited`,
                       icon: "failed" as const,
                       className: "text-warning-foreground",
                     }
                   : status === "failed"
                     ? {
-<<<<<<< HEAD
-                        label: gt("Failed", { $context: "thread status" }),
+                        label: gt({ context: "thread status" })`Failed`,
                         icon: "failed" as const,
                         className: "text-error-foreground",
-||||||| 163c174803
-                        label: gt("Woke", { $context: "thread status: woke from snooze" }),
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
-=======
-                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
->>>>>>> 48308f146c
                       }
                     : isWoke
                       ? {
-<<<<<<< HEAD
-                          label: gt("Woke", { $context: "thread status: woke from snooze" }),
+                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
                           icon: "woke" as const,
                           className: "text-warning-foreground",
-||||||| 163c174803
-                          label: gt("Done", { $context: "thread status" }),
-                          icon: "done" as const,
-                          className: "text-success-foreground",
-=======
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: "text-success-foreground",
->>>>>>> 48308f146c
                         }
                       : isUnread
                         ? {
-                            label: gt("Done", { $context: "thread status" }),
+                            label: gt({ context: "thread status" })`Done`,
                             icon: "done" as const,
                             className: "text-success-foreground",
                           }
@@ -1333,23 +1267,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         })
       : null;
   const accessibility = resolveSidebarRowAccessibility({
-<<<<<<< HEAD
     title: displayTitle,
     statusLabel:
       [
-        pendingSync ? gt("Pending") : topStatus?.label,
+        pendingSync ? gt`Pending` : topStatus?.label,
         pendingSync || cliSession === null ? null : inTerminalLabel,
         jarvisWaitingLabel,
       ]
         .filter(Boolean)
         .join(", ") || null,
-||||||| 163c174803
-    title: thread.title,
-    statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
-=======
-    title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
->>>>>>> 48308f146c
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -2113,18 +2039,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
-<<<<<<< HEAD
                   ) : topStatus && (inFolder || sidebarStatusCountsAsWaiting(status)) ? (
-                    // Folder rows have no status line, so the status takes the time slot. Shelf rows
-                    // show their age instead, unless the thread waits on the user.
-||||||| 163c174803
-                  ) : inFolder && topStatus ? (
-                    // Folder rows have no status line, so the status takes the time slot.
-=======
-                  ) : inFolder && topStatus ? (
-                    // Folder rows have no status line, so the status takes the time slot.
-                    // Outline rows keep the room for the title and show the icon alone.
->>>>>>> 48308f146c
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
@@ -2132,7 +2047,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       )}
                     >
                       <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      {outline ? null : topStatus.label}
+                      {!outline || sidebarStatusCountsAsWaiting(status) ? topStatus.label : null}
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
@@ -2308,13 +2223,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
-<<<<<<< HEAD
               <SidebarJarvisCount count={jarvisWaitingCount} />
-              {pinButton}
-||||||| 163c174803
-              {pinButton}
-=======
->>>>>>> 48308f146c
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>

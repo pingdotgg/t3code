@@ -99,7 +99,6 @@ it("opens a remote parent this client has not loaded", async () => {
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(parentPath));
   expect(toast).not.toHaveBeenCalled();
 });
-<<<<<<< HEAD
 
 it("opens a linked handoff destination by its environment and thread ID", async () => {
   read.mockReset();
@@ -123,46 +122,3 @@ it("opens a linked handoff destination by its environment and thread ID", async 
     input: { threadIds: ["parent-thread"] },
   });
 });
-
-it("leaves the user where they went when the parent read answers late", async () => {
-  let answerLate!: (reply: unknown) => void;
-  const late = new Promise((resolve) => {
-    answerLate = resolve;
-  });
-  await using screen = await renderChild(late, deleted);
-  await parentRow(screen).click();
-  await screen.router?.navigate({ to: "/new" });
-  await act(async () => {
-    answerLate(live);
-    await late;
-  });
-  expect(toast).not.toHaveBeenCalled();
-  expect(screen.router?.latestLocation.pathname).toBe("/new");
-  await parentRow(screen).click();
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(toast).toHaveBeenCalledOnce());
-  expect(screen.router?.latestLocation.pathname).toBe("/new");
-});
-||||||| 163c174803
-
-it("leaves the user where they went when the parent read answers late", async () => {
-  let answerLate!: (reply: unknown) => void;
-  const late = new Promise((resolve) => {
-    answerLate = resolve;
-  });
-  await using screen = await renderChild(late, deleted);
-  await parentRow(screen).click();
-  await screen.router?.navigate({ to: "/new" });
-  await act(async () => {
-    answerLate(live);
-    await late;
-  });
-  expect(toast).not.toHaveBeenCalled();
-  expect(screen.router?.latestLocation.pathname).toBe("/new");
-  await parentRow(screen).click();
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  await vi.waitFor(() => expect(toast).toHaveBeenCalledOnce());
-  expect(screen.router?.latestLocation.pathname).toBe("/new");
-});
-=======
->>>>>>> 48308f146c

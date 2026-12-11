@@ -1,17 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-<<<<<<< HEAD
 import {
   hasCloudPublicConfig,
   relayTelemetryEnabled,
+  resolveCloudPublicConfig,
   resolveRelayTracingConfig,
   setServerRelayTelemetry,
 } from "./publicConfig.ts";
-||||||| 163c174803
-import { hasCloudPublicConfig } from "./publicConfig.ts";
-=======
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig.ts";
->>>>>>> 48308f146c
 
 afterEach(() => {
   setServerRelayTelemetry(null);

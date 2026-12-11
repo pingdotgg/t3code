@@ -1603,16 +1603,8 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-<<<<<<< HEAD
-      title: gt("Triage an issue"),
-      description: gt("An agent investigates a RuCode problem and helps file an issue"),
-||||||| 163c174803
-      title: gt("Triage an issue"),
-      description: gt("An agent investigates a RuCode problem and helps file an issue"),
-=======
       title: gt`Triage an issue`,
       description: gt`An agent investigates a RuCode problem and helps file an issue`,
->>>>>>> 48308f146c
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -2051,13 +2043,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-<<<<<<< HEAD
-    title: gt("Use RuCode in another app (MCP)"),
-||||||| 163c174803
-    title: gt("Use RuCode in another app (MCP)"),
-=======
     title: gt`Use RuCode in another app (MCP)`,
->>>>>>> 48308f146c
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(

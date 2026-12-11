@@ -662,7 +662,7 @@ export function UserMessageContextReferenceChip(props: {
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
     m,
-<<<<<<< HEAD
+    locale,
   };
   if (props.reference.kind === NOTE_CONTEXT_KIND) {
     return props.notePreview || props.noteRecordPresent ? (
@@ -677,10 +677,4 @@ export function UserMessageContextReferenceChip(props: {
     );
   }
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, context);
-||||||| 163c174803
-  });
-=======
-    locale,
-  });
->>>>>>> 48308f146c
 }

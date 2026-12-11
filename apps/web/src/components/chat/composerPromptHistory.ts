@@ -170,37 +170,19 @@ export function recallComposerMessage(
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
-<<<<<<< HEAD
   const slackRecords = records.filter(isSlackContextRecord);
-  const prompt = replaceComposerContextReferences(
-    recallableComposerPrompt(
-      message.text,
-      new Set([
-        ...[...threadRecords, ...environmentRecords, ...slackRecords].map(
-          (record) => record.contextId,
-        ),
-        ...attachmentChips.keys(),
-      ]),
-||||||| 163c174803
-  const prompt = replaceComposerContextReferences(
-    recallableComposerPrompt(
-      message.text,
-      new Set([
-        ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
-        ...attachmentChips.keys(),
-      ]),
-=======
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
         message.text,
         new Set([
-          ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+          ...[...threadRecords, ...environmentRecords, ...slackRecords].map(
+            (record) => record.contextId,
+          ),
           ...attachmentChips.keys(),
         ]),
       ),
       (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
->>>>>>> 48308f146c
     ),
     collectComposerPromptInlineTokens,
   );

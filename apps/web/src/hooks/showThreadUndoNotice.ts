@@ -123,19 +123,11 @@ const UNDONE = {
     )}`,
 } satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
-<<<<<<< HEAD
 function threadUndoNoticeSummary({ action, count, notesMarkedDone }: UndoNotice): string {
   if (action === "Settled" && notesMarkedDone > 0) {
     return m(SETTLED_WITH_NOTES, { count, notes: notesMarkedDone });
   }
-  return m(SUMMARY[action], { count });
-||||||| 163c174803
-function threadUndoNoticeSummary(notice: Pick<UndoNotice, "action" | "count">): string {
-  return m(SUMMARY[notice.action], { count: notice.count });
-=======
-function threadUndoNoticeSummary(notice: Pick<UndoNotice, "action" | "count">): string {
-  return m(SUMMARY[notice.action]({ count: notice.count }));
->>>>>>> 48308f146c
+  return m(SUMMARY[action]({ count }));
 }
 
 /** Components pass `useMessages()` so the label follows a language switch. */

@@ -54,20 +54,8 @@ import {
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-<<<<<<< HEAD
-import {
-  isListedThreadLineage,
-  type EnvironmentId,
-  type PluginRun,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, PluginRun, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { RunStatusKind } from "@t3tools/client-runtime/runs/presentation";
-||||||| 163c174803
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
-=======
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
->>>>>>> 48308f146c
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -988,7 +976,8 @@ export function foldRunThreads<
         for (const threadId of roleThreads) {
           const thread = present.get(threadId);
           if (thread === undefined) continue;
-          const updatedAt = parseTimestampMs(thread.updatedAt);
+          const timestamp = Date.parse(thread.updatedAt);
+          const updatedAt = Number.isNaN(timestamp) ? 0 : timestamp;
           if (updatedAt > newestAt) {
             newestAt = updatedAt;
             representative = threadId;

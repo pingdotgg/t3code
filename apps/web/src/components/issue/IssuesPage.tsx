@@ -558,16 +558,8 @@ export function IssuesPage() {
 
   const listBody: ReactNode = !issuesSupported ? (
     <PullRequestsUnavailableState
-<<<<<<< HEAD
-      title={gt("Issues unavailable")}
-      error={gt("Update this environment's RuCode server to browse issues.")}
-||||||| 163c174803
-      title={gt("Issues unavailable")}
-      error={gt("Update this environment's RuCode server to browse issues.")}
-=======
       title={gt`Issues unavailable`}
       error={gt`Update this environment's RuCode server to browse issues.`}
->>>>>>> 48308f146c
     />
   ) : noneAnswered && list.isPending ? (
     <PullRequestListGhost />
@@ -821,16 +813,8 @@ export function IssuesPage() {
                 />
                 {hostOptions.length > 1 ? (
                   <FilterMenu
-<<<<<<< HEAD
-                    label={gt("Filter by tracker")}
-                    value={host ?? ""}
-||||||| 163c174803
-                    label={gt("Filter by tracker")}
-                    value={search.host ?? ""}
-=======
                     label={gt`Filter by tracker`}
-                    value={search.host ?? ""}
->>>>>>> 48308f146c
+                    value={host ?? ""}
                     options={hostOptions}
                     onChange={(host) => updateSearch({ host: host || undefined })}
                   />

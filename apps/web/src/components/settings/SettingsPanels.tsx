@@ -907,7 +907,6 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-<<<<<<< HEAD
       <SettingsSection id="claude-terminal" title={gt("Claude Code")}>
         <SettingsRow
           serverScoped
@@ -940,13 +939,8 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection id="sidebar" title={gt("Sidebar")}>
-||||||| 163c174803
-      <SettingsSection id="sidebar" title={gt("Sidebar")}>
-=======
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
->>>>>>> 48308f146c
         <SettingsRow
           {...setting("project-grouping")}
           description={<T>Combine matching repositories across environments.</T>}
@@ -2627,20 +2621,8 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-<<<<<<< HEAD
-              ? gt(
-                  "How we handle your data, including the pseudonymous product usage data RuCode collects.",
-                )
-              : gt("How we handle your data. {telemetryOff}", { telemetryOff })
-||||||| 163c174803
-              ? gt(
-                  "How we handle your data, including the pseudonymous product usage data RuCode collects.",
-                )
-              : gt("How we handle your data. {telemetryOff}", { telemetryOff })
-=======
               ? gt`How we handle your data, including the pseudonymous product usage data RuCode collects.`
               : gt`How we handle your data. ${{ telemetryOff }}`
->>>>>>> 48308f146c
           }
           control={
             <Button
@@ -2654,13 +2636,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-<<<<<<< HEAD
-          description={gt("Notices for dependencies, assets, and optional tools used by RuCode.")}
-||||||| 163c174803
-          description={gt("Notices for dependencies, assets, and optional tools used by RuCode.")}
-=======
           description={gt`Notices for dependencies, assets, and optional tools used by RuCode.`}
->>>>>>> 48308f146c
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}
