@@ -130,12 +130,18 @@
 "Separate staged changes" = "Inne zmiany w indeksie";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Ten host może zastąpić zmiany w indeksie bez ostrzeżenia. Sprawdź indeks w terminalu lub zaktualizuj hosta.";
 "Replace staged changes" = "Zastąp zmiany w indeksie";
+"Commit working files" = "Zatwierdź pliki robocze";
+"No staged changes" = "Brak zmian w indeksie";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "Przed wylogowaniem zachowaj kopię w aplikacji Pliki. Wylogowanie usuwa poniższe elementy, w tym wiadomości z kolejki.";
+"Staged and unstaged" = "Zmiany w indeksie i poza nim";
+"This host pulls into the current branch even if it changes after confirmation." = "Ten host pobiera zmiany do bieżącej gałęzi, nawet jeśli gałąź zmieni się po potwierdzeniu.";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Zmiany w indeksie zostaną zastąpione. Aby je zatwierdzić, wybierz „Zatwierdź zmiany z indeksu”.";
+"Working files" = "Pliki robocze";
 "Staged changes" = "Zmiany w indeksie";
 "Commit staged changes" = "Zatwierdź zmiany z indeksu";
 "Unstaged edits stay on disk." = "Zmiany spoza indeksu pozostaną na dysku.";
 "Update the host to commit from detached HEAD." = "Aby zatwierdzić zmiany przy odłączonym HEAD, zaktualizuj hosta.";
 "Update the host to review staged changes." = "Zaktualizuj hosta, aby przejrzeć zmiany w indeksie.";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Commit użyje kopii roboczych. Aby zachować zmiany w indeksie, wróć i usuń zaznaczenie tych plików.";
 "This model is unavailable. Choose another model." = "Ten model jest niedostępny. Wybierz inny.";
 "This provider is off for this project. Choose another model." = "Ten dostawca jest wyłączony w tym projekcie. Wybierz inny model.";
 "Thread rows" = "Wiersze wątków";
@@ -438,7 +444,6 @@
 "Comment" = "Komentarz";
 "Comment (optional)" = "Komentarz (opcjonalnie)";
 "Comments unavailable" = "Komentarze niedostępne";
-"Commit" = "Commit";
 "Commit and push" = "Commit i push";
 "Commit message" = "Treść commita";
 "Commit, push and open pull request" = "Zatwierdź, wypchnij i otwórz pull request";
@@ -763,7 +768,6 @@
 "Files" = "Pliki";
 "Files confirmed %lld of %lld" = "Aplikacja Pliki potwierdziła %lld z %lld";
 "Files did not confirm the export" = "Aplikacja Pliki nie potwierdziła eksportu";
-"Files to commit" = "Pliki do zatwierdzenia";
 "Filter" = "Filtruj";
 "Filter and organize threads" = "Filtruj i porządkuj wątki";
 "Filter by machine" = "Filtruj według komputera";

@@ -130,12 +130,18 @@
 "Separate staged changes" = "Abweichende Änderungen im Index";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Dieser Host kann Änderungen im Index ohne Warnung ersetzen. Prüfe den Index im Terminal oder aktualisiere den Host.";
 "Replace staged changes" = "Änderungen im Index ersetzen";
+"Commit working files" = "Arbeitsdateien committen";
+"No staged changes" = "Keine Änderungen im Index";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "Sichere vor der Abmeldung eine Kopie in „Dateien“. Beim Abmelden werden die folgenden Einträge gelöscht, auch Nachrichten in der Warteschlange.";
+"Staged and unstaged" = "Im Index und im Arbeitsverzeichnis";
+"This host pulls into the current branch even if it changes after confirmation." = "Dieser Host führt Pull für den gerade aktiven Branch aus, auch wenn du nach der Bestätigung den Branch wechselst.";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Das ersetzt die Änderungen im Index. Um diese zu committen, wähle „Index committen“.";
+"Working files" = "Arbeitsdateien";
 "Staged changes" = "Änderungen im Index";
 "Commit staged changes" = "Index committen";
 "Unstaged edits stay on disk." = "Nicht bereitgestellte Änderungen bleiben in den Arbeitsdateien.";
 "Update the host to commit from detached HEAD." = "Aktualisiere den Host, um bei losgelöstem HEAD zu committen.";
 "Update the host to review staged changes." = "Aktualisiere den Host, um Änderungen im Index zu prüfen.";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Der Commit verwendet die Arbeitskopien. Um die Änderungen im Index zu behalten, gehe zurück und wähle diese Dateien ab.";
 "This model is unavailable. Choose another model." = "Dieses Modell ist nicht verfügbar. Wähle ein anderes Modell.";
 "This provider is off for this project. Choose another model." = "Dieser Anbieter ist für dieses Projekt deaktiviert. Wähle ein anderes Modell.";
 "Thread rows" = "Thread-Zeilen";
@@ -438,7 +444,6 @@
 "Comment" = "Kommentar";
 "Comment (optional)" = "Kommentar (optional)";
 "Comments unavailable" = "Kommentare nicht verfügbar";
-"Commit" = "Committen";
 "Commit and push" = "Committen & pushen";
 "Commit message" = "Commit-Nachricht";
 "Commit, push and open pull request" = "Committen, pushen und Pull Request öffnen";
@@ -763,7 +768,6 @@
 "Files" = "Dateien";
 "Files confirmed %lld of %lld" = "„Dateien“ hat %lld von %lld bestätigt";
 "Files did not confirm the export" = "„Dateien“ hat den Export nicht bestätigt";
-"Files to commit" = "Dateien für den Commit";
 "Filter" = "Filtern";
 "Filter and organize threads" = "Threads filtern und sortieren";
 "Filter by machine" = "Nach Rechner filtern";

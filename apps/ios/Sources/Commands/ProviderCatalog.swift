@@ -246,6 +246,7 @@ struct ProviderCatalog: Equatable, Sendable {
     let supportsThreadAutoSettle: Bool
     let supportsToolPreconditions: Bool
     let supportsCommitFileVersions: Bool
+    let supportsGuardedPull: Bool
     let supportsDirectoryWatch: Bool
     let favorites: [JSON]
     private let workspaceMode: String?
@@ -287,6 +288,7 @@ struct ProviderCatalog: Equatable, Sendable {
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
         supportsToolPreconditions = capabilities["threadToolOverridePreconditions"].bool == true
         supportsCommitFileVersions = capabilities["commitFileVersions"].bool == true
+        supportsGuardedPull = capabilities["branchGuardedPull"] == true
         supportsDirectoryWatch = capabilities["directoryWatch"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true

@@ -130,12 +130,18 @@
 "Separate staged changes" = "ステージに別の変更あり";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "このホストでは、ステージ済みの変更が警告なしに置き換えられる場合があります。ターミナルで確認するか、ホストを更新してください。";
 "Replace staged changes" = "ステージ済みの変更を置き換える";
+"Commit working files" = "作業ファイルをコミット";
+"No staged changes" = "ステージ済みの変更はありません";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "サインアウトする前に「ファイル」にコピーを保存してください。サインアウトすると、送信待ちのメッセージを含む以下の項目が削除されます。";
+"Staged and unstaged" = "ステージ済みと未ステージの変更";
+"This host pulls into the current branch even if it changes after confirmation." = "このホストは、確認後にブランチが切り替わっても、実行時のブランチにプルします。";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "ステージ済みの変更が置き換わります。その変更をコミットするには「ステージ済みの変更をコミット」を選択してください。";
+"Working files" = "作業ファイル";
 "Staged changes" = "ステージ済みの変更";
 "Commit staged changes" = "ステージ済みの変更をコミット";
 "Unstaged edits stay on disk." = "ステージしていない編集内容はディスクに残ります。";
 "Update the host to commit from detached HEAD." = "分離した HEAD からコミットするにはホストを更新してください。";
 "Update the host to review staged changes." = "ステージ済みの変更を確認するにはホストを更新してください。";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "作業コピーをコミットします。ステージ済みの変更を残すには、戻ってこれらのファイルの選択を解除してください。";
 "This model is unavailable. Choose another model." = "このモデルは利用できません。別のモデルを選んでください。";
 "This provider is off for this project. Choose another model." = "このプロジェクトではこのプロバイダーが無効です。別のモデルを選んでください。";
 "Thread rows" = "スレッドの行";
@@ -438,7 +444,6 @@
 "Comment" = "コメント";
 "Comment (optional)" = "コメント（任意）";
 "Comments unavailable" = "コメントを利用できません";
-"Commit" = "コミット";
 "Commit and push" = "コミットしてプッシュ";
 "Commit message" = "コミットメッセージ";
 "Commit, push and open pull request" = "コミット、プッシュしてプルリクエストを作成";
@@ -763,7 +768,6 @@
 "Files" = "ファイル";
 "Files confirmed %lld of %lld" = "「ファイル」で%2$lld件中%1$lld件を確認しました";
 "Files did not confirm the export" = "「ファイル」で書き出しを確認できませんでした";
-"Files to commit" = "コミットするファイル";
 "Filter" = "フィルター";
 "Filter and organize threads" = "スレッドの絞り込みと整理";
 "Filter by machine" = "マシンで絞り込む";

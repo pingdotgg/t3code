@@ -18,7 +18,6 @@ final class GitViewController: UITableViewController {
     private var local: JSON = .null
     private var remote: JSON = .null
     private var subscription: Task<Void, Never>?
-    private var fileRefresh: Task<Void, Never>?
     private var folderRequest: Task<Void, Never>?
     private var taskFolder: JSON = .null
     private var supportsGuardedAdd = false
@@ -64,7 +63,6 @@ final class GitViewController: UITableViewController {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit {
         subscription?.cancel()
-        fileRefresh?.cancel()
         folderRequest?.cancel()
     }
 
@@ -79,7 +77,6 @@ final class GitViewController: UITableViewController {
         guard !self.cwd.utf8.elementsEqual(cwd.utf8) else { return }
         self.cwd = cwd
         subscription?.cancel()
-        fileRefresh?.cancel()
         folderRequest?.cancel()
         taskFolder = .null
         local = .null
@@ -133,7 +130,6 @@ final class GitViewController: UITableViewController {
         super.viewDidDisappear(animated)
         subscription?.cancel()
         subscription = nil
-        fileRefresh?.cancel()
         folderRequest?.cancel()
     }
 
@@ -141,9 +137,6 @@ final class GitViewController: UITableViewController {
         loadTaskFolder()
         subscription?.cancel()
         subscription = Task { [weak self, rpc, cwd] in
-            var watched: [Data] = []
-            var watches: [Task<Void, Never>] = []
-            defer { for watch in watches { watch.cancel() } }
             do {
                 let updates = try await rpc.stream("subscribeVcsStatus", ["cwd": .string(cwd)])
                 for try await event in updates {
@@ -155,20 +148,6 @@ final class GitViewController: UITableViewController {
                     case "localUpdated": local = event["local"]
                     case "remoteUpdated": remote = event["remote"]
                     default: continue
-                    }
-                    // A shell can restore the working copy without changing HEAD or the index.
-                    // Only watch the named shortcuts, and only while staging can change their destination.
-                    let paths = hasStagedChanges && permissions.contains("filesystem:read")
-                        ? shortcutFiles.compactMap { $0["path"].string }.filter { !$0.hasSuffix("/") } : []
-                    let keys = paths.map { Data($0.utf8) }
-                    if keys != watched {
-                        watched = keys
-                        for watch in watches { watch.cancel() }
-                        let root = local["workingTree"]["rootPath"].string ?? cwd
-                        let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: root)
-                        watches = paths.map { path in
-                            files.observeWorkingFile(path, includeInitial: true) { [weak self] in self?.workingFileChanged() }
-                        }
                     }
                     statusError = nil
                     render()
@@ -185,17 +164,6 @@ final class GitViewController: UITableViewController {
 
     private var shortcutFiles: ArraySlice<JSON> {
         (local["workingTree"]["files"].array ?? []).prefix(3)
-    }
-
-    private func workingFileChanged() {
-        fileRefresh?.cancel()
-        fileRefresh = Task { [rpc, cwd] in
-            // Coalesce the initial versions and changes from a single multi-file restore.
-            do {
-                try await Task.sleep(for: .milliseconds(100))
-                _ = try await rpc.call("vcs.refreshStatus", ["cwd": .string(cwd), "localOnly": true, "omitResult": true])
-            } catch { /* Pull to refresh still works. */ }
-        }
     }
 
     private var trackedFolders: [JSON] { project?.raw["trackedFolders"].array ?? [] }
@@ -403,21 +371,24 @@ final class GitViewController: UITableViewController {
         let files = tree["files"].array ?? []
         let title = String(localized: "Uncommitted")
         let staged = String(localized: "Staged changes")
-        if files.count != 1, !onlyStagedChanges {
+        let singleStaged = files.count == 1 && files.first?["staging"] == "staged"
+        if (files.count != 1 || singleStaged), !onlyStagedChanges {
             summary.append(review(.workingTree, title, "t3-files", counts(tree)))
         }
-        if hasStagedChanges, files.count != 1 || !onlyStagedChanges {
+        if hasStagedChanges, !singleStaged, files.count != 1 || !onlyStagedChanges {
             summary.append(review(.staged, staged, "checkmark.square"))
         }
         // Status lacks rename metadata. Resolve the exact path in the fresh preview before opening it.
         for file in shortcutFiles {
             guard let path = file["path"].string else { continue }
-            let indexOnly = file["indexOnly"] == true
-            let heading = indexOnly ? staged : title
-            let detail = [indexOnly || files.count == 1 ? heading : nil, counts(file)].compactMap { $0 }.joined(separator: "   ")
+            let opensStaged = file["indexOnly"] == true || file["staging"] == "staged"
+            let heading = opensStaged ? staged : title
+            let label = file["staging"] == "mixed" ? String(localized: "Staged and unstaged")
+                : opensStaged || files.count == 1 ? heading : nil
+            let detail = [label, counts(file)].compactMap { $0 }.joined(separator: "   ")
             let symbol = path.hasSuffix("/") ? "t3-folder" : "t3-file"
             summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: symbol, style: .path,
-                               action: { [weak self] in self?.openReview(indexOnly ? .staged : .workingTree, heading, path: path) }))
+                               action: { [weak self] in self?.openReview(opensStaged ? .staged : .workingTree, heading, path: path) }))
         }
     }
 
@@ -642,19 +613,34 @@ extension GitViewController {
         if !(local["workingTree"]["files"].array ?? []).isEmpty {
             if !onlyStagedChanges { add(GitCommitAction.commit.title + "…") { self.chooseFiles(.commit) } }
             if hasStagedChanges { add(GitCommitAction.staged.title + "…") { self.chooseFiles(.staged) } }
-            if !onlyStagedChanges, branch != nil, local["hasPrimaryRemote"].bool == true {
-                add(GitCommitAction.push.title + "…") { self.chooseFiles(.push) }
+            if branch != nil, local["hasPrimaryRemote"].bool == true {
+                func addCommit(_ operation: GitCommitAction.Operation) {
+                    let action = GitCommitAction(operation: operation)
+                    add(action.title + "…") { self.chooseCommitSource(operation) }
+                }
+                addCommit(.push)
                 if remote["pr"]["state"].string != "open", local["isDefaultRef"].bool != true || canSwitch {
-                    add(GitCommitAction.request.title + "…") { self.chooseFiles(.request) }
+                    addCommit(.request)
                 }
             }
         }
         if let branch, local["hasPrimaryRemote"].bool == true {
             add(String(localized: "Pull…")) {
-                self.confirm(String(localized: "Pull into \(branch)?"), self.cwd) {
-                    guard self.branch == branch else { return }
+                guard let workspace = self.enclosingWorkspace, workspace.catalogReady, let socket = workspace.socketID else {
+                    self.reportFailure(RPCSubscription.changed)
+                    return
+                }
+                let guarded = workspace.catalog?.supportsGuardedPull == true
+                let message = guarded ? self.cwd : String(localized: "This host pulls into the current branch even if it changes after confirmation.")
+                self.confirm(String(localized: "Pull into \(branch)?"), message) { [cwd = self.cwd] in
+                    guard self.branch?.utf8.elementsEqual(branch.utf8) == true, self.cwd.utf8.elementsEqual(cwd.utf8) else {
+                        self.reportFailure(RPCError(String(localized: "The checkout changed. Reopen Changes to check the branch.")))
+                        return
+                    }
                     self.run(String(localized: "Pulling…")) {
-                        let response = try await self.rpc.call("vcs.pull", ["cwd": .string(self.cwd)])
+                        let response = try await self.rpc.call("vcs.pull", [
+                            "cwd": .string(cwd), "expectedBranch": .string(branch),
+                        ], on: socket)
                         return response["status"].string == "pulled"
                             ? String(localized: "Pulled changes") : String(localized: "Up to date")
                     }
@@ -760,6 +746,20 @@ extension GitViewController {
         return String(localized: "Switched to \(branch)")
     }
 
+    private func chooseCommitSource(_ operation: GitCommitAction.Operation) {
+        let action = GitCommitAction(operation: operation, stagedOnly: onlyStagedChanges)
+        guard hasStagedChanges, !onlyStagedChanges else { chooseFiles(action); return }
+        let source = paneConfirmation(title: action.title, message: destination)
+        for staged in [false, true] {
+            let choice = GitCommitAction(operation: operation, stagedOnly: staged)
+            source.addAction(UIAlertAction(title: choice.fileHeading, style: .default) { [weak self, cwd, commitTarget] _ in
+                guard let self, self.cwd == cwd, self.commitTarget == commitTarget else { return }
+                self.chooseFiles(choice)
+            })
+        }
+        present(source, animated: true)
+    }
+
     private func chooseFiles(_ action: GitCommitAction) {
         let paths = (local["workingTree"]["files"].array ?? []).compactMap { $0["path"].string }
         guard !paths.isEmpty else { return }
@@ -777,7 +777,7 @@ extension GitViewController {
         Task { [weak self, rpc, cwd, commitTarget] in
             let response: Result<[GitCommitFile], Error>
             do {
-                if catalog.supportsCommitFileVersions || action == .staged {
+                if catalog.supportsCommitFileVersions || action.stagedOnly {
                     let result = try await rpc.call("git.getCommitFiles", [
                         "cwd": .string(cwd), "filePaths": action.paths(paths),
                     ], on: socket)
@@ -805,7 +805,7 @@ extension GitViewController {
     }
 
     private func presentCommit(_ action: GitCommitAction, files: [GitCommitFile], socket: Int) {
-        let draft = failedCommit?.target == commitTarget && failedCommit?.draft.stagedOnly == (action == .staged)
+        let draft = failedCommit?.target == commitTarget && failedCommit?.draft.stagedOnly == action.stagedOnly
             ? failedCommit?.draft : nil
         let picker = GitCommitViewController(
             destination: destination, branch: branch, files: files, action: action,
@@ -824,7 +824,7 @@ extension GitViewController {
                 picker.dismiss(animated: true)
                 return
             }
-            runGitAction(action == .staged ? "commit" : action.rawValue, branch: branch, draft: draft, picker: picker, socket: socket)
+            runGitAction(action.operation.rawValue, branch: branch, draft: draft, picker: picker, socket: socket)
         }
         picker.onStale = { [weak self, weak picker, cwd] draft in
             guard let self, let picker, self.cwd.utf8.elementsEqual(cwd.utf8) else { return }

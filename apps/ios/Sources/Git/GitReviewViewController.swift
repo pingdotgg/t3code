@@ -190,7 +190,8 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             tableView.restoreReadingRow(IndexPath(row: index, section: 0), at: y)
         }
         var empty = UIContentUnavailableConfiguration.empty()
-        empty.text = query.isEmpty ? String(localized: "No changes to show") : String(localized: "No matches")
+        if !query.isEmpty { empty.text = String(localized: "No matches") }
+        else { empty.text = page == .staged ? String(localized: "No staged changes") : String(localized: "No changes to show") }
         if rows.isEmpty, query.isEmpty, folder == nil, hasStagedChanges, let openStaged {
             empty.button.title = String(localized: "Staged changes")
             empty.buttonProperties.primaryAction = UIAction { _ in openStaged() }
@@ -439,15 +440,14 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 }
 
 extension WorkspaceFiles {
-    @MainActor func observeWorkingFile(_ path: String, includeInitial: Bool = false,
-                                       refresh: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+    @MainActor func observeWorkingFile(_ path: String, refresh: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         Task { [rpc, cwd] in
             let input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
             var previous: JSON?
             do {
                 for try await version in try await rpc.stream("subscribeProjectFile", input) {
                     guard !Task.isCancelled else { return }
-                    if (includeInitial || previous != nil), previous != version { refresh() }
+                    if let previous, previous != version { refresh() }
                     previous = version
                 }
             } catch { /* The Git subscription and pull to refresh are independent. */ }

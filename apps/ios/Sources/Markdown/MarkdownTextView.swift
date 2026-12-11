@@ -13,6 +13,15 @@ final class MarkdownLayout {
     }
 }
 
+// Code actions sit at the right edge of the conversation, next to the other pane on Duo.
+private final class CodeMenuButton: UIButton {
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        var point = super.menuAttachmentPoint(for: configuration)
+        point.x = bounds.maxX
+        return point
+    }
+}
+
 final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private struct Controls {
         let button: UIButton
@@ -75,8 +84,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             controls.removeValue(forKey: key)
         }
         for accessory in accessories.keys where controls[accessory] == nil {
-            let button = UIButton(type: .system)
             if let url = accessory.image, let thumbnail {
+                let button = UIButton(type: .system)
                 button.accessibilityLabel = (WorkspaceLink(url).path as NSString).lastPathComponent
                 button.setImage(UIImage(systemName: "photo"), for: .normal)
                 button.tintColor = UIColor(white: 0.72, alpha: 1)
@@ -96,6 +105,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
                 controls[accessory] = Controls(button: button, task: task)
             } else {
                 guard accessory.image == nil else { continue }
+                let button = CodeMenuButton(type: .system)
                 button.tintColor = .secondaryLabel
                 button.setPreferredSymbolConfiguration(.init(pointSize: 15, weight: .regular), forImageIn: .normal)
                 button.accessibilityLabel = String(localized: "Copy code")
@@ -188,7 +198,7 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
             if let existing = control.insert {
                 insert = existing
             } else {
-                insert = UIButton(type: .system)
+                insert = CodeMenuButton(type: .system)
                 insert.setTitle(String(localized: "Insert"), for: .normal)
                 insert.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
                 insert.titleLabel?.adjustsFontForContentSizeCategory = true

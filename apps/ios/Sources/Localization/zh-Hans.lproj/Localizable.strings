@@ -130,12 +130,18 @@
 "Separate staged changes" = "暂存区有其他更改";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "此主机可能在没有警告的情况下替换已暂存的更改。请在终端中检查暂存区或更新主机。";
 "Replace staged changes" = "替换已暂存的更改";
+"Commit working files" = "提交工作区文件";
+"No staged changes" = "没有已暂存的更改";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "请在退出登录前将副本存储到“文件”。退出登录将删除下列项目，包括排队等待发送的消息。";
+"Staged and unstaged" = "已暂存和未暂存的更改";
+"This host pulls into the current branch even if it changes after confirmation." = "即使确认后切换了分支，此主机也会将更改拉取到执行时的当前分支。";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "这将覆盖已暂存的更改。要提交这些更改，请选择“提交已暂存的更改”。";
+"Working files" = "工作区文件";
 "Staged changes" = "已暂存的更改";
 "Commit staged changes" = "提交已暂存的更改";
 "Unstaged edits stay on disk." = "未暂存的编辑会保留在磁盘上。";
 "Update the host to commit from detached HEAD." = "请更新主机，以便在分离 HEAD 状态下提交。";
 "Update the host to review staged changes." = "请更新主机以查看已暂存的更改。";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "提交将使用工作副本。要保留已暂存的更改，请返回并取消选择这些文件。";
 "This model is unavailable. Choose another model." = "此模型不可用。请选择其他模型。";
 "This provider is off for this project. Choose another model." = "此项目已停用该提供商。请选择其他模型。";
 "Thread rows" = "线程行";
@@ -438,7 +444,6 @@
 "Comment" = "评论";
 "Comment (optional)" = "评论（可选）";
 "Comments unavailable" = "评论不可用";
-"Commit" = "提交";
 "Commit and push" = "提交并推送";
 "Commit message" = "提交信息";
 "Commit, push and open pull request" = "提交、推送并创建拉取请求";
@@ -763,7 +768,6 @@
 "Files" = "文件";
 "Files confirmed %lld of %lld" = "“文件”已确认 %1$lld 项，共 %2$lld 项";
 "Files did not confirm the export" = "“文件”未确认导出";
-"Files to commit" = "待提交文件";
 "Filter" = "筛选";
 "Filter and organize threads" = "筛选和整理会话";
 "Filter by machine" = "按机器筛选";

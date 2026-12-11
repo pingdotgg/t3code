@@ -130,12 +130,18 @@
 "Separate staged changes" = "Modifications différentes dans l’index";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Cet hôte peut remplacer les modifications indexées sans avertissement. Vérifiez l’index dans le terminal ou mettez à jour l’hôte.";
 "Replace staged changes" = "Remplacer les modifications indexées";
+"Commit working files" = "Valider les fichiers de travail";
+"No staged changes" = "Aucun changement indexé";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "Enregistrez une copie dans Fichiers avant de vous déconnecter. La déconnexion supprime les éléments ci-dessous, y compris les messages en attente d’envoi.";
+"Staged and unstaged" = "Changements indexés et non indexés";
+"This host pulls into the current branch even if it changes after confirmation." = "Cet hôte effectue le pull dans la branche active, même si elle change après la confirmation.";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Les changements indexés seront remplacés. Pour les valider, choisissez « Valider les changements indexés ».";
+"Working files" = "Fichiers de travail";
 "Staged changes" = "Modifications indexées";
 "Commit staged changes" = "Valider les changements indexés";
 "Unstaged edits stay on disk." = "Les modifications non indexées restent sur le disque.";
 "Update the host to commit from detached HEAD." = "Mettez à jour l’hôte pour créer un commit avec HEAD détachée.";
 "Update the host to review staged changes." = "Mettez à jour l’hôte pour examiner les modifications indexées.";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Le commit utilise les copies de travail. Pour conserver les modifications indexées, revenez en arrière et désélectionnez ces fichiers.";
 "This model is unavailable. Choose another model." = "Ce modèle est indisponible. Choisissez un autre modèle.";
 "This provider is off for this project. Choose another model." = "Ce fournisseur est désactivé pour ce projet. Choisissez un autre modèle.";
 "Thread rows" = "Lignes des fils";
@@ -438,7 +444,6 @@
 "Comment" = "Commentaire";
 "Comment (optional)" = "Commentaire (facultatif)";
 "Comments unavailable" = "Commentaires indisponibles";
-"Commit" = "Commiter";
 "Commit and push" = "Commiter et pousser";
 "Commit message" = "Message de commit";
 "Commit, push and open pull request" = "Créer un commit, pousser et ouvrir une pull request";
@@ -763,7 +768,6 @@
 "Files" = "Fichiers";
 "Files confirmed %lld of %lld" = "Fichiers a confirmé %lld sur %lld";
 "Files did not confirm the export" = "Fichiers n’a pas confirmé l’exportation";
-"Files to commit" = "Fichiers à inclure dans le commit";
 "Filter" = "Filtre";
 "Filter and organize threads" = "Filtrer et organiser les fils";
 "Filter by machine" = "Filtrer par machine";

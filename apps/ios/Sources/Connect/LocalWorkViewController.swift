@@ -63,8 +63,14 @@ final class LocalWorkViewController: SettingsList {
             if !rows.isEmpty { groups.append(Section(MachineInbox.name(target, among: targets), rows)) }
         }
         guard try await machines() == targets else { throw WorkspaceError.unavailable }
-        let hint = groups.isEmpty ? String(localized: "No local drafts or recovery copies found.")
-            : String(localized: "Select an item to save a copy to Files. Messages waiting to send stay in the queue.")
+        let hint: String
+        if groups.isEmpty {
+            hint = String(localized: "No local drafts or recovery copies found.")
+        } else if machine == nil {
+            hint = String(localized: "Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages.")
+        } else {
+            hint = String(localized: "Select an item to save a copy to Files. Messages waiting to send stay in the queue.")
+        }
         sections = [Section(nil, [Row(hint)])] + groups
     }
 

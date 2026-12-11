@@ -1,27 +1,32 @@
 import UIKit
 
-enum GitCommitAction: String {
-    case commit
-    case staged
-    case push = "commit_push"
-    case request = "commit_push_pr"
+struct GitCommitAction {
+    enum Operation: String {
+        case commit
+        case push = "commit_push"
+        case request = "commit_push_pr"
+    }
+
+    let operation: Operation
+    var stagedOnly = false
+    static let commit = Self(operation: .commit)
+    static let staged = Self(operation: .commit, stagedOnly: true)
 
     var title: String {
-        switch self {
-        case .commit: String(localized: "Commit")
-        case .staged: String(localized: "Commit staged changes")
+        switch operation {
+        case .commit: stagedOnly ? String(localized: "Commit staged changes") : String(localized: "Commit working files")
         case .push: String(localized: "Commit and push")
         case .request: String(localized: "Commit, push and open pull request")
         }
     }
 
     var fileHeading: String {
-        self == .staged ? String(localized: "Staged changes") : String(localized: "Files to commit")
+        stagedOnly ? String(localized: "Staged changes") : String(localized: "Working files")
     }
 
     func paths(_ files: [String]) -> JSON {
         let paths = JSON.array(files.map(JSON.string))
-        return self == .staged ? ["staged": paths] : paths
+        return stagedOnly ? ["staged": paths] : paths
     }
 }
 
@@ -32,6 +37,13 @@ struct GitCommitFile: Sendable {
     let path: String
     let version: String?
     var replacesStaged: Bool?
+    var insertions: Int?
+    var deletions: Int?
+
+    var counts: String? {
+        guard let insertions, let deletions, insertions > 0 || deletions > 0 else { return nil }
+        return "+\(insertions.formatted())  −\(deletions.formatted())"
+    }
 
     static func checked(_ response: JSON) throws -> [Self] {
         let incomplete = RPCError(String(localized: "Couldn’t list all files. Refresh Changes and try again."))
@@ -41,7 +53,8 @@ struct GitCommitFile: Sendable {
             guard let path = item["path"].string, !path.isEmpty, !path.hasSuffix("/"),
                   paths.insert(Data(path.utf8)).inserted,
                   let version = item["version"].string, version.utf8.count == 64 else { throw incomplete }
-            return Self(path: path, version: version, replacesStaged: item["replacesStaged"].bool)
+            return Self(path: path, version: version, replacesStaged: item["replacesStaged"].bool,
+                        insertions: item["insertions"].int, deletions: item["deletions"].int)
         }
     }
 
@@ -68,7 +81,7 @@ struct GitCommitDraft {
     var replaceStaged = false
 
     var filePaths: JSON {
-        if files.allSatisfy({ $0.version == nil }) { return .array(files.map { .string($0.path) }) }
+        if !stagedOnly && files.allSatisfy({ $0.version == nil }) { return .array(files.map { .string($0.path) }) }
         return [stagedOnly ? "staged" : "reviewed": .array(files.map { file in
             var item: JSON = ["path": .string(file.path), "version": file.version.map(JSON.string) ?? .null]
             if replaceStaged, file.replacesStaged == true { item["replacesStaged"] = true }
@@ -140,7 +153,7 @@ private final class GitCommitReview: UIViewController {
     }
 }
 
-final class GitCommitViewController: UITableViewController {
+final class GitCommitViewController: UITableViewController, UITextViewDelegate {
     private let destination: String
     private(set) var branch: String?
     private let detachedAt: String?
@@ -183,7 +196,7 @@ final class GitCommitViewController: UITableViewController {
         super.init(style: .insetGrouped)
         restoreSelection(draft)
         message.text = draft?.message
-        let needsBranch = isDefault && action == .request
+        let needsBranch = isDefault && action.operation == .request
         createBranch.isOn = canCreateBranch && (needsBranch || (draft?.newBranch ?? isDefault))
         createBranch.isEnabled = !needsBranch
     }
@@ -224,12 +237,17 @@ final class GitCommitViewController: UITableViewController {
         tableView.keyboardDismissMode = .interactive
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "file")
         message.accessibilityLabel = String(localized: "Commit message")
+        message.delegate = self
         message.autocapitalizationType = .none
         message.backgroundColor = .clear
         message.smartQuotesType = .no
         message.smartDashesType = .no
         message.translatesAutoresizingMaskIntoConstraints = false
         message.heightAnchor.constraint(equalToConstant: 88).isActive = true
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .none, animated: true)
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { 2 }
@@ -245,7 +263,18 @@ final class GitCommitViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 { return String(localized: "Leave the message blank to generate it with your configured model.") }
-        return action == .staged ? String(localized: "Unstaged edits stay on disk.") : nil
+        return action.stagedOnly ? String(localized: "Unstaged edits stay on disk.") : nil
+    }
+
+    private var selectionSummary: String {
+        var added = 0, removed = 0
+        let count = "\(included.count.formatted()) / \(files.count.formatted())"
+        for index in included {
+            guard let insertions = files[index].insertions, let deletions = files[index].deletions else { return count }
+            added += insertions
+            removed += deletions
+        }
+        return added == 0 && removed == 0 ? count : "\(count)   +\(added.formatted())  −\(removed.formatted())"
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -271,12 +300,13 @@ final class GitCommitViewController: UITableViewController {
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "file", for: indexPath)
-        var config = UIListContentConfiguration.cell()
+        var config = UIListContentConfiguration.valueCell()
         cell.accessoryType = .none
         cell.accessibilityTraits = .button
         if indexPath.row == 0 {
             config.text = included.count == files.count ? String(localized: "Deselect all") : String(localized: "Select all")
             config.textProperties.color = view.tintColor
+            config.secondaryText = selectionSummary
         } else {
             let file = files[indexPath.row - 1]
             let path = file.path
@@ -286,9 +316,10 @@ final class GitCommitViewController: UITableViewController {
                 file.replacesStaged == true ? String(localized: "Separate staged changes") : nil,
             ].compactMap { $0 }
             if !notes.isEmpty {
-                config.secondaryText = notes.joined(separator: " · ")
+                config.prefersSideBySideTextAndSecondaryText = false
+                config.secondaryText = (notes + [file.counts].compactMap { $0 }).joined(separator: " · ")
                 config.secondaryTextProperties.color = .systemOrange
-            }
+            } else { config.secondaryText = file.counts }
             config.textProperties.lineBreakMode = .byTruncatingMiddle
             if included.contains(indexPath.row - 1) {
                 cell.accessoryType = .checkmark
@@ -325,7 +356,7 @@ final class GitCommitViewController: UITableViewController {
         GitCommitDraft(
             message: message.text.trimmingCharacters(in: .whitespacesAndNewlines),
             files: included.map { files[$0] }, allFilesListed: included.count == files.count,
-            newBranch: createBranch.isOn, stagedOnly: action == .staged)
+            newBranch: createBranch.isOn, stagedOnly: action.stagedOnly)
     }
 
     // Branch creation can finish before a concurrent edit stops the commit.
@@ -347,6 +378,13 @@ final class GitCommitViewController: UITableViewController {
         page.navigationItem.backButtonDisplayMode = .minimal
         showReview(page, in: nav)
         nav.pushViewController(page, animated: true)
+    }
+
+    private func openPatch(_ file: GitCommitFile, _ kind: GitCommitFile.Patch) {
+        guard !busy, let preview, let nav = navigationController, nav.topViewController === review else { return }
+        let diff = preview(file, kind)
+        diff.onVersionMismatch = { [weak self] in self?.selectionChanged() }
+        nav.pushViewController(diff, animated: true)
     }
 
     private func showReview(_ page: GitCommitReview, in nav: UINavigationController) {
@@ -382,12 +420,9 @@ final class GitCommitViewController: UITableViewController {
         func fileRow(_ file: GitCommitFile, _ kind: GitCommitFile.Patch) -> SettingsList.Row {
             let path = visibleApprovalText(file.path)
             let detail = kind == .proposed && updated.contains(Data(file.path.utf8)) ? String(localized: "Updated") : nil
-            guard let preview else { return SettingsList.Row(path, detail: detail) }
-            return SettingsList.Row(path, detail: detail, accessory: .disclosure) { [weak nav, weak self] in
-                guard let self, !busy else { return }
-                let diff = preview(file, kind)
-                diff.onVersionMismatch = { [weak self] in self?.selectionChanged() }
-                nav?.pushViewController(diff, animated: true)
+            guard preview != nil else { return SettingsList.Row(path, detail: detail) }
+            return SettingsList.Row(path, detail: detail, accessory: .disclosure) { [weak self] in
+                self?.openPatch(file, kind)
             }
         }
         let warning: String?
@@ -395,7 +430,7 @@ final class GitCommitViewController: UITableViewController {
             warning = String(localized: "This host commits the latest file contents, even if they change after review.")
         } else if draft.files.contains(where: { $0.replacesStaged == nil }) {
             warning = String(localized: "This host may replace staged changes without warning. Check staging in Terminal or update the host.")
-        } else if action == .staged {
+        } else if action.stagedOnly {
             warning = String(localized: "Unstaged edits stay on disk.")
         } else { warning = nil }
         let rows = draft.files.map { fileRow($0, .proposed) }
@@ -413,7 +448,7 @@ final class GitCommitViewController: UITableViewController {
                 page.button.isEnabled = value
             }))
             sections.append(.init(String(localized: "Staged changes"), staged,
-                footer: String(localized: "Commit uses the working copies. To keep the staged changes, go back and deselect these files.")))
+                footer: String(localized: "This replaces the staged edits. To commit those edits instead, choose Commit staged changes.")))
         }
         page.setAction(action.title, enabled: separate.isEmpty) { [weak self, weak nav, weak page] in
             guard let self, !busy, !needsReview, let nav, let page, review === page,
@@ -477,8 +512,14 @@ final class GitCommitViewController: UITableViewController {
                 needsReview = false
                 tableView.reloadData()
                 navigationItem.rightBarButtonItem?.isEnabled = !included.isEmpty
-                if included.count == previous.files.count { showReview(review, in: nav) }
-                else { nav.popToViewController(self, animated: true) }
+                guard included.count == previous.files.count else {
+                    nav.popToViewController(self, animated: true)
+                    return
+                }
+                showReview(review, in: nav)
+                if updated.count == 1, let change = draft.files.first(where: { self.updated.contains(Data($0.path.utf8)) }) {
+                    openPatch(change, .proposed)
+                }
             case .failure(let error):
                 showReview(review, in: nav)
                 review.reportFailure(error)

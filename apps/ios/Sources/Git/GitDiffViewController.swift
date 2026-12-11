@@ -266,7 +266,10 @@ final class GitDiffViewController: UITableViewController {
                 initialRow = nil
                 if files.isEmpty {
                     var empty = UIContentUnavailableConfiguration.empty()
-                    empty.text = String(localized: "No changes to show")
+                    if liveSource?.staged == true {
+                        empty.text = String(localized: "No staged changes")
+                        empty.secondaryText = (bookmark?.path ?? title).map(visibleApprovalText)
+                    } else { empty.text = String(localized: "No changes to show") }
                     if hasStagedChanges, let openStaged {
                         empty.button.title = String(localized: "Staged changes")
                         empty.buttonProperties.primaryAction = UIAction { _ in openStaged() }

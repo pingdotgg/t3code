@@ -130,12 +130,18 @@
 "Separate staged changes" = "Alterações diferentes na área de preparação";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Este host pode substituir as alterações preparadas sem aviso. Confira a área de preparação no Terminal ou atualize o host.";
 "Replace staged changes" = "Substituir alterações preparadas";
+"Commit working files" = "Commitar arquivos de trabalho";
+"No staged changes" = "Nenhuma alteração preparada";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "Salve uma cópia em Arquivos antes de sair. Ao sair, você exclui os itens abaixo, inclusive as mensagens na fila.";
+"Staged and unstaged" = "Alterações preparadas e não preparadas";
+"This host pulls into the current branch even if it changes after confirmation." = "Este host executa o pull na branch atual, mesmo que ela mude após a confirmação.";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "As alterações preparadas serão substituídas. Para incluí-las no commit, escolha “Commitar alterações preparadas”.";
+"Working files" = "Arquivos de trabalho";
 "Staged changes" = "Alterações preparadas";
 "Commit staged changes" = "Commitar alterações preparadas";
 "Unstaged edits stay on disk." = "As alterações não preparadas ficam no disco.";
 "Update the host to commit from detached HEAD." = "Atualize o host para fazer um commit com HEAD destacado.";
 "Update the host to review staged changes." = "Atualize o host para revisar as alterações preparadas.";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "O commit usa as cópias de trabalho. Para manter as alterações preparadas, volte e desmarque estes arquivos.";
 "This model is unavailable. Choose another model." = "Este modelo não está disponível. Escolha outro.";
 "This provider is off for this project. Choose another model." = "Este provedor está desativado neste projeto. Escolha outro modelo.";
 "Thread rows" = "Linhas das conversas";
@@ -438,7 +444,6 @@
 "Comment" = "Comentário";
 "Comment (optional)" = "Comentário (opcional)";
 "Comments unavailable" = "Comentários indisponíveis";
-"Commit" = "Fazer commit";
 "Commit and push" = "Commit e push";
 "Commit message" = "Mensagem de commit";
 "Commit, push and open pull request" = "Criar commit, enviar e abrir pull request";
@@ -763,7 +768,6 @@
 "Files" = "Arquivos";
 "Files confirmed %lld of %lld" = "O app Arquivos confirmou %lld de %lld";
 "Files did not confirm the export" = "O app Arquivos não confirmou a exportação";
-"Files to commit" = "Arquivos do commit";
 "Filter" = "Filtro";
 "Filter and organize threads" = "Filtrar e organizar threads";
 "Filter by machine" = "Filtrar por máquina";

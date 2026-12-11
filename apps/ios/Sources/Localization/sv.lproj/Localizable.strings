@@ -130,12 +130,18 @@
 "Separate staged changes" = "Andra ändringar i indexet";
 "This host may replace staged changes without warning. Check staging in Terminal or update the host." = "Den här värden kan ersätta ändringar i indexet utan förvarning. Kontrollera indexet i Terminal eller uppdatera värden.";
 "Replace staged changes" = "Ersätt ändringar i indexet";
+"Commit working files" = "Committa arbetsfiler";
+"No staged changes" = "Inga ändringar i indexet";
+"Save a copy to Files before you sign out. Signing out deletes the items below, including queued messages." = "Spara en kopia i Filer innan du loggar ut. När du loggar ut raderas objekten nedan, även meddelanden i kön.";
+"Staged and unstaged" = "I och utanför indexet";
+"This host pulls into the current branch even if it changes after confirmation." = "Värden gör en pull till den aktuella grenen även om grenen byts efter bekräftelsen.";
+"This replaces the staged edits. To commit those edits instead, choose Commit staged changes." = "Det här ersätter ändringarna i indexet. Välj ”Committa ändringar i indexet” för att committa dem i stället.";
+"Working files" = "Arbetsfiler";
 "Staged changes" = "Ändringar i indexet";
 "Commit staged changes" = "Committa ändringar i indexet";
 "Unstaged edits stay on disk." = "Ändringar utanför indexet finns kvar på disken.";
 "Update the host to commit from detached HEAD." = "Uppdatera värden för att göra en commit med frikopplad HEAD.";
 "Update the host to review staged changes." = "Uppdatera värden för att granska ändringar i indexet.";
-"Commit uses the working copies. To keep the staged changes, go back and deselect these files." = "Committen använder arbetskopiorna. Gå tillbaka och avmarkera filerna om du vill behålla ändringarna i indexet.";
 "This model is unavailable. Choose another model." = "Modellen är inte tillgänglig. Välj en annan modell.";
 "This provider is off for this project. Choose another model." = "Leverantören är avstängd i det här projektet. Välj en annan modell.";
 "Thread rows" = "Trådrader";
@@ -438,7 +444,6 @@
 "Comment" = "Kommentar";
 "Comment (optional)" = "Kommentar (valfritt)";
 "Comments unavailable" = "Kommentarer är inte tillgängliga";
-"Commit" = "Committa";
 "Commit and push" = "Committa och pusha";
 "Commit message" = "Commit-meddelande";
 "Commit, push and open pull request" = "Checka in, skicka och öppna pull request";
@@ -763,7 +768,6 @@
 "Files" = "Filer";
 "Files confirmed %lld of %lld" = "Filer bekräftade %lld av %lld";
 "Files did not confirm the export" = "Filer bekräftade inte exporten";
-"Files to commit" = "Filer att checka in";
 "Filter" = "Filtrera";
 "Filter and organize threads" = "Filtrera och ordna trådar";
 "Filter by machine" = "Filtrera efter dator";
