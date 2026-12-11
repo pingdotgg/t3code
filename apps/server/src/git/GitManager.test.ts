@@ -5645,9 +5645,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(page.refs.some((ref) => ref.name === localBranch)).toBe(padding === 0);
         const { manager } = yield* makeManager({
           providerScenario: {
-            repositoryCloneUrls: forkDir
-              ? { "contributor/codething-mvp": { url: forkDir, sshUrl: forkDir } }
-              : {},
+            repositoryCloneUrls: {
+              "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+              ...(forkDir
+                ? { "contributor/codething-mvp": { url: forkDir, sshUrl: forkDir } }
+                : {}),
+            },
             pullRequest: {
               number: 78,
               title: "Paginated PR worktree",
@@ -5700,6 +5703,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const { manager } = yield* makeManager({
         providerScenario: {
+          repositoryCloneUrls: {
+            "pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+          },
           pullRequest: {
             number: 90,
             title: "Pull ref only PR",
@@ -5763,6 +5769,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const { manager } = yield* makeManager({
         providerScenario: {
           kind: "gitlab",
+          repositoryCloneUrls: {
+            "gitlab.com/pingdotgg/codething-mvp": { url: remoteDir, sshUrl: remoteDir },
+          },
           pullRequest: {
             number: 93,
             title: "Merge request ref only",

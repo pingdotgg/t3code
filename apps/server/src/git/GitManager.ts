@@ -1375,9 +1375,28 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const primaryRemoteIsChangeRequestRepository = Effect.fn(
+    "GitManager.primaryRemoteIsChangeRequestRepository",
+  )(
+    function* (cwd: string, url: string) {
+      const remoteUrl = yield* readRemoteUrl(cwd, yield* gitCore.resolvePrimaryRemoteName(cwd));
+      const pullRequestKey = pullRequestRepositoryKey(url);
+      return (
+        remoteUrl !== null &&
+        pullRequestKey !== null &&
+        sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey) ===
+          sourceControlDefinitions.canonicalRepositoryKey(
+            sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
+          )
+      );
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   // The kind comes from the provider, not the remote alone. A pull request on another forge
-  // (a TanStack Source PR in a GitHub checkout) is fetched from a remote of its own
-  // repository: the same number on the checkout's primary remote is an unrelated PR.
+  // (a TanStack Source PR in a GitHub checkout), or in another repository on the same forge, is
+  // fetched from a remote of its own repository: the same number on the checkout's primary
+  // remote is an unrelated PR.
   const changeRequestHeadRef = Effect.fn("GitManager.changeRequestHeadRef")(function* (
     cwd: string,
     pullRequest: { readonly number: number; readonly url: string },
@@ -1387,7 +1406,12 @@ export const make = Effect.gen(function* () {
     const ref = sourceControlDefinitions.get(owner.kind).changeRequestHeadRef?.(pullRequest.number);
     const repository = sourceControlDefinitions.parseChangeRequestUrl(pullRequest.url)?.link
       .repository;
-    if (ref !== undefined && owner.kind !== provider.kind && repository !== undefined) {
+    if (
+      ref !== undefined &&
+      repository !== undefined &&
+      (owner.kind !== provider.kind ||
+        !(yield* primaryRemoteIsChangeRequestRepository(cwd, pullRequest.url)))
+    ) {
       const cloneUrls = yield* owner.getRepositoryCloneUrls({
         cwd,
         repository,
@@ -1438,19 +1462,10 @@ export const make = Effect.gen(function* () {
             pullRequest.isCrossRepository === true || pullRequest.state !== "open"
               ? Effect.fail(cause)
               : Effect.gen(function* () {
-                  const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
-                  const remoteUrl = yield* readRemoteUrl(cwd, remoteName);
-                  const pullRequestKey = pullRequestRepositoryKey(pullRequest.url);
-                  if (
-                    remoteUrl === null ||
-                    pullRequestKey === null ||
-                    sourceControlDefinitions.canonicalRepositoryKey(pullRequestKey) !==
-                      sourceControlDefinitions.canonicalRepositoryKey(
-                        sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl),
-                      )
-                  ) {
+                  if (!(yield* primaryRemoteIsChangeRequestRepository(cwd, pullRequest.url))) {
                     return yield* cause;
                   }
+                  const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
                   yield* gitCore.fetchRemoteBranch({
                     cwd,
                     remoteName,
