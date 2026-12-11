@@ -18,6 +18,7 @@ import {
   syncControlPlaneS3ConnectAccount,
   useSandboxDefaultProfileOverride,
 } from "../../state/sandbox";
+import { DEV_SANDBOX_CONTROL_PLANE_URL } from "../../state/sandboxControlPlane";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveEffectiveDefaultProfile } from "../BranchToolbarSandboxSelector.logic";
 import { Badge } from "../ui/badge";
@@ -45,6 +46,7 @@ export function SandboxControlPlaneSettings({
   const saved = useClientSettings((settings) => settings.sandboxControlPlaneUrl);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? saved;
+  const effective = (saved.trim() || DEV_SANDBOX_CONTROL_PLANE_URL).replace(/\/+$/, "");
   const save = async () => {
     if (draft === null) return;
     const next = draft.trim().replace(/\/+$/, "");
@@ -67,7 +69,7 @@ export function SandboxControlPlaneSettings({
           <Input
             className="w-72"
             value={value}
-            placeholder="https://sbx.example.com"
+            placeholder={DEV_SANDBOX_CONTROL_PLANE_URL || "https://sbx.example.com"}
             spellCheck={false}
             aria-label={gt`Control plane address`}
             onChange={(event) => setDraft(event.target.value)}
@@ -78,8 +80,8 @@ export function SandboxControlPlaneSettings({
           />
         }
       />
-      {saved && environmentId !== null ? (
-        <ControlPlaneAccount environmentId={environmentId} url={saved} />
+      {effective && environmentId !== null ? (
+        <ControlPlaneAccount environmentId={environmentId} url={effective} />
       ) : environmentId !== null ? (
         <LocalSandboxDefaultProfile environmentId={environmentId} />
       ) : null}
