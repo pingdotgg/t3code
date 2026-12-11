@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario stages a local Replay recording.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario stages a local Replay recording.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

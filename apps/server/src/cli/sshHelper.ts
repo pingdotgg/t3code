@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- keep-server reads the runtime file with node:fs
 import * as NodeFS from "node:fs";
 
 import * as Effect from "effect/Effect";
@@ -30,15 +30,16 @@ const waitReady = Command.make("wait-ready", {
   port: Argument.Int("port"),
   timeoutMs: Argument.Int("timeout-ms"),
   probeTimeoutMs: Argument.Int("probe-timeout-ms"),
+  host: Argument.Literals("host", ["127.0.0.1", "::1"]).pipe(Argument.withDefault("127.0.0.1")),
 }).pipe(
-  Command.withHandler(({ port, timeoutMs, probeTimeoutMs }) =>
+  Command.withHandler(({ port, timeoutMs, probeTimeoutMs, host }) =>
     Effect.promise(async () => {
-      process.exitCode = await waitForSshServer(port, timeoutMs, probeTimeoutMs);
+      process.exitCode = await waitForSshServer(port, timeoutMs, probeTimeoutMs, host);
     }),
   ),
 );
 
-/** Prints `<pid> <port>` for a live default-home server, or exits 1. */
+/** Prints `<pid> <port> <loopback host>` for a live default-home server, or exits 1. */
 const runtimePort = Command.make("runtime-port", {
   runtimeFile: Argument.String("runtime-file"),
 }).pipe(

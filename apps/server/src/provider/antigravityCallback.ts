@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - node:http sends the one-shot loopback callback with no proxy, redirect handling, or response logging.
+// oxlint-disable effecttsgo/node-builtin-import -- node:http sends the one-shot loopback callback with no proxy, redirect handling, or response logging.
 import * as NodeHttp from "node:http";
 
 import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
@@ -42,12 +42,10 @@ export const validateAntigravityCallbackUrl = Effect.fn("validateAntigravityCall
     }
     const codes = callback.searchParams.getAll("code");
     const errors = callback.searchParams.getAll("error");
-    if (
-      !(
-        (codes.length === 1 && Boolean(codes[0]) && errors.length === 0) ||
-        (errors.length === 1 && Boolean(errors[0]) && codes.length === 0)
-      )
-    ) {
+    if (!(
+      (codes.length === 1 && Boolean(codes[0]) && errors.length === 0) ||
+      (errors.length === 1 && Boolean(errors[0]) && codes.length === 0)
+    )) {
       return yield* invalid("The redirect URL must contain one Google sign-in response.");
     }
     const issuers = callback.searchParams.getAll("iss");

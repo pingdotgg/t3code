@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - These tests exercise real sockets and the CLI subprocess.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests exercise real sockets and the CLI subprocess.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
@@ -97,7 +97,7 @@ it("answers the launch script's probes without loading the CLI", async () => {
     const runtime = await runHelper(["runtime-port", runtimeFile]);
     assert.deepStrictEqual(runtime, {
       code: 0,
-      stdout: `${process.pid} ${readyPort}`,
+      stdout: `${process.pid} ${readyPort} 127.0.0.1`,
       stderr: "",
     });
     assert.deepStrictEqual(await runHelper(["runtime-port", NodePath.join(dir, "absent.json")]), {
@@ -105,11 +105,14 @@ it("answers the launch script's probes without loading the CLI", async () => {
       stdout: "",
       stderr: "",
     });
-    assert.deepStrictEqual(await runHelper(["wait-ready", String(readyPort), "5000", "1000"]), {
-      code: 0,
-      stdout: "",
-      stderr: "",
-    });
+    assert.deepStrictEqual(
+      await runHelper(["wait-ready", String(readyPort), "5000", "1000", "127.0.0.1"]),
+      {
+        code: 0,
+        stdout: "",
+        stderr: "",
+      },
+    );
     assert.deepStrictEqual(await runHelper(["wait-ready", String(refusedPort), "200", "100"]), {
       code: 2,
       stdout: "",

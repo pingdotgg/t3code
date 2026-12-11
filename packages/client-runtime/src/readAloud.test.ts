@@ -50,6 +50,42 @@ it("stops obsolete requests before they can play and owns only the newest messag
   expect(stop).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the newest reply playing when an older reply's math finishes loading", async () => {
+  const math = deferred<(tex: string) => string>();
+  const started = deferred<void>();
+  const heard: string[] = [];
+  const controller = createReadAloudController(
+    async (text) => {
+      const finished = deferred<void>();
+      return {
+        play: async () => {
+          heard.push(text);
+          if (text === "Second reply.") started.resolve();
+          else finished.resolve();
+        },
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+      };
+    },
+    undefined,
+    (markdown) => (markdown.includes("$x$") ? math.promise : undefined),
+  );
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const first = controller.start("1", "First formula: $x$.", settings);
+  const second = controller.start("2", "Second reply.", settings);
+  await started.promise;
+  try {
+    math.resolve((tex) => tex);
+    await first;
+    expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
+    expect(heard).toEqual(["Second reply."]);
+  } finally {
+    controller.stop();
+    await Promise.all([first, second]);
+  }
+});
+
 it("pauses without recursive audio-focus callbacks and ignores failures after cancellation", async () => {
   const started = deferred<void>();
   const finished = deferred<void>();
@@ -108,17 +144,20 @@ it.each(["prepare", "play"])("keeps a pause requested during %s", async (phase) 
   await run;
 });
 
-it("keeps a pause across chunk boundaries", async () => {
+it("keeps a pause and a speed change across chunk boundaries", async () => {
   const started = deferred<void>();
   const finished = deferred<void>();
   const nextPrepared = deferred<void>();
-  const prepare = vi.fn(async () => {
+  const speeds: number[] = [];
+  const prepare = vi.fn(async (_text: string, settings: { readonly speed: number }) => {
+    speeds.push(settings.speed);
     if (prepare.mock.calls.length > 1) nextPrepared.resolve();
     return {
       play: async () => started.resolve(),
       pause: () => {},
       stop: () => {},
       finished: finished.promise,
+      setSpeed: () => {},
     };
   });
   const controller = createReadAloudController(prepare);
@@ -128,10 +167,12 @@ it("keeps a pause across chunk boundaries", async () => {
   });
   await started.promise;
   await controller.resume();
+  await controller.setSpeed(1.5);
   finished.resolve();
   controller.pause();
   await nextPrepared.promise;
   expect(controller.getSnapshot().status).toBe("paused");
+  expect(speeds).toEqual([DEFAULT_READ_ALOUD_SETTINGS.speed, 1.5]);
   controller.stop();
   await run;
 });
@@ -208,6 +249,63 @@ it("keeps a new pause while resume activates playback", async () => {
   }
 });
 
+it("keeps a reading paused or resumed as it is when a speed change reads it again", async () => {
+  const maths: Array<ReturnType<typeof deferred<(tex: string) => string>>> = [];
+  const started = deferred<void>();
+  const controller = createReadAloudController(
+    async () => {
+      const finished = deferred<void>();
+      return {
+        play: async () => started.resolve(),
+        pause: () => {},
+        stop: () => finished.resolve(),
+        finished: finished.promise,
+      };
+    },
+    undefined,
+    () => {
+      const math = deferred<(tex: string) => string>();
+      maths.push(math);
+      return math.promise;
+    },
+  );
+  // The first status a restarted reading shows, published as it replaces the old reading.
+  const restarted = () => {
+    const status = deferred<string>();
+    let released = false;
+    const unsubscribe = controller.subscribe(() => {
+      const next = controller.getSnapshot().status;
+      if (next === "idle") released = true;
+      else if (released) {
+        unsubscribe();
+        status.resolve(next);
+      }
+    });
+    return status.promise;
+  };
+  const run = controller.start("1", "Formula $x$ here.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  maths[0]!.resolve((tex) => tex);
+  await started.promise;
+  controller.pause();
+
+  const pausedRestart = restarted();
+  const paused = controller.setSpeed(1.5);
+  maths[1]!.resolve((tex) => tex);
+  expect(await pausedRestart).toBe("paused");
+
+  // A resume while the new reading waits for its words wins over the pause it started from.
+  const resumedRestart = restarted();
+  const resumed = controller.setSpeed(2);
+  await controller.resume();
+  maths[2]!.resolve((tex) => tex);
+  expect(await resumedRestart).toBe("loading");
+  controller.stop();
+  await Promise.all([run, paused, resumed]);
+});
+
 it("warms each local model once per interval, and again after a failed request", async () => {
   let now = 0;
   const failed = deferred<void>();
@@ -256,6 +354,7 @@ it("highlights the spoken word by its markdown range, across chunks, while highl
       words: (listener) => {
         emit[index] = listener;
         return () => {
+          // oxlint-disable-next-line typescript/no-array-delete -- unsubscribing must leave a hole at this index so later chunks keep theirs and the final filter(Boolean) counts live listeners
           delete emit[index];
         };
       },
@@ -393,6 +492,59 @@ it("seeks to a picked word in the audio when its time is known, else reads from 
   expect(speeds).toEqual([1.25]);
   controller.stop();
   expect(controller.setSpeed(1.5)).toBeNull();
+});
+
+it("reads a speed change made while speech is prepared from where that speech starts", async () => {
+  const calls: Array<{ text: string; speed: number; from: number | undefined }> = [];
+  const prepared: Array<ReturnType<typeof deferred<SpeechPlayback>>> = [];
+  const controller = createReadAloudController((text, settings, _signal, from) => {
+    calls.push({ text, speed: settings.speed, from });
+    const ready = deferred<SpeechPlayback>();
+    prepared.push(ready);
+    return ready.promise;
+  });
+  let emit: ((word: SpokenWord | null) => void) | undefined;
+  const play = (index: number) => {
+    const finished = deferred<void>();
+    prepared[index]!.resolve({
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+      words: (listener) => {
+        emit = listener;
+        return () => {};
+      },
+    });
+  };
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const };
+  const runs: Array<Promise<void> | null> = [];
+  const first = "The first reply reads on for a good while before it stops.";
+  runs.push(controller.start("1", first, settings));
+  play(0);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  emit?.({ start: first.indexOf("before"), end: first.indexOf("before") + 6 });
+  controller.stop();
+
+  // A shorter reply than where the last one stopped still restarts at the new speed.
+  const second = "Short one.\n\nSecond part.";
+  runs.push(controller.start("2", second, settings));
+  expect(controller.getSnapshot().status).toBe("loading");
+  runs.push(controller.setSpeed(1.25));
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2]).toEqual({ text: "Short one.\nSecond part.", speed: 1.25, from: undefined });
+
+  // A jump keeps its place when the speed changes before its speech is ready.
+  play(2);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  runs.push(controller.jump("2", second.indexOf("Second")));
+  await vi.waitFor(() => expect(calls).toHaveLength(4));
+  runs.push(controller.setSpeed(1.5));
+  await vi.waitFor(() => expect(calls).toHaveLength(5));
+  expect(calls[4]).toEqual({ text: "Second part.", speed: 1.5, from: undefined });
+  controller.stop();
+  prepared.forEach((_, index) => play(index));
+  await Promise.all(runs);
 });
 
 it("follows the environment's word timings on the audio clock and estimates them when there are none", async () => {
