@@ -5405,6 +5405,86 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
     );
 
+    it.effect("holds a Stop over a repeated start, and lets the next run ask", () =>
+      Effect.gen(function* () {
+        const stopSent = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          stopTask: () => Deferred.succeed(stopSent, undefined),
+        });
+        yield* startTurn(harness, 1);
+        yield* harness.offerAndWait(childStarted);
+        const canUseTool = harness.getOpenedOptions()!.canUseTool;
+        const stopping = yield* harness.runtime.stopSubagent!({
+          providerThread: harness.providerThread,
+          nativeTaskId: CHILD_TASK_ID,
+        }).pipe(Effect.exit, Effect.forkScoped);
+        yield* Deferred.await(stopSent);
+        // Claude took the Stop and has not ended the subagent yet. It reports the same start again.
+        yield* harness.offerAndWait(taskFrame("task_started", 14, { is_backgrounded: true }));
+        yield* denied(harness, canUseTool, { agentID: CHILD_TASK_ID });
+        yield* harness.offerAndWait(
+          taskFrame("task_notification", 15, { status: "stopped", summary: "Stopped" }),
+        );
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(stopping)));
+        yield* endLaunchTurn(harness);
+        yield* denied(harness, canUseTool, { agentID: CHILD_TASK_ID });
+
+        // Claude starts the task again with no turn running. Nobody stopped that run.
+        yield* harness.offerAndWait(
+          taskFrame("task_started", 16, { is_backgrounded: true, run_id: "0002" }),
+        );
+        const next = yield* ask(harness, canUseTool, { agentID: CHILD_TASK_ID });
+        assert.isDefined(next.pending, "a Stop of the last run still held the new one");
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: next.pending!.runtimeRequest.id,
+          decision: "accept",
+        });
+        assert.equal((yield* Fiber.join(next.answer))?.behavior, "allow");
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
+    it.effect("asks for a new member start after a workflow ends and starts again", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* startTurn(harness, 1);
+        const canUseTool = harness.getOpenedOptions()!.canUseTool;
+        const workflowTask = {
+          task_id: "task-approval-workflow",
+          tool_use_id: "toolu-approval-workflow",
+          task_type: "local_workflow",
+          workflow_name: "review",
+        };
+        const memberStarted = (uuid: number) =>
+          taskFrame("task_progress", uuid, {
+            ...workflowTask,
+            workflow_progress: [
+              { type: "workflow_phase", index: 1, title: "Look" },
+              {
+                type: "workflow_agent",
+                index: 1,
+                state: "start",
+                phaseIndex: 1,
+                label: "A",
+                agentId: "member-a",
+                startedAt: 1,
+              },
+            ],
+          });
+        yield* harness.offerAndWait(taskFrame("task_started", 20, workflowTask));
+        yield* harness.offerAndWait(memberStarted(21));
+        yield* harness.offerAndWait(
+          taskFrame("task_notification", 22, { ...workflowTask, status: "completed" }),
+        );
+        yield* endLaunchTurn(harness);
+
+        // With no turn running, the start of the workflow says nothing about its members.
+        yield* harness.offerAndWait(taskFrame("task_started", 23, workflowTask));
+        yield* denied(harness, canUseTool, { agentID: "member-a" });
+        yield* harness.offerAndWait(memberStarted(24));
+        assert.isDefined((yield* ask(harness, canUseTool, { agentID: "member-a" })).pending);
+      }).pipe(Effect.scoped, Effect.provide(adapterLayer)),
+    );
+
     it.effect("ties each workflow request to the member that progress reports running", () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
