@@ -23,6 +23,7 @@ import {
   resolveSidebarDropTarget,
   sidebarMarkerId,
   planSidebarGroupMove,
+  planSidebarSelectionMove,
   planSidebarThreadDrop,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
@@ -848,6 +849,50 @@ describe("Working shelf (beta)", () => {
         });
         // A drop on its own row moves nothing, so it pins nothing.
         expect(drop("u2", "u2")).toEqual({ order: "p1 g1 g2 u1 u2 g1b", wrote: [] });
+        // A carried selection keys the unpinned members above it the same way.
+        const carry = (drag: string, over: string, carried: readonly string[]) => {
+          const target = resolveSidebarDropTarget(list, drag, over, new Set(carried))!;
+          const members = [drag, ...carried];
+          const assignments = planSidebarSelectionMove({
+            members,
+            target: {
+              ...target,
+              pinnedOrder: target.pinnedOrder.filter(
+                (key) =>
+                  members.includes(key) ||
+                  !key.startsWith("u") ||
+                  target.above?.includes(key) === true ||
+                  target.heirs?.some(({ id }) => id === key) === true,
+              ),
+            },
+            keysById: new Map(threads.map((entry) => [entry.id, entry.pinOrderKey])),
+            reorderableKeys: new Set(listed),
+          })!;
+          const keys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+          const group = target.group === null ? null : { id: target.group, name: target.group };
+          const dropped = threads.map((entry) => {
+            const pinOrderKey = keys.get(entry.id);
+            return pinOrderKey === undefined
+              ? entry
+              : {
+                  ...entry,
+                  pinnedAt: "2026-03-11T00:00:00.000Z",
+                  pinOrderKey,
+                  ...(members.includes(entry.id) ? { group } : {}),
+                };
+          });
+          expect(listPinned(dropped)).toEqual(target.pinnedOrder);
+          return { order: target.pinnedOrder.join(" "), wrote: [...keys.keys()].sort() };
+        };
+        expect(carry("p1", "u1", ["g1b"])).toEqual({
+          order: "g1 g2 u1 p1 g1b u2",
+          wrote: ["g1b", "p1", "u1"],
+        });
+        // Leaving the group, the selection hands its place to an unpinned heir, on its side of g1b.
+        expect(carry("p1", "g1b", ["g1", "g2"])).toEqual({
+          order: "u1 u2 g1b p1 g1 g2",
+          wrote: ["g1", "g2", "p1", "u1"],
+        });
       });
 
       // regression: the list holds a hidden placeholder before the first Active row. A drop on it
@@ -869,6 +914,83 @@ describe("Working shelf (beta)", () => {
         expect(resolveSidebarDropTarget(listed, "c", top)!.bounds).toEqual({
           before: null,
           after: "a",
+        });
+      });
+
+      describe("a carried selection", () => {
+        // Threads sorted by key, each group listed at its first member, as the sidebar lists them.
+        const listedByKeys = (
+          keys: ReadonlyMap<string, string>,
+          groups: ReadonlyMap<string, string>,
+        ) => {
+          const sorted = [...keys.keys()].sort((x, y) => (keys.get(x)! < keys.get(y)! ? -1 : 1));
+          return sorted.flatMap((key) => {
+            const id = groups.get(key);
+            if (id === undefined) return [key];
+            const members = sorted.filter((other) => groups.get(other) === id);
+            return members[0] === key ? members : [];
+          });
+        };
+        const plan = (drag: string, over: string, carried: readonly string[]) => {
+          const target = resolveSidebarDropTarget(grouped, drag, over, new Set(carried))!;
+          const members = grouped.flatMap((item) =>
+            item.kind === "thread" && (item.key === drag || carried.includes(item.key))
+              ? [item.key]
+              : [],
+          );
+          const assignments = planSidebarSelectionMove({
+            members,
+            target,
+            keysById,
+            reorderableKeys: writable,
+          })!;
+          const keys = new Map([
+            ...keysById,
+            ...assignments.map(({ id, orderKey }) => [id, orderKey] as const),
+          ]);
+          return { target, assignments, keys };
+        };
+
+        it("joins the group it lands in", () => {
+          const { target, assignments } = plan("a", "g1", ["c"]);
+          expect(target.group).toBe("G");
+          expect(assignments.map(({ id }) => id)).toEqual(["a", "c"]);
+        });
+
+        it("leaves its groups as one block in list order and keeps a group it led in place", () => {
+          const { target, assignments, keys } = plan("c", "b", ["g1"]);
+          expect(target.group).toBeNull();
+          expect(assignments).toContainEqual({ id: "g2", orderKey: keysById.get("g1") });
+          const groups = new Map([
+            ["g2", "G"],
+            ["h1", "H"],
+          ]);
+          expect(listedByKeys(keys, groups)).toEqual(["a", "g2", "g1", "c", "b", "h1"]);
+        });
+
+        it("keys every pin when a pin made from the menu has no key", () => {
+          const pins: readonly SidebarListItem[] = [
+            marker("pinned-header"),
+            row("p1", "pinned"),
+            row("p2", "pinned"),
+            row("p3", "pinned"),
+            marker("pinned-divider"),
+            row("a", "active"),
+          ];
+          const target = resolveSidebarDropTarget(pins, "p3", "p2", new Set(["p1"]))!;
+          expect(target.pinnedOrder).toEqual(["p1", "p3", "p2"]);
+          const assignments = planSidebarSelectionMove({
+            members: ["p1", "p3"],
+            target,
+            keysById: new Map([
+              ["p1", "c"],
+              ["p2", null],
+              ["p3", "k"],
+            ]),
+            reorderableKeys: new Set(["p1", "p2", "p3"]),
+          })!;
+          const keys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+          expect(keys.get("p1")! < keys.get("p3")! && keys.get("p3")! < keys.get("p2")!).toBe(true);
         });
       });
     });

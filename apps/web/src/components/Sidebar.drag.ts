@@ -71,6 +71,56 @@ function groupDragOver(
   return crossed.findLast(valid) ?? heading.key;
 }
 
+/** For each listed group heading, whether any of its members are leaving and any are staying. */
+function groupDepartures(
+  items: readonly SidebarListItem[],
+  leaving: (item: SidebarListItem) => boolean,
+) {
+  const byGroup = new Map<string, { leaving: boolean; staying: boolean }>();
+  for (const item of items) {
+    if (item.kind !== "thread" || item.group === undefined) continue;
+    const id = `${item.section}:${item.group}`;
+    const entry = byGroup.get(id) ?? { leaving: false, staying: false };
+    if (leaving(item)) entry.leaving = true;
+    else entry.staying = true;
+    byGroup.set(id, entry);
+  }
+  return (heading: SidebarListItem) =>
+    heading.kind === "group" ? byGroup.get(`${heading.section}:${heading.group}`) : undefined;
+}
+
+/**
+ * Carried rows fold away while the grabbed row stays under the pointer. The rows between them
+ * close up around the grabbed row, which leaves `room` where the first carried row above it was.
+ */
+function foldCarried(
+  items: readonly SidebarListItem[],
+  activeKey: string,
+  carried: ReadonlySet<string>,
+  height: (index: number) => number | undefined,
+) {
+  // A heading whose listed members are all carried folds away with them. The grabbed row's own
+  // heading stays until the row leaves its group, which only the target can tell.
+  const departures = groupDepartures(
+    items,
+    (item) => item.kind === "thread" && carried.has(item.key),
+  );
+  const folds = (item: SidebarListItem) => {
+    if (item.kind === "thread") return carried.has(item.key);
+    const members = departures(item);
+    return members !== undefined && members.leaving && !members.staying;
+  };
+  let first = -1;
+  let room = 0;
+  for (const [index, item] of items.entries()) {
+    if (item.kind !== "marker" && item.key === activeKey) break;
+    if (!folds(item)) continue;
+    if (first < 0) first = index;
+    room += (height(index) ?? 0) + 1;
+  }
+  return { first, room, folds };
+}
+
 export function restrictBelowSidebarLabel(
   { transform, containerNodeRect, draggingNodeRect }: Parameters<Modifier>[0],
   offset: number,
@@ -107,10 +157,12 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    /** Selected threads that move with the dragged one. They are never a target. */
+    carried?: ReadonlySet<string>;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
-  const { items, activationY } = options;
+  const { items, activationY, carried } = options;
   const dividerId = sidebarMarkerId("pinned-divider");
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const shelf = items?.findIndex(isShelfHeader) ?? -1;
@@ -118,7 +170,48 @@ export function createSidebarCollisionDetection(
   let previousY = activationY;
   let previousTop: number | undefined;
   let section: "pinned" | "active" | undefined;
-  return (args) => {
+  type Rects = Parameters<CollisionDetection>[0]["droppableRects"];
+  let folded: { from: Rects; to: Rects; hidden: ReadonlySet<string> } | undefined;
+  // Targets are measured where the strategy shows them, so the slot follows what is under the row.
+  const fold = (rects: Rects, activeKey: string) => {
+    if (!items || !carried) return { rects, hidden: new Set<string>() };
+    if (folded?.from === rects) return { rects: folded.to, hidden: folded.hidden };
+    const height = (index: number) => rects.get(sidebarListItemId(items[index]!))?.height;
+    const { first, room, folds } = foldCarried(items, activeKey, carried, height);
+    const to = new Map(rects);
+    const hidden = new Set<string>();
+    let before = 0;
+    let shelved = false;
+    for (const [index, item] of items.entries()) {
+      shelved ||= isShelfHeader(item);
+      const id = sidebarListItemId(item);
+      if (folds(item)) hidden.add(id);
+      if (shelved) continue;
+      const rect = rects.get(id);
+      if (folds(item)) {
+        before += (rect?.height ?? 0) + 1;
+        continue;
+      }
+      const offset = (index > first ? room : 0) - before;
+      if (rect && offset !== 0)
+        to.set(id, { ...rect, top: rect.top + offset, bottom: rect.bottom + offset });
+    }
+    folded = { from: rects, to, hidden };
+    return { rects: to, hidden };
+  };
+  return (input) => {
+    const shown =
+      carried && carried.size > 0 ? fold(input.droppableRects, String(input.active.id)) : null;
+    const args =
+      shown === null
+        ? input
+        : {
+            ...input,
+            droppableRects: shown.rects,
+            droppableContainers: input.droppableContainers.filter(
+              (container) => !shown.hidden.has(String(container.id)),
+            ),
+          };
     const { active, pointerCoordinates: pointer, droppableRects: rects, collisionRect } = args;
     const source = items?.find(
       (item): item is Row => item.kind !== "marker" && item.key === active.id,
@@ -161,6 +254,7 @@ export function createSidebarCollisionDetection(
         let distance = Infinity;
         for (let i = from; i < to; i++) {
           const id = sidebarListItemId(items[i]!);
+          if (shown?.hidden.has(id)) continue;
           const rect = rects.get(id);
           if (!rect) continue;
           const next = Math.abs(rect.top + rect.height / 2 - y);
@@ -187,9 +281,12 @@ export function createSidebarSortingStrategy(input: {
   snoozedThreadCount?: number;
   cardHeight?: number;
   slimHeight?: number;
+  /** Selected threads that move with the dragged one. They fold away until the drop. */
+  carried?: ReadonlySet<string> | undefined;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
+  const carried = input.carried ?? new Set<string>();
   const indices = new Map(items.map((item, index) => [sidebarListItemId(item), index]));
   let previous: Pick<Layout, "rects" | "activeIndex" | "overIndex"> | undefined;
   let transforms: ReturnType<SortingStrategy>[] = [];
@@ -198,7 +295,7 @@ export function createSidebarSortingStrategy(input: {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (!active || active.kind === "marker" || !over || !rects[0]) return [];
-    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
+    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over), carried);
     if (!target) return [];
     // A heading drags its members with it.
     const block: Row[] = [active];
@@ -215,6 +312,10 @@ export function createSidebarSortingStrategy(input: {
       snoozed: [],
       settled: [],
     };
+    const departures = groupDepartures(
+      items,
+      (item) => item.kind === "thread" && (item === active || carried.has(item.key)),
+    );
     let cardHeight = input.cardHeight;
     let slimHeight = input.slimHeight;
     let headerScale: number | undefined;
@@ -226,7 +327,7 @@ export function createSidebarSortingStrategy(input: {
         }
         continue;
       }
-      if (item.kind === "thread" && item.hidden) continue;
+      if (item.kind === "thread" && (item.hidden || carried.has(item.key))) continue;
       // Rows under a group heading have their own height.
       if (item.kind === "thread" && item.group === undefined) {
         if (item.section === "pinned" || item.section === "active" || item.section === "working")
@@ -234,19 +335,13 @@ export function createSidebarSortingStrategy(input: {
         else slimHeight ??= rects[index]?.height;
       }
       // A heading whose last listed member is leaving has no row after the drop.
+      const members = departures(item);
       const emptied =
         item.kind === "group" &&
-        active.kind === "thread" &&
-        active.group === item.group &&
-        active.section === item.section &&
-        target.group !== item.group &&
-        !items.some(
-          (other) =>
-            other.kind === "thread" &&
-            other !== active &&
-            other.group === item.group &&
-            other.section === item.section,
-        );
+        (target.section !== item.section || target.group !== item.group) &&
+        members !== undefined &&
+        members.leaving &&
+        !members.staying;
       if (!block.includes(item) && !emptied) groups[item.section].push(item);
     }
     const scale =
@@ -274,7 +369,7 @@ export function createSidebarSortingStrategy(input: {
     );
     const settledOrder = (
       input.settledOrder.length > 0 ? input.settledOrder : groups.settled.map((item) => item.key)
-    ).filter((key) => key !== active.key || target.section === "settled");
+    ).filter((key) => (key !== active.key || target.section === "settled") && !carried.has(key));
     const visible = input.settledExpanded
       ? settledOrder.slice(0, input.settledVisibleCount ?? settledOrder.length)
       : [];
@@ -337,6 +432,7 @@ export function createSidebarSortingStrategy(input: {
           ? fallback
           : (rect?.height ?? fallback);
     });
+    const fold = foldCarried(items, active.key, carried, (index) => rects[index]?.height);
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
     // Collapsed group members mount no row, so their rects are holes.
@@ -349,14 +445,20 @@ export function createSidebarSortingStrategy(input: {
             lastRect.bottom - rects[0].top - heights.reduce((sum, height) => sum + height + 1, -1),
           )
         : 0;
+    shelfSpace = Math.max(0, shelfSpace - fold.room);
     const result = items.map(() => hidden);
     let top = rects[0].top;
+    let room = fold.room;
     for (const [projectedIndex, item] of projected.entries()) {
       if (isShelfHeader(item)) {
         top += shelfSpace;
         shelfSpace = 0;
       }
       const index = indices.get(sidebarListItemId(item));
+      if (room > 0 && index !== undefined && index > fold.first && index !== activeIndex) {
+        top += room;
+        room = 0;
+      }
       const rect = index === undefined ? undefined : rects[index];
       if (index !== undefined && rect) result[index] = offsetBy(top - rect.top);
       top += heights[projectedIndex]! + 1;

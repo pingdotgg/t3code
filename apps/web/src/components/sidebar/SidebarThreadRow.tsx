@@ -702,6 +702,8 @@ type SidebarThreadRowProps = {
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
+  /** How many threads the lifted row carries, itself included, when it carries a selection. */
+  dragCount?: number | undefined;
   dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
   snoozeWakeLabelText: string | null;
@@ -1224,13 +1226,33 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
+  const dragCount = sortable?.isDragging ? props.dragCount : undefined;
   const dragDestination =
-    destinationVerb !== null ? (
-      <span
-        role="status"
-        className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
-      >
-        {dropVerbBadge[destinationVerb]}
+    destinationVerb !== null || dragCount !== undefined ? (
+      <span className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1">
+        {destinationVerb !== null ? (
+          <span
+            role="status"
+            className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+          >
+            {dropVerbBadge[destinationVerb]}
+          </span>
+        ) : null}
+        {dragCount !== undefined ? (
+          <span
+            role="status"
+            aria-label={gt`${plural(
+              { count: dragCount },
+              {
+                one: part`${{ count: dragCount }} thread`,
+                other: part`${{ count: dragCount }} threads`,
+              },
+            )}`}
+            className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-2xs font-medium tabular-nums text-primary-foreground"
+          >
+            {dragCount}
+          </span>
+        ) : null}
       </span>
     ) : null;
 

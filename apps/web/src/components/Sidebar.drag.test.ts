@@ -164,6 +164,148 @@ describe("sidebar collision detection", () => {
     expect(checked).not.toContain("g1");
   });
 
+  // regression: carried rows fold away, so a target measured where it was laid out sat a row
+  // or more away from where it showed.
+  it("targets rows where they show while a carried selection is folded away", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      ...["a", "b", "c", "d", "e", "f"].map((key) => thread(key, "active")),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const carried = new Set(["b", "d"]);
+    const input = { items, settledOrder: [], settledExpanded: true, carried };
+    const home = preview(input, "e", "e");
+    expect(["a", "c", "e", "f"].map((id) => home.get(id)?.y)).toEqual([0, 83, 0, 0]);
+    expect(["b", "d"].map((id) => home.get(id)?.scaleY)).toEqual([0, 0]);
+
+    const { rects, activeIndex } = layout(items, "e", "e");
+    const grabbed = rects[activeIndex]!;
+    const rectOf = (id: string) =>
+      rects[items.findIndex((item) => sidebarListItemId(item) === id)]!;
+    const detect = createSidebarCollisionDetection(() => true, { items, carried });
+    const top = rectOf("c").top + 83 + 20;
+    const collisionRect = { ...grabbed, top, bottom: top + grabbed.height };
+    const hit = detect({
+      active: {
+        id: "e",
+        data: { current: {} },
+        rect: { current: { initial: grabbed, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: rects[index]! },
+      })),
+      pointerCoordinates: null,
+    });
+    expect(hit[0]?.id).toBe("c");
+  });
+
+  it("never targets a carried row on a shelf", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      settledHeader,
+      thread("s1", "settled"),
+    ];
+    const { rects, activeIndex } = layout(items, "a", "a");
+    const grabbed = rects[activeIndex]!;
+    const shelf = rects[4]!;
+    const collisionRect = { ...grabbed, top: shelf.top, bottom: shelf.top + grabbed.height };
+    const detect = createSidebarCollisionDetection(() => true, {
+      items,
+      carried: new Set(["s1"]),
+    });
+    const hit = detect({
+      active: {
+        id: "a",
+        data: { current: {} },
+        rect: { current: { initial: grabbed, translated: collisionRect } },
+      },
+      collisionRect,
+      droppableRects: new Map(items.map((item, index) => [sidebarListItemId(item), rects[index]!])),
+      droppableContainers: items.map((item, index) => ({
+        id: sidebarListItemId(item),
+        key: sidebarListItemId(item),
+        disabled: false,
+        data: { current: {} },
+        node: { current: null },
+        rect: { current: rects[index]! },
+      })),
+      pointerCoordinates: null,
+    });
+    expect(hit[0]?.id).toBe(sidebarListItemId(settledHeader));
+  });
+
+  it("targets rows where they show when a carried selection empties a group", () => {
+    const member = (key: string): SidebarListItem => ({
+      kind: "thread",
+      key,
+      section: "active",
+      group: "G",
+    });
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      { kind: "group", key: "heading:G", section: "active", group: "G" } as const,
+      member("g1"),
+      member("g2"),
+      thread("c", "active"),
+      thread("e", "active"),
+      thread("f", "active"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const carried = new Set(["g1", "g2"]);
+    const home = preview({ items, settledOrder: [], settledExpanded: true, carried }, "e", "e");
+    expect(home.get("heading:G")?.scaleY).toBe(0);
+
+    const { rects, activeIndex } = layout(items, "e", "e");
+    const grabbed = rects[activeIndex]!;
+    const detect = createSidebarCollisionDetection(() => true, { items, carried });
+    const hitAt = (center: number) => {
+      const top = center - grabbed.height / 2;
+      const collisionRect = { ...grabbed, top, bottom: top + grabbed.height };
+      return detect({
+        active: {
+          id: "e",
+          data: { current: {} },
+          rect: { current: { initial: grabbed, translated: collisionRect } },
+        },
+        collisionRect,
+        droppableRects: new Map(
+          items.map((item, index) => [sidebarListItemId(item), rects[index]!]),
+        ),
+        droppableContainers: items.map((item, index) => ({
+          id: sidebarListItemId(item),
+          key: sidebarListItemId(item),
+          disabled: false,
+          data: { current: {} },
+          node: { current: null },
+          rect: { current: rects[index]! },
+        })),
+        pointerCoordinates: null,
+      })[0]?.id;
+    };
+    // The rows between the folded group and the grabbed row stay put, with no gap above it.
+    expect(["a", "c", "f"].map((id) => home.get(id)?.y)).toEqual([0, 0, 0]);
+    for (let y = 200; y <= 480; y += 10) expect(hitAt(y)).not.toBe("heading:G");
+    for (const id of ["a", "c", "f"]) {
+      const index = items.findIndex((item) => sidebarListItemId(item) === id);
+      const shown = rects[index]!.top + (home.get(id)?.y ?? 0) + rects[index]!.height / 2;
+      expect(hitAt(shown)).toBe(id);
+    }
+  });
+
   it.each([
     { sourceSection: "active", pins: 0 },
     { sourceSection: "active", pins: 1 },
