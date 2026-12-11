@@ -7776,6 +7776,7 @@
   "b45794e76c7f37f1": ["Panneau de l’espace de travail : ", ["title"]],
   "d9175a848697d7aa": "Panneau de l’espace de travail",
   "e11629372e332e53": "Ajouter une surface au panneau",
+  "b7d923328bbaa631": ["Ajouter une surface au panneau (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Faire défiler les onglets du panneau",
   "0a4d897ac2f3206b": "Faire défiler les onglets vers la gauche",
   "325de97987514769": "Faire défiler les onglets vers la droite",
@@ -15927,6 +15928,10 @@
   "dd89d1ad1667ec1e": ["Connecté depuis ", ["duration"]],
   "4c036a30f07c7caf": ["Dernière connexion à ", ["time"]],
   "3590f38baae16865": "Pas encore connecté.",
+  "6926af8ef81aa40a": "Ordinateur de bureau",
+  "e29138233134f2b1": "Mobile",
+  "b496347fa0c25ab7": "Tablette",
+  "cf351d5d12aa11e4": "Bot",
   "3d9febf0b185622d": "Portées du client",
   "c01765f188188dcf": "Échec de la création de l’URL d’appairage.",
   "78664316c3e044ca": "Impossible de créer l’URL d’appairage",
@@ -16000,7 +16005,7 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "a28418c4fb8f07c2": "secondes",
+  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -20914,7 +20919,14 @@
   "170505c0489f4421": "Fermer le test du modèle",
   "a836a4f621b15434": "Apple Speech (indisponible)",
   "f08f50f15e5fb4d4": "Gérer la clé",
-  "84f46bbfb6d142e3": "Entrée",
+  "a00f790f49e96b07": "Non téléchargé",
+  "5d91deb6e6c5cb88": "Prêt",
+  "d659486fcc3a2f0b": [
+    "Votre première dictée utilise ",
+    ["label"],
+    ", l’audio reste donc sur cet ordinateur."
+  ],
+  "d72471303c3d1414": "Reconnaissance",
   "c24ee4d1a8a1787a": "La saisie vocale utilise le premier microphone connecté de cette liste.",
   "6b881c141776e1a9": "Raccourci de dictée",
   "e8cf331376ab432d": "Mode du raccourci de dictée",
@@ -23399,5 +23411,8 @@
     },
     " ne peut pas créer de codes d’appairage."
   ],
-  "906ff163a619191c": "Utiliser plutôt un code d’appairage"
+  "906ff163a619191c": "Utiliser plutôt un code d’appairage",
+  "fd57ce952a2aa416": "facultatif",
+  "22061727f95c9104": "Script de contrôle",
+  "b751a2090c6d9411": "S'exécute avant chaque exécution planifiée. L'agent ne démarre que si le script se termine avec 0."
 }

@@ -8497,6 +8497,7 @@
   "b45794e76c7f37f1": ["Panel obszaru roboczego: ", ["title"]],
   "d9175a848697d7aa": "Panel obszaru roboczego",
   "e11629372e332e53": "Dodaj powierzchnię panelu",
+  "b7d923328bbaa631": ["Dodaj powierzchnię panelu (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Przewiń karty panelu",
   "0a4d897ac2f3206b": "Przewiń karty w lewo",
   "325de97987514769": "Przewiń karty w prawo",
@@ -17200,6 +17201,10 @@
   "dd89d1ad1667ec1e": ["Połączono od ", ["duration"]],
   "4c036a30f07c7caf": ["Ostatnio połączono ", ["time"]],
   "3590f38baae16865": "Jeszcze nie połączono.",
+  "6926af8ef81aa40a": "Komputer stacjonarny",
+  "e29138233134f2b1": "Telefon",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
   "3d9febf0b185622d": "Zakresy klienta",
   "c01765f188188dcf": "Nie udało się utworzyć adresu URL parowania.",
   "78664316c3e044ca": "Nie udało się utworzyć adresu URL parowania",
@@ -17269,7 +17274,13 @@
   "e05df18a60c4310e": "Wspólne zasady",
   "1a242d5421628927": "Kontroluje, czy praca w tle może się wykonywać po uruchomieniu subskrybowanego interwału.",
   "77fdf9a4e5c0285d": "Odświeżaj stan zdalnych gałęzi w tle.",
-  "a28418c4fb8f07c2": "sekundy",
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+    ]
+  ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
   "bae66b38e31db722": "Odświeżaj dostępność dostawców, wersje i stan uwierzytelniania. Aktualizacje katalogu modeli następują po sprawdzeniach aktualizacji dostawcy.",
   "4105164e21ea3baf": "Monitor zasilania hosta",
@@ -22296,7 +22307,14 @@
   "170505c0489f4421": "Zamknij test modelu",
   "a836a4f621b15434": "Apple Speech (niedostępne)",
   "f08f50f15e5fb4d4": "Zarządzaj kluczem",
-  "84f46bbfb6d142e3": "Wejście",
+  "a00f790f49e96b07": "Nie pobrano",
+  "5d91deb6e6c5cb88": "Gotowy",
+  "d659486fcc3a2f0b": [
+    "Pierwsze dyktowanie użyje ",
+    ["label"],
+    ", więc dźwięk zostaje na tym komputerze."
+  ],
+  "d72471303c3d1414": "Rozpoznawanie",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
   "6b881c141776e1a9": "Skrót dyktowania",
   "e8cf331376ab432d": "Tryb skrótu dyktowania",
@@ -24926,5 +24944,8 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "fd57ce952a2aa416": "opcjonalnie",
+  "22061727f95c9104": "Skrypt warunku",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
 }

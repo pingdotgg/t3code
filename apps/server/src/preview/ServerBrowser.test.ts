@@ -150,9 +150,9 @@ function makeSession(
           executionContextId: worldContexts[(input as { worldName: string }).worldName] ?? 7,
         };
       }
-      // A title watch settles only when the document's title changes.
+      // A title watch answers at once and reports a change through its binding.
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 11)
-        return new Promise(() => {});
+        return { result: { type: "undefined" } };
       if (method === "Runtime.evaluate" && (input as { contextId?: number }).contextId === 1) {
         return { result: { value: [] } };
       }

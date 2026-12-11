@@ -1,4 +1,4 @@
-import { sanitizeDocumentHtml } from "./DocumentPages";
+import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -414,6 +414,30 @@ describe("document output sanitization", () => {
     expect(html).not.toContain("https://");
   });
 });
+
+it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
+  const cells = "<td>wide column</td>".repeat(60);
+  await using screen = await render(
+    <div style={{ width: 900 }}>
+      <DocumentPages html={`<table><tr>${cells}</tr></table>`} name="Output" output />
+    </div>,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  const body = () => frame.contentDocument!.body;
+  const height = (scrollbar: number) =>
+    `${Math.ceil(body().getBoundingClientRect().height) + scrollbar}px`;
+  await vi.waitFor(() => expect(body().querySelector("table")).not.toBeNull());
+  await vi.waitFor(() => expect(frame.style.height).toBe(height(0)));
+  // Headless Chromium hides scrollbars; stand in for a classic one taking 10px of the frame.
+  const view = frame.contentWindow!;
+  Object.defineProperty(frame.contentDocument!.documentElement, "clientHeight", {
+    get: () => view.innerHeight - 10,
+  });
+  // Wider than the body's 860px cap, so only the root element resizes.
+  frame.parentElement!.style.width = "1000px";
+  await vi.waitFor(() => expect(frame.style.height).toBe(height(10)));
+});
+
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
   const url = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   refresh.mockReset().mockResolvedValue(url);
