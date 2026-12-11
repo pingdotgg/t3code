@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { parseHostedThreadLinkPath, type ThreadLink } from "@t3tools/shared/threadLinks";
 import * as Option from "effect/Option";
 import type { DraftId } from "./composerDraftStore";
 
@@ -82,6 +83,28 @@ export function isThreadRoutePathname(pathname: string, ref: ScopedThreadRef): b
   } catch {
     return false;
   }
+}
+
+// Two-segment routes the router matches before `/$environmentId/$threadId`.
+const STATIC_TWO_SEGMENT_ROUTES = new Set(["draft", "projects", "settings"]);
+
+/** A link to a thread on this app's own origin, as `/threads/$env/$thread` or `/$env/$thread`. */
+export function parseSameOriginThreadLinkHref(href: string): ThreadLink | null {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  // Opaque origins all serialize as "null", so they never name this app.
+  if (url.origin === "null" || url.origin !== window.location.origin) return null;
+  if (url.search || url.hash) return null;
+  if (url.pathname.startsWith("/threads/")) {
+    return parseHostedThreadLinkPath(url.pathname.slice("/threads/".length));
+  }
+  const path = url.pathname.slice(1);
+  if (STATIC_TWO_SEGMENT_ROUTES.has(path.slice(0, path.indexOf("/")))) return null;
+  return parseHostedThreadLinkPath(path);
 }
 
 export function buildDraftThreadRouteParams(draftId: DraftId): {

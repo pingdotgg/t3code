@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { ThreadId } from "@t3tools/contracts";
@@ -9,12 +9,29 @@ import { makeThreadProjectionFixture } from "./test-fixtures";
 import {
   isThreadRoutePathname,
   isThreadRouteSnapshotAuthoritative,
+  parseSameOriginThreadLinkHref,
   resolveActiveThreadRouteRef,
   resolveThreadRouteRenderState,
   resolveThreadRouteTarget,
 } from "./threadRoutes";
 
 describe("threadRoutes", () => {
+  it("leaves the app's own two-segment routes to the router", () => {
+    vi.stubGlobal("window", { location: { origin: "http://localhost:8005" } });
+    try {
+      expect(parseSameOriginThreadLinkHref("http://localhost:8005/env-1/thread-1")).toEqual({
+        environmentId: "env-1",
+        threadId: "thread-1",
+        hosted: true,
+      });
+      expect(parseSameOriginThreadLinkHref("http://localhost:8005/settings/about")).toBeNull();
+      expect(parseSameOriginThreadLinkHref("http://localhost:8005/draft/draft-1")).toBeNull();
+      expect(parseSameOriginThreadLinkHref("http://localhost:8005/env-1/thread-1?x=1")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("matches only the thread's own route pathname", () => {
     const ref = scopeThreadRef("env-1" as never, ThreadId.make("thread-1"));
 
