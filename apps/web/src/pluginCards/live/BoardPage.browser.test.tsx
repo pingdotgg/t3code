@@ -917,9 +917,7 @@ it("shows the empty board under its slug heading when its title and waves are ab
   await expect.element(screen.getByRole("heading", { level: 1, name: "alpha" })).toBeVisible();
   expect(screen.getByText("alpha", { exact: true }).elements()).toHaveLength(1);
   await expect.element(screen.getByText("No parts yet")).toBeVisible();
-  await expect
-    .element(screen.getByText(/^0 of 0 merged · Spend unknown · updated /))
-    .toBeVisible();
+  await expect.element(screen.getByText(/^0 of 0 merged · Spend unknown · updated /)).toBeVisible();
   expect(screen.container.textContent).not.toContain("Wave ");
   expect(screen.container.textContent).not.toContain("Running now");
 });
@@ -1981,7 +1979,7 @@ it("settles two answers independently when their results arrive in reverse order
   const group = screen.getByRole("region", { name: "Needs you" });
 
   await group.getByRole("button", { name: "Keep checkout" }).click();
-  await group.getByRole("button", { name: "Keep receipts" }).click();
+  await clickWithFakeTimers(group.getByRole("button", { name: "Keep receipts" }));
   await act(() => vi.advanceTimersByTime(6000));
   expect(env.answer).toHaveBeenCalledTimes(2);
   expect(env.answer).toHaveBeenNthCalledWith(2, expect.anything(), {
