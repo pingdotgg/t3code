@@ -16930,6 +16930,80 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("titles a subagent first seen without a description once its description arrives", () =>
+    Effect.gen(function* () {
+      const TASK_ID = "agent-nested-untitled";
+      const TOOL_USE_ID = "toolu-nested-untitled";
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-nested-untitled"),
+          text: "Rehearse in the background.",
+          attachments: [],
+        }),
+      );
+      for (const frame of [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_progress",
+          task_id: TASK_ID,
+          description: "Running the full list",
+          uuid: "00000000-0000-4000-8000-000000000a01",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_started",
+          task_id: TASK_ID,
+          tool_use_id: TOOL_USE_ID,
+          description: "Rehearsal round 9 full list",
+          subagent_type: "general-purpose",
+          is_backgrounded: true,
+          spawn_depth: 2,
+          task_type: "local_agent",
+          prompt: "Rehearse the full list.",
+          uuid: "00000000-0000-4000-8000-000000000a02",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      ]) {
+        yield* Queue.offer(harness.sdkMessages, frame);
+      }
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.title === "Rehearsal round 9 full list",
+        ),
+      );
+      const subagent = harness.events.findLast(
+        (event) =>
+          event.type === "subagent.updated" && event.subagent.nativeTaskRef?.nativeId === TASK_ID,
+      );
+      const childThreadId =
+        subagent?.type === "subagent.updated" ? subagent.subagent.childThreadId : null;
+      const childThread = harness.events.findLast(
+        (event) => event.type === "app_thread.created" && event.appThread.id === childThreadId,
+      );
+      assert.equal(
+        childThread?.type === "app_thread.created" ? childThread.appThread.title : null,
+        "Rehearsal round 9 full list",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["exit", "Stop"] as const)(
     "settles a plain background subagent and its open call on %s after the root turn completes",
     (reason) =>
