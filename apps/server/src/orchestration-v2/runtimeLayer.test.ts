@@ -3313,6 +3313,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.instanceOf(staleEdit, Orchestrator.OrchestratorDispatchError);
+      // A new icon is a change, and a client that predates icons still passes the membership check.
+      const iconGroup = {
+        ...group,
+        icon: { kind: "lucide" as const, name: "rocket", color: "violet" as const },
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.group.set",
+        commandId: CommandId.make("lifecycle-group-icon"),
+        threadId,
+        group: iconGroup,
+        expectedGroup: group,
+      });
+      assert.deepEqual(shellOf(yield* orchestrator.getShellSnapshot()).group, iconGroup);
+      const longMonogram = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-group-long-monogram"),
+          threadId,
+          group: { ...group, icon: { kind: "monogram", text: "ABC", color: "violet" } },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(longMonogram, Orchestrator.OrchestratorDispatchError);
+      yield* setGroup("lifecycle-group-no-icon", group);
       const groupedShell = shellOf(yield* orchestrator.getShellSnapshot());
       assert.deepEqual(groupedShell.group, group);
       assert.equal(
