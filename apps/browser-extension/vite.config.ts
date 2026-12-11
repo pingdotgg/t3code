@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The build writes one folder per browser before any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- The build writes one folder per browser before any Effect runtime.
 import "vite-plus/test/config";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -60,7 +60,7 @@ const TARGET_DIRECTORIES: Record<Target, string> = {
 };
 
 // One fixed date, so the same source builds the same zip.
-// @effect-diagnostics-next-line globalDate:off -- JSZip takes a Date.
+// oxlint-disable-next-line effecttsgo/global-date -- JSZip takes a Date.
 const ZIP_DATE = new Date("2026-01-01T00:00:00Z");
 
 const zipDirectory = async (directory: string) => {

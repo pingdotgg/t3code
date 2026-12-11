@@ -260,7 +260,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
     store[REFS] = refs;
     // Each snapshot numbers its elements from one, so a ref carries the snapshot it is of:
     // one from an earlier snapshot names nothing here, rather than another element.
-    // @effect-diagnostics-next-line globalRandom:off -- runs in the page, where there is no Effect
+    // oxlint-disable-next-line effecttsgo/global-random -- runs in the page, where there is no Effect
     const generation = Math.random().toString(36).slice(2, 6);
     const lines: Array<string> = [];
     let size = 0;
