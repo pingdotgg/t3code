@@ -124,6 +124,7 @@ import {
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
+import { ExternalBrowserCard } from "../browser/ExternalBrowserCard.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
@@ -1781,6 +1782,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   ) : null}
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+                  <ExternalBrowserCard threadRef={threadRef} />
                   <ThreadSideChatsRow
                     sideChats={accessory === "side-chats" ? sideChats : pendingSideChats}
                     onClose={accessory === "side-chats" ? hideAccessory : null}
