@@ -132,9 +132,9 @@ const Launch = Schema.Struct({
   limits: Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
   bound: Schema.optional(Schema.Literal(true)),
   /**
-   * Kept once the launch was refused when asked again, after which it is never sent, only
-   * looked for. `at` is when its last send can have left; `reason` is what its task fails with
-   * if no thread arrives, as the agent reads it.
+   * Kept once the launch was refused when asked again, or its first send was answered with a
+   * bare error, after which it is never sent, only looked for. `at` is when its last send can
+   * have left; `reason` is what its task fails with if no thread arrives, as the agent reads it.
    */
   refused: Schema.optional(
     Schema.Struct({ at: Schema.DateTimeUtcFromString, reason: Schema.String }),
@@ -162,12 +162,13 @@ const unconfirmed = (label: string, why: string) =>
   `${why} Its launch in ${label} was never confirmed, so a thread it started there may still be running and cannot be followed or stopped from here.`;
 
 /**
- * Why a launch is unconfirmed once the tool there returned `orchestration_error` for a later
- * send. An older version repeats a refusal that way on every send, and the same code can follow
- * a launch that started. Its message is the other side's detail, so this is kept instead.
+ * Why a launch is unconfirmed once the tool there returned `orchestration_error` for a send.
+ * The same code can follow a launch that started, on its first send too, and an older version
+ * repeats a refusal that way on every later one. Its message is the other side's detail, so
+ * this is kept instead.
  */
 const answeredWithError =
-  "Asked again, the linked environment answered the launch with an error that does not say whether it started.";
+  "The linked environment answered the launch with an error that does not say whether it started.";
 
 const notRecorded = new OrchestratorMcpFailure({
   code: "orchestration_error",
@@ -785,28 +786,65 @@ const make = Effect.gen(function* () {
    * it. With no answer in time the other side may have accepted it: the caller gets its task
    * now, and the follower asks again under the same key until the other side says.
    */
-  const sendFirst = (scope: ThreadScope, launch: Launch) =>
-    askLaunch(scope, launch).pipe(
-      Effect.matchEffect({
-        onSuccess: (launched) =>
-          recordLaunched(launch, scope.thread.providerInstanceId, launched).pipe(
-            // A stop that did not get through is the follower's, which looks for the thread again.
-            Effect.catch((cause) =>
-              Effect.logWarning("remote-delegation.unrecorded-stop-failed", {
-                parentThreadId: launch.parentThreadId,
-                cause,
-              }).pipe(Effect.as(false)),
-            ),
-            Effect.flatMap((recorded) => (recorded ? Effect.void : Effect.fail(notRecorded))),
-          ),
-        onFailure: (failure) =>
-          isOutcomeUnknown(failure)
-            ? recordLaunching(launch).pipe(orNotRecorded)
-            : endLaunch(launch, failure.message).pipe(
-                Effect.ignoreCause({ log: true }),
-                Effect.andThen(Effect.fail(failure)),
-              ),
-      }),
+  const sendFirst = (scope: ThreadScope, launch: Launch) => {
+    const recordThread = (
+      remoteChild: OrchestrationV2RemoteTaskChild,
+      modelSelection: ModelSelection,
+    ) =>
+      recordLaunched(launch, scope.thread.providerInstanceId, remoteChild, modelSelection).pipe(
+        // A stop that did not get through is the follower's, which looks for the thread again.
+        Effect.catch((cause) =>
+          Effect.logWarning("remote-delegation.unrecorded-stop-failed", {
+            parentThreadId: launch.parentThreadId,
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+        Effect.flatMap((recorded) => (recorded ? Effect.void : Effect.fail(notRecorded))),
+      );
+    const refuse = (failure: OrchestratorMcpFailure, reason: string) =>
+      endLaunch(launch, reason).pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.andThen(Effect.fail(failure)),
+      );
+    const unsaid = unconfirmed(launch.label, answeredWithError);
+    // A bare error from the tool there can follow a launch that started, so its thread is looked
+    // for. This was the only send: missing there, nothing started, and the caller hears the
+    // refusal. Found, it is the task's. With no answer the task stays open, only looked for.
+    const lookAfterBareError = (kept: Launch, failure: OrchestratorMcpFailure) =>
+      findLaunched(
+        followScope(
+          { threadId: kept.parentThreadId, providerInstanceId: scope.thread.providerInstanceId },
+          kept,
+        ),
+        kept,
+      ).pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.flatMap((found) =>
+          found === false
+            ? refuse(failure, unsaid)
+            : found === undefined
+              ? recordLaunching(kept).pipe(orNotRecorded)
+              : recordThread(found, kept.modelSelection),
+        ),
+      );
+    // Masked so that nothing cuts in between a bare error and keeping that the launch is only
+    // looked for: cut off there, its follower would send it a second time.
+    return Effect.uninterruptibleMask((restore) =>
+      restore(askLaunch(scope, launch)).pipe(
+        Effect.matchEffect({
+          onSuccess: (launched) =>
+            restore(recordThread(launchedChild(launch, launched), launched.modelSelection)),
+          onFailure: (failure) =>
+            isOutcomeUnknown(failure)
+              ? restore(recordLaunching(launch).pipe(orNotRecorded))
+              : isReturnedThere(failure) && failure.code === "orchestration_error"
+                ? keepLookOnly(launch, unsaid).pipe(
+                    Effect.flatMap((kept) => restore(lookAfterBareError(kept, failure))),
+                  )
+                : restore(refuse(failure, failure.message)),
+        }),
+      ),
+    ).pipe(
       // Cut off with the launch maybe on its way, or its answer not recorded yet: its task is
       // recorded as launching. No wait of its caller will deliver the result, so it wakes the parent.
       Effect.onInterrupt(() =>
@@ -826,6 +864,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+  };
 
   /** What both records of a launch's task share: one with its thread there, one still launching. */
   const taskRecord = (launch: Launch) => ({
@@ -932,15 +971,15 @@ const make = Effect.gen(function* () {
   const recordLaunched = Effect.fn("RemoteDelegation.recordLaunched")(function* (
     launch: Launch,
     providerInstanceId: ProviderInstanceId,
-    launched: Tool.Success<typeof ProjectToolkit.tools.t3_thread_launch>,
+    remoteChild: OrchestrationV2RemoteTaskChild,
+    modelSelection: ModelSelection,
   ) {
-    const remoteChild = launchedChild(launch, launched);
     const recorded = yield* threads
-      .dispatch({ ...taskRecord(launch), modelSelection: launched.modelSelection, remoteChild })
+      .dispatch({ ...taskRecord(launch), modelSelection, remoteChild })
       .pipe(
         Effect.flatMap((result) =>
           result.replayed === true
-            ? attachLaunching(launch, remoteChild, launched.modelSelection)
+            ? attachLaunching(launch, remoteChild, modelSelection)
             : // Answered on its first send: nothing is left to ask, and its key is its caller's alone.
               forgetLaunch(launch.taskId).pipe(Effect.ignoreCause({ log: true }), Effect.as(true)),
         ),
@@ -981,10 +1020,70 @@ const make = Effect.gen(function* () {
   });
 
   /**
+   * Keeps that a launch is never sent again, only looked for, and what its task fails with if
+   * no thread arrives. A restart must not forget it: a send that left may still start its thread.
+   */
+  const keepLookOnly = Effect.fn("RemoteDelegation.keepLookOnly")(function* (
+    launch: Launch,
+    reason: string,
+  ) {
+    const kept: Launch = {
+      // Read again: its last ask may have bound it.
+      ...((yield* storedLaunch(launch.taskId).pipe(orNotRecorded)) ?? launch),
+      refused: { at: yield* DateTime.now, reason },
+    };
+    yield* updateLaunch(kept);
+    return kept;
+  });
+
+  /**
+   * Looks for the thread a launch names there, as the link session and under the modes it left
+   * by. False when the tool there says it is missing, undefined with no link left to ask by. A
+   * look with no answer in time fails, which says nothing about the thread.
+   */
+  const findLaunched = (there: ThreadScope, launch: Launch) =>
+    forwarding
+      .readThread(
+        there,
+        launch.environmentId,
+        { threadId: launch.threadId, limit: 1, runLimit: 50 },
+        launchBinding(launch),
+      )
+      .pipe(
+        Effect.map((read): OrchestrationV2RemoteTaskChild | false | undefined => {
+          // The run its message started, which is the task's; a thread with too many runs
+          // to list it is followed by its latest.
+          const runId = read.recentRuns.find((run) => run.ordinal === 1)?.runId;
+          return {
+            environmentId: launch.environmentId,
+            threadId: launch.threadId,
+            label: launch.label,
+            title: launch.title,
+            ...(runId === undefined ? {} : { runId }),
+          };
+        }),
+        // Only the tool there can say the thread is missing: the same code from this side is
+        // about the parent here.
+        Effect.catchIf(
+          (error) => isReturnedThere(error) && error.code === "thread_not_found",
+          () => Effect.succeed(false as const),
+        ),
+        // No link left to ask by: what the launch started stays unknown.
+        Effect.catchIf(
+          (error) => error.code !== "orchestration_error",
+          (error) =>
+            Effect.logWarning("A launch could not be looked for in a linked environment", {
+              taskId: launch.taskId,
+              reason: error.message,
+            }).pipe(Effect.as(undefined)),
+        ),
+      );
+
+  /**
    * One look at a launch with no answer: false once its task has its thread there, true once
    * nothing is left to follow. An open task is asked for again as kept, which answers with the
-   * first send's thread or starts it now. One that ended here, was never recorded, or was refused
-   * when asked again starts nothing: its thread is only looked for while a send may still arrive.
+   * first send's thread or starts it now. One that ended here, was never recorded, or is kept as
+   * refused starts nothing: its thread is only looked for while a send may still arrive.
    */
   const settleLaunch = Effect.fn("RemoteDelegation.settleLaunch")(function* (
     kept: Launch,
@@ -1046,60 +1145,20 @@ const make = Effect.gen(function* () {
       // its thread. A link gone or replaced, modes lowered here since, or a bare error from the
       // tool there says nothing about that send. Any other refusal is the other side's answer
       // to this launch.
-      launch = {
-        // Read again: this ask may have bound it.
-        ...((yield* storedLaunch(launch.taskId)) ?? launch),
-        refused: {
-          at: yield* DateTime.now,
-          reason: unspecific
-            ? unconfirmed(launch.label, answeredWithError)
-            : refusal.code === "capability_denied" || isModeRefusal(refusal)
-              ? unconfirmed(launch.label, refusal.message)
-              : refusal.message,
-        },
-      };
-      yield* updateLaunch(launch);
+      launch = yield* keepLookOnly(
+        launch,
+        unspecific
+          ? unconfirmed(launch.label, answeredWithError)
+          : refusal.code === "capability_denied" || isModeRefusal(refusal)
+            ? unconfirmed(launch.label, refusal.message)
+            : refusal.message,
+      );
     }
     const there = followScope(parent, launch);
     // A miss answers for when it was asked: a send can arrive while its reply is on the way back.
     // A look with no answer in time is no miss: it fails, and the next one asks again.
     const lookedAt = yield* DateTime.now;
-    const found = yield* forwarding
-      .readThread(
-        there,
-        launch.environmentId,
-        { threadId: launch.threadId, limit: 1, runLimit: 50 },
-        launchBinding(launch),
-      )
-      .pipe(
-        Effect.map((read): OrchestrationV2RemoteTaskChild | false | undefined => {
-          // The run its message started, which is the task's; a thread with too many runs
-          // to list it is followed by its latest.
-          const runId = read.recentRuns.find((run) => run.ordinal === 1)?.runId;
-          return {
-            environmentId: launch.environmentId,
-            threadId: launch.threadId,
-            label: launch.label,
-            title: launch.title,
-            ...(runId === undefined ? {} : { runId }),
-          };
-        }),
-        // Only the tool there can say the thread is missing: the same code from this side is
-        // about the parent here.
-        Effect.catchIf(
-          (error) => isReturnedThere(error) && error.code === "thread_not_found",
-          () => Effect.succeed(false as const),
-        ),
-        // No link left to ask by: what the launch started stays unknown.
-        Effect.catchIf(
-          (error) => error.code !== "orchestration_error",
-          (error) =>
-            Effect.logWarning("A launch could not be looked for in a linked environment", {
-              taskId: launch.taskId,
-              reason: error.message,
-            }).pipe(Effect.as(undefined)),
-        ),
-      );
+    const found = yield* findLaunched(there, launch);
     if (found !== undefined && found !== false) {
       // An open task runs on as its thread. An ended one owes it a stop, as any ended task does.
       if (task !== undefined)
@@ -1867,9 +1926,17 @@ const make = Effect.gen(function* () {
               : "cancelled",
         } satisfies OrchestratorMcpTaskCancelResult;
       }
+      // An open task has no stop count, so "stop" names the stop its follower sends when this
+      // one's answer is lost. A run-only choice made here is kept for it: looking again, it would
+      // read the run this stop cancelled as ended and stop the whole thread. A receipt that
+      // cannot be read or kept does not hold this stop back, which then leaves as it always did.
+      const handoff = runOnlyStop(task.threadId, task.id, "stop");
       // A link that is gone or a machine that is down still cancels the task
       // here; its follower keeps trying to stop it there, across restarts.
-      const unstopped = yield* stopTaskThere(there, remote, key, reason).pipe(
+      const unstopped = yield* stopTaskThere(there, remote, key, reason, {
+        chosen: handoff.chosen.pipe(Effect.orElseSucceed(() => false)),
+        keep: handoff.keep.pipe(Effect.ignore),
+      }).pipe(
         Effect.as(undefined),
         Effect.catch((error) => Effect.succeed(error.message)),
       );

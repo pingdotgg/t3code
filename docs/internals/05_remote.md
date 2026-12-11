@@ -56,13 +56,15 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   Asked again, an `orchestration_error` from this side or the route means no answer yet, as does a
   JSON-RPC internal error from the receiving side, which can follow a launch that started. Any
   code the tool there returns is the receiving side's answer. Returned as `orchestration_error`,
-  that answer does not say whether the launch started, since an older version repeats a refusal
-  that way on every send: the launch is not sent again, and its task fails as unconfirmed if no
-  thread arrives. A refusal that every retry would repeat is therefore reported there under
-  another code. The refusal is stored with the launch, so a restart keeps it, and the
-  launch is forgotten only after its task has failed with that refusal. Its thread
-  is only looked for, by the id the receiving side derives from the link session and the key, for
-  as long as an earlier send may still arrive, then followed or stopped.
+  that answer does not say whether the launch started: a launch can fail there after its thread
+  is committed, and an older version repeats a refusal that way on every send. On any send, the
+  first included, the launch is then not sent again and its thread is looked for. A first send
+  whose thread is missing there started nothing, so its caller hears the refusal; otherwise its
+  task fails as unconfirmed if no thread arrives. A refusal that every retry would repeat is
+  therefore reported there under another code. The refusal is stored with the launch, so a restart
+  keeps it, and the launch is forgotten only after its task has failed with that refusal. Its
+  thread is only looked for, by the id the receiving side derives from the link session and the
+  key, for as long as an earlier send may still arrive, then followed or stopped.
 - **The linking side reads the receiving side's ids.** It takes the link session from the `sid`
   claim of the link token and derives the launch's thread id as
   [`launchCommandId`](../../apps/server/src/mcp/McpInvocationContext.ts) does. A receiving side
