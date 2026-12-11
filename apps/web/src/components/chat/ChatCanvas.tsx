@@ -19,7 +19,21 @@ import { observeResize } from "../../lib/observeResize";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
-const LANE_GLIDE_FALLBACK_MS = 400;
+// Covers the opening glide's 80 ms delay and 200 ms transition before checking what still runs.
+const LANE_GLIDE_MIN_MS = 300;
+
+// The canvas's own lane insets and offset, plus the HTML preview lane's width, while they transition.
+function laneTransitions(canvas: HTMLElement) {
+  return canvas.getAnimations({ subtree: true }).filter((animation): animation is CSSTransition => {
+    if (!(animation instanceof CSSTransition) || animation.playState !== "running") return false;
+    const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+    return target === canvas
+      ? animation.transitionProperty.startsWith("--")
+      : target instanceof Element &&
+          target.classList.contains("html-preview-lane") &&
+          animation.transitionProperty === "width";
+  });
+}
 
 function panelWidthTransitions(element: HTMLElement) {
   const panels = element
@@ -189,14 +203,21 @@ export function ChatCanvas({
   // Chat glides only for the user's own toggle of this thread's card; the revision at mount counts as settled.
   const [settledRevision, setSettledRevision] = useState(toggleRevision);
   const gliding = toggleRevision !== null && toggleRevision !== settledRevision;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the glide window when a toggle moves nothing, so later resizes stay instant
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the glide window once the lane's transitions end; one a resize retargeted mid-glide must finish first or later targets snap
   useEffect(() => {
     if (!gliding) return;
-    const timer = window.setTimeout(
-      () => setSettledRevision(toggleRevision),
-      LANE_GLIDE_FALLBACK_MS,
-    );
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    const settle = () => {
+      if (cancelled) return;
+      const running = elementRef.current ? laneTransitions(elementRef.current) : [];
+      if (running.length === 0) setSettledRevision(toggleRevision);
+      else void Promise.allSettled(running.map((transition) => transition.finished)).then(settle);
+    };
+    const timer = window.setTimeout(settle, LANE_GLIDE_MIN_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [gliding, toggleRevision]);
   const frame = layout.overlapsChat ? layout.frame : null;
   const height = model.container.height;
@@ -219,10 +240,6 @@ export function ChatCanvas({
         data-chat-canvas
         data-preview-overlaps-chat={layout.overlapsChat || undefined}
         data-lane-glide={gliding ? (detailsCardInlineOpen ? "open" : "close") : undefined}
-        onTransitionEnd={(event) => {
-          if (event.target === event.currentTarget && event.propertyName.startsWith("--chat-lane"))
-            setSettledRevision(toggleRevision);
-        }}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         style={
           {
