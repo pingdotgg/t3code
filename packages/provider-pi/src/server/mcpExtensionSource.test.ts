@@ -757,7 +757,7 @@ describe("Pi skill references", () => {
         { name: "skill:beta", source: "skill", sourceInfo: { path: beta } },
       ]);
       const text =
-        "Please use the $alpha philosophy，$beta。 And $alpha.\n```ts\n  const x = 1;\n```";
+        "Please use the $alpha philosophy，＄beta。 And $alpha.\n```ts\n  const x = 1;\n```";
       const images = [{ type: "image", data: "fixture" }];
       const result = await hook({ text, images }, { ui: { notify: assert.fail } });
       assert.equal(result?.action, "transform");
@@ -766,6 +766,10 @@ describe("Pi skill references", () => {
       assert.equal(result?.text.split("BETA_INSTRUCTIONS").length, 2);
       assert.include(result?.text ?? "", `References are relative to ${directory}.`);
       assert.strictEqual(result?.images, images);
+      const fullWidthOnly = await hook({ text: "＄beta" }, { ui: { notify: assert.fail } });
+      assert.include(fullWidthOnly?.text ?? "", "BETA_INSTRUCTIONS");
+      const bold = await hook({ text: "Use **$beta** now" }, { ui: { notify: assert.fail } });
+      assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

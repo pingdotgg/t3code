@@ -123,6 +123,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
               .pipe(
                 Effect.mapError(
                   () =>
+                    // oxlint-disable-next-line t3code/require-error-cause -- test stub tool; the MCP wire failure has no cause field
                     new OrchestratorMcpFailure({
                       code: "orchestration_error",
                       message: "The rename failed.",

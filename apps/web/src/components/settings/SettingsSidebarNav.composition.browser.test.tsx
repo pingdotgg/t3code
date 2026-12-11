@@ -52,6 +52,70 @@ it("ignores composing keys in the search", async () => {
   await vi.waitFor(() =>
     expect(screen.router?.state.location.pathname).toBe("/settings/appearance"),
   );
+  await expect.element(search).toHaveValue("");
+});
+
+it("keeps the query after opening a result on a wide layout and clears it when narrowed", async () => {
+  const accent: SettingsSearchItem = {
+    id: "theme-accent",
+    title: "Theme accent",
+    to: "/settings/general",
+  };
+  setup([THEME_ITEM, accent]);
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1280, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.fill("theme");
+
+  await page.getByRole("option", { name: /^Theme\s*Appearance/ }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe("theme"));
+  expect(screen.router?.state.location.pathname).toBe("/settings/appearance");
+  await expect.element(search).toHaveValue("theme");
+
+  await page.getByRole("option", { name: /Theme accent/ }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe("theme-accent"));
+  expect(screen.router?.state.location.pathname).toBe("/settings/general");
+  await expect.element(search).toHaveValue("theme");
+
+  await search.click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
+
+  let documentEscapes = 0;
+  const countEscape = (event: KeyboardEvent) => {
+    if (event.key === "Escape") documentEscapes += 1;
+  };
+  document.addEventListener("keydown", countEscape);
+  using _listener = {
+    [Symbol.dispose]: () => document.removeEventListener("keydown", countEscape),
+  };
+  await search.fill("theme");
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Clear settings search" })).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  expect(documentEscapes).toBe(0);
+
+  await search.fill("theme");
+  await page.getByRole("option", { name: /Theme accent/ }).click();
+  await page.viewport(640, 800);
+  await expect.element(search).toHaveValue("");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Appearance" })).toBeInTheDocument();
+  await page.getByRole("button", { name: "Search settings" }).click();
+  await search.fill("theme");
+  await expect.element(page.getByRole("option", { name: /Theme accent/ })).toBeVisible();
 });
 
 it("navigates from a section label in the compact search overlay and closes on blank space or Escape", async () => {

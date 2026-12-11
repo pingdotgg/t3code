@@ -88,6 +88,14 @@ describe("splitMarkdown", () => {
     ]);
   });
 
+  it("keeps raw HTML after quoted display math in one chunk when math HTML blocks are on", () => {
+    const text = ["Intro", "> $$", "> x", "> $$", "<span>", "# literal", "</span>"].join("\n");
+    const split = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).chunks.map((chunk) => chunk.text);
+    expect(split(true)).toEqual([text]);
+    expect(split(false)).toEqual(["Intro\n> $$\n> x\n> $$\n<span>", "# literal\n</span>"]);
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
