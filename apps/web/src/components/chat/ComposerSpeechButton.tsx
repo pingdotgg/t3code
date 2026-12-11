@@ -213,7 +213,7 @@ export function ComposerSpeechControls(
           type="button"
           onPointerDown={keepFocus}
           onClick={props.onSkipPostProcessing}
-          className="flex h-9 shrink-0 cursor-pointer items-center rounded-full px-3 text-sm font-medium text-current outline-none transition-colors duration-150 hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-solid forced-colors:focus-visible:-outline-offset-2 sm:h-8"
+          className="flex h-9 shrink-0 cursor-pointer items-center rounded-full px-3 text-sm font-medium text-current outline-none transition-colors duration-150 hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset sm:h-8"
         >
           {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
         </button>
