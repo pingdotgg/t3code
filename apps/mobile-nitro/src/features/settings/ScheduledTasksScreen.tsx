@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  managedCapabilityDenial,
-  managedRuntimeModeDenial,
-} from "@t3tools/client-runtime/contract-labels";
+import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
@@ -13,10 +10,6 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import {
-  parseScheduledTaskGateTimeout,
-  selectScheduledTaskGateBadge,
-} from "@t3tools/client-runtime/scheduled-task-gate";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -27,14 +20,11 @@ import {
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   AuthOrchestrationOperateScope,
-  AuthTerminalOperateScope,
   clampManagedRuntimeMode,
   DEFAULT_PROVIDER_INTERACTION_MODE,
-  DEFAULT_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
-  MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
+  managedRuntimeModeDenial,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
-  MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
   trimAsciiWhitespace,
@@ -55,12 +45,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { type MessageResolver, useLocale, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  environmentSession,
-  readEnvironmentScope,
-  serverEnvironment,
-  useEnvironmentScope,
-} from "../../state/server.ts";
+import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -162,22 +147,6 @@ function taskSummary(
     : schedule;
 }
 
-function gateStatusLabel(
-  badge: NonNullable<ReturnType<typeof selectScheduledTaskGateBadge>>,
-  resolve: MessageResolver,
-): string {
-  switch (badge.kind) {
-    case "failed":
-      return resolve(msg("Gate failed"));
-    case "triggered":
-      return resolve(msg("Gate triggered"));
-    case "skipped":
-      return resolve(msg`Skipped ${{ count: badge.skippedCount }}× (0 tokens)`);
-    case "active":
-      return resolve(msg("Gate active"));
-  }
-}
-
 function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now: number }) {
   const m = useMessages();
   const locale = useLocale();
@@ -186,7 +155,6 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
   const environmentId = props.target.environmentId;
   const result = useAtomValue(tasksAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const data = AsyncResult.getOrElse(result, () => null);
   const tasks = data?.tasks ?? [];
   const status =
@@ -201,14 +169,6 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           : null;
 
   const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
-    if (
-      task.gateScript != null &&
-      ((action === "toggle" && !task.enabled) || action === "run") &&
-      !readEnvironmentScope(environmentId, AuthTerminalOperateScope)
-    ) {
-      return;
-    }
     const input = { id: task.id };
     const outcome =
       action === "run"
@@ -246,108 +206,65 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
         />
       )}
-      {tasks.map((task) => {
-        const gateBadge = selectScheduledTaskGateBadge(task);
-        const canToggle =
-          canOperate && (task.enabled || task.gateScript == null || canOperateTerminal);
-        const canRunNow = canOperate && (task.gateScript == null || canOperateTerminal);
-        return (
-          <View
-            key={task.id}
-            layout={{
-              flexDirection: "row",
-              alignItems: "flex-start",
-              gap: 4,
-              paddingLeft: 18,
-              paddingRight: 10,
-              paddingTop: 12,
-              paddingBottom: 12,
-            }}
-          >
-            <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
-              <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-                {task.title}
-              </Text>
+      {tasks.map((task) => (
+        <View
+          key={task.id}
+          layout={{
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: 4,
+            paddingLeft: 18,
+            paddingRight: 10,
+            paddingTop: 12,
+            paddingBottom: 12,
+          }}
+        >
+          <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
+            <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
+              {task.title}
+            </Text>
+            <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+              {taskSummary(task, data?.timeZone, props.now, m, locale)}
+            </Text>
+            {task.blockedByPolicy ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-                {taskSummary(task, data?.timeZone, props.now, m, locale)}
+                {task.blockedByPolicy}
               </Text>
-              {gateBadge !== null ? (
-                <View layout={{ flexDirection: "row" }}>
-                  <View
-                    layout={{
-                      paddingLeft: 8,
-                      paddingRight: 8,
-                      paddingTop: 2,
-                      paddingBottom: 2,
-                    }}
-                    style={{
-                      background:
-                        gateBadge.kind === "failed" ? theme.dangerBackground : theme.screen,
-                      cornerRadius: 999,
-                    }}
-                  >
-                    <Text
-                      fontSize={12}
-                      color={gateBadge.kind === "failed" ? theme.danger : theme.secondary}
-                      numberOfLines={1}
-                    >
-                      {gateStatusLabel(gateBadge, m)}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-              {gateBadge?.kind === "failed" &&
-              gateBadge.preview !== null &&
-              gateBadge.preview !== task.lastRunError ? (
-                <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                  {gateBadge.preview}
-                </Text>
-              ) : null}
-              {task.blockedByPolicy ? (
-                <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-                  {task.blockedByPolicy}
-                </Text>
-              ) : null}
-              {task.lastRunError ? (
-                <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                  {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
-                </Text>
-              ) : null}
-            </Pressable>
-            <EllipsisMenu
-              accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
-              items={[
-                { id: "edit", title: m(msg("Edit")) },
-                {
-                  id: "toggle",
-                  title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
-                  disabled: !canToggle,
-                },
-                ...(task.schedule.type === "webhook"
-                  ? []
-                  : [{ id: "run", title: m(msg("Run now")), disabled: !canRunNow }]),
-                {
-                  id: "delete",
-                  title: m(msg("Delete")),
-                  destructive: true,
-                  disabled: !canOperate,
-                },
-              ]}
-              onSelect={(id) => {
-                if (id === "edit") edit(task);
-                else if (id === "delete") {
-                  void showAlert(m(msg("Delete task?")), task.title, [
-                    { title: m(msg("Cancel")), style: "cancel" },
-                    { title: m(msg("Delete")), style: "destructive" },
-                  ]).then((choice) => {
-                    if (choice === 1) void act(task, "delete");
-                  });
-                } else if (id === "toggle" || id === "run") void act(task, id);
-              }}
-            />
-          </View>
-        );
-      })}
+            ) : null}
+            {task.lastRunError ? (
+              <Text fontSize={14} color={theme.danger} numberOfLines={2}>
+                {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
+              </Text>
+            ) : null}
+          </Pressable>
+          <EllipsisMenu
+            accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
+            items={[
+              { id: "edit", title: m(msg("Edit")) },
+              {
+                id: "toggle",
+                title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
+                disabled: !canOperate,
+              },
+              ...(task.schedule.type === "webhook"
+                ? []
+                : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
+              { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
+            ]}
+            onSelect={(id) => {
+              if (id === "edit") edit(task);
+              else if (id === "delete") {
+                void showAlert(m(msg("Delete task?")), task.title, [
+                  { title: m(msg("Cancel")), style: "cancel" },
+                  { title: m(msg("Delete")), style: "destructive" },
+                ]).then((choice) => {
+                  if (choice === 1) void act(task, "delete");
+                });
+              } else if (id === "toggle" || id === "run") void act(task, id);
+            }}
+          />
+        </View>
+      ))}
       {canOperate ? (
         <ActionRow
           key="new"
@@ -554,7 +471,6 @@ function ScheduledTaskEditor(props: {
 
   const task = props.task;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const environmentUnavailable = !targets.some((target) => target.environmentId === environmentId);
   const environmentLabel =
     targets.find((target) => target.environmentId === environmentId)?.label ?? environmentId;
@@ -603,25 +519,15 @@ function ScheduledTaskEditor(props: {
 
   // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
   const [promptRevision, setPromptRevision] = useState(0);
-  const [gateScriptRevision, setGateScriptRevision] = useState(0);
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const submissionPending = useRef(false);
 
   const disabled = !canOperate || saving || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
-  const fullAccessDenial = managedRuntimeModeDenial(config?.managedPolicy, "full-access", m);
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
-  const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
-  const effectiveInteractionMode = task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE;
-  const canEditGateScript =
-    offersGateScripts &&
-    canOperateTerminal &&
-    fullAccessDenial === undefined &&
-    effectiveRuntimeMode === "full-access" &&
-    effectiveInteractionMode === "default";
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -705,40 +611,6 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
-    const currentRuntimeMode =
-      clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
-      currentDraft.runtimeMode;
-    const trimmedGateScript = currentDraft.gateScript.trim();
-    const canSubmitGateScript =
-      offersGateScripts &&
-      readEnvironmentScope(currentEnvId, AuthTerminalOperateScope) &&
-      fullAccessDenial === undefined &&
-      currentRuntimeMode === "full-access" &&
-      effectiveInteractionMode === "default";
-    if (
-      !canSubmitGateScript &&
-      trimmedGateScript !== "" &&
-      trimmedGateScript !== (task?.gateScript ?? "").trim()
-    ) {
-      void showAlert(
-        m(msg("Gate script unavailable")),
-        fullAccessDenial ??
-          m(msg("Clear the gate script or switch permissions to Full access before saving.")),
-      );
-      return;
-    }
-    const gateTimeoutSeconds = canSubmitGateScript
-      ? parseScheduledTaskGateTimeout(trimmedGateScript, currentDraft.gateTimeoutSeconds)
-      : null;
-    if (canSubmitGateScript && gateTimeoutSeconds === undefined) {
-      void showAlert(
-        m(msg("Invalid gate timeout")),
-        m(
-          msg`Enter whole seconds from ${{ min: MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS }} to ${{ max: MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS }}, or leave it blank.`,
-        ),
-      );
-      return;
-    }
     if (
       !currentDraft.title.trim() ||
       !currentDraft.prompt.trim() ||
@@ -784,16 +656,10 @@ function ScheduledTaskEditor(props: {
                 baseRef: worktreeBaseRef,
                 startFromOrigin: currentDraft.startFromOrigin,
               },
-      runtimeMode: currentRuntimeMode,
-      interactionMode: effectiveInteractionMode,
-      ...(canSubmitGateScript
-        ? {
-            gateScript: trimmedGateScript || null,
-            gateTimeoutSeconds,
-          }
-        : offersGateScripts && trimmedGateScript === "" && task?.gateScript != null
-          ? { gateScript: null, gateTimeoutSeconds: null }
-          : {}),
+      runtimeMode:
+        clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
+        currentDraft.runtimeMode,
+      interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
       creationSource: task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -907,66 +773,6 @@ function ScheduledTaskEditor(props: {
           multiline
           onChange={(prompt) => updateDraft((current) => ({ ...current, prompt }))}
         />
-        {canEditGateScript || draft.gateScript.trim() !== "" ? (
-          <View key={`gate:${gateScriptRevision}`}>
-            <FormField
-              label={m(msg("Zero-token gate script (optional)"))}
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-              placeholder={`gh run list --limit 1 --json conclusion -q '.[0].conclusion | select(. != "success")'`}
-              defaultValue={draft.gateScript}
-              disabled={disabled || !canEditGateScript}
-              multiline
-              onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
-            />
-            <Caption>
-              {m(
-                msg(
-                  "Exit 0 with empty output skips the run (0 tokens). JSON written to T3_GATE_STATE_FILE persists across ticks.",
-                ),
-              )}
-            </Caption>
-            {!canEditGateScript && draft.gateScript.trim() !== "" ? (
-              <>
-                {fullAccessDenial !== undefined ? (
-                  <Caption tone="danger">{fullAccessDenial}</Caption>
-                ) : null}
-                {canOperate && !saving && !environmentUnavailable ? (
-                  <View layout={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 12 }}>
-                    <Button
-                      label={m(msg("Clear gate script"))}
-                      tone="secondary"
-                      compact
-                      onPress={() => {
-                        updateDraft((current) => ({
-                          ...current,
-                          gateScript: "",
-                          gateTimeoutSeconds: "",
-                        }));
-                        setGateScriptRevision((revision) => revision + 1);
-                      }}
-                    />
-                  </View>
-                ) : null}
-              </>
-            ) : null}
-            {canEditGateScript && draft.gateScript.trim() !== "" ? (
-              <>
-                <Hairline />
-                <FormField
-                  label={m(
-                    msg`Gate timeout (seconds, ${{ min: MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS }}–${{ max: MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS }})`,
-                  )}
-                  placeholder={String(DEFAULT_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS)}
-                  defaultValue={draft.gateTimeoutSeconds}
-                  disabled={disabled}
-                  onChange={(gateTimeoutSeconds) =>
-                    updateDraft((current) => ({ ...current, gateTimeoutSeconds }))
-                  }
-                />
-              </>
-            ) : null}
-          </View>
-        ) : null}
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "section heading: project and model" })`Context`)}>
         <ValueRow

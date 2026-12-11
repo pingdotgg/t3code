@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
@@ -15,7 +14,6 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
-import { ScheduledTaskUpsertInput } from "./scheduledTask.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -121,21 +119,6 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
-const decodeScheduledTaskUpsert = Schema.decodeUnknownOption(ScheduledTaskUpsertInput);
-
-function hasScheduledTaskGateScript(input: unknown): boolean {
-  const decoded = decodeScheduledTaskUpsert(input);
-  if (Option.isSome(decoded)) {
-    return decoded.value.gateScript != null;
-  }
-  // Even when another field fails validation (e.g. out-of-range timeout), fail closed if gateScript is set.
-  return (
-    typeof input === "object" &&
-    input !== null &&
-    "gateScript" in input &&
-    (input as { readonly gateScript?: unknown }).gateScript != null
-  );
-}
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -165,12 +148,6 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
-  }
-  // A gate script runs shell commands on the server, as a terminal does.
-  if (method === WS_METHODS.scheduledTasksUpsert && input !== undefined) {
-    if (hasScheduledTaskGateScript(input)) {
-      return [AuthOrchestrationOperateScope, AuthTerminalOperateScope];
-    }
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

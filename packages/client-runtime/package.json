@@ -172,10 +172,6 @@
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"
     },
-    "./scheduled-task-gate": {
-      "types": "./src/scheduledTaskGate.ts",
-      "default": "./src/scheduledTaskGate.ts"
-    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"

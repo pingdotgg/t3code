@@ -2,10 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  AuthTerminalOperateScope,
   CommandId,
   ContextTransferId,
-  type EnvironmentAuthorizationError,
   EnvironmentId,
   GitCommandError,
   isLiveSubagentShell,
@@ -72,7 +70,6 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -3393,10 +3390,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       saved: ScheduledTask = tasks[0]!,
       /** Stores each keyed create under the id its key derives, as the real service does. */
       created?: Ref.Ref<ReadonlyArray<ScheduledTask>>,
-      onUpsert?: (
-        input: ScheduledTaskUpsertInput,
-        options?: { readonly canOperateTerminal?: boolean },
-      ) => Effect.Effect<void, EnvironmentAuthorizationError>,
     ) =>
       OrchestratorMcpService.layer.pipe(
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -3405,7 +3398,6 @@ describe("OrchestratorMcpService provider resolution", () => {
             resolvePrimaryRemoteName: () => Effect.succeed("origin"),
             resolveDefaultBranchName: () => Effect.succeed("main"),
             resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
-            listWorktreePaths: () => Effect.succeed([]),
           }),
         ),
         Layer.provide(
@@ -3436,9 +3428,8 @@ describe("OrchestratorMcpService provider resolution", () => {
                 created === undefined
                   ? Effect.succeed({ tasks })
                   : Ref.get(created).pipe(Effect.map((stored) => ({ tasks: stored }))),
-              upsert: (input, options) =>
-                (onUpsert?.(input, options) ?? Effect.void).pipe(
-                  Effect.andThen(Ref.update(upserted, (count) => count + 1)),
+              upsert: (input) =>
+                Ref.update(upserted, (count) => count + 1).pipe(
                   Effect.andThen(
                     created === undefined || input.commandId === undefined
                       ? Effect.void
@@ -3577,281 +3568,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           const error = yield* create("Something else").pipe(Effect.flip);
           assert.equal(error.code, "runtime_mode_escalation_denied");
           assert.equal(yield* Ref.get(upserted), 1);
-        }),
-    );
-
-    it.effect(
-      "requires full access to set gateScript while letting restricted callers clear it",
-      () =>
-        Effect.gen(function* () {
-          const upserted = yield* Ref.make(0);
-          const existing = task({
-            schedule: { type: "interval", everyMs: 60_000 },
-            gateScript: "echo existing",
-            webhook: undefined,
-          });
-          const fullAccessClient: McpInvocationScope = {
-            ...supervisedClient,
-            client: {
-              sessionId: "scheduled-full",
-              label: "Claude Code",
-              access: "full-access",
-            },
-          };
-          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-            Effect.provide(service([existing], null, upserted)),
-          );
-          const createDenied = yield* mcp
-            .scheduleTask(supervisedClient, {
-              projectId,
-              prompt: "Check CI",
-              schedule: { type: "interval", everyMs: 60_000 },
-              gateScript: "echo hi",
-            })
-            .pipe(Effect.flip);
-          assert.equal(createDenied.code, "capability_denied");
-          const updateDenied = yield* mcp
-            .updateScheduledTask(supervisedClient, {
-              scheduledTaskId: existing.id,
-              gateScript: "echo hi",
-            })
-            .pipe(Effect.flip);
-          assert.equal(updateDenied.code, "capability_denied");
-          // Editing an existing gated task without clearing gateScript also requires full access.
-          const omitGateDenied = yield* mcp
-            .updateScheduledTask(supervisedClient, {
-              scheduledTaskId: existing.id,
-              prompt: "Changed prompt",
-            })
-            .pipe(Effect.flip);
-          assert.equal(omitGateDenied.code, "capability_denied");
-          // Existing worktree paths outside registered project git worktrees are refused.
-          const invalidWorktree = yield* mcp
-            .scheduleTask(fullAccessClient, {
-              projectId,
-              prompt: "Check CI",
-              schedule: { type: "interval", everyMs: 60_000 },
-              workspaceStrategy: { type: "existing_worktree", worktreePath: "/etc" },
-            })
-            .pipe(Effect.flip);
-          assert.equal(invalidWorktree.code, "invalid_request");
-          assert.equal(yield* Ref.get(upserted), 0);
-
-          yield* mcp.updateScheduledTask(supervisedClient, {
-            scheduledTaskId: existing.id,
-            gateScript: null,
-          });
-          assert.equal(yield* Ref.get(upserted), 1);
-
-          yield* mcp.scheduleTask(fullAccessClient, {
-            projectId,
-            prompt: "Check CI",
-            schedule: { type: "interval", everyMs: 60_000 },
-            gateScript: "echo hi",
-          });
-          yield* mcp.updateScheduledTask(fullAccessClient, {
-            scheduledTaskId: existing.id,
-            gateScript: "echo hi",
-          });
-          assert.equal(yield* Ref.get(upserted), 3);
-
-          // Replaying a keyed scheduleTask over an existing gated task requires full access unless clearing gateScript.
-          const created = yield* Ref.make<ReadonlyArray<ScheduledTask>>([]);
-          const mcpReplay = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-            Effect.provide(service([existing], null, upserted, existing, created)),
-          );
-          yield* mcpReplay.scheduleTask(supervisedClient, {
-            projectId,
-            prompt: "Initial prompt",
-            schedule: { type: "interval", everyMs: 60_000 },
-            clientRequestId: "replay-gate",
-          });
-          const replayDenied = yield* mcpReplay
-            .scheduleTask(supervisedClient, {
-              projectId,
-              prompt: "Updated prompt",
-              schedule: { type: "interval", everyMs: 60_000 },
-              clientRequestId: "replay-gate",
-            })
-            .pipe(Effect.flip);
-          assert.equal(replayDenied.code, "capability_denied");
-          yield* mcpReplay.scheduleTask(supervisedClient, {
-            projectId,
-            prompt: "Updated prompt",
-            schedule: { type: "interval", everyMs: 60_000 },
-            clientRequestId: "replay-gate",
-            gateScript: null,
-          });
-          assert.equal(yield* Ref.get(upserted), 5);
-        }),
-    );
-
-    it.effect(
-      "passes ceiling-clamped gate capability to scheduledTasks.upsert and maps authorization errors to capability_denied",
-      () =>
-        Effect.gen(function* () {
-          const upserted = yield* Ref.make(0);
-          const recordedCapabilities: Array<boolean | undefined> = [];
-          const ungated = task({
-            schedule: { type: "interval", everyMs: 60_000 },
-            gateScript: null,
-            webhook: undefined,
-          });
-          const fullAccessClient: McpInvocationScope = {
-            ...supervisedClient,
-            client: {
-              sessionId: "scheduled-full-capability",
-              label: "Claude Code",
-              access: "full-access",
-            },
-          };
-          const clampedClient: McpInvocationScope = {
-            ...fullAccessClient,
-            runtimeModeCeiling: "approval-required",
-          };
-          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-            Effect.provide(
-              service([ungated], null, upserted, ungated, undefined, (_input, options) =>
-                Effect.sync(() => {
-                  recordedCapabilities.push(options?.canOperateTerminal);
-                }),
-              ),
-            ),
-          );
-          yield* mcp.scheduleTask(supervisedClient, {
-            projectId,
-            prompt: "Check CI",
-            schedule: { type: "interval", everyMs: 60_000 },
-          });
-          yield* mcp.scheduleTask(clampedClient, {
-            projectId,
-            prompt: "Check CI",
-            schedule: { type: "interval", everyMs: 60_000 },
-          });
-          yield* mcp.scheduleTask(fullAccessClient, {
-            projectId,
-            prompt: "Check CI",
-            schedule: { type: "interval", everyMs: 60_000 },
-          });
-          yield* mcp.updateScheduledTask(supervisedClient, {
-            scheduledTaskId: ungated.id,
-            prompt: "Check CI again",
-          });
-          yield* mcp.updateScheduledTask(clampedClient, {
-            scheduledTaskId: ungated.id,
-            prompt: "Check CI again",
-          });
-          yield* mcp.updateScheduledTask(fullAccessClient, {
-            scheduledTaskId: ungated.id,
-            prompt: "Check CI again",
-          });
-          assert.deepEqual(recordedCapabilities, [false, false, true, false, false, true]);
-
-          const racingMcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-            Effect.provide(
-              service([ungated], null, upserted, ungated, undefined, (_input, options) =>
-                options?.canOperateTerminal === false
-                  ? Effect.fail(rpcAuthorizationError(AuthTerminalOperateScope))
-                  : Effect.void,
-              ),
-            ),
-          );
-          const scheduleRaceDenied = yield* racingMcp
-            .scheduleTask(clampedClient, {
-              projectId,
-              prompt: "Check CI",
-              schedule: { type: "interval", everyMs: 60_000 },
-            })
-            .pipe(Effect.flip);
-          assert.equal(scheduleRaceDenied.code, "capability_denied");
-          const updateRaceDenied = yield* racingMcp
-            .updateScheduledTask(clampedClient, {
-              scheduledTaskId: ungated.id,
-              prompt: "Check CI again",
-            })
-            .pipe(Effect.flip);
-          assert.equal(updateRaceDenied.code, "capability_denied");
-        }),
-    );
-
-    it.effect(
-      "refuses explicit agent mode picks on scheduled task create and update below full access",
-      () =>
-        Effect.gen(function* () {
-          const upserted = yield* Ref.make(0);
-          const existing = task({
-            schedule: { type: "interval", everyMs: 60_000 },
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("codex"),
-              model: "gpt-5",
-              options: [{ id: "_t3/session-mode", value: "ask" }],
-            },
-            webhook: undefined,
-          });
-          const fullAccessClient: McpInvocationScope = {
-            ...supervisedClient,
-            client: {
-              sessionId: "scheduled-full-mode",
-              label: "Claude Code",
-              access: "full-access",
-            },
-          };
-          const escalatedSelection = {
-            instanceId: ProviderInstanceId.make("codex"),
-            model: "gpt-5",
-            options: [{ id: "_t3/session-mode", value: "autoEdit" }],
-          };
-          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
-            Effect.provide(service([existing], null, upserted)),
-          );
-          const createDenied = yield* mcp
-            .scheduleTask(supervisedClient, {
-              projectId,
-              prompt: "Check CI",
-              schedule: { type: "interval", everyMs: 60_000 },
-              modelSelection: escalatedSelection,
-            })
-            .pipe(Effect.flip);
-          assert.equal(createDenied.code, "runtime_mode_escalation_denied");
-          const updateDenied = yield* mcp
-            .updateScheduledTask(supervisedClient, {
-              scheduledTaskId: existing.id,
-              modelSelection: escalatedSelection,
-            })
-            .pipe(Effect.flip);
-          assert.equal(updateDenied.code, "runtime_mode_escalation_denied");
-          assert.equal(yield* Ref.get(upserted), 0);
-
-          // Repeating an option already held by the task or omitting modelSelection stays allowed.
-          yield* mcp.updateScheduledTask(supervisedClient, {
-            scheduledTaskId: existing.id,
-            modelSelection: existing.modelSelection,
-          });
-          yield* mcp.updateScheduledTask(supervisedClient, {
-            scheduledTaskId: existing.id,
-            prompt: "Updated prompt",
-          });
-          yield* mcp.scheduleTask(fullAccessClient, {
-            projectId,
-            prompt: "Check CI",
-            schedule: { type: "interval", everyMs: 60_000 },
-            modelSelection: escalatedSelection,
-          });
-          assert.equal(yield* Ref.get(upserted), 3);
-
-          // A pre-policy full-access client/thread clamped by runtimeModeCeiling cannot pick escalated options.
-          const ceilingDenied = yield* mcp
-            .scheduleTask(
-              { ...fullAccessClient, runtimeModeCeiling: "approval-required" },
-              {
-                projectId,
-                prompt: "Check CI",
-                schedule: { type: "interval", everyMs: 60_000 },
-                modelSelection: escalatedSelection,
-              },
-            )
-            .pipe(Effect.flip);
-          assert.equal(ceilingDenied.code, "runtime_mode_escalation_denied");
         }),
     );
   });

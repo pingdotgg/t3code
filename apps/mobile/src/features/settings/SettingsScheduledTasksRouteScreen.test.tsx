@@ -133,7 +133,6 @@ vi.mock("../../lib/modelOptions", () => ({
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
 vi.mock("../../state/server", () => ({

@@ -109,10 +109,6 @@ describe("scheduledTaskDraft", () => {
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
-    expect(hasScheduledTaskDraftChanges(initial, { ...initial, gateScript: "echo hi" })).toBe(true);
-    expect(hasScheduledTaskDraftChanges(initial, { ...initial, gateTimeoutSeconds: "45" })).toBe(
-      true,
-    );
   });
 
   it("formats worktree base branch labels with origin suffix", () => {

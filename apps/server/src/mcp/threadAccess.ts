@@ -25,11 +25,9 @@ import {
 import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -363,29 +361,4 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {
   const random = yield* SecureRandom.SecureRandom;
   return CommandId.make(`mcp:${yield* random.uuidV4()}`);
-});
-
-/**
- * Require project worktrees so launches and scheduled tasks cannot target arbitrary host
- * directories. Returns the path Git registered, so the target stays bound to that worktree.
- */
-export const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
-  workspaceRoot: string,
-  worktreePath: string,
-) {
-  const git = yield* GitVcsDriver.GitVcsDriver;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const real = (path: string) => fileSystem.realPath(path).pipe(Effect.orElseSucceed(() => null));
-  const registered = yield* git
-    .listWorktreePaths(workspaceRoot)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-  const requested = yield* real(worktreePath);
-  for (const candidate of registered) {
-    if (requested !== null && (yield* real(candidate)) === requested) return candidate;
-  }
-  return yield* new OrchestratorMcpFailure({
-    code: "invalid_request",
-    message:
-      "worktreePath must be one of the project's git worktrees. t3_worktree_list shows them.",
-  });
 });

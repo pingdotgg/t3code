@@ -23,20 +23,6 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 ).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
-export const DEFAULT_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS = 30;
-export const MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS = 5;
-export const MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS = 300;
-
-export const ScheduledTaskGateTimeoutSeconds = Schema.Int.check(
-  Schema.isBetween({
-    minimum: MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
-    maximum: MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
-  }),
-);
-export type ScheduledTaskGateTimeoutSeconds = typeof ScheduledTaskGateTimeoutSeconds.Type;
-
-export const ScheduledTaskGateOutcome = Schema.Literals(["skipped", "triggered", "failed"]);
-export type ScheduledTaskGateOutcome = typeof ScheduledTaskGateOutcome.Type;
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -287,11 +273,6 @@ export const ScheduledTask = Schema.Struct({
   lastRunStatus: ScheduledTaskRunStatus,
   lastRunError: Schema.NullOr(Schema.String),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-  gateTimeoutSeconds: Schema.optional(Schema.NullOr(ScheduledTaskGateTimeoutSeconds)),
-  lastGateOutcome: Schema.optional(Schema.NullOr(ScheduledTaskGateOutcome)),
-  lastGateOutputPreview: Schema.optional(Schema.NullOr(Schema.String)),
-  gateSkippedCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -330,10 +311,6 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
-  /** Omitted: keep the stored gate script on edits, or none for new tasks. Null clears it. */
-  gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-  /** Omitted: keep the stored timeout on edits, or default (30s) for new tasks. Null resets to default. */
-  gateTimeoutSeconds: Schema.optional(Schema.NullOr(ScheduledTaskGateTimeoutSeconds)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
 });

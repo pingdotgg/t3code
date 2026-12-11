@@ -61,24 +61,6 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
   ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\`.`,
 );
 
-const SUBAGENT_DEVICE_WORK_PATTERN =
-  /\b(?:device_(?:open|list|screenshot|close)|agent-device|hostId|deviceId|simulator|emulator|simctl|adb|ios|android)\b/i;
-
-/**
- * Omit the device instructions block for delegated subagents unless the task itself references
- * device/simulator/emulator work, saving prompt tokens across non-device fleet subagents.
- */
-export function shouldIncludeDeviceInstructions(input: {
-  readonly hasDeviceCapability: boolean;
-  readonly isSubagent: boolean;
-  readonly taskText?: string | undefined;
-  readonly title?: string | undefined;
-}): boolean {
-  if (!input.hasDeviceCapability) return false;
-  if (!input.isSubagent) return true;
-  return SUBAGENT_DEVICE_WORK_PATTERN.test(`${input.title ?? ""}\n${input.taskText ?? ""}`);
-}
-
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
   "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 

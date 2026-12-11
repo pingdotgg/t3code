@@ -145,7 +145,6 @@ import {
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
-  shouldIncludeDeviceInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -11162,6 +11161,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
+          const instructionState = {
+            interactionMode: turnInput.runtimePolicy.interactionMode,
+            hasT3Mcp: mcpSession !== undefined,
+            hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
+            hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            ...(toolExposure === undefined ? {} : { toolExposure }),
+          } satisfies T3AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
@@ -11187,22 +11193,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
-          const hasDeviceCapability = mcpSession?.capabilities?.has("device") === true;
-          const instructionState = {
-            interactionMode: turnInput.runtimePolicy.interactionMode,
-            hasT3Mcp: mcpSession !== undefined,
-            // Latch once true so follow-up turns without device keywords do not re-inject instructions.
-            hasDeviceTools:
-              (hasDeviceCapability && previousInstructionState?.hasDeviceTools === true) ||
-              shouldIncludeDeviceInstructions({
-                hasDeviceCapability,
-                isSubagent: turnInput.appThread.lineage.relationshipToParent === "subagent",
-                taskText: turnInput.message.text,
-                title: turnInput.appThread.title,
-              }),
-            hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
-            ...(toolExposure === undefined ? {} : { toolExposure }),
-          } satisfies T3AcpInstructionState;
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
           const appContextEntries = unsentAcpAppContext(

@@ -7,9 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   EnvironmentId,
-  MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-  MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS,
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
@@ -32,7 +30,6 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { parseScheduledTaskGateTimeout } from "@t3tools/client-runtime/scheduled-task-gate";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
@@ -160,8 +157,6 @@ export interface DraftState {
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  readonly gateScript: string;
-  readonly gateTimeoutSeconds: string;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
   readonly signatureEncoding: "hex" | "base64";
@@ -199,19 +194,10 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
     // A time skipped by a daylight saving change parses to a different clock time.
     if (toDateTimeLocalValue(runAt) !== draft.runAt)
       return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
+    return [];
   }
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
-  if (parseScheduledTaskGateTimeout(draft.gateScript, draft.gateTimeoutSeconds) === undefined) {
-    return [
-      {
-        title: resolve(msg("Invalid gate timeout")),
-        description: resolve(
-          msg`Enter whole seconds from ${{ min: MIN_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS }} to ${{ max: MAX_SCHEDULED_TASK_GATE_TIMEOUT_SECONDS }}, or leave it blank.`,
-        ),
-      },
-    ];
-  }
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
@@ -375,8 +361,6 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
-    gateScript: task.gateScript ?? "",
-    gateTimeoutSeconds: task.gateTimeoutSeconds != null ? String(task.gateTimeoutSeconds) : "",
     ...(schedule.type === "webhook" && schedule.signature !== null
       ? {
           signatureEnabled: true,

@@ -18697,10 +18697,6 @@
   "b8a4f85c2d1fe38e": ["Impossible de charger les tâches planifiées : ", ["environments"]],
   "8e9ec7138b378b59": ["Aucune tâche sur ", ["environments"]],
   "ee29435a561b86a5": "Non planifiée",
-  "13ce6c0e941af539": "Échec du contrôle",
-  "ee386faa980190ef": ["Ignorée ", ["count"], "× (0 token)"],
-  "9d9f3f0ddce33c62": "Contrôle déclenché",
-  "7f870031c3df1836": "Contrôle actif",
   "91c0fe1419e4a850": "dans moins d’une minute",
   "7137f6f0bd5b92f5": ["dans ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["dans ", ["hours"], " h"],
@@ -18781,16 +18777,6 @@
   "5c0fceefa6b12b2c": "Cet environnement exécute une ancienne version de T3 Code. Mettez-le à jour pour planifier une tâche ponctuelle, ou choisissez une autre planification.",
   "99799e968e7056d2": "Le chemin du checkout est requis",
   "cab08d42617e77cc": "Saisissez le chemin du checkout où exécuter la tâche.",
-  "99123ce67e918294": "Script de contrôle indisponible",
-  "c741813dfc03e80f": "Cet environnement ne peut pas enregistrer de script de contrôle. Effacez le script de contrôle avant d'enregistrer.",
-  "594ebd2dd5148571": "Délai du contrôle invalide",
-  "e378d039aff3e652": [
-    "Saisissez un nombre entier de secondes entre ",
-    ["min"],
-    " et ",
-    ["max"],
-    ", ou laissez vide."
-  ],
   "e9cb2528597b7ea5": "Impossible d’enregistrer la tâche planifiée",
   "9c285087ff3b7120": "Modifier la tâche",
   "0bb229440fb631b5": "Nouvelle tâche",
@@ -18801,11 +18787,6 @@
   "855b8ea5de8616f2": "Chemin du checkout",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "Que doit faire l’agent à chaque exécution ?",
-  "9667350e243c260a": "Script de contrôle sans token",
-  "fd57ce952a2aa416": "facultatif",
-  "beec0ed021d5f8fd": "Effacer le script de contrôle",
-  "dd3f1fcb77acd9f5": "Délai du contrôle",
-  "e67a7b7982e15fc2": ["secondes, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Passez cette tâche sur une heure ou un intervalle, ou désactivez-la, pour l’enregistrer."
@@ -18887,15 +18868,6 @@
   "5a3f881a6bc1c4ff": "Créer un nouveau worktree",
   "3b91d2c532294f88": "Utiliser le checkout du projet",
   "08dfe6dcf5ae8c40": "Utiliser un checkout précis",
-  "5d32be1a3b5ab234": [
-    "Commande shell exécutée avant de réveiller le modèle. Un code de sortie 0 sans sortie ignore l’exécution (0 token) ; le JSON écrit dans ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "T3_GATE_STATE_FILE"
-    },
-    " est conservé entre les exécutions."
-  ],
   "038b86fd8ba9a6aa": "Cette tâche utilise un ancien intervalle inférieur à une minute. L’enregistrer le porte à au moins une minute.",
   "2f3f300a16007bd8": "Planification",
   "ce1b005dfc83db03": "À une heure",

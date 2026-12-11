@@ -558,14 +558,6 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(keyFor("/repos/api"), initialKey);
     assert.notEqual(keyFor("/repos/api"), keyFor("/repos/api-moved"));
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
-    assert.equal(
-      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, false),
-      initialKey,
-    );
-    assert.notEqual(
-      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, true),
-      initialKey,
-    );
   });
 
   it("adds the user's servers and skill switches next to t3-code, and reopens when they change", () => {
@@ -752,7 +744,6 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
     readonly browserToolsAvailable?: boolean;
-    readonly includeSubagentDeviceInstructions?: boolean | (() => boolean);
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
     ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -768,9 +759,6 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
       browserToolsAvailable: input.browserToolsAvailable ?? false,
-      ...(input.includeSubagentDeviceInstructions === undefined
-        ? {}
-        : { includeSubagentDeviceInstructions: input.includeSubagentDeviceInstructions }),
       agentFeedback: input.agentFeedback ?? "off",
       environment: {},
     });
@@ -800,7 +788,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     assert.notInclude(withoutMcp, "## T3 Code browser");
   });
 
-  it("gives native subagents the browser block with access and the device block only when enabled", async () => {
+  it("gives native subagents browser and device blocks only with the corresponding access", async () => {
     // Subagents start from their task prompt, not the parent's system prompt.
     const subagentContext = (input: Parameters<typeof options>[0]) =>
       Promise.all(
@@ -821,28 +809,19 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
           ),
         ),
       );
-    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), []);
-    assert.deepEqual(
-      await subagentContext({
-        mcp: true,
-        deviceToolsAvailable: true,
-        includeSubagentDeviceInstructions: true,
-      }),
-      [
-        {
-          hookSpecificOutput: {
-            hookEventName: "SubagentStart",
-            additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-          },
+    assert.deepEqual(await subagentContext({ mcp: true, deviceToolsAvailable: true }), [
+      {
+        hookSpecificOutput: {
+          hookEventName: "SubagentStart",
+          additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
         },
-      ],
-    );
+      },
+    ]);
     for (const deviceToolsAvailable of [false, true]) {
       const result = await subagentContext({
         mcp: true,
         deviceToolsAvailable,
         browserToolsAvailable: true,
-        includeSubagentDeviceInstructions: true,
       });
       assert.deepEqual(result, [
         {
@@ -872,48 +851,11 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         await subagentContext({
           mcp: true,
           deviceToolsAvailable: true,
-          includeSubagentDeviceInstructions: true,
           agentFeedback: "auto",
         }),
       ),
       "t3_feedback",
     );
-    // Dynamic predicate gates SubagentStart injection live without reopening the Claude process.
-    let active = false;
-    const dynamicOptions = options({
-      mcp: true,
-      deviceToolsAvailable: true,
-      includeSubagentDeviceInstructions: () => active,
-    });
-    const runDynamicHooks = () =>
-      Promise.all(
-        (dynamicOptions.hooks?.SubagentStart ?? []).flatMap((matcher) =>
-          matcher.hooks.map((hook) =>
-            hook(
-              {
-                hook_event_name: "SubagentStart",
-                agent_id: "agent-2",
-                agent_type: "general-purpose",
-                session_id: "native-thread-claude-devices",
-                transcript_path: "/transcript.jsonl",
-                cwd: "/workspace",
-              },
-              undefined,
-              { signal: new AbortController().signal },
-            ),
-          ),
-        ),
-      );
-    assert.deepEqual(await runDynamicHooks(), [{}]);
-    active = true;
-    assert.deepEqual(await runDynamicHooks(), [
-      {
-        hookSpecificOutput: {
-          hookEventName: "SubagentStart",
-          additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        },
-      },
-    ]);
   });
 });
 
@@ -3542,9 +3484,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly forkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
     readonly allocateSessionId?: Effect.Effect<string>;
     readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
-    readonly beforeOpen?: (
-      input: Parameters<ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["open"]>[0],
-    ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly promptSuggestions?: boolean;
     readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
   }) =>
@@ -3628,9 +3567,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             Effect.succeed(options?.nativeSessionId ?? WAKE_NATIVE_SESSION),
           open: (input) =>
             Effect.gen(function* () {
-              if (options?.beforeOpen !== undefined) {
-                yield* options.beforeOpen(input);
-              }
               openedOptions = input.options;
               const processMessages =
                 options?.freshQueueOnReopen === true && processQueues.length > 0
@@ -7098,279 +7034,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect(
-    "keeps a subagent process running background work when a follow-up mentions device tools without falsely latching device instructions",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-claude-device-bg"),
-          threadId: harness.threadId,
-          providerSessionId: "mcp-session-claude-device-bg",
-          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-claude-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(["device"]),
-        });
-        const now = yield* DateTime.now;
-        const subagentTurn = (ordinal: number, text: string) => {
-          const base = makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make(`attempt-device-background:${ordinal}`),
-            text,
-            attachments: [],
-            providerTurnOrdinal: ordinal,
-          });
-          return {
-            ...base,
-            appThread: {
-              ...base.appThread,
-              lineage: {
-                parentThreadId: ThreadId.make("thread-claude-parent"),
-                relationshipToParent: "subagent" as const,
-                rootThreadId: ThreadId.make("thread-claude-parent"),
-              },
-            },
-          };
-        };
-        const appendOf = (options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined) =>
-          (options?.systemPrompt as { readonly append?: string } | undefined)?.append ?? "";
-
-        yield* harness.runtime.startTurn(subagentTurn(1, "Run the build in the background."));
-        const originalOptions = harness.getOpenedOptions();
-        assert.notInclude(
-          appendOf(originalOptions),
-          T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        );
-        yield* harness.offerAndWait(wakeTaskStarted);
-        yield* harness.offerAndWait(turnOneResult);
-        yield* Queue.take(harness.terminalReceipts);
-        assert.isTrue(yield* harness.hasPendingBackgroundWork);
-
-        // Mentioning a device keyword while background work runs must reuse the live process.
-        const sent = yield* harness.runtime
-          .startTurn(subagentTurn(2, "Also check the iOS simulator."))
-          .pipe(Effect.result);
-        assert.notInstanceOf(
-          sent._tag === "Failure" ? sent.failure.cause : undefined,
-          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
-        );
-        assert.equal(sent._tag, "Success");
-        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
-        assert.lengthOf(harness.processQueues, 1);
-
-        yield* harness.offerAndWait(
-          claudeSdkFrame({
-            type: "system",
-            subtype: "background_tasks_changed",
-            tasks: [],
-            uuid: "00000000-0000-4000-8000-000000000290",
-            session_id: WAKE_NATIVE_SESSION,
-          }),
-        );
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000000291",
-            result: "Checked.",
-          }),
-        );
-        yield* Queue.take(harness.terminalReceipts);
-        assert.isFalse(yield* harness.hasPendingBackgroundWork);
-
-        // Turn 2 did not falsely latch device instructions, so a non-device follow-up keeps reusing.
-        yield* harness.runtime.startTurn(subagentTurn(3, "Summarize the build output."));
-        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
-        assert.lengthOf(harness.processQueues, 1);
-        yield* harness.offerAndWait(
-          makeResultFrame({
-            uuid: "00000000-0000-4000-8000-000000000292",
-            result: "Summarized.",
-          }),
-        );
-        yield* Queue.take(harness.terminalReceipts);
-
-        // Once idle, a device turn reopens the process with device instructions enabled.
-        yield* harness.runtime.startTurn(subagentTurn(4, "Inspect the iOS simulator now."));
-        assert.notStrictEqual(harness.getOpenedOptions(), originalOptions);
-        assert.lengthOf(harness.processQueues, 2);
-        assert.include(
-          appendOf(harness.getOpenedOptions()),
-          T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        );
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
-  it.effect(
-    "does not latch device instructions or SubagentStart hook before query replacement or open succeeds",
-    () =>
-      Effect.gen(function* () {
-        const rootHarness = yield* makeWakeHarness;
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-claude-latch-guard"),
-          threadId: rootHarness.threadId,
-          providerSessionId: "mcp-session-claude-latch-guard",
-          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-claude-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(["device"]),
-        });
-        const now = yield* DateTime.now;
-        const rootTurn = (ordinal: number, text: string, modelSelection: ModelSelection) =>
-          makeClaudeTestTurnInput({
-            threadId: rootHarness.threadId,
-            providerThread: rootHarness.providerThread,
-            now,
-            attemptId: RunAttemptId.make(`attempt-latch-guard-root:${ordinal}`),
-            text,
-            attachments: [],
-            providerTurnOrdinal: ordinal,
-            modelSelection,
-          });
-        const runSubagentStartHooks = (
-          options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined,
-        ) =>
-          Effect.promise(() =>
-            Promise.all(
-              (options?.hooks?.SubagentStart ?? []).flatMap((matcher) =>
-                matcher.hooks.map((hook) =>
-                  hook(
-                    {
-                      hook_event_name: "SubagentStart",
-                      agent_id: "agent-latch-check",
-                      agent_type: "general-purpose",
-                      session_id: WAKE_NATIVE_SESSION,
-                      transcript_path: "/transcript.jsonl",
-                      cwd: "/workspace",
-                    },
-                    undefined,
-                    { signal: new AbortController().signal },
-                  ),
-                ),
-              ),
-            ),
-          );
-
-        yield* rootHarness.runtime.startTurn(
-          rootTurn(1, "Run the build.", CLAUDE_TEST_MODEL_SELECTION),
-        );
-        const rootOptions = rootHarness.getOpenedOptions();
-        yield* rootHarness.offerAndWait(wakeTaskStarted);
-        yield* rootHarness.offerAndWait(turnOneResult);
-        yield* Queue.take(rootHarness.terminalReceipts);
-        assert.deepEqual(yield* runSubagentStartHooks(rootOptions), [{}]);
-
-        const blocked = yield* rootHarness.runtime
-          .startTurn(rootTurn(2, "Check the iOS simulator.", CLAUDE_TEST_RESTART_MODEL_SELECTION))
-          .pipe(Effect.result);
-        assert.equal(blocked._tag, "Failure");
-        if (blocked._tag === "Failure") {
-          assert.instanceOf(
-            blocked.failure.cause,
-            ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
-          );
-        }
-        assert.deepEqual(yield* runSubagentStartHooks(rootOptions), [{}]);
-
-        // Once a turn actually reuses the live process, SubagentStart latches.
-        yield* rootHarness.runtime.startTurn(
-          rootTurn(3, "Check the iOS simulator.", CLAUDE_TEST_MODEL_SELECTION),
-        );
-        assert.deepEqual(yield* runSubagentStartHooks(rootOptions), [
-          {
-            hookSpecificOutput: {
-              hookEventName: "SubagentStart",
-              additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-            },
-          },
-        ]);
-
-        // A failed queryRunner.open must not latch deviceInstructionsLatchedThreads.
-        let failFirstOpen = true;
-        const subagentHarness = yield* makeWakeHarnessWithOptions({
-          beforeOpen: () =>
-            Effect.suspend(() => {
-              if (!failFirstOpen) return Effect.void;
-              failFirstOpen = false;
-              return Effect.fail(
-                new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-                  method: "open",
-                  cause: "transient open failure",
-                }),
-              );
-            }),
-        });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-claude-latch-open-fail"),
-          threadId: subagentHarness.threadId,
-          providerSessionId: "mcp-session-claude-latch-open-fail",
-          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-claude-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(["device"]),
-        });
-        const subagentTurn = (ordinal: number, text: string) => {
-          const base = makeClaudeTestTurnInput({
-            threadId: subagentHarness.threadId,
-            providerThread: subagentHarness.providerThread,
-            now,
-            attemptId: RunAttemptId.make(`attempt-latch-open-fail:${ordinal}`),
-            text,
-            attachments: [],
-            providerTurnOrdinal: ordinal,
-          });
-          return {
-            ...base,
-            appThread: {
-              ...base.appThread,
-              lineage: {
-                parentThreadId: ThreadId.make("thread-claude-parent"),
-                relationshipToParent: "subagent" as const,
-                rootThreadId: ThreadId.make("thread-claude-parent"),
-              },
-            },
-          };
-        };
-
-        const failedOpen = yield* subagentHarness.runtime
-          .startTurn(subagentTurn(1, "Inspect the iOS simulator."))
-          .pipe(Effect.result);
-        assert.equal(failedOpen._tag, "Failure");
-
-        // Next non-device turn opens without device instructions since turn 1 failed to open.
-        yield* subagentHarness.runtime.startTurn(subagentTurn(2, "Summarize the logs."));
-        const append =
-          (
-            subagentHarness.getOpenedOptions()?.systemPrompt as
-              | { readonly append?: string }
-              | undefined
-          )?.append ?? "";
-        assert.notInclude(append, T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
   // regression: #34549 a model change sent with a steer was shown but never applied to the turn.
   it.effect("applies a model change sent with a steer to the running turn", () =>
     Effect.gen(function* () {
@@ -9738,402 +9401,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               text: "add tests for subtract",
             },
           ],
-        );
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
-  it.effect(
-    "reopens a warm delegated subagent with device instructions and SubagentStart hook when a follow-up turn mentions device work",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({
-          freshQueueOnReopen: true,
-          close: Queue.shutdown,
-        });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("environment-claude-subagent-device"),
-          threadId: harness.threadId,
-          providerSessionId: "mcp-session-claude-subagent-device",
-          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer secret-claude-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(["device"]),
-        });
-        const parentThreadId = ThreadId.make("thread-claude-subagent-device-parent");
-        const now = yield* DateTime.now;
-        const subagentTurn = (attemptId: string, providerTurnOrdinal: number, text: string) => {
-          const base = makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make(attemptId),
-            providerTurnOrdinal,
-            title: "Auth cleanup",
-            text,
-            attachments: [],
-          });
-          return {
-            ...base,
-            appThread: {
-              ...base.appThread,
-              lineage: {
-                parentThreadId,
-                relationshipToParent: "subagent" as const,
-                rootThreadId: parentThreadId,
-              },
-            },
-          };
-        };
-
-        // Non-device work opens without device instructions or SubagentStart hook.
-        yield* harness.runtime.startTurn(
-          subagentTurn("attempt-subagent-device-1", 1, "Fix the auth unit test."),
-        );
-        yield* Queue.offer(
-          harness.processQueues[0]!,
-          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000701", result: "Fixed." }),
-        );
-        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-        assert.lengthOf(harness.processQueues, 1);
-        const turn1Options = harness.getOpenedOptions();
-        assert.notInclude(
-          (turn1Options?.systemPrompt as { readonly append?: string } | undefined)?.append ?? "",
-          T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        );
-        assert.isUndefined(turn1Options?.hooks?.SubagentStart);
-
-        // Device work reopens via --resume with both device instructions and SubagentStart hook.
-        yield* harness.runtime.startTurn(
-          subagentTurn(
-            "attempt-subagent-device-2",
-            2,
-            "Now check the layout in the iOS simulator.",
-          ),
-        );
-        assert.lengthOf(harness.processQueues, 2);
-        yield* Queue.offer(
-          harness.processQueues[1]!,
-          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000702", result: "Checked." }),
-        );
-        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-        const turn2Options = harness.getOpenedOptions();
-        assert.equal(turn2Options?.resume, WAKE_NATIVE_SESSION);
-        assert.include(
-          (turn2Options?.systemPrompt as { readonly append?: string } | undefined)?.append ?? "",
-          T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-        );
-        const hookOutputs = yield* Effect.promise(() =>
-          Promise.all(
-            (turn2Options?.hooks?.SubagentStart ?? []).flatMap((matcher) =>
-              matcher.hooks.map((hook) =>
-                hook(
-                  {
-                    hook_event_name: "SubagentStart",
-                    agent_id: "agent-device-child",
-                    agent_type: "general-purpose",
-                    session_id: WAKE_NATIVE_SESSION,
-                    transcript_path: "/transcript.jsonl",
-                    cwd: "/workspace",
-                  },
-                  undefined,
-                  { signal: new AbortController().signal },
-                ),
-              ),
-            ),
-          ),
-        );
-        assert.deepEqual(hookOutputs, [
-          {
-            hookSpecificOutput: {
-              hookEventName: "SubagentStart",
-              additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-            },
-          },
-        ]);
-
-        // Device instructions stay latched and reuse the warm reopened process.
-        yield* harness.runtime.startTurn(
-          subagentTurn("attempt-subagent-device-3", 3, "Summarize the changes."),
-        );
-        assert.lengthOf(harness.processQueues, 2);
-        yield* Queue.offer(
-          harness.processQueues[1]!,
-          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000703", result: "Done." }),
-        );
-        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
-  it.effect(
-    "rekeys device instruction and SubagentStart hook latches when init adopts a new native session id",
-    () =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const runSubagentHook = (
-          options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined,
-          sessionId: string,
-        ) =>
-          Effect.promise(() =>
-            Promise.all(
-              (options?.hooks?.SubagentStart ?? []).flatMap((matcher) =>
-                matcher.hooks.map((hook) =>
-                  hook(
-                    {
-                      hook_event_name: "SubagentStart",
-                      agent_id: "agent-adopted-device",
-                      agent_type: "general-purpose",
-                      session_id: sessionId,
-                      transcript_path: "/transcript.jsonl",
-                      cwd: "/workspace",
-                    },
-                    undefined,
-                    { signal: new AbortController().signal },
-                  ),
-                ),
-              ),
-            ),
-          );
-
-        // 1. Root thread: adopts a new session id before a follow-up device turn latches the hook,
-        // then adopts a second id and keeps the latched hook active.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const rootHarness = yield* makeWakeHarnessWithOptions({
-              freshQueueOnReopen: true,
-              close: Queue.shutdown,
-            });
-            yield* (yield* McpProviderSessions.McpProviderSessions).set({
-              environmentId: EnvironmentId.make("environment-claude-adopted-device-root"),
-              threadId: rootHarness.threadId,
-              providerSessionId: "mcp-session-claude-adopted-device-root",
-              providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-              endpoint: "http://127.0.0.1:43123/mcp",
-              authorizationHeader: "Bearer secret-claude-token",
-              browserToolsAvailable: true,
-              capabilities: new Set(["device"]),
-            });
-
-            yield* rootHarness.runtime.startTurn(
-              makeClaudeTestTurnInput({
-                threadId: rootHarness.threadId,
-                providerThread: rootHarness.providerThread,
-                now,
-                attemptId: RunAttemptId.make("attempt-adopted-device-root-1"),
-                providerTurnOrdinal: 1,
-                title: "Auth cleanup",
-                text: "Fix the auth unit test.",
-                attachments: [],
-              }),
-            );
-            yield* rootHarness.offerAndWait(
-              claudeSdkFrame({
-                type: "system",
-                subtype: "init",
-                session_id: "adopted-device-root-1",
-                uuid: "00000000-0000-4000-8000-000000000711",
-              }),
-            );
-            const rootOptions = rootHarness.getOpenedOptions();
-            assert.deepEqual(yield* runSubagentHook(rootOptions, "adopted-device-root-1"), [{}]);
-            yield* Queue.offer(
-              rootHarness.processQueues[0]!,
-              makeResultFrame({
-                uuid: "00000000-0000-4000-8000-000000000712",
-                result: "Fixed.",
-              }),
-            );
-            assert.equal((yield* Queue.take(rootHarness.terminalReceipts)).status, "completed");
-            const adoptedRootThread = rootHarness.events.findLast(
-              (
-                event,
-              ): event is Extract<
-                (typeof rootHarness.events)[number],
-                { type: "provider_thread.updated" }
-              > =>
-                event.type === "provider_thread.updated" &&
-                event.providerThread.nativeThreadRef?.nativeId === "adopted-device-root-1",
-            )?.providerThread;
-            assert.isDefined(adoptedRootThread);
-
-            yield* rootHarness.runtime.startTurn(
-              makeClaudeTestTurnInput({
-                threadId: rootHarness.threadId,
-                providerThread: adoptedRootThread!,
-                now,
-                attemptId: RunAttemptId.make("attempt-adopted-device-root-2"),
-                providerTurnOrdinal: 2,
-                title: "Auth cleanup",
-                text: "Now check the layout in the iOS simulator.",
-                attachments: [],
-              }),
-            );
-            assert.lengthOf(rootHarness.processQueues, 1);
-            assert.deepEqual(yield* runSubagentHook(rootOptions, "adopted-device-root-1"), [
-              {
-                hookSpecificOutput: {
-                  hookEventName: "SubagentStart",
-                  additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-                },
-              },
-            ]);
-            yield* rootHarness.offerAndWait(
-              claudeSdkFrame({
-                type: "system",
-                subtype: "init",
-                session_id: "adopted-device-root-2",
-                uuid: "00000000-0000-4000-8000-000000000713",
-              }),
-            );
-            assert.deepEqual(yield* runSubagentHook(rootOptions, "adopted-device-root-2"), [
-              {
-                hookSpecificOutput: {
-                  hookEventName: "SubagentStart",
-                  additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-                },
-              },
-            ]);
-            yield* Queue.offer(
-              rootHarness.processQueues[0]!,
-              makeResultFrame({
-                uuid: "00000000-0000-4000-8000-000000000714",
-                result: "Checked.",
-              }),
-            );
-            assert.equal((yield* Queue.take(rootHarness.terminalReceipts)).status, "completed");
-          }),
-        );
-
-        // 2. Delegated subagent: latches both sets on turn 1, adopts a new session id, and stays
-        // latched on a non-device follow-up turn without reopening the process.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const subagentHarness = yield* makeWakeHarnessWithOptions({
-              freshQueueOnReopen: true,
-              close: Queue.shutdown,
-            });
-            yield* (yield* McpProviderSessions.McpProviderSessions).set({
-              environmentId: EnvironmentId.make("environment-claude-adopted-device-subagent"),
-              threadId: subagentHarness.threadId,
-              providerSessionId: "mcp-session-claude-adopted-device-subagent",
-              providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
-              endpoint: "http://127.0.0.1:43123/mcp",
-              authorizationHeader: "Bearer secret-claude-token",
-              browserToolsAvailable: true,
-              capabilities: new Set(["device"]),
-            });
-            const parentThreadId = ThreadId.make("thread-claude-adopted-device-parent");
-            const subagentTurn = (
-              providerThread: OrchestrationV2ProviderThread,
-              attemptId: string,
-              providerTurnOrdinal: number,
-              text: string,
-            ) => {
-              const base = makeClaudeTestTurnInput({
-                threadId: subagentHarness.threadId,
-                providerThread,
-                now,
-                attemptId: RunAttemptId.make(attemptId),
-                providerTurnOrdinal,
-                title: "Auth cleanup",
-                text,
-                attachments: [],
-              });
-              return {
-                ...base,
-                appThread: {
-                  ...base.appThread,
-                  lineage: {
-                    parentThreadId,
-                    relationshipToParent: "subagent" as const,
-                    rootThreadId: parentThreadId,
-                  },
-                },
-              };
-            };
-
-            yield* subagentHarness.runtime.startTurn(
-              subagentTurn(
-                subagentHarness.providerThread,
-                "attempt-adopted-device-subagent-1",
-                1,
-                "Check the layout in the iOS simulator.",
-              ),
-            );
-            yield* subagentHarness.offerAndWait(
-              claudeSdkFrame({
-                type: "system",
-                subtype: "init",
-                session_id: "adopted-device-subagent-1",
-                uuid: "00000000-0000-4000-8000-000000000715",
-              }),
-            );
-            const subagentOptions = subagentHarness.getOpenedOptions();
-            yield* Queue.offer(
-              subagentHarness.processQueues[0]!,
-              makeResultFrame({
-                uuid: "00000000-0000-4000-8000-000000000716",
-                result: "Checked.",
-              }),
-            );
-            assert.equal((yield* Queue.take(subagentHarness.terminalReceipts)).status, "completed");
-            const adoptedSubagentThread = subagentHarness.events.findLast(
-              (
-                event,
-              ): event is Extract<
-                (typeof subagentHarness.events)[number],
-                { type: "provider_thread.updated" }
-              > =>
-                event.type === "provider_thread.updated" &&
-                event.providerThread.nativeThreadRef?.nativeId === "adopted-device-subagent-1",
-            )?.providerThread;
-            assert.isDefined(adoptedSubagentThread);
-
-            yield* subagentHarness.runtime.startTurn(
-              subagentTurn(
-                adoptedSubagentThread!,
-                "attempt-adopted-device-subagent-2",
-                2,
-                "Summarize the changes.",
-              ),
-            );
-            assert.lengthOf(subagentHarness.processQueues, 1);
-            assert.deepEqual(yield* runSubagentHook(subagentOptions, "adopted-device-subagent-1"), [
-              {
-                hookSpecificOutput: {
-                  hookEventName: "SubagentStart",
-                  additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-                },
-              },
-            ]);
-            yield* Queue.offer(
-              subagentHarness.processQueues[0]!,
-              makeResultFrame({
-                uuid: "00000000-0000-4000-8000-000000000717",
-                result: "Done.",
-              }),
-            );
-            assert.equal((yield* Queue.take(subagentHarness.terminalReceipts)).status, "completed");
-          }),
         );
       }).pipe(
         Effect.provide(

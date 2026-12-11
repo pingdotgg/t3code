@@ -18663,10 +18663,6 @@
   "b8a4f85c2d1fe38e": ["Geplante Aufgaben konnten nicht geladen werden: ", ["environments"]],
   "8e9ec7138b378b59": ["Keine Aufgaben auf ", ["environments"]],
   "ee29435a561b86a5": "Nicht geplant",
-  "13ce6c0e941af539": "Gate fehlgeschlagen",
-  "ee386faa980190ef": [["count"], "× übersprungen (0 Tokens)"],
-  "9d9f3f0ddce33c62": "Gate ausgelöst",
-  "7f870031c3df1836": "Gate aktiv",
   "91c0fe1419e4a850": "in weniger als einer Minute",
   "7137f6f0bd5b92f5": ["in ", ["minutes"], " Min."],
   "6a7f69bef2f46ade": ["in ", ["hours"], " Std."],
@@ -18747,16 +18743,6 @@
   "5c0fceefa6b12b2c": "Diese Umgebung verwendet eine ältere Version von T3 Code. Aktualisiere sie, um eine einmalige Aufgabe zu planen, oder wähle einen anderen Zeitplan.",
   "99799e968e7056d2": "Checkout-Pfad ist erforderlich",
   "cab08d42617e77cc": "Gib den Pfad des Checkouts ein, in dem die Aufgabe laufen soll.",
-  "99123ce67e918294": "Gate-Skript nicht verfügbar",
-  "c741813dfc03e80f": "Diese Umgebung kann kein Gate-Skript speichern. Lösche das Gate-Skript vor dem Speichern.",
-  "594ebd2dd5148571": "Ungültiges Gate-Zeitlimit",
-  "e378d039aff3e652": [
-    "Gib ganze Sekunden von ",
-    ["min"],
-    " bis ",
-    ["max"],
-    " ein oder lass das Feld leer."
-  ],
   "e9cb2528597b7ea5": "Geplante Aufgabe konnte nicht gespeichert werden",
   "9c285087ff3b7120": "Aufgabe bearbeiten",
   "0bb229440fb631b5": "Neue Aufgabe",
@@ -18767,11 +18753,6 @@
   "855b8ea5de8616f2": "Checkout-Pfad",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "Was soll der Agent bei jeder Ausführung tun?",
-  "9667350e243c260a": "Zero-Token-Gate-Skript",
-  "fd57ce952a2aa416": "optional",
-  "beec0ed021d5f8fd": "Gate-Skript löschen",
-  "dd3f1fcb77acd9f5": "Gate-Zeitlimit",
-  "e67a7b7982e15fc2": ["Sekunden, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Stelle diese Aufgabe auf eine Uhrzeit oder ein Intervall um oder schalte sie aus, um sie zu speichern."
@@ -18853,15 +18834,6 @@
   "5a3f881a6bc1c4ff": "Neuen Worktree erstellen",
   "3b91d2c532294f88": "Projekt-Checkout verwenden",
   "08dfe6dcf5ae8c40": "Bestimmten Checkout verwenden",
-  "5d32be1a3b5ab234": [
-    "Shell-Befehl, der vor dem Starten des Modells ausgeführt wird. Exit 0 mit leerer Ausgabe überspringt den Lauf (0 Tokens); JSON in ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "T3_GATE_STATE_FILE"
-    },
-    " bleibt über Durchläufe hinweg erhalten."
-  ],
   "038b86fd8ba9a6aa": "Diese Aufgabe verwendet ein veraltetes Intervall unter einer Minute. Beim Speichern wird es auf mindestens eine Minute gesetzt.",
   "2f3f300a16007bd8": "Zeitplan",
   "ce1b005dfc83db03": "Zu einer Uhrzeit",

@@ -19,7 +19,6 @@ import {
   AuthSourceControlWriteScope,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
-  clientRpcRequiredScopes,
   CommandId,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -911,82 +910,5 @@ it.effect("requires provider management to send /logout through chat", () =>
       "kept-attachments-edit",
       "manager",
     ]);
-  }).pipe(Effect.scoped),
-);
-
-it.effect("requires terminal operate scope when scheduledTasks.upsert sets a gateScript", () =>
-  Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.scheduledTasksUpsert
-        > => tag !== WS_METHODS.scheduledTasksUpsert,
-      ),
-    );
-    let handled = 0;
-    const handler = group.toLayerHandler(WS_METHODS.scheduledTasksUpsert, () =>
-      Effect.sync(() => {
-        handled++;
-        return { task: {} as never };
-      }),
-    );
-    const baseInput = {
-      title: "Watch CI",
-      prompt: "Investigate failures.",
-      enabled: true,
-      schedule: { type: "interval" as const, everyMs: 60_000 },
-      projectId: ProjectId.make("project-1"),
-      workspaceStrategy: { type: "root" as const },
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-      runtimeMode: "full-access" as const,
-      interactionMode: "default" as const,
-    };
-
-    const operator = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationOperateScope]))),
-    );
-    // Omitting gateScript passes middleware; ScheduledTaskService/ws.ts checks stored gated rows.
-    yield* operator[WS_METHODS.scheduledTasksUpsert](baseInput);
-    yield* operator[WS_METHODS.scheduledTasksUpsert]({ ...baseInput, gateScript: null });
-    expect(handled).toBe(2);
-    expect(
-      yield* operator[WS_METHODS.scheduledTasksUpsert]({
-        ...baseInput,
-        gateScript: "echo alert",
-      }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
-    expect(handled).toBe(2);
-
-    const terminalOperator = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(
-        Layer.merge(
-          handler,
-          RpcAuthorization.layer([AuthOrchestrationOperateScope, AuthTerminalOperateScope]),
-        ),
-      ),
-    );
-    yield* terminalOperator[WS_METHODS.scheduledTasksUpsert]({
-      ...baseInput,
-      gateScript: "echo alert",
-    });
-    expect(handled).toBe(3);
-
-    // Malformed payloads must not throw during scope inspection, and still fail closed when gateScript is set.
-    expect(
-      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
-        ...baseInput,
-        gateTimeoutSeconds: 301,
-      }),
-    ).toEqual([AuthOrchestrationOperateScope]);
-    expect(
-      clientRpcRequiredScopes(WS_METHODS.scheduledTasksUpsert, {
-        ...baseInput,
-        gateScript: "echo alert",
-        gateTimeoutSeconds: 301,
-      }),
-    ).toEqual([AuthOrchestrationOperateScope, AuthTerminalOperateScope]);
   }).pipe(Effect.scoped),
 );

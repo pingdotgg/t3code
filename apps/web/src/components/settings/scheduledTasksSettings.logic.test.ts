@@ -5,7 +5,6 @@ import {
   ScheduledTaskId,
   type ScheduledTask,
 } from "@t3tools/contracts";
-import { selectScheduledTaskGateBadge } from "@t3tools/client-runtime/scheduled-task-gate";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
@@ -215,35 +214,5 @@ describe("webhook scheduled tasks", () => {
         filters: [{ id: "f1", path: "body.action", op: "in", value: " , " }],
       }),
     ).toBeNull();
-  });
-
-  it("ignores hidden gate timeout when gateScript is blank and preserves triggered outcome over skip count", () => {
-    const draft = taskToDraft(legacyTask);
-    expect(
-      scheduleFromDraft({ ...draft, gateScript: "   ", gateTimeoutSeconds: "invalid" }),
-    ).not.toBeNull();
-    expect(
-      scheduleFromDraft({ ...draft, gateScript: "echo hi", gateTimeoutSeconds: "2" }),
-    ).toBeNull();
-    expect(
-      scheduleFromDraft({ ...draft, gateScript: "echo hi", gateTimeoutSeconds: "30" }),
-    ).not.toBeNull();
-
-    expect(
-      selectScheduledTaskGateBadge({
-        gateScript: "echo hi",
-        lastGateOutcome: "triggered",
-        lastGateOutputPreview: "alert",
-        gateSkippedCount: 7,
-      }),
-    ).toEqual({ kind: "triggered" });
-    expect(
-      selectScheduledTaskGateBadge({
-        gateScript: "echo hi",
-        lastGateOutcome: "failed",
-        lastGateOutputPreview: "command not found",
-        gateSkippedCount: 3,
-      }),
-    ).toEqual({ kind: "failed", preview: "command not found" });
   });
 });

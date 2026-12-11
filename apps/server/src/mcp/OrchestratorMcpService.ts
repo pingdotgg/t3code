@@ -89,7 +89,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -141,7 +140,6 @@ import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import {
   interactionModeRank,
-  providerOptionDescriptors,
   refuseAgentModePick,
   resolveInteractionMode,
   resolveRuntimeMode,
@@ -152,7 +150,6 @@ import {
   assertSendableThread,
   assertTargetWithinLimits,
   isLiveCallerShell,
-  projectWorktreePath,
   readableDelegatedTaskId,
   threadNotFound,
 } from "./threadAccess.ts";
@@ -339,12 +336,6 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     schedule: task.schedule,
     nextRunAt: task.nextRunAt,
     lastRunStatus: task.lastRunStatus,
-    ...(task.gateScript == null ? {} : { gateScript: task.gateScript }),
-    ...(task.gateTimeoutSeconds == null ? {} : { gateTimeoutSeconds: task.gateTimeoutSeconds }),
-    ...(task.lastGateOutcome == null ? {} : { lastGateOutcome: task.lastGateOutcome }),
-    ...(task.gateSkippedCount == null || task.gateSkippedCount === 0
-      ? {}
-      : { gateSkippedCount: task.gateSkippedCount }),
     ...(task.webhook?.url == null || !mayRun || task.blockedByPolicy !== undefined
       ? {}
       : { webhookUrl: task.webhook.url }),
@@ -1510,7 +1501,6 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
-  const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
@@ -2633,122 +2623,12 @@ const make = Effect.gen(function* () {
     return task;
   });
 
-  const clampRuntimeModeByCeiling = (
-    runtimeMode: RuntimeMode,
-    ceiling: RuntimeMode | undefined,
-  ): RuntimeMode =>
-    ceiling !== undefined && runtimeModeRank(ceiling) < runtimeModeRank(runtimeMode)
-      ? ceiling
-      : runtimeMode;
-
-  const canOperateGateScriptForCaller = (
-    scope: McpInvocationScope,
-    limits: {
-      readonly runtimeMode: RuntimeMode;
-      readonly interactionMode: ProviderInteractionMode;
-    },
-  ): boolean =>
-    clampRuntimeModeByCeiling(limits.runtimeMode, scope.runtimeModeCeiling) === "full-access" &&
-    limits.interactionMode === "default";
-
-  const requireFullAccessForGateScript = (
-    scope: McpInvocationScope,
-    gateScript: string | null | undefined,
-    limits: {
-      readonly runtimeMode: RuntimeMode;
-      readonly interactionMode: ProviderInteractionMode;
-    },
-  ) => {
-    if (gateScript == null) return Effect.void;
-    if (canOperateGateScriptForCaller(scope, limits)) return Effect.void;
-    const effectiveRuntimeMode = clampRuntimeModeByCeiling(
-      limits.runtimeMode,
-      scope.runtimeModeCeiling,
-    );
-    return Effect.fail(
-      failure(
-        "capability_denied",
-        `Setting gateScript runs shell commands on the server and requires full-access/default access. This caller is limited to ${effectiveRuntimeMode}/${limits.interactionMode}.`,
-      ),
-    );
-  };
-
-  const validateScheduledTaskWorkspaceStrategy = Effect.fn(
-    "OrchestratorMcpService.validateScheduledTaskWorkspaceStrategy",
-  )(function* (
-    workspaceRoot: string,
-    strategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined,
-  ) {
-    if (strategy?.type !== "existing_worktree") return strategy;
-    if (Option.isNone(fileSystem)) {
-      return yield* failure(
-        "invalid_request",
-        "worktreePath must be one of the project's git worktrees. t3_worktree_list shows them.",
-      );
-    }
-    const registered = yield* projectWorktreePath(workspaceRoot, strategy.worktreePath).pipe(
-      Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
-      Effect.provideService(FileSystem.FileSystem, fileSystem.value),
-    );
-    return { ...strategy, worktreePath: registered };
-  });
-
-  const checkExplicitScheduledTaskModelSelection = Effect.fn(
-    "OrchestratorMcpService.checkExplicitScheduledTaskModelSelection",
-  )(function* (input: {
-    readonly callerRuntimeMode: RuntimeMode;
-    readonly runtimeModeCeiling?: RuntimeMode | undefined;
-    readonly modelSelection: ModelSelection | undefined;
-    readonly projectId: ProjectId;
-    readonly workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-    readonly workspaceRoot?: string | undefined;
-    readonly held: ReadonlyArray<ProviderOptionSelection> | undefined;
-  }) {
-    const modelSelection = input.modelSelection;
-    const callerRuntimeMode = clampRuntimeModeByCeiling(
-      input.callerRuntimeMode,
-      input.runtimeModeCeiling,
-    );
-    if (
-      modelSelection === undefined ||
-      callerRuntimeMode === "full-access" ||
-      !modelSelection.options?.length
-    ) {
-      return;
-    }
-    const cwd =
-      input.workspaceStrategy?.type === "existing_worktree"
-        ? input.workspaceStrategy.worktreePath
-        : (input.workspaceRoot ??
-          (yield* projects.getById(input.projectId).pipe(
-            Effect.map((project) =>
-              Option.getOrUndefined(Option.map(project, ({ workspaceRoot }) => workspaceRoot)),
-            ),
-            Effect.orElseSucceed(() => undefined),
-          )));
-    const providers = withWorkspaceModels(yield* loadProviders, cwd);
-    const provider = providers.find(
-      (candidate) => candidate.instanceId === modelSelection.instanceId,
-    );
-    yield* refuseAgentModePick({
-      callerRuntimeMode,
-      picked: modelSelection.options,
-      descriptors: providerOptionDescriptors(provider),
-      held: input.held,
-    });
-  });
-
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-      yield* requireFullAccessForGateScript(scope, input.gateScript, limits);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
-      const validatedWorkspaceStrategy = yield* validateScheduledTaskWorkspaceStrategy(
-        project.workspaceRoot,
-        input.workspaceStrategy,
-      );
       const bindToCurrentThread =
         input.bindToCurrentThread ??
         (parent !== undefined && parent.thread.projectId === projectId);
@@ -2760,23 +2640,8 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
-      yield* checkExplicitScheduledTaskModelSelection({
-        callerRuntimeMode: limits.runtimeMode,
-        runtimeModeCeiling: scope.runtimeModeCeiling,
-        modelSelection: input.modelSelection,
-        projectId,
-        workspaceStrategy: validatedWorkspaceStrategy,
-        workspaceRoot: project.workspaceRoot,
-        held:
-          parent !== undefined &&
-          parent.thread.modelSelection.instanceId === input.modelSelection?.instanceId
-            ? parent.thread.modelSelection.options
-            : undefined,
-      });
       const modelSelection =
-        input.modelSelection ??
-        parent?.thread.modelSelection ??
-        (yield* projectDefaultModelSelection(project));
+        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -2802,16 +2667,10 @@ const make = Effect.gen(function* () {
           : bindToCurrentThread
             ? "continue"
             : "new_thread",
-        workspaceStrategy:
-          validatedWorkspaceStrategy ??
-          (yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId)),
+        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
-        ...(input.gateTimeoutSeconds === undefined
-          ? {}
-          : { gateTimeoutSeconds: input.gateTimeoutSeconds }),
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
@@ -2828,21 +2687,13 @@ const make = Effect.gen(function* () {
             ),
           );
         const replayed = tasks.find((candidate) => candidate.id === replayedId);
-        if (replayed !== undefined) {
-          yield* requireScheduledTaskWithinLimits(replayed, limits);
-          if (replayed.gateScript != null && input.gateScript !== null) {
-            yield* requireFullAccessForGateScript(scope, replayed.gateScript, limits);
-          }
-        }
+        if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
       }
-      const canOperateGateScript = canOperateGateScriptForCaller(scope, limits);
       const { task } = yield* scheduledTasks
-        .upsert(upsertInput, { canOperateTerminal: canOperateGateScript })
+        .upsert(upsertInput)
         .pipe(
           Effect.mapError((error) =>
-            error._tag === "EnvironmentAuthorizationError"
-              ? failure("capability_denied", error.message)
-              : failure("orchestration_error", `Could not schedule task: ${error.message}`),
+            failure("orchestration_error", `Could not schedule task: ${error.message}`),
           ),
         );
       return yield* summarizeScheduledTask(scope, { parent, limits }, task);
@@ -2877,19 +2728,8 @@ const make = Effect.gen(function* () {
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        yield* requireFullAccessForGateScript(scope, input.gateScript, limits);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
-        if (existing.gateScript != null && input.gateScript !== null) {
-          yield* requireFullAccessForGateScript(scope, existing.gateScript, limits);
-        }
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
-        const validatedWorkspaceStrategy =
-          input.workspaceStrategy?.type === "existing_worktree"
-            ? yield* validateScheduledTaskWorkspaceStrategy(
-                (yield* requireProject(existing.projectId)).workspaceRoot,
-                input.workspaceStrategy,
-              )
-            : input.workspaceStrategy;
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)
@@ -2919,34 +2759,11 @@ const make = Effect.gen(function* () {
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
-        yield* checkExplicitScheduledTaskModelSelection({
-          callerRuntimeMode: limits.runtimeMode,
-          runtimeModeCeiling: scope.runtimeModeCeiling,
-          modelSelection: input.modelSelection,
-          projectId: existing.projectId,
-          workspaceStrategy:
-            validatedWorkspaceStrategy ??
-            ((threadId === null) === (existing.threadId === null)
-              ? existing.workspaceStrategy
-              : undefined),
-          held:
-            input.modelSelection === undefined
-              ? undefined
-              : [
-                  ...(existing.modelSelection.instanceId === input.modelSelection.instanceId
-                    ? (existing.modelSelection.options ?? [])
-                    : []),
-                  ...(parent?.thread.modelSelection.instanceId === input.modelSelection.instanceId
-                    ? (parent.thread.modelSelection.options ?? [])
-                    : []),
-                ],
-        });
         // Reset the workspace only when the binding flips, so unbinding cannot leave runs in the shared checkout.
         const workspaceStrategy =
-          validatedWorkspaceStrategy ??
-          ((threadId === null) === (existing.threadId === null)
+          (threadId === null) === (existing.threadId === null)
             ? existing.workspaceStrategy
-            : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId));
+            : yield* scheduledTaskWorkspaceStrategy(threadId !== null, existing.projectId);
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,
@@ -2969,27 +2786,17 @@ const make = Effect.gen(function* () {
                   ? "new_thread"
                   : "continue",
           workspaceStrategy,
-          modelSelection: input.modelSelection ?? existing.modelSelection,
+          modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
-          ...(input.gateScript === undefined ? {} : { gateScript: input.gateScript }),
-          ...(input.gateTimeoutSeconds === undefined
-            ? {}
-            : { gateTimeoutSeconds: input.gateTimeoutSeconds }),
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
         };
-        const canOperateGateScript = canOperateGateScriptForCaller(scope, limits);
         const { task } = yield* scheduledTasks
-          .upsert(upsertInput, { canOperateTerminal: canOperateGateScript })
+          .upsert(upsertInput)
           .pipe(
             Effect.mapError((error) =>
-              error._tag === "EnvironmentAuthorizationError"
-                ? failure("capability_denied", error.message)
-                : failure(
-                    "orchestration_error",
-                    `Could not update scheduled task: ${error.message}`,
-                  ),
+              failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
             ),
           );
         return scheduledTaskSummary(task, false);

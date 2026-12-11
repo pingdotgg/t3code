@@ -42,7 +42,6 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   RunId,
-  ScheduledTaskId,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -178,7 +177,6 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "./review/ReviewService.ts";
-import * as Scheduler from "./scheduling/Scheduler.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -5037,177 +5035,6 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
-);
-
-const scheduledTaskAuthTags = [
-  WS_METHODS.scheduledTasksUpsert,
-  WS_METHODS.scheduledTasksSetEnabled,
-  WS_METHODS.scheduledTasksRunNow,
-] as const;
-const scheduledTaskAuthRpcs = WsRpcGroup.omit(
-  ...[...WsRpcGroup.requests.keys()].filter(
-    (
-      tag,
-    ): tag is Exclude<
-      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      (typeof scheduledTaskAuthTags)[number]
-    > => !(scheduledTaskAuthTags as ReadonlyArray<string>).includes(tag),
-  ),
-);
-
-it.effect(
-  "requires terminal operate scope over WS RPC for upsert, setEnabled, and runNow on existing gated tasks",
-  () => {
-    let launches = 0;
-    const scheduledTasksLayer = ScheduledTasks.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          ManagedPolicy.layerTest(),
-          Scheduler.layer,
-          Layer.mock(ProjectStore.ProjectStoreV2)({
-            get: () => Effect.succeedSome({ workspaceRoot: process.cwd() } as never),
-          }),
-          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-            launch: () =>
-              Effect.sync(() => {
-                launches += 1;
-              }).pipe(Effect.as({ threadId: ThreadId.make("thread:ws-gated") } as never)),
-            isNonGitProject: () => Effect.succeed(false),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(null),
-          }),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-            namedProjectsRoot: "/unused",
-            isScratchProject: () => Effect.succeed(false),
-          }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-        ),
-      ),
-      Layer.provideMerge(layerWorkflowRpcTest),
-    );
-    return Effect.gen(function* () {
-      const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
-      const browser = yield* ServerBrowser.ServerBrowser;
-      const makeClient = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
-        RpcTest.makeClient(scheduledTaskAuthRpcs).pipe(
-          Effect.provide(
-            layerWsRpc(
-              {
-                sessionId: AuthSessionId.make("scheduled-task-auth-test"),
-                subject: "scheduled-task-auth-test",
-                method: "browser-session-cookie",
-                scopes: [...scopes],
-              },
-              {},
-              browser,
-              () => Effect.void,
-              { secretReferences: true },
-            ).pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  layerUnusedConfigRpcServices,
-                  Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-                  Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-                  Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-                  Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-                  Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-                  Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-                    namedProjectsRoot: "/unused",
-                  }),
-                  Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-                  Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-                  Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-                  Layer.succeed(ScheduledTasks.ScheduledTaskService, scheduledTasks),
-                ),
-              ),
-              Layer.merge(RpcAuthorization.layer(scopes)),
-            ),
-          ),
-        );
-
-      const terminalClient = yield* makeClient([
-        AuthOrchestrationOperateScope,
-        AuthTerminalOperateScope,
-      ]);
-      const operatorClient = yield* makeClient([AuthOrchestrationOperateScope]);
-
-      const taskId = ScheduledTaskId.make("task:ws-gated");
-      const baseInput = {
-        id: taskId,
-        title: "Watch CI",
-        prompt: "Investigate failures.",
-        enabled: true,
-        schedule: { type: "interval" as const, everyMs: 60_000 },
-        projectId: ProjectId.make("project-ws-gated"),
-        workspaceStrategy: { type: "root" as const },
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-      };
-      yield* terminalClient[WS_METHODS.scheduledTasksUpsert]({
-        ...baseInput,
-        gateScript: "echo alert",
-      });
-
-      const omitGateDenied = yield* operatorClient[WS_METHODS.scheduledTasksUpsert]({
-        ...baseInput,
-        prompt: "Retargeted prompt",
-      }).pipe(Effect.flip);
-      assert.equal(omitGateDenied._tag, "EnvironmentAuthorizationError");
-      assert.equal(
-        omitGateDenied._tag === "EnvironmentAuthorizationError"
-          ? omitGateDenied.requiredPermission
-          : undefined,
-        AuthTerminalOperateScope,
-      );
-
-      const runNowDenied = yield* operatorClient[WS_METHODS.scheduledTasksRunNow]({
-        id: taskId,
-      }).pipe(Effect.flip);
-      assert.equal(runNowDenied._tag, "EnvironmentAuthorizationError");
-      assert.equal(
-        runNowDenied._tag === "EnvironmentAuthorizationError"
-          ? runNowDenied.requiredPermission
-          : undefined,
-        AuthTerminalOperateScope,
-      );
-
-      // Pausing a gated task stays allowed, while re-enabling requires terminal:operate.
-      const paused = yield* operatorClient[WS_METHODS.scheduledTasksSetEnabled]({
-        id: taskId,
-        enabled: false,
-      });
-      assert.isFalse(paused.task.enabled);
-      const enableDenied = yield* operatorClient[WS_METHODS.scheduledTasksSetEnabled]({
-        id: taskId,
-        enabled: true,
-      }).pipe(Effect.flip);
-      assert.equal(enableDenied._tag, "EnvironmentAuthorizationError");
-      assert.equal(
-        enableDenied._tag === "EnvironmentAuthorizationError"
-          ? enableDenied.requiredPermission
-          : undefined,
-        AuthTerminalOperateScope,
-      );
-      assert.equal(launches, 0);
-
-      // Explicitly clearing gateScript stays allowed, after which resume and runNow succeed.
-      const cleared = yield* operatorClient[WS_METHODS.scheduledTasksUpsert]({
-        ...baseInput,
-        enabled: false,
-        gateScript: null,
-      });
-      assert.isNull(cleared.task.gateScript);
-      const resumed = yield* operatorClient[WS_METHODS.scheduledTasksSetEnabled]({
-        id: taskId,
-        enabled: true,
-      });
-      assert.isTrue(resumed.task.enabled);
-      yield* operatorClient[WS_METHODS.scheduledTasksRunNow]({ id: taskId });
-      assert.equal(launches, 1);
-    }).pipe(Effect.provide(scheduledTasksLayer), Effect.scoped);
-  },
 );
 
 const omittableShellTags = [

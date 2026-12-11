@@ -18492,10 +18492,6 @@
   "b8a4f85c2d1fe38e": ["Kunde inte läsa in schemalagda uppgifter: ", ["environments"]],
   "8e9ec7138b378b59": ["Inga uppgifter på ", ["environments"]],
   "ee29435a561b86a5": "Inte schemalagd",
-  "13ce6c0e941af539": "Spärr misslyckades",
-  "ee386faa980190ef": ["Överhoppad ", ["count"], "× (0 token)"],
-  "9d9f3f0ddce33c62": "Spärr utlöst",
-  "7f870031c3df1836": "Spärr aktiv",
   "91c0fe1419e4a850": "om mindre än en minut",
   "7137f6f0bd5b92f5": ["om ", ["minutes"], " min"],
   "6a7f69bef2f46ade": ["om ", ["hours"], " h"],
@@ -18576,16 +18572,6 @@
   "5c0fceefa6b12b2c": "Den här miljön kör en äldre version av T3 Code. Uppdatera den för att schemalägga en engångsuppgift, eller välj ett annat schema.",
   "99799e968e7056d2": "Sökväg till utcheckningen krävs",
   "cab08d42617e77cc": "Ange sökvägen till utcheckningen som ska köras i.",
-  "99123ce67e918294": "Spärrskript inte tillgängligt",
-  "c741813dfc03e80f": "Den här miljön kan inte spara ett spärrskript. Rensa spärrskriptet innan du sparar.",
-  "594ebd2dd5148571": "Ogiltig tidsgräns för spärr",
-  "e378d039aff3e652": [
-    "Ange hela sekunder från ",
-    ["min"],
-    " till ",
-    ["max"],
-    ", eller lämna tomt."
-  ],
   "e9cb2528597b7ea5": "Kunde inte spara den schemalagda uppgiften",
   "9c285087ff3b7120": "Redigera uppgift",
   "0bb229440fb631b5": "Ny uppgift",
@@ -18596,11 +18582,6 @@
   "855b8ea5de8616f2": "Sökväg till utcheckning",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "Vad ska agenten göra varje gång den här körs?",
-  "9667350e243c260a": "Spärrskript utan token",
-  "fd57ce952a2aa416": "valfritt",
-  "beec0ed021d5f8fd": "Rensa spärrskript",
-  "dd3f1fcb77acd9f5": "Tidsgräns för spärr",
-  "e67a7b7982e15fc2": ["sekunder, ", ["min"], "–", ["max"]],
   "01782108a7ae1111": [
     ["webhookDenial"],
     " Byt uppgiften till en tid eller ett intervall, eller stäng av den, för att spara den."
@@ -18682,15 +18663,6 @@
   "5a3f881a6bc1c4ff": "Skapa en ny worktree",
   "3b91d2c532294f88": "Använd projektets utcheckning",
   "08dfe6dcf5ae8c40": "Använd en specifik utcheckning",
-  "5d32be1a3b5ab234": [
-    "Skalkommando som körs innan modellen väcks. Slutkod 0 utan utdata hoppar över körningen (0 token); JSON som skrivs till ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "T3_GATE_STATE_FILE"
-    },
-    " sparas mellan körningar."
-  ],
   "038b86fd8ba9a6aa": "Uppgiften använder ett äldre intervall under en minut. När du sparar uppdateras det till minst en minut.",
   "2f3f300a16007bd8": "Schema",
   "ce1b005dfc83db03": "Vid en tid",
