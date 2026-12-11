@@ -392,6 +392,7 @@ export const openStartupBrowser = Effect.gen(function* () {
 interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
   readonly awaitAuxiliaryParked?: Effect.Effect<void>;
+  readonly awaitTailscaleServePublished?: Effect.Effect<boolean>;
   readonly abort?: (error: ServerRuntimeStartupError) => Effect.Effect<void>;
 }
 
@@ -404,18 +405,15 @@ const startEffectWorkerWithRelay = Effect.fn("ServerRuntimeStartup.startEffectWo
     const workerFiber = yield* forkParkedFiber(input.runWorker);
     yield* Ref.set(input.workerFiberRef, workerFiber);
     yield* input.startRelay.pipe(
-      Effect.onExit((exit) => {
-        if (Exit.isSuccess(exit)) {
-          return Effect.void;
-        }
-        return Ref.getAndSet(input.workerFiberRef, null).pipe(
+      Effect.onError(() =>
+        Ref.getAndSet(input.workerFiberRef, null).pipe(
           Effect.flatMap((ownedWorkerFiber) =>
             ownedWorkerFiber === null
               ? Effect.void
               : Fiber.interrupt(ownedWorkerFiber).pipe(Effect.asVoid),
           ),
-        );
-      }),
+        ),
+      ),
     );
   },
 );
@@ -641,7 +639,12 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         );
         if (serverConfig.startupPresentation === "headless") {
           yield* Effect.logDebug("startup phase: headless access info");
-          const output = yield* headlessServeOutput({ serviceManaged: launcher.managed });
+          const output = yield* headlessServeOutput({
+            serviceManaged: launcher.managed,
+            ...(options?.awaitTailscaleServePublished
+              ? { awaitTailscaleServePublished: options.awaitTailscaleServePublished }
+              : {}),
+          });
           yield* runStartupPhase("headless.output", Console.log(output));
         } else {
           yield* Effect.logDebug("startup phase: browser open check");

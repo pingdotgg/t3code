@@ -95,13 +95,12 @@ export const make = Effect.gen(function* () {
     const target = normalizeProjectPathForComparison(path);
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const page: Schema.Schema.Type<typeof ProjectToolkit.tools.t3_project_list.successSchema> =
-        yield* call(
-          environment,
-          "t3_project_list",
-          ProjectToolkit.tools.t3_project_list.successSchema,
-          { cursor, limit: 100 },
-        );
+      const page: typeof ProjectToolkit.tools.t3_project_list.successSchema.Type = yield* call(
+        environment,
+        "t3_project_list",
+        ProjectToolkit.tools.t3_project_list.successSchema,
+        { cursor, limit: 100 },
+      );
       const found = page.projects.find(
         (project) => normalizeProjectPathForComparison(project.workspaceRoot) === target,
       );
