@@ -573,6 +573,7 @@ function QueuedMessage(props: {
     // Only an environment this client is connected to can open the sender's thread there.
     (props.message?.linkedSender === undefined || linkedSenderEnvironment !== null);
   const showMore = expanded ? gt`Show less` : gt`Show more`;
+  const thumbnail = props.thumbnails[0];
 
   return (
     <>
@@ -605,30 +606,39 @@ function QueuedMessage(props: {
             </span>
           </>
         ) : null}
-        {props.thumbnails.map((thumbnail) => (
-          <button
-            key={thumbnail.id}
-            type="button"
-            aria-label={gt`Preview ${{ name: thumbnail.name }}`}
-            disabled={!thumbnail.previewUrl}
-            className="size-5 shrink-0 overflow-hidden rounded-sm border border-border/70 bg-background enabled:cursor-zoom-in"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => {
-              const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
-              if (preview) props.onImageExpand(preview);
-            }}
-          >
-            {thumbnail.previewUrl ? (
-              <img
-                src={thumbnail.previewUrl}
-                alt={thumbnail.name}
-                className="size-full object-cover"
+        {thumbnail ? (
+          // The first image and a count keep the row on one line; the preview pages through all of them.
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`Preview ${{ name: thumbnail.name }}`}
+                disabled={!thumbnail.previewUrl}
+                className="flex shrink-0 items-center gap-1 enabled:cursor-zoom-in"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
+                  if (preview) props.onImageExpand(preview);
+                }}
               />
-            ) : (
-              <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
-            )}
-          </button>
-        ))}
+            }
+            label={props.thumbnails.map((image) => image.name).join("\n")}
+            className="whitespace-pre-wrap"
+          >
+            <span className="size-5 shrink-0 overflow-hidden rounded-sm border border-border/70 bg-background">
+              {thumbnail.previewUrl ? (
+                <img
+                  src={thumbnail.previewUrl}
+                  alt={thumbnail.name}
+                  className="size-full object-cover"
+                />
+              ) : (
+                <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
+              )}
+            </span>
+            {props.thumbnails.length > 1 ? <span>+{props.thumbnails.length - 1}</span> : null}
+          </SharedTooltipTrigger>
+        ) : null}
         {props.previewText ? (
           // Folded to one line; Show more reads it in full, like a sent turn, before it is sent.
           <QueuedMessageText
