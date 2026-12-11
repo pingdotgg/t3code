@@ -608,6 +608,36 @@ export function planSidebarGroupMove(input: {
 }
 
 /**
+ * The pin key an heir takes from `own`, the key of the member it replaces at the top of its group.
+ * Null when no key holds the group's place.
+ */
+function heirPinKey(
+  own: string,
+  heir: string,
+  order: readonly string[],
+  keysById: ReadonlyMap<string, string | null | undefined>,
+  leaves: (id: string) => boolean,
+): string | null {
+  // Machines choose pin keys alone, so a row next to the group can hold the same key. Equal keys
+  // order by thread identity, and the heir's differs. It takes a key on its own side.
+  const at = order.indexOf(heir);
+  const tied = (id: string) => id !== heir && !leaves(id) && keysById.get(id) === own;
+  const above = order.slice(0, at).some(tied);
+  const below = order.slice(at + 1).some(tied);
+  if (!above && !below) return own;
+  // Tied rows on both sides leave no key that holds the place.
+  if (above && below) return null;
+  let lower: string | null = null;
+  let upper: string | null = null;
+  for (const key of keysById.values()) {
+    if (key == null) continue;
+    if (key < own && (lower === null || key > lower)) lower = key;
+    if (key > own && (upper === null || key < upper)) upper = key;
+  }
+  return above ? pinOrderKeyBetween(own, upper) : pinOrderKeyBetween(lower, own);
+}
+
+/**
  * The key writes that move a carried selection to `target`. `members` are the selection in
  * list order. They take new keys in a row, and heirs keep their groups in place.
  */
@@ -622,11 +652,21 @@ export function planSidebarSelectionMove(input: {
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> | null {
   const { members, target, reorderableKeys: writable } = input;
   if (target.section === "settled" || members.some((key) => !writable.has(key))) return null;
-  const heirs = (target.heirs ?? []).flatMap(({ id, from }) => {
-    const orderKey = input.keysById.get(from);
-    return orderKey != null && input.keysById.get(id) != null ? [{ id, orderKey }] : [];
+  const pinned = target.section === "pinned";
+  const leaves = new Set(members);
+  const planned = (target.heirs ?? []).flatMap(({ id, from }) => {
+    const own = input.keysById.get(from);
+    // In Pinned the heir can be unpinned: the key pins it, and the group stays pinned.
+    if (own == null || (!pinned && input.keysById.get(id) == null)) return [];
+    const orderKey = pinned
+      ? heirPinKey(own, id, target.pinnedOrder, input.keysById, (key) => leaves.has(key))
+      : own;
+    return [{ id, orderKey }];
   });
-  if (heirs.some(({ id }) => !writable.has(id))) return null;
+  if (planned.some(({ id, orderKey }) => orderKey === null || !writable.has(id))) return null;
+  const heirs = planned.flatMap(({ id, orderKey }) =>
+    orderKey === null ? [] : [{ id, orderKey }],
+  );
   const keysById = new Map([
     ...input.keysById,
     ...heirs.map(({ id, orderKey }) => [id, orderKey] as const),
@@ -723,30 +763,9 @@ export function planSidebarThreadDrop(input: {
       // An heir on an offline machine cannot take the key, so the group would move with the thread.
       if (heir && !writable.has(heir.id)) return null;
       if (heir && own != null && target.section === "pinned") {
-        // Machines choose pin keys alone, so a row next to the group can hold the same key. Equal
-        // keys order by thread identity, and the heir's differs. It takes a key on its own side.
-        const at = order.indexOf(heir.id);
-        const tied = (id: string) => id !== activeKey && id !== heir.id && keysById.get(id) === own;
-        const above = order.slice(0, at).some(tied);
-        const below = order.slice(at + 1).some(tied);
-        if (above || below) {
-          let lower: string | null = null;
-          let upper: string | null = null;
-          for (const key of keysById.values()) {
-            if (key == null) continue;
-            if (key < own && (lower === null || key > lower)) lower = key;
-            if (key > own && (upper === null || key < upper)) upper = key;
-          }
-          // Tied rows on both sides leave no key that holds the place.
-          const orderKey =
-            above && below
-              ? null
-              : above
-                ? pinOrderKeyBetween(own, upper)
-                : pinOrderKeyBetween(lower, own);
-          if (orderKey === null) return null;
-          heir.orderKey = orderKey;
-        }
+        const orderKey = heirPinKey(own, heir.id, order, keysById, (id) => id === activeKey);
+        if (orderKey === null) return null;
+        heir.orderKey = orderKey;
       }
       const placed = heir ? new Map([...keysById, [heir.id, heir.orderKey]]) : keysById;
       // A pinned group lists its members with no key last, oldest first. Each one above the

@@ -861,7 +861,8 @@ describe("Working shelf (beta)", () => {
                 (key) =>
                   members.includes(key) ||
                   !key.startsWith("u") ||
-                  target.above?.includes(key) === true,
+                  target.above?.includes(key) === true ||
+                  target.heirs?.some(({ id }) => id === key) === true,
               ),
             },
             keysById: new Map(threads.map((entry) => [entry.id, entry.pinOrderKey])),
@@ -886,6 +887,11 @@ describe("Working shelf (beta)", () => {
         expect(carry("p1", "u1", ["g1b"])).toEqual({
           order: "g1 g2 u1 p1 g1b u2",
           wrote: ["g1b", "p1", "u1"],
+        });
+        // Leaving the group, the selection hands its place to an unpinned heir, on its side of g1b.
+        expect(carry("p1", "g1b", ["g1", "g2"])).toEqual({
+          order: "u1 u2 g1b p1 g1 g2",
+          wrote: ["g1", "g2", "p1", "u1"],
         });
       });
 

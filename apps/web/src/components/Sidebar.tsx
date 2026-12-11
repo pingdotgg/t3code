@@ -2566,14 +2566,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const members = new Set(moves.map(({ key }) => key));
     const assignments = planSidebarSelectionMove({
       members: [...members],
-      // Unpinned members of pinned groups list under Pinned and take a pin key only above the drop.
+      // Unpinned members of pinned groups list under Pinned. They take a pin key only above the
+      // drop, or as the heir of a group the selection leaves.
       target: {
         ...target,
         pinnedOrder: target.pinnedOrder.filter(
           (key) =>
             members.has(key) ||
             threadByKey.get(key)?.pinnedAt != null ||
-            target.above?.includes(key) === true,
+            target.above?.includes(key) === true ||
+            target.heirs?.some(({ id }) => id === key) === true,
         ),
       },
       keysById: pinned ? pinnedKeysById : activeKeysById,
