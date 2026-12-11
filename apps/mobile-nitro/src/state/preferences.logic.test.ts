@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 
 import {
   decodePreferences,
@@ -123,6 +124,7 @@ describe("decodePreferences", () => {
       liveActivitiesEnabled: false,
       streamingHapticsEnabled: true,
       usageLimitsShowUsed: true,
+      usageHiddenEnvironments: [EnvironmentId.make("env-1")],
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

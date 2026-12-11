@@ -3,6 +3,12 @@ import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  hiddenUsageEnvironments,
+  usageEnvironmentSelection,
+} from "@t3tools/client-runtime/state/usage";
+import { AsyncResult } from "effect/reactivity";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -51,6 +57,9 @@ import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { environmentPresentations } from "../../state/presentation";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import { UsageAccessCard, type UsageAccessPrompt } from "./UsageAccessCard";
@@ -149,8 +158,24 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const presentedEnvironmentIds = Array.from(presentations.keys());
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const selectedEnvironmentIds = usageEnvironmentSelection(
+    presentedEnvironmentIds,
+    AsyncResult.isSuccess(preferences) ? preferences.value.usageHiddenEnvironments : undefined,
+  );
+  const setSelectedEnvironmentIds = (selection: ReadonlySet<EnvironmentId> | null) =>
+    void savePreferences({
+      transform: (current) => ({
+        usageHiddenEnvironments: hiddenUsageEnvironments(
+          presentedEnvironmentIds,
+          current.usageHiddenEnvironments,
+          selection,
+        ),
+      }),
+    });
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -260,8 +285,8 @@ function UsageScreen(props: {
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
         onPress: () =>
-          setSelectedEnvironmentIds((selected) =>
-            toggleUsageEnvironment(selected, environments, environment.environmentId),
+          setSelectedEnvironmentIds(
+            toggleUsageEnvironment(selectedEnvironmentIds, environments, environment.environmentId),
           ),
       })),
     ],

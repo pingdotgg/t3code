@@ -292,6 +292,8 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  /** Environments unticked in the Usage filter; one not listed here shows. */
+  usageHiddenEnvironments: Schema.Array(EnvironmentId),
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -338,6 +340,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   liveActivitiesEnabled: true,
   streamingHapticsEnabled: false,
   usageLimitsShowUsed: false,
+  usageHiddenEnvironments: [],
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -526,6 +529,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
     ),
+    usageHiddenEnvironments: Array.isArray(record.usageHiddenEnvironments)
+      ? record.usageHiddenEnvironments.filter(Schema.is(EnvironmentId))
+      : DEFAULT_PREFERENCES.usageHiddenEnvironments,
   };
 }
 

@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  hiddenUsageEnvironments,
+  usageEnvironmentSelection,
+} from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
 import {
@@ -17,13 +21,19 @@ import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -89,8 +99,14 @@ export function UsageScreen() {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const { usageHiddenEnvironments } = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const presentedEnvironmentIds = useMemo(() => Array.from(presentations.keys()), [presentations]);
+  const selectedEnvironmentIds = useMemo(
+    () => usageEnvironmentSelection(presentedEnvironmentIds, usageHiddenEnvironments),
+    [presentedEnvironmentIds, usageHiddenEnvironments],
+  );
   const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
     window,
     selectedEnvironmentIds,
@@ -153,10 +169,17 @@ export function UsageScreen() {
     : merged.daily;
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
-  const selectEnvironment = (id: EnvironmentId | null) =>
-    setSelectedEnvironmentIds((selected) =>
-      id === null ? null : toggleUsageEnvironment(selected, environments, id),
-    );
+  const selectEnvironment = (id: EnvironmentId | null) => {
+    // A save before the file loads would overwrite every saved preference with defaults.
+    if (!preferencesLoaded) return;
+    void savePreferences({
+      usageHiddenEnvironments: hiddenUsageEnvironments(
+        presentedEnvironmentIds,
+        readPreferences().usageHiddenEnvironments,
+        id === null ? null : toggleUsageEnvironment(selectedEnvironmentIds, environments, id),
+      ),
+    });
+  };
 
   const environmentFilter = {
     items: [

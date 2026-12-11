@@ -11,7 +11,12 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  hiddenUsageEnvironments,
+  refreshUsage,
+  refreshUsageLimits,
+  usageEnvironmentSelection,
+} from "./usage.ts";
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),
@@ -154,5 +159,16 @@ describe("limits refresh cooldown", () => {
     expect(await joined).toBe("new limits");
     expect(newCheck).toHaveBeenCalledTimes(1);
     expect(otherManual).not.toHaveBeenCalled();
+  });
+});
+
+describe("saved usage environment filter", () => {
+  const [a, b, c] = ["a", "b", "c"].map((id) => EnvironmentId.make(id));
+
+  it("shows environments that were never hidden and keeps unlisted ones hidden", () => {
+    expect(usageEnvironmentSelection([a!, b!], undefined)).toBeNull();
+    expect(usageEnvironmentSelection([a!, b!, c!], [b!])).toEqual(new Set([a, c]));
+    expect(hiddenUsageEnvironments([a!, b!], [c!], new Set([a!]))).toEqual([c, b]);
+    expect(hiddenUsageEnvironments([a!, b!], [b!, c!], null)).toEqual([c]);
   });
 });
