@@ -149,18 +149,21 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
   }),
 };
 
-export function piLaunchSessionDir(launchArgs: string): string | undefined {
+function piLaunchDir(launchArgs: string, option: "--session-dir" | "--agent-dir") {
   const resolved = resolvePiLaunchArgs(launchArgs);
   if (!resolved.ok) return undefined;
-  let sessionDir: string | undefined;
+  let dir: string | undefined;
   for (let index = 0; index < resolved.args.length; index += 1) {
     const arg = resolved.args[index];
-    if (arg === undefined || !PI_ARGUMENTS_WITH_VALUES.has(arg)) continue;
+    if (arg === undefined || (arg !== option && !PI_ARGUMENTS_WITH_VALUES.has(arg))) continue;
     index += 1;
-    if (arg === "--session-dir") sessionDir = resolved.args[index] || undefined;
+    if (arg === option) dir = resolved.args[index] || undefined;
   }
-  return sessionDir;
+  return dir;
 }
+
+export const piLaunchSessionDir = (launchArgs: string) => piLaunchDir(launchArgs, "--session-dir");
+export const piLaunchAgentDir = (launchArgs: string) => piLaunchDir(launchArgs, "--agent-dir");
 
 /** The home Pi resolves `~` against: the instance's HOME (USERPROFILE on Windows), else the host's. */
 export function piHome(

@@ -241,7 +241,11 @@ export const MuseDriver: ProviderDriver<
       binaryPath: effectiveConfig.binaryPath,
       cwd,
       environment: processEnvironment,
-      onChanged: snapshot.refresh.pipe(Effect.ignore),
+      // The last usage report belongs to the account that was signed in before.
+      onChanged: Ref.set(latestUsage, undefined).pipe(
+        Effect.andThen(snapshot.refresh),
+        Effect.ignore,
+      ),
     });
     return {
       instanceId,

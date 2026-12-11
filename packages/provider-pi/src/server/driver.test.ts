@@ -4,6 +4,7 @@ import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts"
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -17,6 +18,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import type { PiSettings } from "../settings.ts";
 import { PiDriver } from "./driver.ts";
 
@@ -47,7 +49,11 @@ const personalSkill = {
 };
 
 const makePiSpawner = Effect.fnUntraced(function* (
-  discovery: { readonly state?: unknown; readonly models?: ReadonlyArray<unknown> } = {},
+  discovery: {
+    readonly state?: unknown;
+    readonly models?: ReadonlyArray<unknown>;
+    readonly authCheck?: string;
+  } = {},
 ) {
   const pendingCommand = yield* Deferred.make<void>();
   const launches: Array<ChildProcess.StandardCommand> = [];
@@ -56,7 +62,8 @@ const makePiSpawner = Effect.fnUntraced(function* (
       assert.isTrue(ChildProcess.isStandardCommand(command));
       if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
       launches.push(command);
-      const version = command.args.includes("--version");
+      const auth = command.args[0] === "auth";
+      const version = auth || command.args.includes("--version");
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
       return ChildProcessSpawner.makeHandle({
@@ -107,7 +114,11 @@ const makePiSpawner = Effect.fnUntraced(function* (
             ),
           ).pipe(Effect.asVoid);
         }),
-        stdout: version ? Stream.succeed(encoder.encode("pi 1.0.2\n")) : Stream.fromQueue(stdout),
+        stdout: auth
+          ? Stream.succeed(encoder.encode(discovery.authCheck ?? ""))
+          : version
+            ? Stream.succeed(encoder.encode("pi 1.0.2\n"))
+            : Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -229,5 +240,62 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           ],
         );
       }),
+  );
+
+  it.effect("signs out of the profile --agent-dir selects and fails when Pi cannot answer", () =>
+    Effect.gen(function* () {
+      const { spawner, launches } = yield* makePiSpawner({ authCheck: "not json" });
+      const instance = yield* create({ launchArgs: "--agent-dir /profile-b" }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.deepEqual(instance.auth?.credentialBinding, {
+        owner: "provider",
+        key: "pi:/profile-b",
+      });
+      const exit = yield* Effect.exit(instance.auth!.logout(Effect.void));
+      assert.isTrue(exit._tag === "Failure");
+      const checks = launches.filter((launch) => launch.args[0] === "auth");
+      assert.deepEqual(
+        checks.map((launch) => launch.args.slice(0, 2)),
+        [["auth", "check"]],
+      );
+      assert.equal(checks[0]!.options.env?.PI_CODING_AGENT_DIR, "/profile-b");
+    }),
+  );
+
+  it.effect("opens the authorization page, not the terms link Pi prints after it", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner();
+      const printer = yield* Deferred.make<(data: string) => void>();
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(PtyAdapter.PtyAdapter, {
+          spawn: () =>
+            Effect.succeed({
+              pid: 123,
+              write: () => {},
+              resize: () => {},
+              kill: () => {},
+              onData: (callback) => {
+                Deferred.doneUnsafe(printer, Effect.succeed(callback));
+                return () => {};
+              },
+              onExit: () => () => {},
+            }),
+        }),
+      );
+      const authorize =
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=pi&response_type=code&code_challenge=x";
+      yield* instance.auth!.start("owner", Effect.void, "google-ai-ultra");
+      (yield* Deferred.await(printer))(
+        `Open ${authorize}\r\nUnpaid Services terms: https://ai.google.dev/gemini-api/terms#unpaid-services\r\n`,
+      );
+      const waiting = yield* instance.auth!.subscribe("owner").pipe(
+        Stream.filter((state) => state.interaction?.type === "browser"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.equal(waiting.interaction?.type === "browser" && waiting.interaction.url, authorize);
+    }),
   );
 });

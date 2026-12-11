@@ -203,6 +203,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       binaryPath: effectiveConfig.binaryPath,
       cwd: host.paths.cwd,
       environment: processEnv,
+      launchArgs: effectiveConfig.launchArgs,
       home: yield* HostProcess.HomeDirectory,
       onChanged: snapshot.refresh.pipe(Effect.ignore),
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));

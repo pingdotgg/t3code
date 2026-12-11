@@ -59,9 +59,22 @@ const MuseAuthFile = Schema.fromJsonString(
 const decodeMuseAuthFile = Schema.decodeUnknownOption(MuseAuthFile);
 
 /**
+ * The credential file `muse login` writes: `MUSE_AUTH_PATH`, else
+ * `$XDG_CONFIG_HOME/muse/auth.json`, else under `~/.config`.
+ */
+export const museAuthFile = (environment: NodeJS.ProcessEnv, path: Path.Path) => {
+  const home = environment.HOME?.trim() || environment.USERPROFILE?.trim();
+  const configHome =
+    environment.XDG_CONFIG_HOME?.trim() || (home ? path.join(home, ".config") : undefined);
+  const file =
+    environment.MUSE_AUTH_PATH?.trim() ||
+    (configHome ? path.join(configHome, "muse", "auth.json") : undefined);
+  return file === undefined ? undefined : path.resolve(file);
+};
+
+/**
  * Muse's saved Meta login: an instance `META_API_KEY`, else the credential file `muse login`
- * writes (`MUSE_AUTH_PATH`, else `$XDG_CONFIG_HOME/muse/auth.json`, else `~/.config`). macOS
- * keeps the login in the Keychain, so a missing file there proves nothing.
+ * writes. macOS keeps the login in the Keychain, so a missing file there proves nothing.
  */
 export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
   environment: NodeJS.ProcessEnv,
@@ -69,14 +82,8 @@ export const readMuseLogin = Effect.fn("readMuseLogin")(function* (
 ): Effect.fn.Return<ServerProviderAuth, never, FileSystem.FileSystem | Path.Path> {
   if (environment.META_API_KEY?.trim())
     return { status: "authenticated", type: "apiKey", label: "META_API_KEY" };
-  const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
-  const home = environment.HOME?.trim();
-  const configHome =
-    environment.XDG_CONFIG_HOME?.trim() || (home ? path.join(home, ".config") : undefined);
-  const file =
-    environment.MUSE_AUTH_PATH?.trim() ||
-    (configHome ? path.join(configHome, "muse", "auth.json") : undefined);
+  const file = museAuthFile(environment, yield* Path.Path);
   const text = file
     ? yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""))
     : "";

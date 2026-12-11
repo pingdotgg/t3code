@@ -10,7 +10,7 @@ import { vi } from "vite-plus/test";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import type { MuseSdkHost } from "./sdk.ts";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
-import { checkMuseProviderStatus } from "./status.ts";
+import { checkMuseProviderStatus, readMuseLogin } from "./status.ts";
 
 const settings = Schema.decodeSync(MuseSettings);
 const makeHost = (catalog: Record<string, unknown>) => {
@@ -118,6 +118,21 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       expect(host.connection.request).toHaveBeenCalledWith("model/list", {});
       expect(host.connection.command).not.toHaveBeenCalled();
       expect(host.close).toHaveBeenCalledTimes(2);
+    }),
+  );
+
+  it.effect("finds the Windows login under USERPROFILE when HOME is unset", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "muse-profile-test-" });
+      yield* fs.makeDirectory(`${profile}/.config/muse`, { recursive: true });
+      yield* fs.writeFileString(
+        `${profile}/.config/muse/auth.json`,
+        JSON.stringify({ providers: { meta: { access_token: "token" } } }),
+      );
+      expect(yield* readMuseLogin({ USERPROFILE: profile }, "win32")).toEqual({
+        status: "authenticated",
+      });
     }),
   );
 });

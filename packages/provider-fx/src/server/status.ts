@@ -271,18 +271,26 @@ const fxBackendEnvironment = (environment: NodeJS.ProcessEnv, backend: string) =
   FX_MODEL: FX_DEFAULT_MODEL_SLUG,
 });
 
-/** The login method `fx status` names for one backend: `missing` when signed out. */
+/**
+ * The login method `fx status` names for one backend: `missing` when signed out or when this fx
+ * does not know the backend. None when fx could not report it.
+ */
 export const readFxBackendAuth = Effect.fn("readFxBackendAuth")(function* (
   settings: FxSettings,
   environment: NodeJS.ProcessEnv,
   backend: string,
 ) {
-  const output = yield* readFxCli(
+  const output = yield* runFxProbe(
     settings,
     ["status", "--json"],
     fxBackendEnvironment(environment, backend),
   );
-  return Option.flatMap(output, decodeFxStatus).pipe(
+  if (Option.isSome(output) && isUnknownFxBackend(output.value)) return Option.some("missing");
+  const stdout = Option.map(
+    Option.filter(output, (result) => result.code === 0),
+    (result) => result.stdout,
+  );
+  return Option.flatMap(stdout, decodeFxStatus).pipe(
     Option.flatMap((status) => Option.fromNullishOr(nonEmptyTrimmed(status.auth))),
   );
 });

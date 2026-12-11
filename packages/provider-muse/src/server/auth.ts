@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { readMuseLogin } from "./status.ts";
+import { museAuthFile, readMuseLogin } from "./status.ts";
 
 export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -24,8 +24,8 @@ export const makeMuseAuth = Effect.fn("makeMuseAuth")(function* (options: {
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
-  // Instances share `muse login` unless one sets its own credential file.
-  const authPath = options.environment.MUSE_AUTH_PATH?.trim();
+  // Instances share `muse login` unless their environment points it at another credential file.
+  const authPath = museAuthFile(options.environment, path);
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
     credentialBinding: { owner: "provider", key: `muse:${authPath ?? "default"}` },

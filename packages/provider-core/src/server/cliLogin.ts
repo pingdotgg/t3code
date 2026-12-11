@@ -77,6 +77,15 @@ const signInUrl = (raw: string): string | undefined => {
   }
 };
 
+const OAUTH_QUERY_PARAMS = ["client_id", "code_challenge", "response_type", "user_code"];
+const isAuthorizationUrl = (raw: string) => {
+  const url = new URL(raw);
+  return (
+    OAUTH_QUERY_PARAMS.some((param) => url.searchParams.has(param)) ||
+    /\/(?:device|verify|activate)(?:\/|$)/iu.test(url.pathname)
+  );
+};
+
 /**
  * The sign-in page and device code a login command printed, from its latest output. Undefined
  * while it has printed no sign-in page, so the output stays a terminal.
@@ -88,7 +97,8 @@ function detectCliSignIn(
   const urls = Array.from(text.matchAll(URL_PATTERN), (match) => signInUrl(match[0])).filter(
     (url) => url !== undefined,
   );
-  const url = urls.at(-1);
+  // CLIs print informational links (terms, docs) after the sign-in page.
+  const url = urls.findLast(isAuthorizationUrl) ?? urls.at(-1);
   if (url === undefined) return undefined;
   const userCode = Array.from(text.matchAll(USER_CODE_PATTERN), (match) => match[1]).at(-1);
   return userCode ? { url, userCode } : { url };

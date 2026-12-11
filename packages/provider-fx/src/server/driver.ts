@@ -291,6 +291,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       instanceId,
       settings: effectiveConfig,
       cwd: host.paths.cwd,
+      environment: processEnv,
       runtime:
         acquireRuntimeConfig ??
         Effect.succeed({ binaryPath: effectiveConfig.binaryPath, environment: processEnv }),

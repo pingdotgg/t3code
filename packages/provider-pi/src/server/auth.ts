@@ -1,10 +1,14 @@
 import { ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
 import * as CliLogin from "@t3tools/provider-core/server/cliLogin";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { piHome, piLaunchAgentDir } from "./usage.ts";
 
 /** Pi's account sign-ins (docs/subscriptions.md); API keys stay in Pi's own `/login`. */
 const PI_ACCOUNT_LOGINS = [
@@ -27,14 +31,29 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   readonly binaryPath: string;
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv;
+  readonly launchArgs: string;
   readonly home: string;
   readonly onChanged: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const command = options.binaryPath || "pi";
+  const home = piHome(options.environment, options.home, yield* HostProcess.Platform);
+  // `--agent-dir` in launch args moves Pi's profile, auth.json included.
+  const launchAgentDir = piLaunchAgentDir(options.launchArgs);
+  const environment =
+    launchAgentDir === undefined
+      ? options.environment
+      : {
+          ...options.environment,
+          PI_CODING_AGENT_DIR: path.resolve(options.cwd, expandHomePath(launchAgentDir, home)),
+        };
+  const configuredAgentDir = environment.PI_CODING_AGENT_DIR?.trim();
+  const agentDir = configuredAgentDir
+    ? path.resolve(expandHomePath(configuredAgentDir, home))
+    : path.join(home, ".pi", "agent");
   const run = (args: ReadonlyArray<string>) =>
-    CliLogin.runCliCommand(command, args, options.environment).pipe(
+    CliLogin.runCliCommand(command, args, environment).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
   const check = (provider: string) =>
@@ -43,12 +62,10 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
         Option.flatMap(result, (output) => decodePiAuthCheck(output.stdout.trim())),
       ),
     );
-  const agentDir =
-    options.environment.PI_CODING_AGENT_DIR?.trim() || path.join(options.home, ".pi", "agent");
   return yield* CliLogin.makeCliLoginAuth({
     instanceId: options.instanceId,
     credentialBinding: { owner: "provider", key: `pi:${agentDir}` },
-    runtime: Effect.succeed({ binaryPath: command, environment: options.environment }),
+    runtime: Effect.succeed({ binaryPath: command, environment }),
     cwd: options.cwd,
     methods: PI_ACCOUNT_LOGINS.map((login) => ({
       id: login.id,
@@ -77,21 +94,29 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
       (login) =>
         check(login.id).pipe(
           Effect.flatMap((result) =>
-            Option.exists(result, (check) => check.authType === "oauth")
-              ? run(["auth", "logout", login.id]).pipe(
-                  Effect.flatMap((output) =>
-                    Option.exists(output, (output) => output.code === 0)
-                      ? Effect.void
-                      : Effect.fail(
-                          new ProviderSetupError({
-                            instanceId: options.instanceId,
-                            operation: "logout",
-                            detail: `Pi could not sign out of ${login.name}.`,
-                          }),
-                        ),
-                  ),
+            Option.isNone(result)
+              ? Effect.fail(
+                  new ProviderSetupError({
+                    instanceId: options.instanceId,
+                    operation: "logout",
+                    detail: `Pi could not read whether ${login.name} is signed in, so it was not signed out.`,
+                  }),
                 )
-              : Effect.void,
+              : result.value.authType === "oauth"
+                ? run(["auth", "logout", login.id]).pipe(
+                    Effect.flatMap((output) =>
+                      Option.exists(output, (output) => output.code === 0)
+                        ? Effect.void
+                        : Effect.fail(
+                            new ProviderSetupError({
+                              instanceId: options.instanceId,
+                              operation: "logout",
+                              detail: `Pi could not sign out of ${login.name}.`,
+                            }),
+                          ),
+                    ),
+                  )
+                : Effect.void,
           ),
         ),
       { discard: true },
