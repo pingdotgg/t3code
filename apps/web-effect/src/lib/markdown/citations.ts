@@ -4,6 +4,7 @@ import {
   assistantCitationLabel,
   collectAssistantCitations,
   formatAssistantCitationHref,
+  MAX_CITATION_HREF_LENGTH,
   parseAssistantCitationHref,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
@@ -40,6 +41,8 @@ const CITATION_ENDS_BLOCK = new RegExp(
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
 const CITATION_HASH_PREFIX = "assistant-citation=";
+const MAX_CITATION_HASH_LENGTH =
+  CITATION_HASH_PREFIX.length + Math.ceil(MAX_CITATION_HREF_LENGTH / 3) * 4;
 
 /**
  * apps/web's assistantCitationRoute: the source thread (or, for a side chat's quote, the parent
@@ -59,7 +62,8 @@ export const withoutCitationHash = (hash: string) =>
 /** apps/web's assistantCitationFromLocation, from `location.hash`. */
 export const citationFromHash = (hash: string): AssistantCitation | null => {
   const value = hash.startsWith("#") ? hash.slice(1) : hash;
-  if (!value.startsWith(CITATION_HASH_PREFIX) || value.length > 140_000) return null;
+  if (!value.startsWith(CITATION_HASH_PREFIX) || value.length > MAX_CITATION_HASH_LENGTH)
+    return null;
   const decoded = Base64Url.decodeString(value.slice(CITATION_HASH_PREFIX.length));
   return Result.isSuccess(decoded) ? parseAssistantCitationHref(decoded.success) : null;
 };
