@@ -811,6 +811,23 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadImportInput = typeof OrchestratorMcpThreadImportInput.Type;
 
+/** Asks the machine a thread would move to about the branch the thread is on, before the move. */
+export const OrchestratorMcpHandoffBranchCheckInput = Schema.Struct({
+  projectId: ProjectId,
+  branch: GitRefName,
+});
+export type OrchestratorMcpHandoffBranchCheckInput =
+  typeof OrchestratorMcpHandoffBranchCheckInput.Type;
+
+export const OrchestratorMcpHandoffBranchCheckResult = Schema.Struct({
+  /** The branch's commit there, or null when it has no such branch. */
+  commit: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  /** Whether a checkout there has the branch checked out. */
+  checkedOut: Schema.Boolean,
+});
+export type OrchestratorMcpHandoffBranchCheckResult =
+  typeof OrchestratorMcpHandoffBranchCheckResult.Type;
+
 /** The message that starts a moved thread's first turn where it landed. */
 export const threadMoveMessageId = (threadId: ThreadId) => MessageId.make(`${threadId}:continue`);
 

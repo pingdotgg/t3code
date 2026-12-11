@@ -271,7 +271,7 @@ const serveBox = (
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(HandoffImport.layer.pipe(Layer.provideMerge(HandoffGit.layer))),
       Layer.provide(
         layerProjects(projects).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
       ),
@@ -1100,7 +1100,8 @@ it.live.each(["branch diverged"] as const)(
             : "A checkout already sits where this one would go.",
         );
         const here = yield* a.orchestrator.getThreadProjection(threadId);
-        expect(here.thread.handoff).toMatchObject({ state: "failed" });
+        // The box answers before anything is sent, so the move never starts.
+        expect(here.thread.handoff).toBeUndefined();
         // Released: the thread takes turns here again.
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
@@ -1121,6 +1122,45 @@ it.live.each(["branch diverged"] as const)(
         ).toEqual([]);
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move of a thread on main names every branch blocker on the other machine at once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      // The laptop's thread works on main in the project root and commits.
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "export const v = 2;\n");
+      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
+      // The box's primary checkout is on main with a commit of its own.
+      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
+      yield* git(boxRepo, ["add", "."]);
+      yield* git(boxRepo, ["commit", "--quiet", "-m", "box-only work"]);
+
+      // The picker already says why, before anyone accepts the move.
+      const [offered] = yield* a.handoff.options(threadId);
+      expect(offered).toMatchObject({ environmentId: box.environmentId, projectId: null });
+      expect(offered?.reason).toContain("commits the handed-off work lacks");
+
+      const failed = yield* a.handoff
+        .start({ threadId, environmentId: box.environmentId })
+        .pipe(Effect.flip);
+      // Both blockers in one refusal, so the user does not learn of the second only on retry.
+      expect(failed.message).toContain("checked out");
+      expect(failed.message).toContain("commits the handed-off work lacks");
+      // Read on the laptop, "here" would point at the laptop; the blockers are on the box.
+      expect(failed.message).not.toMatch(/\bhere\b/);
+      // Refused before the move began, so nothing was packed or uploaded.
+      const here = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(here.thread.handoff).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>
