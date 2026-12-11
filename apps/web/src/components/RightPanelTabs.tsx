@@ -1235,7 +1235,7 @@ function RightPanelTab(
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                dir={textDirection(title)}
+                dir={sideChatShell === null ? undefined : textDirection(title)}
               >
                 {title}
               </span>
