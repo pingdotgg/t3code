@@ -6231,6 +6231,9 @@ interface ActiveClaudeSubagent {
   readonly effort: string | undefined;
   // The attempt of each workflow member that progress reported as started.
   readonly startedWorkflowRuns: ReadonlyMap<number, string>;
+  // Counts the times this task ended and started again. Workflow members of an earlier count
+  // belong to a run that ended.
+  readonly workflowGeneration: number;
   nextChildItemOrdinal: number;
   // Keyed on Claude's per-run id so a resumed run's result never replaces an earlier one.
   resultNativeItemId: string;
@@ -6238,6 +6241,14 @@ interface ActiveClaudeSubagent {
   lastAssistantText: string | null;
   lastAssistantMessageId: string | null;
 }
+
+// A terminal task that starts again is a new run under the same identity. Its progress, result
+// and workflow members belong to the run that ended, so every member reports its start again.
+const withoutEndedClaudeRun = ({ progress: _staleProgress, ...task }: OrchestrationV2Subagent) => ({
+  ...task,
+  result: null,
+  ...(task.workflow === undefined ? {} : { workflow: { ...task.workflow, agents: [] } }),
+});
 
 const claudeSubagentLaunch = (
   context: ActiveClaudeTurnContext,
@@ -7154,6 +7165,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               readonly createdAt: DateTime.Utc;
               readonly startedAt: DateTime.Utc | null;
               readonly completedAt: DateTime.Utc | null;
+              readonly workflowGeneration: number;
             }
           >(),
         );
@@ -9153,6 +9165,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             launch: claudeSubagentLaunch(resume.context),
             effort: undefined,
             startedWorkflowRuns: new Map(),
+            workflowGeneration: 0,
             nextChildItemOrdinal: 100,
             resultNativeItemId: `task:${resume.taskId}:result`,
             resultItemOrdinal: null,
@@ -9264,8 +9277,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (input.runningMembersOnly === true && status !== "running") continue;
             const prompt = member.prompt ?? member.label;
             const model = member.model ?? parentThread.modelSelection.model;
-            const attempt = member.attempt ?? previous?.attempt ?? 1;
-            const restarted = previous !== undefined && attempt > previous.attempt;
+            const { workflowGeneration } = input.coordinator;
+            // A coordinator that started again reuses its slots and attempts. Only the agent that
+            // settled there in the run that ended is the same member: an answer the new run reuses.
+            const rerun =
+              previous !== undefined &&
+              previous.workflowGeneration !== workflowGeneration &&
+              !(settled && previous.agentId === member.agentId);
+            const attempt = member.attempt ?? (rerun ? undefined : previous?.attempt) ?? 1;
+            const restarted = previous !== undefined && (rerun || attempt > previous.attempt);
             const createdAt = previous?.createdAt ?? now;
             const startedAt =
               status === "pending"
@@ -9531,7 +9551,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (!transcriptRead || flushWindowLeft(lastReadAt) <= 0)
               ) {
                 yield* emitSubagentConversationMessage({
-                  nativeItemId: `${memberKey}:result:${attempt}`,
+                  // A later run reuses the attempt, and its excerpt is another answer.
+                  nativeItemId: `${memberKey}:result:${attempt}${workflowGeneration === 0 ? "" : `:${workflowGeneration}`}`,
                   threadId: childThreadId,
                   rootNodeId: childRootNodeId,
                   role: "assistant",
@@ -9572,6 +9593,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 createdAt,
                 startedAt,
                 completedAt,
+                workflowGeneration,
               }),
             );
           }
@@ -9823,9 +9845,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existingSubagent === undefined
               ? undefined
               : isReopen
-                ? (({ progress: _staleProgress, ...rest }) => ({ ...rest, result: null }))(
-                    existingSubagent.task,
-                  )
+                ? withoutEndedClaudeRun(existingSubagent.task)
                 : existingSubagent.task;
           const workflow = mergeClaudeWorkflowProgress({
             previous: priorTask?.workflow,
@@ -9942,6 +9962,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               workflow,
               message: input.workflowFrame,
             }),
+            workflowGeneration: (existingSubagent?.workflowGeneration ?? 0) + (isReopen ? 1 : 0),
             nextChildItemOrdinal: existingSubagent?.nextChildItemOrdinal ?? 100,
             resultNativeItemId:
               existingSubagent === undefined
@@ -12213,7 +12234,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 if (registered === undefined || registered.task.status === "running") {
                   return [false, current] as const;
                 }
-                const { progress: _staleProgress, ...priorTask } = registered.task;
                 return [
                   registered.runToolUseId === message.tool_use_id,
                   new Map(current).set(message.task_id, {
@@ -12227,10 +12247,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     // a workflow member has to report its start again.
                     launch: { ...registered.launch },
                     startedWorkflowRuns: new Map(),
+                    workflowGeneration: registered.workflowGeneration + 1,
                     task: {
-                      ...priorTask,
+                      ...withoutEndedClaudeRun(registered.task),
                       status: "running",
-                      result: null,
                       startedAt: now,
                       completedAt: null,
                       updatedAt: now,
