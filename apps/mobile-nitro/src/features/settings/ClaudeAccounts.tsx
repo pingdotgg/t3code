@@ -75,15 +75,20 @@ export function ClaudeAccount(props: {
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? m(msg("Turned off"))
-    : provider.auth.status === "authenticated"
-      ? m(msg("Signed in"))
-      : provider.auth.status === "unauthenticated"
-        ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
+  const isUnavailable = provider.availability === "unavailable" && provider.status !== "disabled";
+  const status = isUnavailable
+    ? provider.status === "warning"
+      ? m(msg("Checking status"))
+      : m(msg({ context: "provider status" })`Unavailable`)
+    : !provider.enabled
+      ? m(msg("Turned off"))
+      : provider.auth.status === "authenticated"
+        ? m(msg("Signed in"))
+        : provider.auth.status === "unauthenticated"
+          ? m(msg("Not signed in"))
+          : !provider.installed
+            ? m(msg("Not installed"))
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -124,6 +129,11 @@ export function ClaudeAccount(props: {
           <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
             {[status, configDir || m(msg("Default config folder"))].filter(Boolean).join(" · ")}
           </Text>
+          {isUnavailable && provider.unavailableReason ? (
+            <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+              {provider.unavailableReason}
+            </Text>
+          ) : null}
         </View>
         {editing ? null : (
           <EllipsisMenu

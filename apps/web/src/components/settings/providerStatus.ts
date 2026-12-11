@@ -51,6 +51,9 @@ function isAntigravitySignInUnchecked(provider: ServerProvider): boolean {
 }
 
 export function getProviderStatusKey(provider: ServerProvider | undefined): ProviderStatusKey {
+  if (provider?.availability === "unavailable" && provider.status !== "disabled") {
+    return provider.status === "warning" ? "neutral" : provider.status;
+  }
   if (provider && !provider.enabled) return "disabled";
   if (provider && isAntigravitySignInUnchecked(provider)) return "neutral";
   return provider?.status ?? "warning";
@@ -66,6 +69,21 @@ export function getProviderSummary(
       detail: resolve(
         msg("Waiting for the server to report installation and authentication details."),
       ),
+    };
+  }
+  if (provider.availability === "unavailable" && provider.status !== "disabled") {
+    if (provider.status === "warning") {
+      return {
+        headline: resolve(msg("Checking provider status")),
+        detail: provider.unavailableReason ?? provider.message ?? null,
+      };
+    }
+    return {
+      headline: resolve(msg({ context: "provider status" })`Unavailable`),
+      detail:
+        provider.unavailableReason ??
+        provider.message ??
+        resolve(msg("The provider failed its startup checks.")),
     };
   }
   if (!provider.enabled || provider.status === "disabled") {

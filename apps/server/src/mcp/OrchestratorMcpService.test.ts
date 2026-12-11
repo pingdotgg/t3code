@@ -1707,10 +1707,27 @@ describe("OrchestratorMcpService provider resolution", () => {
         const disabledWithoutAdapterInstanceId = ProviderInstanceId.make("codex-without-adapter");
         const projectDisabledInstanceId = ProviderInstanceId.make("codex-project-off");
         const forkOnlyInstanceId = ProviderInstanceId.make("forkOnly");
+        const projectDisabledUnavailableInstanceId = ProviderInstanceId.make(
+          "codex-project-off-unavailable",
+        );
+        const disabledUnavailableInstanceId = ProviderInstanceId.make("codex-disabled-unavailable");
         const forkShadow = yield* buildUnavailableProviderSnapshot({
           driverKind: "forkOnly",
           instanceId: forkOnlyInstanceId,
           reason: "Driver 'forkOnly' is not registered in this build.",
+          checkedAt: "2026-09-13T00:00:00.000Z",
+        });
+        const projectDisabledUnavailable = yield* buildUnavailableProviderSnapshot({
+          driverKind: "codex",
+          instanceId: projectDisabledUnavailableInstanceId,
+          reason: "Driver 'codex' failed to create instance: shadow home conflict.",
+          checkedAt: "2026-09-13T00:00:00.000Z",
+        });
+        const disabledUnavailable = yield* buildUnavailableProviderSnapshot({
+          driverKind: "codex",
+          instanceId: disabledUnavailableInstanceId,
+          reason: "Driver 'codex' failed to create instance: shadow home conflict.",
+          status: "disabled",
           checkedAt: "2026-09-13T00:00:00.000Z",
         });
         let providers: ReadonlyArray<ServerProvider> = [
@@ -1757,6 +1774,8 @@ describe("OrchestratorMcpService provider resolution", () => {
             model: "gpt-5.4",
           }),
           forkShadow,
+          projectDisabledUnavailable,
+          disabledUnavailable,
         ];
         const layerDependencies = Layer.mergeAll(
           NodeServices.layer,
@@ -1779,10 +1798,19 @@ describe("OrchestratorMcpService provider resolution", () => {
                 enabled: true,
               },
               [projectDisabledInstanceId]: { driver: ProviderDriverKind.make("codex") },
+              [forkOnlyInstanceId]: { driver: ProviderDriverKind.make("forkOnly") },
+              [projectDisabledUnavailableInstanceId]: { driver: ProviderDriverKind.make("codex") },
+              [disabledUnavailableInstanceId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: false,
+              },
             },
             projectSettingsOverrides: {
               [projectId]: {
-                providerInstances: { [projectDisabledInstanceId]: { enabled: false } },
+                providerInstances: {
+                  [projectDisabledInstanceId]: { enabled: false },
+                  [projectDisabledUnavailableInstanceId]: { enabled: false },
+                },
               },
             },
           }),
@@ -1883,6 +1911,32 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.deepEqual(fork!.constraints, [
             "No V2 provider adapter is registered.",
             "Driver 'forkOnly' is not registered in this build.",
+          ]);
+
+          const projectOffUnavailable = byId.get(projectDisabledUnavailableInstanceId);
+          assert.isDefined(projectOffUnavailable);
+          assert.isFalse(projectOffUnavailable!.canRunChildTask);
+          assert.deepEqual(projectOffUnavailable!.constraints, [
+            "No V2 provider adapter is registered.",
+            "Driver 'codex' failed to create instance: shadow home conflict.",
+            "Provider instance is disabled.",
+          ]);
+
+          // Without a parent thread, project overrides do not apply; status: "disabled" alone still reports disabled.
+          const unscoped = yield* service.capabilities({ ...scope, thread: undefined });
+          const unscopedById = new Map(
+            unscoped.providers.map((provider) => [provider.providerInstanceId, provider]),
+          );
+          assert.deepEqual(unscopedById.get(projectDisabledUnavailableInstanceId)?.constraints, [
+            "No V2 provider adapter is registered.",
+            "Driver 'codex' failed to create instance: shadow home conflict.",
+          ]);
+          const deviceOffUnavailable = unscopedById.get(disabledUnavailableInstanceId);
+          assert.isDefined(deviceOffUnavailable);
+          assert.isFalse(deviceOffUnavailable!.canRunChildTask);
+          assert.deepEqual(deviceOffUnavailable!.constraints, [
+            "No V2 provider adapter is registered.",
+            "Driver 'codex' failed to create instance: shadow home conflict.",
             "Provider instance is disabled.",
           ]);
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
