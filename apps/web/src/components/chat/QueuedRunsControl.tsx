@@ -146,12 +146,17 @@ export function QueuedRunsControl({
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
+  const queuedMessageIds = new Set(queued.map(({ run }) => run.userMessageId));
   const optimisticQueued = props.optimisticMessages.filter(
-    (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
+    (message) =>
+      message.inputIntent === "queued_turn" &&
+      !acknowledgedMessageIds.has(message.id) &&
+      !queuedMessageIds.has(message.id),
   );
   const items = [
+    // Keyed by message id so a row keeps its state, such as Show more, when the server acknowledges it.
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
+      key: run.userMessageId,
       message,
       runId: run.id,
       messageId: run.userMessageId,

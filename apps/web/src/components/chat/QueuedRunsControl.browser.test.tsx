@@ -268,3 +268,37 @@ it("opens the preview at a later image when the first image's URL has not resolv
     }),
   );
 });
+
+it("keeps a queued message open when the server acknowledges it", async () => {
+  setup();
+  const text = "Check the release notes\nthen the changelog";
+  const pending = {
+    id: "message:pending" as never,
+    inputIntent: "queued_turn" as const,
+    text,
+    attachments: [],
+  };
+  state.workflow = { activeRun: { id: "run:active" }, canPromoteToSteer: false, queuedRuns: [] };
+  await using screen = await renderQueue({ optimisticMessages: [pending] });
+
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:acknowledged"), userMessageId: pending.id },
+        text,
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  // The server now has the message, so it leaves the optimistic list.
+  await screen.rerender(<QueuedRunsControl {...baseProps} optimisticMessages={[]} />);
+
+  await expect.element(page.getByRole("listitem")).toHaveLength(1);
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+});
