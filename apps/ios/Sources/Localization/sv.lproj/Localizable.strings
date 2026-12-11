@@ -342,6 +342,7 @@
 "Check the connection and reopen the task to get the current URL." = "Kontrollera anslutningen och öppna uppgiften igen för att hämta aktuell URL.";
 "Check the connection and try signing in again." = "Kontrollera anslutningen och försök logga in igen.";
 "Check the latest limits." = "Kontrollera aktuella gränser.";
+"Check the password or get a new copy of the ZIP." = "Kontrollera lösenordet eller hämta en ny kopia av ZIP-filen.";
 "Check the previous send before changing this draft." = "Kontrollera att det förra meddelandet skickades innan du ändrar utkastet.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "Kontrollera kommandoprompten. ”Infoga” skickar texten utan att trycka på returtangenten. Ett program kan reagera direkt.";
 "Check the repository or pull request in the link." = "Kontrollera arkivet eller pull requesten i länken.";
@@ -698,6 +699,7 @@
 "Enter the code" = "Ange koden";
 "Enter the code on GitHub to approve this machine." = "Ange koden på GitHub för att godkänna den här datorn.";
 "Enter the pairing code from T3 Code." = "Ange parkopplingskoden från T3 Code.";
+"Enter the password to open this ZIP." = "Ange lösenordet för att öppna ZIP-filen.";
 "Enter this code on the sign-in page." = "Ange den här koden på inloggningssidan.";
 "Environments" = "Miljöer";
 "Equals" = "Är lika med";
@@ -1780,6 +1782,7 @@
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Det ursprungliga målet är inte tillgängligt. Kopiera meddelandet eller öppna en bilaga för att spara den.";
 "The original is protected. Open Save Options in the filename menu." = "Originalet är skyddat. Öppna ”Sparalternativ” i menyn för filnamnet.";
 "The page closed its file picker. Choose the files again." = "Sidan stängde filväljaren. Välj filerna igen.";
+"The password stays on this device. Files you attach from this ZIP open without a password." = "Lösenordet stannar på den här enheten. Filer som du bifogar från ZIP-filen kan öppnas utan lösenord.";
 "The preview closed." = "Förhandsvisningen stängdes.";
 "The previous message was sent. Check the new workspace before sending again." = "Det förra meddelandet skickades. Kontrollera den nya arbetsytan innan du skickar igen.";
 "The previous terminal is no longer available." = "Den tidigare terminalsessionen är inte längre tillgänglig.";
@@ -1931,7 +1934,7 @@
 "This ZIP exceeds the 50 MiB preview limit." = "Den här ZIP-filen är större än gränsen på 50 MiB för förhandsvisning.";
 "This ZIP exceeds the safe extraction limits." = "Den här ZIP-filen överskrider gränserna för säker uppackning.";
 "This ZIP is incomplete or damaged." = "Den här ZIP-filen är ofullständig eller skadad.";
-"This ZIP uses encryption or an unsupported format." = "Den här ZIP-filen är krypterad eller har ett format som inte stöds.";
+"This ZIP uses an unsupported format." = "Den här ZIP-filen har ett format som inte stöds.";
 "Thread" = "Tråd";
 "Thread actions" = "Trådåtgärder";
 "Thread branch %@" = "Trådens gren %@";
@@ -1994,6 +1997,7 @@
 "Unknown project" = "Okänt projekt";
 "Unknown WebSocket frame." = "Okänd WebSocket-ram.";
 "Unlink current thread" = "Ta bort länken till aktuell tråd";
+"Unlock" = "Lås upp";
 "Unpin" = "Lossa";
 "Unpriced" = "Utan pris";
 "Unreachable" = "Kan inte nås";
@@ -2145,6 +2149,7 @@
 "Your review" = "Din granskning";
 "Zen" = "Zen";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "Zen döljer mellanliggande svar. Begäranden om godkännande, frågor och fel visas fortfarande.";
+"ZIP password" = "Lösenord för ZIP-filen";
 "Zoom (%lld%%)" = "Zoom (%lld %%)";
 " · Auto-merge enabled" = " · Automatisk sammanslagning på";
 " · Conflicts" = " · Konflikter";

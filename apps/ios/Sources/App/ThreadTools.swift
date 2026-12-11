@@ -402,8 +402,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         #endif
         item.backButtonDisplayMode = .minimal
         // A pushed preview or picker already has Back. A link opened directly from chat needs Close.
-        if !root, page is LocalPreviewViewController || page is GitRepositoryPicker ||
-            page is FileCopyViewController || page is SettingsList || page is ReviewDetailViewController { return }
+        if !root, page is LocalPreviewViewController || page is AssetViewer || page is ArchiveViewController ||
+            page is GitRepositoryPicker || page is FileCopyViewController || page is SettingsList || page is ReviewDetailViewController { return }
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
         let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
             [weak page] _ in (page?.navigationController as? ThreadTools)?.close()

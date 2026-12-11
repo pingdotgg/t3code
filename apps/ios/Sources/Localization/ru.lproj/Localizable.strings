@@ -342,6 +342,7 @@
 "Check the connection and reopen the task to get the current URL." = "Проверьте подключение и снова откройте задачу, чтобы получить текущий URL.";
 "Check the connection and try signing in again." = "Проверьте подключение и попробуйте войти снова.";
 "Check the latest limits." = "Проверьте текущие лимиты.";
+"Check the password or get a new copy of the ZIP." = "Проверьте пароль или получите новую копию ZIP-архива.";
 "Check the previous send before changing this draft." = "Перед изменением черновика проверьте, отправилось ли предыдущее сообщение.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "Проверьте приглашение командной строки. «Вставить» отправляет текст без нажатия Return. Программа может сразу на него отреагировать.";
 "Check the repository or pull request in the link." = "Проверьте репозиторий или пул-реквест в ссылке.";
@@ -698,6 +699,7 @@
 "Enter the code" = "Введите код";
 "Enter the code on GitHub to approve this machine." = "Введите код на GitHub, чтобы разрешить доступ этому компьютеру.";
 "Enter the pairing code from T3 Code." = "Введите код сопряжения из T3 Code.";
+"Enter the password to open this ZIP." = "Введите пароль, чтобы открыть этот ZIP-архив.";
 "Enter this code on the sign-in page." = "Введите этот код на странице входа.";
 "Environments" = "Окружения";
 "Equals" = "Равно";
@@ -1780,6 +1782,7 @@
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "Исходное место назначения недоступно. Скопируйте сообщение или откройте вложение, чтобы сохранить его.";
 "The original is protected. Open Save Options in the filename menu." = "Оригинал защищён. Откройте «Параметры сохранения» в меню имени файла.";
 "The page closed its file picker. Choose the files again." = "Страница закрыла окно выбора файлов. Выберите файлы снова.";
+"The password stays on this device. Files you attach from this ZIP open without a password." = "Пароль остаётся на этом устройстве. Файлы, прикреплённые из этого ZIP-архива, можно открыть без пароля.";
 "The preview closed." = "Предпросмотр закрыт.";
 "The previous message was sent. Check the new workspace before sending again." = "Предыдущее сообщение отправлено. Перед следующей отправкой проверьте новую рабочую область.";
 "The previous terminal is no longer available." = "Предыдущий сеанс терминала больше недоступен.";
@@ -1931,7 +1934,7 @@
 "This ZIP exceeds the 50 MiB preview limit." = "Размер ZIP-архива превышает лимит предпросмотра в 50 МиБ.";
 "This ZIP exceeds the safe extraction limits." = "ZIP-архив превышает ограничения для безопасной распаковки.";
 "This ZIP is incomplete or damaged." = "ZIP-архив неполный или повреждён.";
-"This ZIP uses encryption or an unsupported format." = "ZIP-архив зашифрован или имеет неподдерживаемый формат.";
+"This ZIP uses an unsupported format." = "Формат этого ZIP-архива не поддерживается.";
 "Thread" = "Тред";
 "Thread actions" = "Действия с тредом";
 "Thread branch %@" = "Ветка треда %@";
@@ -1994,6 +1997,7 @@
 "Unknown project" = "Неизвестный проект";
 "Unknown WebSocket frame." = "Неизвестный кадр WebSocket.";
 "Unlink current thread" = "Отвязать текущий тред";
+"Unlock" = "Разблокировать";
 "Unpin" = "Открепить";
 "Unpriced" = "Цена неизвестна";
 "Unreachable" = "Недоступен";
@@ -2145,6 +2149,7 @@
 "Your review" = "Ждут вашего ревью";
 "Zen" = "Дзен";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "Режим «Дзен» скрывает промежуточные ответы. Запросы на подтверждение, вопросы и ошибки остаются видны.";
+"ZIP password" = "Пароль от ZIP-архива";
 "Zoom (%lld%%)" = "Масштаб (%lld %%)";
 " · Auto-merge enabled" = " · Автослияние включено";
 " · Conflicts" = " · Конфликты";

@@ -156,7 +156,7 @@ final class ReviewDetailViewController: UITableViewController {
         }
         if compactLinks {
             let links = UIBarButtonItem(image: UIImage(systemName: "link"), menu: UIMenu(children: [open, share]))
-            links.accessibilityLabel = String(localized: "Link")
+            links.accessibilityLabel = String(localized: "Open or Share")
             navigationItem.rightBarButtonItems = [links]
         } else {
             navigationItem.rightBarButtonItems = [UIBarButtonItem(primaryAction: share), UIBarButtonItem(primaryAction: open)]

@@ -342,6 +342,7 @@
 "Check the connection and reopen the task to get the current URL." = "Vérifiez la connexion et rouvrez la tâche pour obtenir l’URL actuelle.";
 "Check the connection and try signing in again." = "Vérifiez la connexion et réessayez de vous connecter.";
 "Check the latest limits." = "Vérifier les limites actuelles.";
+"Check the password or get a new copy of the ZIP." = "Vérifiez le mot de passe ou obtenez une autre copie de l’archive ZIP.";
 "Check the previous send before changing this draft." = "Avant de modifier ce brouillon, vérifiez si le message précédent a été envoyé.";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "Vérifiez l’invite de commande. « Insérer » envoie le texte sans la touche Retour. Un programme peut réagir immédiatement.";
 "Check the repository or pull request in the link." = "Vérifiez le dépôt ou la pull request du lien.";
@@ -698,6 +699,7 @@
 "Enter the code" = "Saisissez le code";
 "Enter the code on GitHub to approve this machine." = "Saisissez le code sur GitHub pour autoriser cette machine.";
 "Enter the pairing code from T3 Code." = "Saisissez le code d’appairage de T3 Code.";
+"Enter the password to open this ZIP." = "Saisissez le mot de passe pour ouvrir cette archive ZIP.";
 "Enter this code on the sign-in page." = "Saisissez ce code sur la page de connexion.";
 "Environments" = "Environnements";
 "Equals" = "Est égal à";
@@ -1780,6 +1782,7 @@
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "La destination d’origine est indisponible. Copiez le message ou ouvrez une pièce jointe pour l’enregistrer.";
 "The original is protected. Open Save Options in the filename menu." = "L’original est protégé. Ouvrez « Options d’enregistrement » dans le menu du nom du fichier.";
 "The page closed its file picker. Choose the files again." = "La page a fermé le sélecteur. Choisissez à nouveau les fichiers.";
+"The password stays on this device. Files you attach from this ZIP open without a password." = "Le mot de passe reste sur cet appareil. Les fichiers que vous joignez depuis ce ZIP s’ouvrent sans mot de passe.";
 "The preview closed." = "L’aperçu a été fermé.";
 "The previous message was sent. Check the new workspace before sending again." = "Le message précédent a été envoyé. Vérifiez le nouvel espace de travail avant tout nouvel envoi.";
 "The previous terminal is no longer available." = "La session de terminal précédente n’est plus disponible.";
@@ -1931,7 +1934,7 @@
 "This ZIP exceeds the 50 MiB preview limit." = "Cette archive ZIP dépasse la limite de 50 Mio pour l’aperçu.";
 "This ZIP exceeds the safe extraction limits." = "Cette archive ZIP dépasse les limites de sécurité pour l’extraction.";
 "This ZIP is incomplete or damaged." = "Cette archive ZIP est incomplète ou endommagée.";
-"This ZIP uses encryption or an unsupported format." = "Cette archive ZIP est chiffrée ou utilise un format non pris en charge.";
+"This ZIP uses an unsupported format." = "Le format de cette archive ZIP n’est pas pris en charge.";
 "Thread" = "Fil";
 "Thread actions" = "Actions du fil";
 "Thread branch %@" = "Branche du fil %@";
@@ -1994,6 +1997,7 @@
 "Unknown project" = "Projet inconnu";
 "Unknown WebSocket frame." = "Trame WebSocket inconnue.";
 "Unlink current thread" = "Délier le fil actuel";
+"Unlock" = "Déverrouiller";
 "Unpin" = "Désépingler";
 "Unpriced" = "Sans tarif";
 "Unreachable" = "Injoignable";
@@ -2145,6 +2149,7 @@
 "Your review" = "Votre revue est demandée";
 "Zen" = "Zen";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "Le mode Zen masque les réponses intermédiaires. Les demandes d’approbation, les questions et les erreurs restent visibles.";
+"ZIP password" = "Mot de passe du ZIP";
 "Zoom (%lld%%)" = "Zoom (%lld %%)";
 " · Auto-merge enabled" = " · Fusion automatique activée";
 " · Conflicts" = " · Conflits";

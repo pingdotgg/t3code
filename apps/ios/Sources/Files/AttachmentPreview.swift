@@ -292,7 +292,7 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
     private var request: Task<Void, Never>?
     private var entry: ArchiveEntry?
     private weak var filesPage: UIViewController?
-    private var info: UILabel?
+    private var info: UIStackView?
     private typealias Insertion = (ComposerAttachment) throws -> ChatController
     private var insert: Insertion?
     private var replace: Insertion?
@@ -351,14 +351,17 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
             label.adjustsFontForContentSizeCategory = true
             label.textColor = .secondaryLabel
             label.lineBreakMode = .byTruncatingMiddle
-            label.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(label)
+            let row = UIStackView(arrangedSubviews: [label])
+            row.alignment = .center
+            row.spacing = 8
+            row.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(row)
             NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-                label.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-                label.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+                row.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+                row.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+                row.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             ])
-            info = label
+            info = row
         }
         load()
     }
@@ -397,8 +400,8 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
                     browse(entries)
                     return
                 }
-                if isArchiveEntry, let insert {
-                    navigationItem.rightBarButtonItems?.append(attachButton(file, insert: insert))
+                if let info, let insert {
+                    info.addArrangedSubview(attachButton(file, insert: insert))
                 }
                 // Files from a ZIP have no trusted base URL for linked resources.
                 let sourceOnly = isArchiveEntry && (file.type?.conforms(to: .html) == true ||
@@ -476,9 +479,12 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
         navigationController?.pushViewController(viewer, animated: true)
     }
 
-    private func attachButton(_ file: LocalAsset, insert: @escaping Insertion) -> UIBarButtonItem {
+    private func attachButton(_ file: LocalAsset, insert: @escaping Insertion) -> UIButton {
         let image = UIImage(systemName: "paperclip")
-        let button = UIBarButtonItem(image: image)
+        let button = UIButton(type: .system)
+        button.setImage(image, for: .normal)
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         let add = UIAction(title: String(localized: "Add to draft"), image: image) { [weak self, weak button] _ in
             self?.attach(file, button: button, insert: insert)
         }
@@ -489,14 +495,15 @@ final class AssetViewer: UIViewController, QLPreviewControllerDataSource {
             }
             button.accessibilityLabel = String(localized: "Attach")
             button.menu = UIMenu(children: [add, swap])
+            button.showsMenuAsPrimaryAction = true
         } else {
             button.accessibilityLabel = add.title
-            button.primaryAction = add
+            button.addAction(add, for: .touchUpInside)
         }
         return button
     }
 
-    private func attach(_ file: LocalAsset, button: UIBarButtonItem?, insert: @escaping Insertion) {
+    private func attach(_ file: LocalAsset, button: UIButton?, insert: @escaping Insertion) {
         guard let button, button.isEnabled else { return }
         button.isEnabled = false
         performAction { [weak self] in

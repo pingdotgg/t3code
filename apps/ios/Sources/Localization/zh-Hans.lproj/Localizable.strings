@@ -342,6 +342,7 @@
 "Check the connection and reopen the task to get the current URL." = "请检查连接并重新打开任务，以获取当前 URL。";
 "Check the connection and try signing in again." = "请检查连接，然后重试登录。";
 "Check the latest limits." = "查看最新限额。";
+"Check the password or get a new copy of the ZIP." = "请检查密码或重新获取 ZIP 文件。";
 "Check the previous send before changing this draft." = "修改草稿前，请确认上一条消息是否已发送。";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "请检查命令提示符。“插入”只发送文本，不发送回车键。程序仍可能立即作出响应。";
 "Check the repository or pull request in the link." = "检查链接中的仓库或拉取请求。";
@@ -698,6 +699,7 @@
 "Enter the code" = "输入验证码";
 "Enter the code on GitHub to approve this machine." = "在 GitHub 上输入代码以批准这台机器。";
 "Enter the pairing code from T3 Code." = "请输入 T3 Code 中的配对码。";
+"Enter the password to open this ZIP." = "输入密码以打开此 ZIP 文件。";
 "Enter this code on the sign-in page." = "请在登录页面输入此代码。";
 "Environments" = "环境";
 "Equals" = "等于";
@@ -1780,6 +1782,7 @@
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "原发送目标不可用。你可以复制消息，或打开附件进行保存。";
 "The original is protected. Open Save Options in the filename menu." = "原文件受保护。请在文件名菜单中打开“保存选项”。";
 "The page closed its file picker. Choose the files again." = "页面已关闭文件选择器。请重新选择文件。";
+"The password stays on this device. Files you attach from this ZIP open without a password." = "密码不会离开此设备。从此 ZIP 文件中添加的附件无需密码即可打开。";
 "The preview closed." = "预览已关闭。";
 "The previous message was sent. Check the new workspace before sending again." = "上一条消息已发送。再次发送前，请检查新工作区。";
 "The previous terminal is no longer available." = "之前的终端会话已不可用。";
@@ -1931,7 +1934,7 @@
 "This ZIP exceeds the 50 MiB preview limit." = "此 ZIP 文件超过了 50 MiB 的预览上限。";
 "This ZIP exceeds the safe extraction limits." = "此 ZIP 文件超出了安全解压限制。";
 "This ZIP is incomplete or damaged." = "此 ZIP 文件不完整或已损坏。";
-"This ZIP uses encryption or an unsupported format." = "此 ZIP 文件已加密或使用了不受支持的格式。";
+"This ZIP uses an unsupported format." = "此 ZIP 文件的格式不受支持。";
 "Thread" = "会话";
 "Thread actions" = "会话操作";
 "Thread branch %@" = "会话分支 %@";
@@ -1994,6 +1997,7 @@
 "Unknown project" = "未知项目";
 "Unknown WebSocket frame." = "未知的 WebSocket 帧。";
 "Unlink current thread" = "取消关联当前会话";
+"Unlock" = "解锁";
 "Unpin" = "取消置顶";
 "Unpriced" = "未定价";
 "Unreachable" = "无法访问";
@@ -2145,6 +2149,7 @@
 "Your review" = "请求你审查";
 "Zen" = "禅模式";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "禅模式会隐藏中间回复。审批请求、问题和错误仍会显示。";
+"ZIP password" = "ZIP 密码";
 "Zoom (%lld%%)" = "缩放（%lld%%）";
 " · Auto-merge enabled" = " · 已启用自动合并";
 " · Conflicts" = " · 有冲突";

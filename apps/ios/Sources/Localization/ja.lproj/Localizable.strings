@@ -342,6 +342,7 @@
 "Check the connection and reopen the task to get the current URL." = "接続を確認し、タスクを開き直して現在の URL を取得してください。";
 "Check the connection and try signing in again." = "接続を確認してから、もう一度サインインしてください。";
 "Check the latest limits." = "最新の上限を確認します。";
+"Check the password or get a new copy of the ZIP." = "パスワードを確認するか、ZIP ファイルをもう一度入手してください。";
 "Check the previous send before changing this draft." = "下書きを変更する前に、前のメッセージが送信されたか確認してください。";
 "Check the prompt. Insert sends text without Return. A program can still act immediately." = "プロンプトを確認してください。「挿入」は Return キーを押さずにテキストを送信します。プログラムがすぐに反応する場合があります。";
 "Check the repository or pull request in the link." = "リンク先のリポジトリまたはプルリクエストを確認してください。";
@@ -698,6 +699,7 @@
 "Enter the code" = "コードを入力";
 "Enter the code on GitHub to approve this machine." = "GitHub でコードを入力して、このマシンを承認してください。";
 "Enter the pairing code from T3 Code." = "T3 Code のペアリングコードを入力してください。";
+"Enter the password to open this ZIP." = "この ZIP ファイルを開くにはパスワードを入力してください。";
 "Enter this code on the sign-in page." = "サインインページでこのコードを入力してください。";
 "Environments" = "環境";
 "Equals" = "等しい";
@@ -1780,6 +1782,7 @@
 "The original destination is unavailable. Copy the message or open an attachment to save it." = "元の送信先は利用できません。メッセージをコピーするか、添付ファイルを開いて保存してください。";
 "The original is protected. Open Save Options in the filename menu." = "元のファイルは保護されています。ファイル名のメニューから「保存オプション」を開いてください。";
 "The page closed its file picker. Choose the files again." = "ページがファイル選択を閉じました。もう一度選択してください。";
+"The password stays on this device. Files you attach from this ZIP open without a password." = "パスワードはこのデバイスから送信されません。この ZIP から添付したファイルは、パスワードなしで開けます。";
 "The preview closed." = "プレビューが閉じました。";
 "The previous message was sent. Check the new workspace before sending again." = "前のメッセージは送信済みです。再度送信する前に、新しいワークスペースを確認してください。";
 "The previous terminal is no longer available." = "前のターミナルセッションは利用できなくなりました。";
@@ -1931,7 +1934,7 @@
 "This ZIP exceeds the 50 MiB preview limit." = "この ZIP ファイルはプレビューの上限（50 MiB）を超えています。";
 "This ZIP exceeds the safe extraction limits." = "この ZIP ファイルは安全に展開できる上限を超えています。";
 "This ZIP is incomplete or damaged." = "この ZIP ファイルは不完全か、破損しています。";
-"This ZIP uses encryption or an unsupported format." = "この ZIP ファイルは暗号化されているか、非対応の形式を使用しています。";
+"This ZIP uses an unsupported format." = "この ZIP ファイルの形式には対応していません。";
 "Thread" = "スレッド";
 "Thread actions" = "スレッドの操作";
 "Thread branch %@" = "スレッドのブランチ %@";
@@ -1994,6 +1997,7 @@
 "Unknown project" = "不明なプロジェクト";
 "Unknown WebSocket frame." = "不明な WebSocket フレームです。";
 "Unlink current thread" = "現在のスレッドのリンクを解除";
+"Unlock" = "ロックを解除";
 "Unpin" = "ピン留めを解除";
 "Unpriced" = "価格不明";
 "Unreachable" = "接続不可";
@@ -2145,6 +2149,7 @@
 "Your review" = "自分にレビュー依頼あり";
 "Zen" = "禅モード";
 "Zen hides intermediate replies. Approvals, questions and errors stay visible." = "禅モードでは途中の返信を非表示にします。承認リクエスト、質問、エラーは引き続き表示されます。";
+"ZIP password" = "ZIP のパスワード";
 "Zoom (%lld%%)" = "ズーム（%lld%%）";
 " · Auto-merge enabled" = " · 自動マージ有効";
 " · Conflicts" = " · 競合あり";
