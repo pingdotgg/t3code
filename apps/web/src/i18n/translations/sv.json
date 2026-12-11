@@ -23350,5 +23350,20 @@
   "09d363fc4768e54c": "computer use cua desktop native apps automatic install driver",
   "15e93d1504096fc7": "preset pre-approve system wide watch click type full control ask computer use",
   "ffdfc6f33ae88f84": "remote computer control peer link tailscale t3 connect",
-  "3f22c815d4a01084": "screen recording accessibility tcc permission helper"
+  "3f22c815d4a01084": "screen recording accessibility tcc permission helper",
+  "3bb33e3aa58d514b": "Recording unavailable",
+  "5bf532fde8b75550": "Previous checkpoint",
+  "434e56cd74e98446": "Pause",
+  "c8f628c10dd40f1c": "Play",
+  "c6b002d4f21f96ba": "Next checkpoint",
+  "60170ec8d73e9796": "Playback speed",
+  "d9c78e82b9b12f2b": "Download clip",
+  "2ca8bd0f950cdfa2": "Expand proof playback",
+  "f8f910e1562b0a02": [["failedCount"], " failed"],
+  "e16cb1dd74b24ad6": [["passedCount"], " passed"],
+  "e46368d50d811d3f": [["passedCount"], "/", ["totalCount"], " · ", ["failedCount"], " failed"],
+  "15aa4def8c953b77": "Seek recording",
+  "f62cf7703bf76c3e": "Could not download recording",
+  "961bead773081a19": "Browser recording",
+  "5eb8c8980296dbfb": "Next"
 }

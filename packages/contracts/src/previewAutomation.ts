@@ -52,6 +52,7 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "select",
   "drag",
   "handoff",
+  "recordingCheckpoint",
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
@@ -610,6 +611,64 @@ export const PreviewAutomationSnapshotMetadata = Schema.Struct({
 });
 export type PreviewAutomationSnapshotMetadata = typeof PreviewAutomationSnapshotMetadata.Type;
 
+export const PreviewAutomationRecordingCheckpointStatus = Schema.Literals(["passed", "failed"]);
+export type PreviewAutomationRecordingCheckpointStatus =
+  typeof PreviewAutomationRecordingCheckpointStatus.Type;
+
+export const PreviewAutomationRecordingCheckpoint = Schema.Struct({
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  status: PreviewAutomationRecordingCheckpointStatus,
+  offsetMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))),
+});
+export type PreviewAutomationRecordingCheckpoint = typeof PreviewAutomationRecordingCheckpoint.Type;
+
+export const PreviewAutomationRecordingStartInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))).annotate({
+    description: "Optional short proof title shown inline in chat when the recording stops.",
+  }),
+});
+export type PreviewAutomationRecordingStartInput = typeof PreviewAutomationRecordingStartInput.Type;
+
+export const PreviewAutomationRecordingCheckpointInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(160)).annotate({
+    description: "Short checkpoint label for the step just verified.",
+  }),
+  status: Schema.optional(PreviewAutomationRecordingCheckpointStatus).annotate({
+    description: "Default 'passed'. Use 'failed' when the check did not match.",
+  }),
+  detail: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(280))).annotate({
+    description:
+      "Optional brief 1-line outcome or failure note shown on the active/failed step (keep under ~80 chars).",
+  }),
+});
+export type PreviewAutomationRecordingCheckpointInput =
+  typeof PreviewAutomationRecordingCheckpointInput.Type;
+
+export const PreviewAutomationRecordingCheckpointResult = Schema.Struct({
+  tabId: PreviewTabId,
+  title: Schema.String,
+  status: PreviewAutomationRecordingCheckpointStatus,
+  offsetMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  checkpointCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+export type PreviewAutomationRecordingCheckpointResult =
+  typeof PreviewAutomationRecordingCheckpointResult.Type;
+
+export const PreviewAutomationRecordingStopInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))).annotate({
+    description: "Optional title override for inline proof playback.",
+  }),
+  showInChat: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "Show the recording inline in chat. Defaults to true when a title or checkpoints were recorded.",
+  }),
+});
+export type PreviewAutomationRecordingStopInput = typeof PreviewAutomationRecordingStopInput.Type;
+
 export const PreviewAutomationRecordingStatus = Schema.Struct({
   tabId: PreviewTabId,
   recording: Schema.Boolean,
@@ -626,6 +685,11 @@ export const PreviewAutomationRecordingArtifact = Schema.Struct({
   mimeType: Schema.String,
   sizeBytes: Schema.Int,
   createdAt: Schema.String,
+  title: Schema.optional(Schema.String),
+  durationMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  width: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  height: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  checkpoints: Schema.optional(Schema.Array(PreviewAutomationRecordingCheckpoint)),
 });
 export type PreviewAutomationRecordingArtifact = typeof PreviewAutomationRecordingArtifact.Type;
 

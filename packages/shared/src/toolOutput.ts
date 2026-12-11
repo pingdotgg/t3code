@@ -9,6 +9,7 @@ import {
   readHtmlRenderReference,
   type HtmlRenderReference,
 } from "./htmlRender.ts";
+import { readRecordingProofReference, type RecordingProofReference } from "./recordingProof.ts";
 import {
   claudeMcpToolName,
   MCP_APP_OUTPUT_KEY,
@@ -52,6 +53,7 @@ interface CompactToolOutput {
   scheduledTaskId?: string;
   status?: "rolled_back";
   htmlRender?: HtmlRenderReference;
+  recordingProof?: RecordingProofReference;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -194,6 +196,8 @@ export function compactDynamicToolOutput(
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    const recordingProof = readRecordingProofReference(data.recordingProof);
+    if (recordingProof !== undefined) output.recordingProof = recordingProof;
     const mcpApp = readMcpAppReference(data[MCP_APP_OUTPUT_KEY]);
     if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
@@ -252,6 +256,10 @@ export function compactDynamicToolOutput(
     output[MCP_APP_OUTPUT_KEY] = rest;
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
+  if (oversized() && output.recordingProof !== undefined) {
+    output.recordingProof = { ...output.recordingProof, checkpoints: [] };
+  }
+  if (oversized()) delete output.recordingProof;
   if (readsThread && output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
   }
@@ -302,7 +310,26 @@ export function previewRecordingIdFromToolItem(item: {
     exceeded: false,
   };
   const result = readResult(item.output, budget);
-  return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
+  if (result.failed || budget.exceeded) return undefined;
+  return (
+    boundedId(result.data?.id) ??
+    readRecordingProofReference(result.data?.recordingProof)?.attachmentId
+  );
+}
+
+/** Inline chaptered proof recording published by `preview_recording_stop`. */
+export function recordingProofFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): RecordingProofReference | undefined {
+  if (
+    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
+    resolveT3McpToolId(item.toolName) !== "preview_recording_stop"
+  ) {
+    return undefined;
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  return output?.isError ? undefined : output?.recordingProof;
 }
 
 /**

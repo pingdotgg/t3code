@@ -5,6 +5,8 @@ import {
   compactDynamicToolOutput,
   compactT3McpToolOutput,
   mcpToolResultOutput,
+  previewRecordingIdFromToolItem,
+  recordingProofFromToolItem,
   SEND_TO_USER_MAX_LENGTH,
   sentMessageFromToolItem,
   toolOutputImages,
@@ -48,6 +50,54 @@ describe("compactDynamicToolOutput", () => {
       compactT3McpToolOutput("t3-code.preview_recording_stop", { isError: true, id: "ignored" }),
     ).toEqual({ isError: true });
     expect(compactT3McpToolOutput("other.send_to_user", output)).toBeUndefined();
+  });
+
+  it("retains recordingProof metadata, preserves attachment id, and drops oversized checkpoints", () => {
+    const proof = {
+      attachmentId: "thread-rec-2",
+      mimeType: "video/mp4",
+      title: "Pantry validation",
+      durationMs: 12_000,
+      width: 1280,
+      height: 800,
+      checkpoints: [
+        { title: "Add item", status: "passed" as const, offsetMs: 0 },
+        {
+          title: "Reject duplicate",
+          status: "failed" as const,
+          offsetMs: 6000,
+          detail: "Duplicate accepted",
+        },
+      ],
+    };
+    const compacted = compactT3McpToolOutput("t3-code.preview_recording_stop", {
+      structuredContent: { id: "thread-rec-2", recordingProof: proof },
+    });
+    expect(compacted).toEqual({ id: "thread-rec-2", recordingProof: proof });
+    expect(
+      recordingProofFromToolItem({
+        toolName: "mcp__t3-code__preview_recording_stop",
+        output: compacted,
+      }),
+    ).toEqual(proof);
+    expect(
+      previewRecordingIdFromToolItem({
+        toolName: "mcp__t3-code__preview_recording_stop",
+        output: { recordingProof: proof },
+      }),
+    ).toBe("thread-rec-2");
+
+    const hugeCheckpoints = Array.from({ length: 32 }, (_, idx) => ({
+      title: `Step ${idx} ${"a".repeat(120)}`,
+      status: "failed" as const,
+      offsetMs: idx * 1000,
+      detail: "b".repeat(200),
+    }));
+    const oversized = compactDynamicToolOutput({
+      recordingProof: { ...proof, checkpoints: hugeCheckpoints },
+    });
+    expect(oversized?.recordingProof?.attachmentId).toBe("thread-rec-2");
+    expect(oversized?.recordingProof?.checkpoints).toEqual([]);
   });
 
   it("keeps explicit envelope failure while dropping error text and arbitrary output", () => {

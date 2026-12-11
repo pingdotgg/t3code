@@ -14185,5 +14185,9 @@
   "28f71247b6c93253": "Enable Computer Use",
   "ebc4afc443485e1e": "Let agents inspect and drive native apps on this machine.",
   "440f7232e5d31407": "Allow linked environments",
-  "a8959b2e9ecf7a06": "Let agents on other linked machines control native apps here with approval."
+  "a8959b2e9ecf7a06": "Let agents on other linked machines control native apps here with approval.",
+  "f8f910e1562b0a02": [["failedCount"], " failed"],
+  "e16cb1dd74b24ad6": [["passedCount"], " passed"],
+  "74880be703afc250": "Watch video",
+  "961bead773081a19": "Browser recording"
 }

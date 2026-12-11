@@ -19,6 +19,7 @@ import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { RecordingProofCard } from "./RecordingProofCard";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
@@ -398,6 +399,27 @@ export function HtmlRenderTimelineRow({
         environmentId={ctx.activeThreadEnvironmentId}
         htmlRender={row.htmlRender}
         threadRef={ctx.threadRef ?? undefined}
+        onFullscreenChange={onFullscreenChange}
+      />
+    </div>
+  );
+}
+
+export function RecordingProofTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "recording-proof" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const { onAppFullscreenChange } = ctx;
+  const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
+
+  return (
+    <div className="min-w-0 px-1">
+      <RecordingProofCard
+        key={row.recordingProof.attachmentId}
+        environmentId={ctx.activeThreadEnvironmentId}
+        recordingProof={row.recordingProof}
         onFullscreenChange={onFullscreenChange}
       />
     </div>

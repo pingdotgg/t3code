@@ -1367,6 +1367,7 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
   const chunks = [];
   let recorder = null;
   let started = null;
+  let startedAtMs = null;
   let stopped = null;
   let sizeBytes = 0;
   let tooLarge = false;
@@ -1442,7 +1443,10 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
         const bitsPerSecond = Math.min(50e6, Math.max(2.5e6, bitmap.width * bitmap.height * ${frameRate} * 0.05));
         recorder = new MediaRecorder(canvas.captureStream(${frameRate}), { mimeType, videoBitsPerSecond: bitsPerSecond });
         started = new Promise((resolve, reject) => {
-          recorder.onstart = resolve;
+          recorder.onstart = () => {
+            startedAtMs = performance.now();
+            resolve();
+          };
           recorder.onerror = (event) => reject(event.error);
         });
         stopped = new Promise((resolve) => { recorder.onstop = resolve; });
@@ -1490,8 +1494,11 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
       }
       paint();
     },
+    elapsedMs() {
+      return startedAtMs === null ? 0 : Math.max(0, Math.round(performance.now() - startedAtMs));
+    },
     async stop() {
-      if (!recorder) return { mimeType: null, count: 0, bytes: 0 };
+      if (!recorder) return { mimeType: null, count: 0, bytes: 0, durationMs: 0, width: 0, height: 0 };
       if (recorder.state !== "inactive") {
         // Consume the cached frame, then wait for the final paint to reach the
         // capture stream. Animation ticks alone can stop before it is delivered.
@@ -1517,7 +1524,15 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
       }
       clearInterval(idleTimer);
       await stopped;
-      return { mimeType: recorder.mimeType, count: chunks.length, bytes: sizeBytes };
+      const durationMs = startedAtMs === null ? 0 : Math.max(0, Math.round(performance.now() - startedAtMs));
+      return {
+        mimeType: recorder.mimeType,
+        count: chunks.length,
+        bytes: sizeBytes,
+        durationMs,
+        width: canvas.width,
+        height: canvas.height,
+      };
     },
     async chunk(index) {
       const bytes = new Uint8Array(await chunks[index].arrayBuffer());

@@ -349,6 +349,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "browser",
     "browser",
   ),
+  preview_recording_checkpoint: tool(
+    ["Mark", "Marking", "Marked", "a recording checkpoint"],
+    "browser",
+    "browser",
+  ),
   preview_recording_stop: tool(
     ["Stop", "Stopping", "Stopped", "recording the preview browser"],
     "browser",

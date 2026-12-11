@@ -20,6 +20,10 @@
       "types": "./src/png.ts",
       "import": "./src/png.ts"
     },
+    "./recordingProof": {
+      "types": "./src/recordingProof.ts",
+      "import": "./src/recordingProof.ts"
+    },
     "./pullRequestAnchor": {
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"

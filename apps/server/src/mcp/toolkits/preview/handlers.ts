@@ -15,6 +15,7 @@ import {
   type ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
+  type PreviewAutomationRecordingCheckpointResult,
   type PreviewAutomationRecordingStatus,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSetColorSchemeResult,
@@ -740,10 +741,13 @@ const handlers = {
       Effect.map((status) => ({ ...status, maxSizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES })),
     ),
   ),
+  preview_recording_checkpoint: McpToolAccess.actsAsCaller((input) =>
+    invokeTargeted<PreviewAutomationRecordingCheckpointResult>("recordingCheckpoint", input),
+  ),
   preview_recording_stop: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-      const { tabId, ...operationInput } = input;
+      const { tabId, showInChat, ...operationInput } = input;
       const response = yield* invoke<unknown>(
         "recordingStop",
         { ...operationInput, transferToEnvironment: true },
@@ -751,7 +755,42 @@ const handlers = {
         tabId,
       );
       const artifact = yield* claimPreviewRecording(scope.thread.threadId, response.result);
-      return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
+      const {
+        title: proofTitle,
+        durationMs,
+        width,
+        height,
+        checkpoints: rawCheckpoints,
+        ...baseArtifact
+      } = artifact;
+      const checkpoints = rawCheckpoints ?? [];
+      const shouldShowInChat =
+        showInChat !== false &&
+        (showInChat === true || proofTitle !== undefined || checkpoints.length > 0);
+      if (!shouldShowInChat) {
+        return {
+          ...artifact,
+          ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}),
+        };
+      }
+      // Keep proof metadata only inside `recordingProof` so tool output never duplicates checkpoints.
+      const recordingProof = {
+        attachmentId: artifact.id,
+        mimeType: artifact.mimeType,
+        ...(proofTitle !== undefined ? { title: proofTitle } : {}),
+        sizeBytes: artifact.sizeBytes,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(width !== undefined ? { width } : {}),
+        ...(height !== undefined ? { height } : {}),
+        checkpoints,
+      };
+      return {
+        ...baseArtifact,
+        recordingProof,
+        message:
+          "Proof recording shown inline above your reply. Don't repeat every checkpoint in prose; reply briefly with only what the recording doesn't already show.",
+        ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}),
+      };
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
