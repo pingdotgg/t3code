@@ -33,6 +33,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private var allRows: [Row] = []
     private var rows: [Row] = []
     private(set) var task: Task<Void, Never>?
+    private var subscription: Task<Void, Never>?
+    private var needsRefresh = false
+    private var pendingRows: [Row]?
+    private(set) var folder: String?
     private var visible = false
     private var firstOpen = true
     var isWorkingTree: Bool { page == .workingTree }
@@ -48,7 +52,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-    deinit { task?.cancel() }
+    deinit {
+        task?.cancel()
+        subscription?.cancel()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -63,7 +70,14 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if isWorkingTree { refresh() }
+        guard isWorkingTree else { return }
+        guard let workspace else { refresh(); return }
+        if allRows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        subscription?.cancel()
+        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] in
+            self?.needsRefresh = true
+            self?.refreshIfNeeded()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -75,26 +89,41 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         visible = false
+        subscription?.cancel()
+        subscription = nil
+        if isWorkingTree {
+            task?.cancel()
+            task = nil
+            pendingRows = nil
+            needsRefresh = false
+        }
+    }
+
+    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { refreshIfNeeded() }
+    }
+
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { refreshIfNeeded() }
+
+    private func refreshIfNeeded() {
+        guard task == nil, !tableView.isDragging, !tableView.isDecelerating else { return }
+        if let pendingRows { display(pendingRows) }
+        if needsRefresh { refresh() }
     }
 
     @objc func refresh() {
         task?.cancel()
-        if rows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
-        task = Task { [weak self, call, cwd, page] in
+        pendingRows = nil
+        needsRefresh = false
+        if allRows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        task = Task { [weak self, call, cwd, page, folder] in
+            defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
-                let entries = try await Self.entries(call: call, cwd: cwd, page: page)
+                let entries = try await Self.entries(call: call, cwd: cwd, page: page, folder: folder)
                 guard let self, !Task.isCancelled else { return }
                 task = nil
                 refreshControl?.endRefreshing()
-                allRows = entries
-                if openOnlyFile() { return }
-                if entries.count > 1, navigationItem.searchController == nil {
-                    let search = UISearchController()
-                    search.obscuresBackgroundDuringPresentation = false
-                    search.searchResultsUpdater = self
-                    navigationItem.searchController = search
-                }
-                filter()
+                pendingRows = entries
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
@@ -113,6 +142,19 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
+    private func display(_ entries: [Row]) {
+        pendingRows = nil
+        allRows = entries
+        if openOnlyFile() { return }
+        if entries.count > 1, navigationItem.searchController == nil {
+            let search = UISearchController()
+            search.obscuresBackgroundDuringPresentation = false
+            search.searchResultsUpdater = self
+            navigationItem.searchController = search
+        }
+        filter(keepingPosition: true)
+    }
+
     @discardableResult
     private func openOnlyFile() -> Bool {
         guard isWorkingTree, firstOpen else { return false }
@@ -128,16 +170,32 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     func updateSearchResults(for searchController: UISearchController) { filter() }
 
-    private func filter() {
+    private func filter(keepingPosition: Bool = false) {
         let query = navigationItem.searchController?.searchBar.text ?? ""
+        let first = tableView.indexPathsForVisibleRows?.first
+        let anchor: (String, CGFloat)? = first.flatMap { index in
+            guard keepingPosition, tableView.contentOffset.y > -tableView.adjustedContentInset.top,
+                  rows.indices.contains(index.row), case .file(let file) = rows[index.row] else { return nil }
+            return (file.path, tableView.rectForRow(at: index).minY - tableView.contentOffset.y)
+        }
         rows = query.isEmpty ? allRows : allRows.filter { $0.matches(query) }
         tableView.reloadData()
+        if let (path, y) = anchor, let index = rows.firstIndex(where: {
+            if case .file(let file) = $0 { return file.path.utf8.elementsEqual(path.utf8) }
+            return false
+        }) {
+            tableView.layoutIfNeeded()
+            let offset = tableView.rectForRow(at: IndexPath(row: index, section: 0)).minY - y
+            let bottom = tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom
+            tableView.contentOffset.y = max(-tableView.adjustedContentInset.top, min(offset, bottom))
+        }
         var empty = UIContentUnavailableConfiguration.empty()
         empty.text = query.isEmpty ? String(localized: "No changes to show") : String(localized: "No matches")
         contentUnavailableConfiguration = rows.isEmpty ? empty : nil
     }
 
-    private nonisolated static func entries(call: (String, JSON) async throws -> JSON, cwd: String, page: Page) async throws -> [Row] {
+    private nonisolated static func entries(call: (String, JSON) async throws -> JSON, cwd: String, page: Page,
+                                            folder: String? = nil) async throws -> [Row] {
         if page == .commits {
             let result = try await call("review.getBranchCommits", ["cwd": .string(cwd)])
             return (result["commits"].array ?? []).compactMap {
@@ -146,10 +204,16 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             }
         }
         guard let source = try await metadata(call: call, cwd: cwd, page: page) else { return [] }
+        if folder != nil, source["truncated"] == true || source["files"].array == nil {
+            throw RPCError(String(localized: "Couldn’t list all files. Refresh Changes and try again."))
+        }
         guard let files = source["files"].array else {
             return source["diff"].string.map { [.partial($0)] } ?? []
         }
-        return files.compactMap { GitReviewFile(file: $0, source: source, cwd: cwd).map(Row.file) }
+        return files.compactMap { file in
+            if let folder, file["path"].string?.utf8.starts(with: folder.utf8) != true { return nil }
+            return GitReviewFile(file: file, source: source, cwd: cwd).map(Row.file)
+        }
     }
 
     private nonisolated static func metadata(call: (String, JSON) async throws -> JSON, cwd: String, page: Page) async throws -> JSON? {
@@ -266,6 +330,16 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         }
     }
 
+    func destination(for path: String?, scoped: Bool = true) -> UIViewController {
+        guard let path else { return self }
+        guard path.hasSuffix("/") else { return workingTreeFile(path) }
+        if scoped {
+            folder = path
+            title = path
+        }
+        return self
+    }
+
     // Push the named diff immediately. Resolve renames while it slides into view.
     func workingTreeFile(_ path: String) -> GitDiffViewController {
         diff(path: path) { [call, cwd] in
@@ -316,7 +390,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private func configure(_ diff: GitDiffViewController) {
-        diff.isWorkingTree = isWorkingTree
+        diff.workingDirectory = isWorkingTree ? cwd : nil
         diff.workspace = workspace
         guard let quote else { return }
         let sectionID: String
@@ -327,5 +401,33 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         case .commits: return
         }
         diff.review = DiffReview(checkout: quote, sectionID: sectionID, title: title ?? "")
+    }
+}
+
+extension WorkspaceFiles {
+    // Start the preview after the snapshot so a commit cannot slip between reading and subscribing.
+    // Reconnect sends another snapshot, even if the line counts are unchanged.
+    @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task { [rpc] in
+            if await rpc.connectedSocketID == nil, !Task.isCancelled { refresh() }
+            do {
+                let input: JSON = ["cwd": .string(directory), "includeRemote": false, "omitWorkingTreeFiles": true]
+                let updates = try await rpc.stream("subscribeVcsStatus", input)
+                var previous: JSON?
+                for try await event in updates {
+                    guard !Task.isCancelled else { return }
+                    let snapshot = event["_tag"] == "snapshot"
+                    guard snapshot || event["_tag"] == "localUpdated" else { continue }
+                    let local = event["local"]
+                    let state: JSON = [local["isRepo"], local["refName"], local["workingTree"]]
+                    guard snapshot || previous != state else { continue }
+                    previous = state
+                    refresh()
+                }
+            } catch {
+                // Older hosts and restricted connections can still serve a one-shot preview.
+                if !Task.isCancelled { refresh() }
+            }
+        }
     }
 }

@@ -4055,6 +4055,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsWriteFile]: (input) =>
           workspaceFileSystem.writeFile(input).pipe(
+            Effect.tap(() => vcsStatusBroadcaster.refreshAfterWrite(input.cwd)),
             Effect.mapError(
               (cause) =>
                 new ProjectWriteFileError({

@@ -362,7 +362,8 @@ final class GitViewController: UITableViewController {
         for file in files.prefix(3) {
             guard let path = file["path"].string else { continue }
             let detail = [files.count == 1 ? title : nil, counts(file)].compactMap { $0 }.joined(separator: "   ")
-            summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: "t3-file", style: .path,
+            let symbol = path.hasSuffix("/") ? "t3-folder" : "t3-file"
+            summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: symbol, style: .path,
                                action: { [weak self] in self?.openReview(.workingTree, title, path: path) }))
         }
     }
@@ -416,8 +417,8 @@ final class GitViewController: UITableViewController {
         let root = local["workingTree"]["rootPath"].string ?? cwd
         let list = reviewList(page, title, directory: cwd, root: root, branch: branch)
         let files = local["workingTree"]["files"].array
-        let onlyPath = page == .workingTree && files?.count == 1 ? files?.first?["path"].string : nil
-        let destination: UIViewController = (path ?? onlyPath).map { list.workingTreeFile($0) } ?? list
+        let onlyFile = page == .workingTree && files?.count == 1 ? files?.first?["path"].string : nil
+        let destination = list.destination(for: path ?? onlyFile, scoped: path != nil)
         navigationController?.pushViewController(destination, animated: !pendingWorkingTree && UIView.areAnimationsEnabled)
     }
 
@@ -449,7 +450,7 @@ final class GitViewController: UITableViewController {
             for page in pages.reversed() {
                 if let diff = page as? GitDiffViewController, diff.isWorkingTree {
                     if diff.viewIfLoaded?.window != nil, diff.task == nil { diff.fetch() }
-                } else if let list = page as? GitReviewViewController, list.isWorkingTree {
+                } else if let list = page as? GitReviewViewController, list.isWorkingTree, list.folder == nil {
                     if list.viewIfLoaded?.window != nil, list.task == nil { list.refresh() }
                 } else { continue }
                 if nav.topViewController !== page { nav.popToViewController(page, animated: false) }

@@ -287,6 +287,7 @@ export class VcsStatusBroadcaster extends Context.Service<
     readonly refreshLocalStatus: (
       cwd: string,
     ) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
+    readonly refreshAfterWrite: (cwd: string) => Effect.Effect<void>;
     /**
      * For a checkout someone is waiting on. Returns once the new branch is published, so the
      * caller's reply does not outrun it, and finishes the slower remote read in the background.
@@ -935,6 +936,20 @@ export const make = Effect.gen(function* () {
       refs === null ? null : yield* workflow.readRefSnapshot(cwd, refs),
     );
   }, Effect.scoped);
+
+  const refreshAfterWrite = Effect.fn("VcsStatusBroadcaster.refreshAfterWrite")(function* (
+    rawCwd: string,
+  ) {
+    if (detailedSubscribers.size === 0) return;
+    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+    // The first subscriber reads a fresh status. A save never needs to fetch remote refs.
+    if (detailedSubscribers.has(cwd)) {
+      yield* refreshLocalStatusCore(cwd).pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(broadcasterScope),
+      );
+    }
+  });
 
   const refreshAfterCheckout: VcsStatusBroadcaster["Service"]["refreshAfterCheckout"] = Effect.fn(
     "VcsStatusBroadcaster.refreshAfterCheckout",
@@ -1617,6 +1632,7 @@ export const make = Effect.gen(function* () {
     ),
     getStatus,
     refreshLocalStatus,
+    refreshAfterWrite,
     refreshAfterCheckout,
     refreshStatus: shareQueuedRefreshStatus,
     refreshPullRequestStatus,

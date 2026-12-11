@@ -34,7 +34,11 @@ final class GitDiffViewController: UITableViewController {
     private var canSelectLines: Bool { comments?.ranges ?? canQuote }
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
-    var isWorkingTree = false
+    var workingDirectory: String?
+    var isWorkingTree: Bool { workingDirectory != nil }
+    private var subscription: Task<Void, Never>?
+    private var fileWatch: Task<Void, Never>?
+    private var needsRefresh = false
     private let load: @Sendable (Bool) async throws -> [GitPatch]
     private var canIgnoreWhitespace = true
     private var ignoreWhitespace = false
@@ -99,6 +103,8 @@ final class GitDiffViewController: UITableViewController {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit {
+        subscription?.cancel()
+        fileWatch?.cancel()
         reviewTask?.cancel()
         task?.cancel()
         highlights?.cancel()
@@ -127,7 +133,51 @@ final class GitDiffViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if isWorkingTree { fetch() }
+        guard let workingDirectory else { return }
+        guard let workspace else { fetch(); return }
+        if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
+        subscription?.cancel()
+        subscription = workspace.observeWorkingTree(in: workingDirectory) { [weak self] in self?.changed() }
+        // Editing a line twice can leave the Git summary unchanged.
+        if let path = bookmark?.path {
+            fileWatch?.cancel()
+            fileWatch = Task { [weak self] in
+                let input: JSON = ["cwd": .string(workspace.cwd), "relativePath": .string(path)]
+                guard let versions = try? await workspace.rpc.stream("subscribeProjectFile", input) else { return }
+                var previous: JSON?
+                do {
+                    for try await version in versions {
+                        guard !Task.isCancelled else { return }
+                        if let previous, previous != version { self?.changed() }
+                        previous = version
+                    }
+                } catch { /* The Git subscription and pull to refresh are independent. */ }
+            }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        subscription?.cancel()
+        fileWatch?.cancel()
+        needsRefresh = false
+        if isWorkingTree, task != nil {
+            task?.cancel()
+            task = nil
+            tableView.isUserInteractionEnabled = true
+            navigationItem.rightBarButtonItem?.isEnabled = true
+            refreshControl?.endRefreshing()
+        }
+    }
+
+    private func changed() {
+        needsRefresh = true
+        refreshIfNeeded()
+    }
+
+    private func refreshIfNeeded() {
+        guard needsRefresh, task == nil, !selectingLines, !tableView.isDragging, !tableView.isDecelerating else { return }
+        loadPatch(automatic: true)
     }
 
     private func lineFonts() -> (code: UIFont, gutter: UIFont) {
@@ -174,15 +224,21 @@ final class GitDiffViewController: UITableViewController {
         (navigationController as? ThreadTools)?.updateCloseButton()
     }
 
-    @objc func fetch() {
+    @objc func fetch() { loadPatch(automatic: false) }
+
+    private func loadPatch(automatic: Bool) {
+        needsRefresh = false
         reviewTask?.cancel()
         revision &+= 1
         endSelection()
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
-        tableView.isUserInteractionEnabled = false
-        navigationItem.rightBarButtonItem?.isEnabled = false
+        if !automatic {
+            tableView.isUserInteractionEnabled = false
+            navigationItem.rightBarButtonItem?.isEnabled = false
+        }
         task?.cancel()
         task = Task { [weak self, load, ignoreWhitespace] in
+            defer { if !Task.isCancelled { self?.refreshIfNeeded() } }
             do {
                 // The nonisolated loader parses patches away from the main actor.
                 let files = try await load(ignoreWhitespace)
@@ -190,6 +246,10 @@ final class GitDiffViewController: UITableViewController {
                 task = nil
                 refreshControl?.endRefreshing()
                 tableView.isUserInteractionEnabled = true
+                if automatic, tableView.isDragging || tableView.isDecelerating {
+                    needsRefresh = true
+                    return
+                }
                 let anchor = readingPosition
                 let previous = self.files
                 highlights?.cancel()
@@ -355,10 +415,10 @@ final class GitDiffViewController: UITableViewController {
     }
 
     override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { highlightVisibleLines(); rememberDiff() }
+        if !decelerate { highlightVisibleLines(); rememberDiff(); refreshIfNeeded() }
     }
 
-    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff() }
+    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff(); refreshIfNeeded() }
     override func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { highlightVisibleLines(); rememberDiff() }
 
     private func highlightVisibleLines() {
@@ -436,6 +496,7 @@ final class GitDiffViewController: UITableViewController {
         rangeStart = nil
         setDiffAction(options)
         prompt(nil)
+        refreshIfNeeded()
     }
 
     private func prompt(_ message: String?) {
