@@ -78,6 +78,7 @@ import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { parseLinkedPromptReadyToastId } from "./composer/composerState.ts";
+import { VoiceOwners } from "./composer/voiceOwners.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { OpenToastLink, parseOpenLinkToastId } from "./panel/openChangeRequest.ts";
@@ -619,6 +620,7 @@ export const AppNoDeps = Html.component({
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
+        voiceOwnerThread: null,
         draftThread: null,
         theme: stored.appearance,
         palette: stored.paletteId,
@@ -763,10 +765,13 @@ export const AppNoDeps = Html.component({
           ...(active !== null
             ? {
                 lastActiveThread: active,
-                keptThreadViews: [
-                  active,
-                  ...$.model.keptThreadViews.filter((kept) => !sameThreadRef(kept, active)),
-                ].slice(0, KEPT_THREAD_VIEWS),
+                keptThreadViews: keepVoiceOwnerView(
+                  [
+                    active,
+                    ...$.model.keptThreadViews.filter((kept) => !sameThreadRef(kept, active)),
+                  ],
+                  $.model.voiceOwnerThread,
+                ),
               }
             : {}),
           // A page's ask that its page never took is dropped once that page is left.
@@ -1145,7 +1150,15 @@ export const AppNoDeps = Html.component({
           : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
       },
       ExpiredKeptThreadView: ($, { thread }) =>
-        $.evolve({ keptThreadViews: (kept) => kept.filter((ref) => !sameThreadRef(ref, thread)) }),
+        sameThreadRef($.model.voiceOwnerThread, thread)
+          ? $.model
+          : $.evolve({
+              keptThreadViews: (kept) => kept.filter((ref) => !sameThreadRef(ref, thread)),
+            }),
+      ChangedVoiceOwnerThread: ($, { thread }) =>
+        sameOwnerThread($.model.voiceOwnerThread, thread)
+          ? $.model
+          : $.evolve({ voiceOwnerThread: thread }),
       PreviewedSidebarCollapse: ($, { collapsing }) =>
         $.evolve({ sidebarCollapsePreview: collapsing }),
       ChangedSidebarProjectScope: ($, { keys }) => $.evolve({ projectScopeKeys: keys }),
@@ -1832,7 +1845,8 @@ export const AppNoDeps = Html.component({
           .filter(
             (ref) =>
               (shownThread === null || !sameThreadRef(ref, shownThread)) &&
-              (model.lastActiveThread === null || !sameThreadRef(ref, model.lastActiveThread)),
+              (model.lastActiveThread === null || !sameThreadRef(ref, model.lastActiveThread)) &&
+              !sameThreadRef(ref, model.voiceOwnerThread),
           )
           .map((ref) =>
             Subscription.make("kept-thread-view-expiry", scopedThreadKey(ref), () =>
@@ -1844,6 +1858,20 @@ export const AppNoDeps = Html.component({
               ),
             ),
           ),
+        Subscription.make(
+          "voice-owner-thread",
+          Stream.unwrap(
+            Effect.map(VoiceOwners, (owners) =>
+              owners.owner.pipe(
+                Stream.map((owner) =>
+                  owner === null || owner.voice === "idle" ? null : owner.thread,
+                ),
+                Stream.changesWith(sameOwnerThread),
+                Stream.map((thread) => AppMessage.ChangedVoiceOwnerThread({ thread })),
+              ),
+            ),
+          ),
+        ),
         Subscription.make(
           "agent-opened-devices",
           agentOpenedDevices.pipe(Stream.map((opened) => AppMessage.AgentOpenedDevice(opened))),
@@ -2210,6 +2238,21 @@ export const AppNoDeps = Html.component({
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
     ),
   );
+
+const sameOwnerThread = (a: ScopedThreadRef | null, b: ScopedThreadRef | null) =>
+  a === b || sameThreadRef(a, b);
+
+/** The newest kept views, and the one a dictation records into even when it is older. */
+const keepVoiceOwnerView = (
+  views: ReadonlyArray<ScopedThreadRef>,
+  owner: ScopedThreadRef | null,
+) => {
+  const kept = views.slice(0, KEPT_THREAD_VIEWS);
+  const ownerView = views.find((view) => sameThreadRef(view, owner));
+  return ownerView === undefined || kept.includes(ownerView)
+    ? kept
+    : [...kept.slice(0, KEPT_THREAD_VIEWS - 1), ownerView];
+};
 
 /** The app with its domain: one live instance of every service, built while the app is mounted. */
 export const App = AppNoDeps.pipe(Component.provide(Layers.layer));

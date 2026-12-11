@@ -160,6 +160,9 @@ const ApproveAgentView = Component.lazy("ApproveAgentView", () =>
 );
 
 // T3 Connect's root dialogs and device-approval notices, each its own chunk.
+const VoiceOwnerIndicator = Component.lazy("VoiceOwnerIndicator", () =>
+  import("../composer/VoiceOwnerIndicator.ts").then((module) => module.VoiceOwnerIndicator),
+);
 const T3ConnectGlobalDialogs = Component.lazy("T3ConnectGlobalDialogs", () =>
   import("../cloud/T3ConnectGlobalDialogs.ts").then((module) => module.T3ConnectGlobalDialogs),
 );
@@ -810,6 +813,11 @@ export function AppView(
           ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
           : null,
         ConnectDeviceNotices(h, { key: "connect-device-notices" }),
+        VoiceOwnerIndicator(h, {
+          key: "voice-owner-indicator",
+          props: {},
+          onEmit: (event) => AppMessage.SelectedThread({ thread: event.thread }),
+        }),
         GitHubStarPrompt(h, { key: "github-star-prompt" }),
         PermissionUpdateNotices(h, { key: "permission-update-notices" }),
         AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),

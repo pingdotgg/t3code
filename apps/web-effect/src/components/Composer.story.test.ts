@@ -1352,6 +1352,36 @@ describe("Composer question", () => {
     assert.strictEqual(s.current.model.draft, "");
   });
 
+  it("a question's dictation fills the answer it started on after the card moves on, as apps/web", () => {
+    const s = startAsked();
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
+      ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
+    );
+    settle();
+    s.send(ComposerMessage.EditedPrompt({ value: "Use", cursor: 3, textChanged: true }));
+    s.send(ComposerMessage.PressedVoice());
+    settle();
+    s.send(ComposerMessage.StartedVoice());
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    assert.strictEqual(s.current.model.questionDraft?.index, 1);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "unit" }));
+    // The answers wait for the first question's transcript.
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    assert.deepStrictEqual(s.current.emitted, []);
+    s.send(ComposerMessage.PressedFinishVoice());
+    settle();
+    s.send(ComposerMessage.SucceededStopVoice({ text: "MySQL", cleanUp: false }));
+    assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Use MySQL");
+    assert.deepStrictEqual(s.current.model.questionDraft?.answers["tests"], {
+      selectedOptionValues: ["unit"],
+      customAnswer: "",
+    });
+    assert.strictEqual(s.current.model.questionDraft?.index, 1);
+  });
+
   it("a question that arrives while the user types waits until typing pauses", () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])

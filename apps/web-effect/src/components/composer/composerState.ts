@@ -658,6 +658,12 @@ export const ComposerModel = Schema.Struct({
   voiceError: Schema.NullOr(VoiceError),
   /** Where the transcript goes: the prompt, or the open citation comment. */
   voiceTarget: Schema.Literals(["prompt", "comment"]),
+  /** The question whose answer the prompt's dictation fills, kept as the card moves on. */
+  voiceQuestion: Schema.NullOr(
+    Schema.Struct({ requestId: RuntimeRequestId, questionId: Schema.String }),
+  ),
+  /** Another draft's dictation holds the microphone, so this mic waits. */
+  voiceBusyElsewhere: Schema.Boolean,
   /** The transcript waiting on cleanup, which Skip inserts as it is. */
   voiceTranscript: Schema.NullOr(Schema.String),
   /** Finish was asked for while the recording was still starting. */
@@ -1158,6 +1164,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   NeededVoiceDestination: {},
   /** This device's voice choice changed (in Settings, or another tab): what the mic offers now. */
   ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
+  ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
   /** Voice input is off on this device, so nothing recorded. */
   FoundVoiceOff: {},
   SucceededStopVoice: { text: Schema.String, cleanUp: Schema.Boolean },

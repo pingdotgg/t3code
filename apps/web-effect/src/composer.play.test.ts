@@ -45,6 +45,7 @@ import { AppNoDeps } from "./components/App.ts";
 import { Composer, ComposerProps } from "./components/Composer.ts";
 import { AppRoute } from "./routes.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
+import { VoiceOwnerIndicator } from "./components/composer/VoiceOwnerIndicator.ts";
 import {
   MountPromptEditor,
   type PromptEditorEvent,
@@ -437,6 +438,84 @@ it.effect(
         }),
       ),
     ),
+);
+
+// Two threads' composers on one page, as App keeps them, with the indicator App shows.
+const TwoThreadComposers = Html.component({
+  name: "TwoThreadComposers",
+  props: Schema.Struct({ firstShown: Schema.Boolean }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () =>
+                  h.div.children(
+                    h.div.attr("data-test-thread", "1").children(
+                      Composer(h, {
+                        key: "thread-1",
+                        props: {
+                          ...threadComposerProps,
+                          threadTitle: "First thread",
+                          onScreen: h.props.firstShown,
+                        },
+                      }),
+                    ),
+                    h.div.attr("data-test-thread", "2").children(
+                      Composer(h, {
+                        key: "thread-2",
+                        props: { ...threadComposerProps, threadId: ThreadId.make("thread-2") },
+                      }),
+                    ),
+                    VoiceOwnerIndicator(h, { props: {} }),
+                  ),
+              }),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+
+it.effect(
+  "dictation keeps going in a thread switched away from, other mics wait, and the indicator stops it",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(TwoThreadComposers, { firstShown: true });
+      const inThread = (id: string, name: string) =>
+        Locator.inside(Locator.attr("data-test-thread", id), HtmlLocator.role("button", { name }));
+      yield* play.click(inThread("1", "Start voice input"));
+      yield* play.expect(inThread("1", "Stop voice input")).toExist();
+      yield* play.expect(inThread("2", "Start voice input")).toHaveAttribute("disabled", "");
+      // On screen, the composer shows its own dictation; the indicator stays out of the way.
+      yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toBeAbsent();
+
+      play.root.setProps({ firstShown: false });
+      yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toExist();
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-voice-owner-indicator", ""),
+          HtmlLocator.role("button", { name: "Stop voice input" }),
+        ),
+      );
+      yield* play.expect(Locator.attr("data-voice-owner-indicator", "")).toBeAbsent();
+      yield* play
+        .expect(Locator.and(inThread("2", "Start voice input"), Locator.attr("disabled", "")))
+        .toBeAbsent();
+      yield* play.expect(inThread("2", "Start voice input")).toExist();
+
+      play.root.setProps({ firstShown: true });
+      yield* expectDraft(play, "hello world");
+    }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
 );
 
 it.effect("a failed transcription offers Retry, which transcribes the kept recording", () => {

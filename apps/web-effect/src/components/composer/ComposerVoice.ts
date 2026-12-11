@@ -10,6 +10,7 @@ import type { M } from "gt-i18n";
 import { Check, CircleAlert, Mic, RefreshCw, X } from "lucide";
 
 import * as ComposerApi from "../../services/ComposerApi.ts";
+import type { VoiceActivity } from "../../services/ComposerApi.ts";
 import { Button, Dialog, LucideIcon, NativeSelect, Spinner, Tooltip } from "../../ui/index.ts";
 import {
   ComposerMessage,
@@ -19,6 +20,7 @@ import {
   type VoiceState,
 } from "./composerState.ts";
 import { preferredMicrophone } from "../../domain/composer/microphones.ts";
+import { VoiceOwners } from "./voiceOwners.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -109,68 +111,80 @@ const NEW_EDGE_FADE = 0.06;
  * in the text color it inherits. It draws on each level, never on a timer, and never passes the
  * levels through the composer's Model.
  */
+const drawVoiceLevel = (node: HTMLElement, activity: Stream.Stream<VoiceActivity>) =>
+  Stream.unwrap(
+    Effect.sync(() => {
+      const view = node.ownerDocument.defaultView;
+      if (view === null) return Stream.empty;
+      const canvas = node.ownerDocument.createElement("canvas");
+      canvas.setAttribute("aria-hidden", "true");
+      canvas.className = "block h-full w-full min-w-0";
+      node.replaceChildren(canvas);
+      const context = canvas.getContext("2d");
+      if (context === null) return Stream.empty;
+      const reduced = view.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const history = new Float32Array(LEVEL_HISTORY);
+      let seen: number | null = null;
+      const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
+      const draw = () => {
+        const width = canvas.clientWidth;
+        const height = canvas.clientHeight;
+        const scale = view.devicePixelRatio || 1;
+        if (canvas.width !== Math.round(width * scale)) canvas.width = Math.round(width * scale);
+        if (canvas.height !== Math.round(height * scale)) {
+          canvas.height = Math.round(height * scale);
+        }
+        context.setTransform(scale, 0, 0, scale, 0, 0);
+        context.clearRect(0, 0, width, height);
+        context.fillStyle = view.getComputedStyle(canvas).color;
+        const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
+        const current = lift(history[LEVEL_HISTORY - 1] ?? 0);
+        for (let bar = 0; bar < bars; bar++) {
+          // Reduced motion holds every bar still and lets only its opacity follow the voice.
+          const level = reduced ? 0.4 : lift(history[LEVEL_HISTORY - bars + bar] ?? 0);
+          const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
+          const position = bars > 1 ? bar / (bars - 1) : 1;
+          const edge = Math.min(1, position / OLD_EDGE_FADE, (1 - position) / NEW_EDGE_FADE);
+          context.globalAlpha = (reduced ? 0.3 + current * 0.6 : 0.4 + level * 0.6) * edge;
+          context.beginPath();
+          context.roundRect(bar * BAR_PITCH, (height - barHeight) / 2, BAR_WIDTH, barHeight, 1);
+          context.fill();
+        }
+      };
+      draw();
+      return activity.pipe(
+        Stream.tap((activity) =>
+          Effect.sync(() => {
+            if (seen === null || activity.levels === seen) {
+              seen = activity.levels;
+              return;
+            }
+            seen = activity.levels;
+            history.copyWithin(0, 1);
+            history[LEVEL_HISTORY - 1] = activity.level;
+            draw();
+          }),
+        ),
+        Stream.drain,
+      );
+    }),
+  );
+
 const MountVoiceLevel = Mount.makeStream(
   "t3/ComposerVoiceLevel",
   { args: {} },
   (node: HTMLElement) =>
     Stream.unwrap(
-      Effect.gen(function* () {
-        const api = yield* ComposerApi.ComposerApi;
-        const view = node.ownerDocument.defaultView;
-        if (view === null) return Stream.empty;
-        const canvas = node.ownerDocument.createElement("canvas");
-        canvas.setAttribute("aria-hidden", "true");
-        canvas.className = "block h-8 w-full min-w-0";
-        node.replaceChildren(canvas);
-        const context = canvas.getContext("2d");
-        if (context === null) return Stream.empty;
-        const reduced = view.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const history = new Float32Array(LEVEL_HISTORY);
-        let seen: number | null = null;
-        const lift = (level: number) => Math.min(1, Math.max(0, level) * LEVEL_GAIN) ** LEVEL_CURVE;
-        const draw = () => {
-          const width = canvas.clientWidth;
-          const height = canvas.clientHeight;
-          const scale = view.devicePixelRatio || 1;
-          if (canvas.width !== Math.round(width * scale)) canvas.width = Math.round(width * scale);
-          if (canvas.height !== Math.round(height * scale)) {
-            canvas.height = Math.round(height * scale);
-          }
-          context.setTransform(scale, 0, 0, scale, 0, 0);
-          context.clearRect(0, 0, width, height);
-          context.fillStyle = view.getComputedStyle(canvas).color;
-          const bars = Math.max(1, Math.floor((width + BAR_PITCH - BAR_WIDTH) / BAR_PITCH));
-          const current = lift(history[LEVEL_HISTORY - 1] ?? 0);
-          for (let bar = 0; bar < bars; bar++) {
-            // Reduced motion holds every bar still and lets only its opacity follow the voice.
-            const level = reduced ? 0.4 : lift(history[LEVEL_HISTORY - bars + bar] ?? 0);
-            const barHeight = Math.max(MIN_BAR_HEIGHT, level * height);
-            const position = bars > 1 ? bar / (bars - 1) : 1;
-            const edge = Math.min(1, position / OLD_EDGE_FADE, (1 - position) / NEW_EDGE_FADE);
-            context.globalAlpha = (reduced ? 0.3 + current * 0.6 : 0.4 + level * 0.6) * edge;
-            context.beginPath();
-            context.roundRect(bar * BAR_PITCH, (height - barHeight) / 2, BAR_WIDTH, barHeight, 1);
-            context.fill();
-          }
-        };
-        draw();
-        return api.voice.activity.pipe(
-          Stream.tap((activity) =>
-            Effect.sync(() => {
-              if (seen === null || activity.levels === seen) {
-                seen = activity.levels;
-                return;
-              }
-              seen = activity.levels;
-              history.copyWithin(0, 1);
-              history[LEVEL_HISTORY - 1] = activity.level;
-              draw();
-            }),
-          ),
-          Stream.drain,
-        );
-      }),
+      Effect.map(ComposerApi.ComposerApi, (api) => drawVoiceLevel(node, api.voice.activity)),
     ),
+);
+
+/** The level of the dictation under way, wherever its draft is, for the off-screen indicator. */
+export const MountOwnerVoiceLevel = Mount.makeStream(
+  "t3/VoiceOwnerLevel",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.unwrap(Effect.map(VoiceOwners, (owners) => drawVoiceLevel(node, owners.activity))),
 );
 
 /**
@@ -186,10 +200,10 @@ export const VoiceLevelRow = <Msg>(h: Html.H<Msg>, live: boolean) =>
       "pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center text-foreground sm:-inset-x-2",
       live ? "" : "opacity-50",
     )
-    .children(h.div.class("w-full").onMount(MountVoiceLevel({})));
+    .children(h.div.class("h-8 w-full").onMount(MountVoiceLevel({})));
 
 /** apps/web's StopGlyph: the recording-stop square, the composer's Interrupt shape. */
-const stopGlyph = <Msg>(h: Html.H<Msg>) =>
+export const stopGlyph = <Msg>(h: Html.H<Msg>) =>
   h.span.attr("aria-hidden", "true").class("block size-2 rounded-[2px] bg-destructive");
 
 /**
@@ -272,7 +286,13 @@ export const DictationNotice = (
   const { m } = options;
   const content =
     options.error !== null
-      ? VoiceErrorPill(h, { error: options.error, m, disabled: options.disabled })
+      ? VoiceErrorPill(h, {
+          error: options.error,
+          m,
+          disabled: options.disabled,
+          onDismiss: ComposerMessage.CancelledVoice(),
+          onRetry: ComposerMessage.PressedRetryVoice(),
+        })
       : options.voice === "cleaning"
         ? pillShell(h, "default", "default")
             .key("voice-cleaning")
@@ -463,13 +483,15 @@ const voiceErrorLabel = (code: VoiceErrorCode | null, m: M) => {
  * transcription offers Retry, which transcribes the kept recording again; anything else
  * offers Record again.
  */
-export const VoiceErrorPill = (
-  h: H,
+export const VoiceErrorPill = <Msg = ComposerMessage>(
+  h: Html.H<Msg>,
   options: {
     readonly error: VoiceError;
     readonly m: M;
     readonly disabled: boolean;
     readonly size?: "default" | "compact" | undefined;
+    readonly onDismiss: Msg;
+    readonly onRetry: Msg;
   },
 ) => {
   const { error, m } = options;
@@ -494,7 +516,7 @@ export const VoiceErrorPill = (
             Button(h, {
               variant: "ghost",
               size: compact ? "icon-xs-pill" : "icon-sm-pill",
-              onPress: ComposerMessage.CancelledVoice(),
+              onPress: options.onDismiss,
             })
               .attr("aria-label", dismissLabel)
               .class("shrink-0")
@@ -528,7 +550,7 @@ export const VoiceErrorPill = (
         variant: "outline",
         size: compact ? "xs-pill" : "sm-pill",
         disabled: options.disabled,
-        onPress: ComposerMessage.PressedRetryVoice(),
+        onPress: options.onRetry,
       })
         .attr("aria-label", action.label)
         .class("ms-auto shrink-0")

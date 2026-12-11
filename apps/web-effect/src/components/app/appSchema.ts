@@ -90,6 +90,8 @@ export const AppModel = Schema.Struct({
   draftThread: Schema.NullOr(Schema.Struct({ draftId: Schema.String, thread: ScopedThreadRef })),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
   keptThreadViews: Schema.Array(ScopedThreadRef),
+  /** The thread whose draft a dictation records into, kept mounted until it lands. */
+  voiceOwnerThread: Schema.NullOr(ScopedThreadRef),
   theme: Schema.Literals(["dark", "light"]),
   palette: ThemePaletteId,
   /** Whether the sidebar overlay is open on a narrow window; wider ones show the saved preference. */
@@ -267,6 +269,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedToggleSidebar: {},
   /** A hidden thread view's idle time ran out; it unmounts. */
   ExpiredKeptThreadView: { thread: ScopedThreadRef },
+  ChangedVoiceOwnerThread: { thread: Schema.NullOr(ScopedThreadRef) },
   PreviewedSidebarCollapse: { collapsing: Schema.Boolean },
   ChangedSidebarProjectScope: { keys: Schema.Array(Schema.String) },
   RequestedToggleDiffPanel: {},

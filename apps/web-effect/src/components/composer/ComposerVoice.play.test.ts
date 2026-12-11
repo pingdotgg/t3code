@@ -76,6 +76,8 @@ const PillHost = Html.component({
           m,
           disabled: false,
           size: "compact",
+          onDismiss: ComposerMessage.CancelledVoice(),
+          onRetry: ComposerMessage.PressedRetryVoice(),
         })
       : VoicePill(h, {
           voice: "recording",

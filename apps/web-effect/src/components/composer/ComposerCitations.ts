@@ -45,6 +45,8 @@ export interface CommentVoice {
    * opening Voice settings would drop the comment.
    */
   readonly noDestination: boolean;
+  /** Another draft's dictation holds the microphone. */
+  readonly busyElsewhere: boolean;
 }
 
 const commentEditor = (
@@ -118,7 +120,15 @@ const commentEditor = (
             speech.preview.committed,
             h.span.class("text-muted-foreground").children(speech.preview.tentative),
           ),
-      failed !== null && VoiceErrorPill(h, { error: failed, m, disabled: false, size: "compact" }),
+      failed !== null &&
+        VoiceErrorPill(h, {
+          error: failed,
+          m,
+          disabled: false,
+          size: "compact",
+          onDismiss: ComposerMessage.CancelledVoice(),
+          onRetry: ComposerMessage.PressedRetryVoice(),
+        }),
       recording &&
         VoicePill(h, {
           voice: speech.voice,
@@ -135,6 +145,7 @@ const commentEditor = (
         Button(h, {
           variant: "ghost",
           size: "icon-xs",
+          disabled: speech.busyElsewhere,
           onPress: ComposerMessage.PressedCommentVoice(),
         })
           .attr("aria-label", voiceLabel)

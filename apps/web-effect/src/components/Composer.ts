@@ -312,6 +312,7 @@ import {
   VoiceSetupDialog,
 } from "./composer/ComposerVoice.ts";
 import { ComposerQuestionPanel } from "./composer/ComposerQuestionPanel.ts";
+import { VoiceOwners, type VoiceOwner, type VoiceOwnerRequest } from "./composer/voiceOwners.ts";
 import {
   carryDisplacedAnswer,
   withdrawDisplacedAnswer,
@@ -2578,6 +2579,7 @@ const FOOTER_FIELDS = [
   "notices",
   "voiceTarget",
   "voiceError",
+  "voiceBusyElsewhere",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -3220,7 +3222,10 @@ function ComposerFooter(
                           error: model.voiceError,
                           m,
                           shortcut: dictationShortcut,
-                          disabled: voiceBlocked || model.voiceTarget !== "prompt",
+                          disabled:
+                            voiceBlocked ||
+                            model.voiceTarget !== "prompt" ||
+                            model.voiceBusyElsewhere,
                           buttonClass: COMPOSER_ICON_BUTTON,
                         }),
                       ),
@@ -6176,6 +6181,8 @@ const appMessageFailed = ($: ComposerStep, m: Messages, message: string | null) 
 /** apps/web's onAdvanceActivePendingUserInput: the next question, or the answers once all have one. */
 const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
   if (!progress.pending.canRespond || $.props.answeringQuestion === true) return $.model;
+  // apps/web: the answers wait for a question's dictation still on its way.
+  if (progress.isLast && dictating($.model) && $.model.voiceQuestion !== null) return $.model;
   if (!progress.isLast) {
     return progress.canAdvance
       ? $.evolve({ questionDraft: moveToQuestion(progress, progress.draft.index + 1) })
@@ -7223,6 +7230,8 @@ const startVoice = ($: ComposerStep) => {
   // apps/web: a model still downloading reopens its setup instead of starting over.
   const setup = $.model.voiceSetup;
   if (setup?.downloading === true) return $.evolve({ voiceSetup: { ...setup, open: true } });
+  // A Record again after a failure keeps the field the failed dictation was for.
+  const question = $.model.voice === "failed" ? null : openQuestion($.model, $.props);
   return $.evolve({
     voice: "starting",
     voiceError: null,
@@ -7230,7 +7239,35 @@ const startVoice = ($: ComposerStep) => {
     voicePreview: null,
     voiceTranscript: null,
     voiceStopQueued: false,
+    ...($.model.voice === "failed"
+      ? {}
+      : {
+          voiceQuestion:
+            question === null
+              ? null
+              : { requestId: question.pending.requestId, questionId: question.question.id },
+        }),
   }).run(StartVoice.make({}));
+};
+
+/**
+ * apps/web's question voice draft: the question the dictation started on, even after the card
+ * moved to another one; null once its request is answered or gone.
+ */
+const voiceQuestionOf = (
+  model: Pick<ComposerModel, "voiceQuestion" | "questionDraft" | "shownQuestion">,
+  props: ComposerProps,
+) => {
+  const target = model.voiceQuestion;
+  const shown = openQuestion(model, props);
+  if (target === null || shown === null || shown.pending.requestId !== target.requestId) {
+    return null;
+  }
+  const index = shown.pending.questions.findIndex((entry) => entry.id === target.questionId);
+  if (index < 0) return null;
+  return index === shown.draft.index
+    ? shown
+    : questionProgress(shown.pending, { ...shown.draft, index, cursor: null });
 };
 
 const finishVoice = ($: ComposerStep) =>
@@ -7273,6 +7310,62 @@ const retryVoice = ($: ComposerStep) => {
       }).run(RetryVoice.make({ recording }));
 };
 
+const voiceOwnerRequestMessage = (request: VoiceOwnerRequest) => {
+  switch (request) {
+    case "stop":
+      return ComposerMessage.PressedFinishVoice();
+    case "cancel":
+      return ComposerMessage.CancelledVoice();
+    case "retry":
+      return ComposerMessage.PressedRetryVoice();
+    case "skip":
+      return ComposerMessage.PressedSkipCleanup();
+  }
+};
+
+/** Names this draft as the dictation's while it runs, and takes the indicator's requests. */
+const voiceOwnerSubscription = (model: ComposerView, props: ComposerProps) => {
+  const key = storageKeyOf(props);
+  if (key === null) return null;
+  const owner: VoiceOwner = {
+    key,
+    thread:
+      props.threadId === undefined
+        ? null
+        : { environmentId: props.environmentId, threadId: props.threadId },
+    label: props.threadTitle ?? null,
+    voice: model.voice,
+    error: model.voiceError,
+    presented: props.onScreen !== false,
+  };
+  return Subscription.make(
+    "voice-owner",
+    [key, owner.voice, owner.error?.code ?? "", owner.label ?? "", String(owner.presented)].join(
+      "\u0000",
+    ),
+    () =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const owners = yield* VoiceOwners;
+          const api = yield* ComposerApi.ComposerApi;
+          return owners.claim(owner, api.voice.activity).pipe(Stream.map(voiceOwnerRequestMessage));
+        }),
+      ),
+  );
+};
+
+/** apps/web's busyElsewhere: another draft's dictation holds the microphone. */
+const voiceBusyMessages = (key: string) =>
+  Stream.unwrap(
+    Effect.map(VoiceOwners, (owners) =>
+      owners.owner.pipe(
+        Stream.map((owner) => owner !== null && owner.key !== key && dictating(owner)),
+        Stream.changes,
+        Stream.map((busy) => ComposerMessage.ChangedVoiceBusyElsewhere({ busy })),
+      ),
+    ),
+  );
+
 /** Recording, transcribing, cleaning up, or showing its error pill: the pill holds the mic's place. */
 const voiceShown = (model: Pick<ComposerModel, "voice">) =>
   dictating(model) || model.voice === "failed";
@@ -7281,6 +7374,7 @@ const VOICE_IDLE = {
   voice: "idle",
   voiceError: null,
   voiceTarget: "prompt",
+  voiceQuestion: null,
   voicePreview: null,
   voiceTranscript: null,
   voicePress: null,
@@ -7306,6 +7400,7 @@ const insertTranscript = ($: ComposerStep, text: string) => {
       ...VOICE_IDLE,
       voice: "failed",
       voiceTarget: $.model.voiceTarget,
+      voiceQuestion: $.model.voiceQuestion,
       voiceError: { message: msg("No speech was detected."), code: "no-speech", recording: null },
     });
   }
@@ -7317,15 +7412,23 @@ const insertTranscript = ($: ComposerStep, text: string) => {
       citationComment: { ...comment, draft: `${comment.draft}${spacer}${text}` },
     });
   }
-  // apps/web: while a question is open the prompt holds its answer, so dictation fills that.
-  const question = openQuestion($.model, $.props);
-  if (question !== null) {
-    if (!answerTyping(question, $.props)) return $.evolve(VOICE_IDLE);
+  // apps/web: while a question is open the prompt holds its answer, so dictation fills the
+  // answer it started on; once that question is answered, the transcript has nowhere to go.
+  if ($.model.voiceQuestion !== null) {
+    const question = voiceQuestionOf($.model, $.props);
+    if (question === null || !answerTyping(question, $.props)) return $.evolve(VOICE_IDLE);
+    const shown = $.model.questionDraft;
     const answer = question.customAnswer;
     const at = Math.min(question.draft.cursor ?? answer.length, answer.length);
     const spacer = at > 0 && !/\s$/.test(answer.slice(0, at)) ? " " : "";
     const next = replaceRange(answer, at, at, `${spacer}${text}`);
-    return withdrawRestoredAnswer($, question, next.text, next.cursor).evolve(VOICE_IDLE);
+    const step = withdrawRestoredAnswer($, question, next.text, next.cursor).evolve(VOICE_IDLE);
+    return shown === null || shown.index === question.draft.index
+      ? step
+      : step.evolve({
+          questionDraft: (draft) =>
+            draft === null ? draft : { ...draft, index: shown.index, cursor: shown.cursor },
+        });
   }
   const cursor = $.model.cursor ?? $.model.draft.length;
   const before = $.model.draft.slice(0, cursor);
@@ -7545,6 +7648,8 @@ export const ComposerNoDeps = ComposerDef.make({
       questionDraft: null,
       replyTo: savedContext?.replyTo ?? null,
       voiceTarget: "prompt",
+      voiceQuestion: null,
+      voiceBusyElsewhere: false,
       dismissedFallback: Option.getOrNull(fallbackNoticeDismissal($.props.environmentId).read()),
       scannedWorkspaces: [],
       permissionsOverflow: false,
@@ -9153,9 +9258,15 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
     PressedVoice: ($) =>
-      $.model.voice === "idle" && questionBlocksVoice($) ? $.model : toggleVoice($),
+      $.model.voice === "idle" && (questionBlocksVoice($) || $.model.voiceBusyElsewhere)
+        ? $.model
+        : toggleVoice($),
     PressedCommentVoice: ($) =>
-      $.model.voice === "idle" ? startVoice($).evolve({ voiceTarget: "comment" }) : toggleVoice($),
+      $.model.voice === "idle"
+        ? $.model.voiceBusyElsewhere
+          ? $.model
+          : startVoice($).evolve({ voiceTarget: "comment", voiceQuestion: null })
+        : toggleVoice($),
     PressedFinishVoice: ($) => toggleVoice($),
     CancelledVoice: ($) => cancelVoice($),
     StartedVoice: ($) =>
@@ -9176,6 +9287,8 @@ export const ComposerNoDeps = ComposerDef.make({
           )
         : $.model,
     FoundVoiceOff: ($) => $.evolve(VOICE_IDLE),
+    ChangedVoiceBusyElsewhere: ($, { busy }) =>
+      $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),
     ChangedVoiceDestination: ($, { available, noDestination }) =>
       $.evolve({
         voiceNoDestination: noDestination,
@@ -9200,7 +9313,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if ($.model.voice !== "transcribing") return $.model;
       if (!cleanUp) return insertTranscript($, text);
       const comment = $.model.voiceTarget === "comment" ? $.model.citationComment : null;
-      const question = comment === null ? openQuestion($.model, $.props) : null;
+      const question = comment === null ? voiceQuestionOf($.model, $.props) : null;
       const draft = comment?.draft ?? question?.customAnswer ?? $.model.draft;
       const cursor =
         comment !== null
@@ -9239,6 +9352,7 @@ export const ComposerNoDeps = ComposerDef.make({
             ...VOICE_IDLE,
             voice: "failed",
             voiceTarget: $.model.voiceTarget,
+            voiceQuestion: $.model.voiceQuestion,
             voiceError: error,
           })
         : $.model,
@@ -9248,7 +9362,9 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedDictationKey: ($, { code, modifiers, at }) => {
       if ($.model.voice === "recording") return finishVoice($);
       if ($.model.voice === "failed") return retryVoice($);
-      if ($.model.voice !== "idle" || questionBlocksVoice($)) return $.model;
+      if ($.model.voice !== "idle" || questionBlocksVoice($) || $.model.voiceBusyElsewhere) {
+        return $.model;
+      }
       return startVoice($).evolve({ voicePress: { code, modifiers, at } });
     },
     // apps/web's useDictationShortcut: hold mode, or auto held past 300 ms, finishes on release.
@@ -10086,12 +10202,16 @@ export const ComposerNoDeps = ComposerDef.make({
         HtmlSubscription.onWindow("blur", (blur) =>
           ComposerMessage.BlurredWindow({ at: blur.timeStamp }),
         ),
-      (model.voice === "recording" || model.voice === "transcribing") &&
+      onScreen &&
+        (model.voice === "recording" || model.voice === "transcribing") &&
         Subscription.make("voice-preview", voicePreviewMessages),
-      // A thread switched away from keeps its composer, but not a live microphone.
-      props.onScreen === false &&
-        voiceShown(model) &&
-        Subscription.make("hidden-dictation", Stream.make(ComposerMessage.CancelledVoice())),
+      // apps/web: a dictation keeps recording into its draft when the thread is switched away
+      // from; the only hidden composer with work here is the one that owns it.
+      voiceShown(model) && voiceOwnerSubscription(model, props),
+      onScreen &&
+        model.voice !== "unavailable" &&
+        storageKeyOf(props) !== null &&
+        Subscription.make("voice-busy", storageKeyOf(props) ?? "", voiceBusyMessages),
       // apps/web's text-field dictation ends with its editor, so a closed comment drops it too.
       model.voiceTarget === "comment" &&
         model.citationComment === null &&
@@ -10627,6 +10747,7 @@ export const ComposerNoDeps = ComposerDef.make({
                               error: model.voiceError,
                               dictatingHere: model.voiceTarget === "comment",
                               noDestination: model.voiceNoDestination,
+                              busyElsewhere: model.voiceBusyElsewhere,
                               preview: model.voiceTarget === "comment" ? model.voicePreview : null,
                               finishShortcut: DICTATION_SHORTCUT,
                             },
