@@ -114,11 +114,11 @@ function RelayClientInstallChecklist({ view }: { readonly view: RelayClientInsta
         aria-valuemax={installSteps.length}
         aria-valuemin={0}
         aria-valuenow={activeIndex + 1}
-        className="h-1 w-full overflow-hidden rounded-full bg-muted"
+        className="h-1 w-full overflow-hidden rounded-full bg-muted forced-colors:border"
         role="progressbar"
       >
         <div
-          className="h-full rounded-full bg-update transition-[width] duration-300"
+          className="h-full rounded-full bg-update transition-[width] duration-300 forced-colors:bg-[Highlight]"
           style={{ width: `${progress * 100}%` }}
         />
       </div>

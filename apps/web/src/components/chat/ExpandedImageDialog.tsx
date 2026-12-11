@@ -342,6 +342,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   if (!item) return null;
   const isVideo = item.type === "video";
   const editTarget = editing && !isVideo ? item.edit : undefined;
+  const imageUnavailable = item.src === null || failedImageSrc === item.src;
   const openOriginalLink =
     item.originalUrl && resolveExternalWebLinkHost(item.originalUrl) !== null ? (
       <OpenMediaLink originalUrl={item.originalUrl} />
@@ -552,7 +553,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     variant={editing ? "secondary" : "ghost"}
                     aria-label={gt`Draw on image`}
                     aria-pressed={editing}
-                    disabled={showingAccessibilityDetails || editStatus.saving}
+                    disabled={showingAccessibilityDetails || imageUnavailable || editStatus.saving}
                     onClick={() => (editing ? cancelEdit() : setEditing(true))}
                   />
                 }
@@ -660,7 +661,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   src={item.src}
                   name={item.name}
                   mimeType={itemMimeType(item)}
-                  onError={() => setFailedImageSrc(item.src)}
+                  onError={() => {
+                    setFailedImageSrc(item.src);
+                    setEditing(false);
+                    setEditStatus({ dirty: false, saving: false });
+                  }}
                   onNaturalSize={(size) => {
                     if (item.src !== null) setNaturalSize({ src: item.src, ...size });
                   }}
