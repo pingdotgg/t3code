@@ -294,6 +294,10 @@ const updateVariable = (
 const takenNames = (form: Form, configs: McpServerSettings["configs"]) =>
   new Set(Object.keys(configs).filter((name) => form.kind !== "edit" || name !== form.name));
 
+// Another client or an agent can remove the server while this is open, and saving would add it back.
+const removedWhileEditing = (form: Form, configs: McpServerSettings["configs"]) =>
+  form.kind === "edit" && !Object.hasOwn(configs, form.name);
+
 const agentServerKey = (server: AgentMcpServer) =>
   `${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`;
 
@@ -914,6 +918,12 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
                         ),
                       )
                   : null,
+                removedWhileEditing(form, configs)
+                  ? h.p
+                      .attr("role", "alert")
+                      .class("text-sm text-destructive-foreground")
+                      .children(m(msg("This MCP server no longer exists.")))
+                  : null,
                 form.failure === null
                   ? null
                   : h.p
@@ -926,7 +936,10 @@ const FormDialog = (h: H, form: Form, configs: McpServerSettings["configs"], m: 
             Button(h, { variant: "outline", onPress: ToolsSettingsMessage.ClosedForm() }).children(
               m(msg("Cancel")),
             ),
-            Button(h, { type: "submit", disabled: form.saving })
+            Button(h, {
+              type: "submit",
+              disabled: form.saving || removedWhileEditing(form, configs),
+            })
               .attr("form", "mcp-server-form")
               .attr("aria-busy", form.saving ? "true" : undefined)
               .children(form.kind === "edit" ? m(msg("Save")) : m(msg("Add server"))),
@@ -1185,6 +1198,7 @@ export const ToolsSettings = Html.component({
         const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
         if (form === null || form.saving || settings === null) return $.model;
         const attempted = { ...form, attempted: true };
+        if (removedWhileEditing(form, settings.configs)) return $.model;
         if (draftProblem(form.draft, takenNames(form, settings.configs)) !== undefined) {
           return $.evolve({ form: attempted });
         }

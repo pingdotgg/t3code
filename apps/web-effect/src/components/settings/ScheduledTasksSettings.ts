@@ -1420,8 +1420,8 @@ export const ScheduledTasksSettings = Html.component({
             ? webhookFields
             : draft.scheduleMode === "once"
               ? h.div.class("flex items-center gap-2").children(
-                  Label(h).children(m(msg("Run on"))),
-                  field("runAt", m(msg("Run on")), {
+                  Label(h).children(m(msg({ context: "a date and time" })`Run on`)),
+                  field("runAt", m(msg({ context: "a date and time" })`Run on`), {
                     type: "datetime-local",
                     width: "w-56",
                   }),

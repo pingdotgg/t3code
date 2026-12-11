@@ -33,7 +33,9 @@ const UNIT_LABELS: Record<DurationUnit, (values: { readonly count: number }) => 
   hours: ({ count }: { readonly count: number }) =>
     msg`${plural({ count }, { one: "hour", other: "hours" })}`,
   days: ({ count }: { readonly count: number }) =>
-    msg`${plural({ count }, { one: "day", other: "days" })}`,
+    msg({
+      context: "after In, as in: In 2 days",
+    })`${plural({ count }, { one: "day", other: "days" })}`,
 };
 const WHEN_LABELS: Record<"after" | "today" | "tomorrow", Marked> = {
   after: msg({ context: "snooze for a duration, as in: In 2 hours" })`In`,
