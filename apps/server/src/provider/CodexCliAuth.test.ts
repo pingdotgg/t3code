@@ -96,7 +96,7 @@ it.live.each([
     {
       type: "browser",
       id: "browser",
-      url: "https://auth.openai.com/oauth/authorize?state=s",
+      url: "https://auth.openai.com/oauth/authorize?state=s&redirect_uri=http://localhost:1455/auth/callback",
       requiresConsent: false,
       acceptsCallback: false,
     },

@@ -32,7 +32,7 @@ const SIGN_IN_URL = /^https?:\/\//i;
 const DEVICE_CODE_DISABLED =
   /device code login is not enabled|device code request failed with status 40[34]/i;
 const DEVICE_CODE_DISABLED_DETAIL =
-  "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings, or use an API key.";
+  "ChatGPT refused device code sign-in. Choose Browser sign-in or an API key. Turn on device code sign-in for Codex in ChatGPT security settings to use a device code.";
 
 function isLoopback(url: URL) {
   return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
@@ -130,6 +130,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     client: CodexClient.CodexAppServerClient["Service"],
     context: ProviderAuthFlow.ProviderAuthFlowContext,
   ) {
+    yield* context.credentialsChanged;
     yield* context.verifying;
     const read = yield* client
       .request("account/read", { refreshToken: false })
@@ -190,7 +191,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     if (!SIGN_IN_URL.test(url))
       return yield* failure("start", "Codex returned an invalid sign-in link.");
     if (started.type === "chatgpt") {
-      const loopback = loopbackRedirect(url);
+      const loopback = context.callbackMode === "server" ? null : loopbackRedirect(url);
       yield* context.setInteraction(
         {
           type: "browser",

@@ -35,6 +35,8 @@ export interface ProviderAuthFlowContext {
     complete?: (callbackUrl: string) => Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<void>;
   readonly verifying: Effect.Effect<void>;
+  /** A CLI can replace its credentials before the verification step finishes. */
+  readonly credentialsChanged: Effect.Effect<void, ProviderSetupError>;
 }
 
 const isSetupError = Schema.is(ProviderSetupError);
@@ -337,7 +339,12 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 operation: "start",
                 detail: "The provider did not advertise this sign-in method.",
               });
+            // The caller releases running sessions after their turn. Closing their scopes would cut it short.
+            const credentialsChanged = yield* Effect.cached(
+              stopStartingSessions.pipe(Effect.andThen(stopSessions), Effect.uninterruptible),
+            );
             yield* options.authenticate(methodId, {
+              credentialsChanged,
               flowId: id,
               expiresAt: flow.expiresAt,
               ...(returnUrl ? { returnUrl } : {}),
@@ -368,9 +375,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 });
               }),
             });
-            // Running sessions keep their credentials until a sign-in actually replaces them. The
-            // caller releases them after their running turn; closing their scopes would cut it.
-            yield* stopStartingSessions.pipe(Effect.andThen(stopSessions));
+            yield* credentialsChanged;
           }).pipe(
             Effect.scoped,
             Effect.timeoutOrElse({
