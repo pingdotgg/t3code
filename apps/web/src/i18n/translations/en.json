@@ -1,5 +1,6 @@
 {
   "58340a699c9ec941": "Side chat",
+  "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
@@ -2940,11 +2941,6 @@
   ],
   "0711643f9d3fb731": "Relay rejected an expired agent activity publish proof.",
   "57a2b2f0a8bbe64e": ["Relay rejected the agent activity publish proof (", ["reason"], ")."],
-  "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
-  "93cd1976850fed52": ["Relay rejected the machine request (", ["reason"], ")."],
-  "2bd26446508bc312": "This machine request no longer exists.",
-  "c68e969fff89a16e": "This machine request was already handled.",
-  "6fc38d4f0413a5d5": "Too many machines are waiting for this address.",
   "95690dfe04bff138": ["Relay encountered an internal error (", ["reason"], ")."],
   "451052f59781a678": "Relay timed out before it finished the request (HTTP 504). Try again in a few minutes. If it keeps failing, copy the trace ID when you report it.",
   "cd1b7f7fe4209f60": ["Relay returned an unexpected HTTP ", ["status"], "."],
@@ -2965,9 +2961,6 @@
   "aac81e62cf8cd19b": "Relay T3 Chat link lookup timed out.",
   "fd16edb8e14be650": "Relay T3 Chat link request timed out.",
   "3757a7e7e6614061": "Relay T3 Chat unlinking timed out.",
-  "ee5ae0984a30bebf": "Loading machine requests timed out.",
-  "d9496b9763a7f3b3": "Adding the machine timed out.",
-  "54466884913fc9fd": "Rejecting the machine timed out.",
   "3972e190f347696f": "Relay URL must be a secure absolute HTTPS origin.",
   "ea5ada135b0ccf17": "Could not exchange relay DPoP access token.",
   "737d3906ffff5cc6": "Could not exchange relay DPoP access token:",
@@ -2999,12 +2992,6 @@
   "2a84feba2a5a0f50": "Could not start T3 Chat linking:",
   "2574c185a04794cc": "Could not unlink T3 Chat account.",
   "9aede2e3f482a399": "Could not unlink T3 Chat account:",
-  "3fee85a44fb6e14e": "Could not load machine requests.",
-  "56aab9a5adf8bd92": "Could not load machine requests:",
-  "64d07c90396d11ae": "Could not add the machine.",
-  "d94081fe7365f85b": "Could not add the machine:",
-  "a91876ba6f77c9da": "Could not reject the machine.",
-  "9d4f6d521e23b390": "Could not reject the machine:",
   "732a89aba392f0e2": "Relay granted unexpected DPoP access token scopes.",
   "5f452876d6f22e93": "Could not create relay token DPoP proof.",
   "5ccb5d6ac62fb4c4": "Could not create relay request DPoP proof.",
@@ -3014,7 +3001,6 @@
   "5dcd1920bf4390e5": "Sign in to T3 Connect before deregistering an environment.",
   "90eecee7de5a621f": "Sign in to T3 Connect before linking T3 Chat.",
   "165d0f587b040a74": "Sign in to T3 Connect before unlinking T3 Chat.",
-  "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
   "4ab74e5b04bcbbdb": "Sign in to T3 Connect before loading relay data.",
   "f50c2c167df8c59e": "Could not load T3 Connect data.",
   "3d04fa76db44a4c8": ["This connection requires ", ["scope"], "."],
@@ -3807,7 +3793,6 @@
   "8596c2ed86e11334": "Invalid speech stream response.",
   "f821e2d5a7b9f13b": "The voice connection closed. Please record again.",
   "08a665e9d68c0120": "Could not connect to live transcription.",
-  "83d4b58f3b272668": "Voice recordings are limited to five minutes.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
   "35bce3e0c031e2f9": "Context compaction failed",
@@ -5628,6 +5613,7 @@
   "a0617ef433010e57": "PR",
   "419f0d628cf40808": "Branch",
   "ade9e61c4ba82bd0": "Project",
+  "c58b93a7d1fc5b54": "Issue",
   "bbb46141e6b2842e": "ID or link",
   "b6696b946a92478c": [["name"], " (setup, on settle)"],
   "28876a1af0f91aaf": [["name"], " (setup)"],
@@ -6220,8 +6206,14 @@
   "835eef455a42162d": "Disconnected here, but T3 Connect still lists it. Remove it in Account.",
   "05b23bfec4b2894d": "Sign in to T3 Connect before enabling this.",
   "36d30c17a8318d98": "This connection needs the relay configuration permission to configure T3 Connect.",
+  "36ece9a6a959f73c": "Could not start the clone.",
+  "26ae99e654c28a70": "This machine",
+  "3d7a303d3e2151e2": "Starting…",
   "10da7d087cc8511f": "Close",
   "68c3fc91482c027e": "Close (Esc)",
+  "cfbdf75fdb0c8102": "Custom frontend",
+  "3fe91fa543770231": "Configure…",
+  "a348c948219c6dbf": "Restore bundled frontend",
   "9cf217639b7829ef": "Toggle main sidebar",
   "5a5871ff4f304d82": ["Toggle main sidebar (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Threads",
@@ -6257,7 +6249,6 @@
   "a1ebe663f55465b5": "Run on",
   "3ee53199085cd423": ["Run context: ", ["context"]],
   "e7fa4b36cd271dda": "Auto balance",
-  "897bd183292fee75": "Clone here",
   "0835c108d19201de": "Run on",
   "b969a1b480d68ad4": "Workspace",
   "7c2184e604649f63": "Stop the current turn to switch worktrees.",
@@ -6485,7 +6476,6 @@
   "0a11016604287688": "Find on page in browser",
   "1e4799a24780496c": "Copy prompt link",
   "e7c030ee935e6eff": "Copy prompt link with repo and model",
-  "39314babd17a059d": "Copy PR link",
   "646a8bc95b317f8c": "Copy thread",
   "a9d175e987c826db": "Link pull request to thread",
   "521642b9445bb6f1": "Show linked items",
@@ -7540,6 +7530,7 @@
   "b45794e76c7f37f1": ["Workspace panel: ", ["title"]],
   "d9175a848697d7aa": "Workspace panel",
   "e11629372e332e53": "Add panel surface",
+  "b7d923328bbaa631": ["Add panel surface (", ["shortcut"], ")"],
   "eb2279b8e7b7659f": "Scroll panel tabs",
   "0a4d897ac2f3206b": "Scroll tabs left",
   "325de97987514769": "Scroll tabs right",
@@ -8494,12 +8485,10 @@
   ],
   "48a27989d7021873": ["Could not list targets: ", ["cause"]],
   "973e4a358c53313f": ["Could not list disabled targets: ", ["cause"]],
-  "90dc1a10c5f91071": ["Could not list pinned targets: ", ["cause"]],
   "85597037a07d509b": ["Could not register connection: ", ["cause"]],
   "23deac1c3ab0c1ab": ["Could not set connection routes: ", ["cause"]],
   "a16c00b0b70123d2": ["Could not remove connection: ", ["cause"]],
   "0aec0587f838a979": ["Could not set connection enabled: ", ["cause"]],
-  "a76c815f75905b7c": ["Could not set connection pinned: ", ["cause"]],
   "a07cfe14a1b67ee4": ["Could not load shell: ", ["cause"]],
   "63ad088bf0d29f54": ["Could not save shell: ", ["cause"]],
   "dca14d90e7fef651": ["Could not load thread: ", ["cause"]],
@@ -8638,10 +8627,6 @@
   "609cb65aa4b24ee9": "Failed to copy text to the clipboard.",
   "a2e88c6000ce259f": "Clipboard API is unavailable while reading text.",
   "29e03bbf849d87e3": "Failed to read text from the clipboard.",
-  "2738331b829934c0": "Could not pin environment",
-  "97f8c83ea826b655": "Could not unpin environment",
-  "fd9d8d170c75cbb5": "Failed to pin the environment.",
-  "4836930a469c8a9c": "Failed to unpin the environment.",
   "d0615e8d78797816": ["Could not create the ", ["label"], " repository"],
   "5c159f439485e134": [["error"], " Use Publish Repository in the Git menu to try again."],
   "2b0b172fde910204": ["Published to ", ["label"]],
@@ -8722,7 +8707,6 @@
   "73ea724d46b688d0": "Sidebar shown",
   "1ed74c01ee24f8c4": "Sidebar hidden",
   "6df8a4887307f8cb": "Too large to copy.",
-  "36ece9a6a959f73c": "Could not start the clone.",
   "749d60dc1975f103": [
     "Could not copy ",
     [
@@ -8753,50 +8737,6 @@
   "e64864f32abc0e2c": "Uploaded attachment could not be verified. Retry when the server reconnects.",
   "b22224bfce87b5d0": "Attachment still uploading",
   "7ab0d7609f0957f2": "Attachments still uploading",
-  "ed7e6315f7070b00": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread is moving to another machine."],
-        "other": [["count"], " threads are moving to other machines."]
-      }
-    ]
-  ],
-  "d62771c7490d2619": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread moves once its turn ends."],
-        "other": [["count"], " threads move once their turns end."]
-      }
-    ]
-  ],
-  "9f34d283af6ef987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread stays: no other machine available for Auto can take it."],
-        "other": [["count"], " threads stay: no other machine available for Auto can take them."]
-      }
-    ]
-  ],
-  "60525156d7915f01": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread could not move."],
-        "other": [["count"], " threads could not move."]
-      }
-    ]
-  ],
-  "a1a771c26098257d": ["Moving Auto threads off ", ["machine"]],
-  "d78f8a5899b5fa86": ["Moving ", ["thread"], " to ", ["target"]],
-  "b7fd613d4c8484e4": [["thread"], " stays on ", ["machine"]],
-  "867c76cfbe1c4f99": "No other machine available for Auto can take it.",
   "28d98f7503ffc06c": ["L", ["start"], " (before)"],
   "f5891060a52467c2": ["L", ["start"], " to L", ["end"], " (before)"],
   "f6297a96d28466a3": ["L", ["start"], " to L", ["end"]],
@@ -9306,7 +9246,6 @@
   "dda50387fe076103": "Choose a project above to start a thread",
   "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
   "aa043d5d3cbc027c": "Use suggested prompt",
-  "1729510a38d64340": "Live transcription",
   "f8f53a7be3e36bb7": [
     "Switch to",
     " ",
@@ -9514,14 +9453,15 @@
   "5f99025eb98f010d": "Compact",
   "10365074973908d6": "Voice input failed",
   "0c9a4cf1a81a384e": ["Downloading model ", ["percent"], "%"],
-  "3d7a303d3e2151e2": "Starting…",
   "b40f317a248dc666": "Recording",
   "50fbd8d1734a2f2a": "Transcribing…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "21755d6e9eaa5f1c": "Start voice input",
-  "3a81dfd73de98e14": "Cancel voice input",
   "6d1165b931746846": "Skip",
-  "7a69052b947a709b": "Finish voice input",
+  "af3f008d527296eb": "Stop voice input",
+  "6756ae8537340415": "Esc discards the recording",
+  "44efb3045fac788d": "Cancel download",
+  "f0b5887a12663c84": "Press the microphone to start dictating.",
   "f2b995a78c426a3c": ["Stashed prompts: ", ["count"], ". Open stash."],
   "fdef2f64c0315320": "Stash",
   "d016468aeddc1f00": "(empty)",
@@ -9600,7 +9540,6 @@
   ],
   "053874d81eaeaa89": "Usage limits",
   "3cf5edff32d8b019": "Dismiss usage limits",
-  "cf3de2fac97e66b9": ["Using ", ["model"], " on ", ["provider"]],
   "895bec2dd692227a": [["provider"], " is out of usage · resets ", ["time"]],
   "617eacd73691e907": [["provider"], " is out of usage"],
   "8e06c110d8bdbf7b": ["Use ", ["model"]],
@@ -9879,6 +9818,11 @@
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "44217ed844aab32e": ["Don't ask to sign in to ", ["server"], " again"],
   "7833bb766b06f6d4": "Don't ask again",
+  "6a8ce5846e51d3bd": ["Turn off ", ["server"], " for agents in T3 Code"],
+  "34866ffe6c166212": "Turn off",
+  "f43fa890850a3e27": "Turned off",
+  "2354a8fa6832f30f": ["Turn ", ["server"], " back on for agents in T3 Code"],
+  "6e033e6754f40bdd": "Turn on",
   "03266c0790a8be16": ["Signed in to ", ["server"]],
   "f52e87345a345e4a": [["server"], " needs a sign-in in T3 Code"],
   "40444c5493b45927": "The agent needs this sign-in to use the server. You'll finish it in your browser.",
@@ -10552,7 +10496,6 @@
   "f98692d4248cd7c5": "Could not make it a normal thread",
   "7f7d9cafe0ef59ce": "Make it a normal thread",
   "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
-  "64e89360436e3b17": "Messages you queue go with it and run there.",
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "a7035bda0397843c": "Could not cancel the move",
   "7741c39a6118bd1b": "Keep it here",
@@ -10668,20 +10611,12 @@
   "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "b59db11faa0ed7ac": "Unable to open preview",
   "db2ab9179ba7afa9": "Could not stop server",
-  "ea7757dea8751393": "Public link copied",
-  "ffe2a1b67e10a9ea": "Could not copy the public link",
-  "dad4aa1a4acf21c0": ["Could not share localhost:", ["port"]],
-  "850ba6fd38377f70": "Could not stop sharing",
   "09592a930d28bb13": "Servers",
-  "0a06bc4362679bf2": ["Public at ", ["host"]],
   "df16ec348abc57fe": ["Forwarded to :", ["port"]],
   "7e061a21f32d4640": "Agent",
   "96dbbbeda9fe9308": "Terminal",
   "934e34d29c3f289b": ["Stop forwarding localhost:", ["port"]],
   "91c91cc1064bd723": ["Forward localhost:", ["port"], " to this machine"],
-  "dae6f31022758d0d": ["Copy the public link of localhost:", ["port"]],
-  "37081c858d970959": ["Stop sharing localhost:", ["port"]],
-  "b9ece7cadf9f0349": ["Share localhost:", ["port"], " publicly"],
   "09756246b4f00416": ["Stop localhost:", ["port"]],
   "e6724ed783ed298b": [
     "Open in the browser panel. ",
@@ -10700,16 +10635,6 @@
     " on this machine. Click to stop."
   ],
   "92347683e33e9f02": "Forward to this machine, for any app here",
-  "56165ac6a361e78b": "Copy public link",
-  "7bb29b555038c859": "Share publicly through NetBird, until the server stops",
-  "08f17fda8df39e08": [
-    "Public at ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Click to stop sharing."
-  ],
   "3c7763243445b28d": "Stop server",
   "98221e86b713e652": "Checking…",
   "82bae19370780d87": "Check again",
@@ -11230,16 +11155,16 @@
   "d20f79d41609a48e": "Chat code block",
   "31b60d3150b19482": "This question cannot accept attachments.",
   "ae7c801438d57a3c": ["'", ["name"], "' could not be read as an image."],
+  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "e6fe89c225496515": [
     "'",
     ["name"],
     "' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images."
   ],
-  "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
-  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
   "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
   "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
   "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
+  "019717b4c58809c6": ["'", ["name"], "' is too large to attach, even after compression."],
   "0fcedfe017ea763a": [
     ["names"],
     " could not be restored: the composer is at its ",
@@ -11449,9 +11374,6 @@
   "e83195b8efce45d6": "The side chat is no longer available.",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",
   "ca4a81232e0343af": "Could not send the side chat message.",
-  "90b17f20363bfb5f": "Could not hand the thread back to Auto balance",
-  "baef6ea15dbe8221": "Could not pin the thread to this machine",
-  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "31cc4741c77c0b87": "Could not reconnect environment",
   "652f4d960cad23e0": "Failed to reconnect.",
   "491887c4084c9d9a": "Could not disconnect server",
@@ -11681,47 +11603,6 @@
   "caaf2ca5395728f5": "Don't show this again",
   "fb4516dffeebe159": "Done",
   "a4461ecfdea68985": "No other environments are published to your account yet. Publish one from another device and it will show up here.",
-  "f86e7e678621647e": "Could not add machine",
-  "8b883c038d6b98a6": "Could not reject machine",
-  "d87189f4efe88d9a": "Try again in a moment.",
-  "cd54512f1e4f9f95": "Machines waiting to join",
-  "d0f0ffdbc8828415": [
-    "Reported: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ", T3 Code",
-    " ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "e68641b96cc3941d": [
-    "Seen from ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8993e80e33c44b6": [
-    "Requested ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b8cdfff5c128f754": "Reject",
-  "826346d0d6895dd7": "Add machine",
-  "60886391b6fa0380": "This request's key does not match. Reject it.",
-  "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
-  "ed5a32eddd489a9d": "Waiting for the machine to connect",
   "1a8f76b3aee18b3c": "Checking current installation",
   "eff1b91c43c2b398": "Waiting for installer",
   "5e9af86ca862bfd6": "Downloading relay client",
@@ -12076,7 +11957,6 @@
   "5795a0816a769bb2": "Show HTML source",
   "e72b61666a3eb635": "Show rendered page",
   "66251caf5c62b282": "Could not load this file.",
-  "13d102953829974d": "Could not copy file",
   "17152036324b3d69": "The file could not be loaded. Try again.",
   "844e7289a3f27db4": "Could not save file",
   "6c987c36a20ce867": "Please try again.",
@@ -12087,6 +11967,7 @@
   "cd5b9b44450869c0": "Enable word wrap",
   "ee361b7450085f83": "Copy preview",
   "537ec701af9e7cd6": "Copy contents",
+  "13d102953829974d": "Could not copy file",
   "54367c72c33f08aa": "Wait for the file to finish loading before copying.",
   "194297f5a3784c22": "Preparing file…",
   "875b2caa1031dd9a": "Save file",
@@ -15719,6 +15600,10 @@
   "dd89d1ad1667ec1e": ["Connected for ", ["duration"]],
   "4c036a30f07c7caf": ["Last connected at ", ["time"]],
   "3590f38baae16865": "Not connected yet.",
+  "6926af8ef81aa40a": "Desktop",
+  "e29138233134f2b1": "Mobile",
+  "b496347fa0c25ab7": "Tablet",
+  "cf351d5d12aa11e4": "Bot",
   "3d9febf0b185622d": "Client scopes",
   "c01765f188188dcf": "Failed to create pairing URL.",
   "78664316c3e044ca": "Could not create pairing URL",
@@ -15736,7 +15621,7 @@
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
   "13488d9b83ff07dc": "Share",
   "5adbfd44f824ee4e": "Reach this machine via",
-  "8da0cf9e4d783da6": "Copy code only",
+  "a04b8b310b86dada": "Copy code only",
   "ee9a4237b04b3cf5": "No QR for this endpoint. Another device scanning a loopback link would dial itself; copy the URL for use on this machine instead.",
   "415be9664d98e332": "This device",
   "ee9249732796c1e0": "Use in another app (MCP)",
@@ -16349,11 +16234,8 @@
   "95fdc73f6ac30759": "Remote access is already configured. Change network exposure where the server starts.",
   "a85d67300d52c648": "Only this machine can connect. Restart with a non-loopback host for remote pairing.",
   "4014c9f0505a6337": "Network exposure information is unavailable.",
-  "26ae99e654c28a70": "This machine",
   "49811d498a77ce28": "Primary environment",
   "7174ec78d27b54d4": "More actions for this machine",
-  "70cf445fcddd0a13": "Unpin",
-  "a0264063c718257f": "Pin",
   "32f50e2de26da758": "Version",
   "7bc4713b617218c1": "server",
   "a6fb12d3c1a0859c": "Retry update",
@@ -16415,8 +16297,6 @@
   "2a0148ea9068a814": "HTTPS port",
   "7f4f2ba57d3d1c76": "Enter a port from 1 to 65535.",
   "82af9c66caf2f40c": "HTTPS endpoint",
-  "3f48a92617b7e6ce": "Pinned",
-  "f505b62311ba6476": "Other environments",
   "7925ae502ce5cf55": "value",
   "ed9c8f4da4edf8e3": "Choice value",
   "05464c1206795a4e": "Choice label",
@@ -16513,6 +16393,7 @@
   "6f07262f55e55748": "Connected",
   "d0ff3301635f91ab": "Show error",
   "2a2a42b92a143046": "This device host no longer exists.",
+  "ab997b43212e2afa": "This device host no longer exists.",
   "22ae7f418a124cfb": "Save host",
   "95ba87d3f22e9cdd": "Device list may be incomplete",
   "265a9156386708bf": "iOS list may be incomplete",
@@ -17184,7 +17065,6 @@
   "b5bff551bd7a6858": "Composer: Start or Finish Dictation",
   "2f33fd4ba878579a": "Queue: Send First Queued Message",
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
-  "e0d3d1518b158237": "Pull Request: Copy Link or Thread",
   "7becdc6f3255bcdb": "Sidebar: Toggle",
   "1f7a97cb2d7aeefd": "Navigation: Back",
   "c772c85d5f2f8eea": "Navigation: Forward",
@@ -17342,16 +17222,6 @@
     },
     ". Turning it off stops every guest link."
   ],
-  "bff0033ea41eb38e": [
-    "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in",
-    " ",
-    {
-      "t": "Link",
-      "i": 1,
-      "c": "Connections"
-    },
-    ". While off, nothing new starts over a link; running tasks finish."
-  ],
   "ce6a3933a976ac7e": [
     "Let the Device panel lease simulators and emulators from your own",
     " ",
@@ -17493,15 +17363,13 @@
   "9920fdb274a59504": "Prefer",
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Less often",
+  "830cff6cd71685a3": "Manual only",
   "96fd7b15a8863857": [["environment"], " prefer"],
   "bf2c60bedab84daa": [["environment"], " less often"],
   "5013d99244264f02": [["environment"], " manual only"],
-  "830cff6cd71685a3": "Manual only",
   "cba32673d613be50": "Off",
   "7cbf6648fc51999c": "Automatically balance load",
   "0437f14dc850d81d": [["environment"], " load preference"],
-  "434efb7f70521f75": ["Use ", ["environment"], " for Auto machine selection"],
-  "a0c7af8a419328b4": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference. Turning a machine's switch off makes it manual only and moves the threads Auto started there to another machine; threads you started there yourself stay.",
   "eee9cceb562f819c": "Couldn't change this setting.",
   "d05c902c7595fac6": "Run agents on this computer. Turn off to use T3 Code only with remote environments.",
   "6dae9abc78e31699": "Turned off. Agents only run in remote environments.",
@@ -17637,22 +17505,6 @@
   "dfabc4c20ab78d41": "No licenses match that search.",
   "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
-  "b34bb790e2673ed6": "Profile",
-  "9da6536d88c81f79": "Add profile",
-  "f22bb8631f47ffde": "The selected environments have different profiles. Saving replaces them all with the profiles shown here.",
-  "0bc83b390a8f41f5": "Threads in a profile run on its first account with usage left and move to the next one when it runs out. Each environment schedules its own threads.",
-  "39937882067f12f9": ["Delete profile ", ["profile"]],
-  "970b485c0df86bbd": "Profile name",
-  "6e183ae25789105c": "Pick a profile in the model picker, or pass it to a delegated task.",
-  "7e467df0d3bba2de": "Tried from the top. A profile in the list stands for its own providers at that place. Profiles cannot list each other in a loop.",
-  "88ce0bd78f578838": ["Open profile ", ["profile"]],
-  "a68895c86816f620": ["Account ", ["position"]],
-  "7eeff150da8f7623": ["Move account ", ["position"], " up"],
-  "9b8f90bcd32e99fd": ["Move account ", ["position"], " down"],
-  "50b71ec6e1ff3c06": ["Remove account ", ["position"]],
-  "d3e45c2eafa4337b": ["Use account ", ["position"]],
-  "1e765590279b89b4": "Add a provider",
-  "02e2a7c04488e413": "No profiles yet",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [
     "Send ",
@@ -18403,8 +18255,6 @@
   ],
   "356a351409aa54b5": [["label"], " server"],
   "7c16da895b8f6c2a": "Update",
-  "36fe056f9e13d36f": ["Unpin ", ["label"]],
-  "b71568956ab7ff02": ["Pin ", ["label"]],
   "b0c86b3130480d20": ["Switch off ", ["label"]],
   "84cc62623bcaa084": ["Switch on ", ["label"]],
   "9e36adf4dc5897ed": "Switch off",
@@ -19676,6 +19526,13 @@
   "2cc1ee6977e4b43a": "Approve the app on GitHub to finish signing in.",
   "7979a498bb621ce5": "A far higher GitHub API rate limit than a personal token or gh login.",
   "f3884f4e29e50718": "Sign in with GitHub",
+  "edf393ff951b533a": "Welcome to T3 Code",
+  "f932a5c20cca3fa7": "Sign in below for the best experience",
+  "4ce0ed431793c08c": "Sign in with Google",
+  "ac1c9d60f51adb0b": "Sign in with email",
+  "02b46c0369b573ca": "Sign in with a passkey",
+  "0bf62ec4a057e34d": "Could not sign in",
+  "32597d36fc24d5f2": "Try again, or skip for now.",
   "c97e21dd6897fa79": [
     "Signed in as",
     {
@@ -20638,7 +20495,14 @@
   "170505c0489f4421": "Close model test",
   "a836a4f621b15434": "Apple Speech (unavailable)",
   "f08f50f15e5fb4d4": "Manage key",
-  "84f46bbfb6d142e3": "Input",
+  "a00f790f49e96b07": "Not downloaded",
+  "5d91deb6e6c5cb88": "Ready",
+  "d659486fcc3a2f0b": [
+    "Your first dictation uses ",
+    ["label"],
+    ", so audio stays on this computer."
+  ],
+  "d72471303c3d1414": "Recognition",
   "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",
   "6b881c141776e1a9": "Dictation shortcut",
   "e8cf331376ab432d": "Dictation shortcut mode",
@@ -20844,7 +20708,6 @@
   "009cca2f3dd7fb4d": "Chat",
   "057b5e3a90013be0": "Diffs & pull requests",
   "6cc80e231e32f6d3": "Keybindings",
-  "c1686e1830394685": "Profiles",
   "c1d65ff684515b18": "Scheduled tasks",
   "6d094f19f872ffda": "Tools",
   "d539069ef50b4453": "Source control & issues",
@@ -20874,8 +20737,6 @@
   "6a8eb002d70c2a5f": "Default model",
   "467875da50db85b7": "new thread project provider reasoning effort",
   "7faaa0f1c83fec5b": "fallback agent provider out of usage new threads",
-  "95b9b6a1920371ac": "Placement profiles",
-  "2e6eb08ec0f16c16": "accounts order usage limit switch move quota scheduler rotate",
   "6d8e3d01a4c7a48f": "new thread default runtime mode supervised approvals auto accept edits full access",
   "07b88f0e514ec75b": "Color scheme",
   "814fc53dfb629524": "appearance light dark system mode",
@@ -20911,10 +20772,10 @@
   "c5fe746ec731243f": "accessibility a11y screen reader nvda jaws voiceover orca narrator speech announce read aloud messages activity steps",
   "6a6e92b79568d715": "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
-  "5100b41c18d510a4": "beta link another machine vps peer agents work there delegate",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
-  "7e4e0b984dd8e00d": "beta tab autocomplete predict next message claude codex ghost text",
+  "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
+  "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
   "6c09c8eca7fa5da8": "Simlock device hosts (alpha)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lease gateway",
@@ -22641,6 +22502,74 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
+  "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
+  "93cd1976850fed52": ["Relay rejected the machine request (", ["reason"], ")."],
+  "2bd26446508bc312": "This machine request no longer exists.",
+  "c68e969fff89a16e": "This machine request was already handled.",
+  "6fc38d4f0413a5d5": "Too many machines are waiting for this address.",
+  "ee5ae0984a30bebf": "Loading machine requests timed out.",
+  "d9496b9763a7f3b3": "Adding the machine timed out.",
+  "54466884913fc9fd": "Rejecting the machine timed out.",
+  "3fee85a44fb6e14e": "Could not load machine requests.",
+  "56aab9a5adf8bd92": "Could not load machine requests:",
+  "64d07c90396d11ae": "Could not add the machine.",
+  "d94081fe7365f85b": "Could not add the machine:",
+  "a91876ba6f77c9da": "Could not reject the machine.",
+  "9d4f6d521e23b390": "Could not reject the machine:",
+  "92ec6fee3f2afee1": "Sign in to T3 Connect before adding or rejecting a machine.",
+  "f86e7e678621647e": "Could not add machine",
+  "8b883c038d6b98a6": "Could not reject machine",
+  "d87189f4efe88d9a": "Try again in a moment.",
+  "cd54512f1e4f9f95": "Machines waiting to join",
+  "d0f0ffdbc8828415": [
+    "Reported: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", T3 Code",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "e68641b96cc3941d": [
+    "Seen from ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8993e80e33c44b6": [
+    "Requested ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b8cdfff5c128f754": "Reject",
+  "826346d0d6895dd7": "Add machine",
+  "60886391b6fa0380": "This request's key does not match. Reject it.",
+  "53d86c6c1d6bd54c": "Add it only if the machine shows this code.",
+  "ed5a32eddd489a9d": "Waiting for the machine to connect",
+  "90dc1a10c5f91071": ["Could not list pinned targets: ", ["cause"]],
+  "a76c815f75905b7c": ["Could not set connection pinned: ", ["cause"]],
+  "2738331b829934c0": "Could not pin environment",
+  "97f8c83ea826b655": "Could not unpin environment",
+  "fd9d8d170c75cbb5": "Failed to pin the environment.",
+  "4836930a469c8a9c": "Failed to unpin the environment.",
+  "70cf445fcddd0a13": "Unpin",
+  "a0264063c718257f": "Pin",
+  "3f48a92617b7e6ce": "Pinned",
+  "f505b62311ba6476": "Other environments",
+  "36fe056f9e13d36f": ["Unpin ", ["label"]],
+  "b71568956ab7ff02": ["Pin ", ["label"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
   "2c0262f6931c8c4d": ["T3 Code on ", ["host"], " did not receive this device's sign-in"],
@@ -22949,5 +22878,162 @@
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "ade31d8f3cd4a6ba": [
+    "Copy ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link"
+  ],
+  "c1326b53eb15df5e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " link copied"
+  ],
+  "11e0375b8134ab22": "File path copied",
+  "b8cf40695721fb68": "Failed to copy file path",
+  "2eb72a7acdbc040b": "Clipboard API is unavailable while copying browser URL.",
+  "1ea98fb1513b6a6b": "Failed to copy browser URL to the clipboard.",
+  "59cd571af059f811": "Copy browser URL",
+  "c0f31b9d40b4aa85": "Browser URL copied",
+  "d5b4e63a37c269b0": "Failed to copy browser URL",
+  "b05ae817465ddd3d": "Clipboard API is unavailable while copying issue link.",
+  "8b6b2e00da0850df": "Failed to copy issue link to the clipboard.",
+  "00db45070352eb0e": "Copy issue link",
+  "c1239f4991e5cfc4": "Issue link copied",
+  "6e4585dde54a2de5": "Failed to copy issue link",
+  "05194d9cc16021dc": "Clipboard API is unavailable while copying folder path.",
+  "d5e3da8fe4351191": "Failed to copy folder path to the clipboard.",
+  "bffc0568e5a8a02f": "Copy folder path",
+  "0a764ad416af5d9f": "Folder path copied",
+  "8b7fe7c0b46f87af": "Failed to copy folder path",
+  "105692901fd804b5": "Clipboard API is unavailable while copying commit SHA.",
+  "6073fdce618424d0": "Failed to copy commit SHA to the clipboard.",
+  "2c3e0ec0fbb00819": "Copy commit SHA",
+  "a045b52b2f442f74": "Commit SHA copied",
+  "04e228d8ab05eeb2": "Failed to copy commit SHA",
+  "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
+  "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " is turned off in this app."],
+  "99cddd640ca89e9f": "Turn it on to link without a pairing code.",
+  "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
+  "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "fa895ba7c209a3e5": [
+    "Your session on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " cannot create pairing codes."
+  ],
+  "906ff163a619191c": "Use a pairing code instead",
+  "fd57ce952a2aa416": "optional",
+  "22061727f95c9104": "Gate script",
+  "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
+  "897bd183292fee75": "Clone here",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread is moving to another machine."],
+        "other": [["count"], " threads are moving to other machines."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread moves once its turn ends."],
+        "other": [["count"], " threads move once their turns end."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread stays: no other machine available for Auto can take it."],
+        "other": [["count"], " threads stay: no other machine available for Auto can take them."]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread could not move."],
+        "other": [["count"], " threads could not move."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Moving Auto threads off ", ["machine"]],
+  "d78f8a5899b5fa86": ["Moving ", ["thread"], " to ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " stays on ", ["machine"]],
+  "867c76cfbe1c4f99": "No other machine available for Auto can take it.",
+  "cf3de2fac97e66b9": ["Using ", ["model"], " on ", ["provider"]],
+  "64e89360436e3b17": "Messages you queue go with it and run there.",
+  "ea7757dea8751393": "Public link copied",
+  "ffe2a1b67e10a9ea": "Could not copy the public link",
+  "dad4aa1a4acf21c0": ["Could not share localhost:", ["port"]],
+  "850ba6fd38377f70": "Could not stop sharing",
+  "0a06bc4362679bf2": ["Public at ", ["host"]],
+  "dae6f31022758d0d": ["Copy the public link of localhost:", ["port"]],
+  "37081c858d970959": ["Stop sharing localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Share localhost:", ["port"], " publicly"],
+  "56165ac6a361e78b": "Copy public link",
+  "7bb29b555038c859": "Share publicly through NetBird, until the server stops",
+  "08f17fda8df39e08": [
+    "Public at ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Click to stop sharing."
+  ],
+  "90b17f20363bfb5f": "Could not hand the thread back to Auto balance",
+  "baef6ea15dbe8221": "Could not pin the thread to this machine",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Use ", ["environment"], " for Auto machine selection"],
+  "a0c7af8a419328b4": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference. Turning a machine's switch off makes it manual only and moves the threads Auto started there to another machine; threads you started there yourself stay.",
+  "b34bb790e2673ed6": "Profile",
+  "9da6536d88c81f79": "Add profile",
+  "f22bb8631f47ffde": "The selected environments have different profiles. Saving replaces them all with the profiles shown here.",
+  "0bc83b390a8f41f5": "Threads in a profile run on its first account with usage left and move to the next one when it runs out. Each environment schedules its own threads.",
+  "39937882067f12f9": ["Delete profile ", ["profile"]],
+  "970b485c0df86bbd": "Profile name",
+  "6e183ae25789105c": "Pick a profile in the model picker, or pass it to a delegated task.",
+  "7e467df0d3bba2de": "Tried from the top. A profile in the list stands for its own providers at that place. Profiles cannot list each other in a loop.",
+  "88ce0bd78f578838": ["Open profile ", ["profile"]],
+  "a68895c86816f620": ["Account ", ["position"]],
+  "7eeff150da8f7623": ["Move account ", ["position"], " up"],
+  "9b8f90bcd32e99fd": ["Move account ", ["position"], " down"],
+  "50b71ec6e1ff3c06": ["Remove account ", ["position"]],
+  "d3e45c2eafa4337b": ["Use account ", ["position"]],
+  "1e765590279b89b4": "Add a provider",
+  "02e2a7c04488e413": "No profiles yet",
+  "c1686e1830394685": "Profiles",
+  "95b9b6a1920371ac": "Placement profiles",
+  "2e6eb08ec0f16c16": "accounts order usage limit switch move quota scheduler rotate",
   "d77588ea7765c64b": ["Could not clone to ", ["machine"], "; sending here"]
 }

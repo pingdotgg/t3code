@@ -102,14 +102,94 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"]])(
-    "trims only unbalanced closing delimiters from %s",
-    (raw, text) => {
-      expect(extractTerminalLinks(`see ${raw}`)).toEqual([
-        { kind: isTerminalUrl(text) ? "url" : "path", text, start: 4, end: 4 + text.length },
-      ]);
-    },
-  );
+  it.each([
+    ["See “https://example.com/docs” for details", "https://example.com/docs"],
+    ["see ‘/tmp/dir/notes.md’ now", "/tmp/dir/notes.md"],
+    ["voir «https://example.com/docs» ici", "https://example.com/docs"],
+    ["More at https://example.com/docs… soon", "https://example.com/docs"],
+  ])("ends a link at a typographic quote or ellipsis in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["Edited /tmp/dir/a.ts—the handler", "/tmp/dir/a.ts—the", "/tmp/dir/a.ts"],
+    ["Edited ./src/a.ts–then ran tests", "./src/a.ts–then", "./src/a.ts"],
+    ["Failed at /tmp/dir/a.ts:12:5—see above", "/tmp/dir/a.ts:12:5—see", "/tmp/dir/a.ts:12:5"],
+  ])("reads a path that runs into a dash in %j without the dash", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toMatchObject([
+      { kind: "path", text, fallback: { text: fallback } },
+    ]);
+  });
+
+  it("keeps a dash inside a file or folder name", () => {
+    expect(
+      extractTerminalLinks("open /tmp/draft—final.md and /tmp/a—b/c.ts").map((link) => [
+        link.text,
+        link.fallback,
+      ]),
+    ).toEqual([
+      ["/tmp/draft—final.md", undefined],
+      ["/tmp/a—b/c.ts", undefined],
+    ]);
+  });
+
+  it.each([
+    ["see ~/Docs/Theo’s/plan.md:3", "~/Docs/Theo’s/plan.md:3"],
+    ["See “https://example.com/Theo’s-page” here", "https://example.com/Theo’s-page"],
+    ["see docs/team’s-notes.md:3", "docs/team’s-notes.md:3"],
+    ["team’s.sh: line 3: foo: command not found", "team’s.sh:3"],
+    ["'team’s plan.md'  readme.md", "team’s plan.md"],
+    ["'team’s notes/plan.md'", "team’s notes/plan.md"],
+  ])("keeps a word-internal apostrophe in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["docs/گزارش‌ها.md:3: TODO", "docs/گزارش‌ها.md:3"],
+    ["می‌خواهم.sh: line 3: foo: command not found", "می‌خواهم.sh:3"],
+    ["'گزارش‌ها نهایی.md'  readme.md", "گزارش‌ها نهایی.md"],
+  ])("keeps a zero width non-joiner inside a word in %j", (line, text) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
+  });
+
+  it.each([
+    ["Theo's notes.md", `cat: "Theo's notes.md": No such file or directory`],
+    ["Theo's docs/plan.md", `open "Theo's docs/plan.md"`],
+  ])("finds the double-quoted path %j whose name has an apostrophe", (text, line) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
+    ["'Report (1).pdf'  notes.md", ["Report (1).pdf"]],
+    ["ls: cannot access 'notes [draft].md': No such file or directory", ["notes [draft].md"]],
+    ['  File "my script (1).py", line 3, in <module>', ["my script (1).py:3"]],
+    ['echo "see (src/a.ts:1:2)"', ["src/a.ts:1:2"]],
+    ["'Project (1)/notes.md'", ["Project (1)/notes.md"]],
+    ["cat: 'notes [draft]/plan.md': No such file or directory", ["notes [draft]/plan.md"]],
+    ["'app (1).test.ts'  'types [draft].d.ts'", ["app (1).test.ts", "types [draft].d.ts"]],
+  ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
+  });
+
+  it("finds no path in the tail of a scheme URL with an apostrophe", () => {
+    expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);
+  });
+
+  it.each([
+    ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
+    ["[(https://example.com/docs).]", "https://example.com/docs"],
+    ["(note: (./src/app.ts).)", "./src/app.ts"],
+    ["[https://example.com/a)b(c).]", "https://example.com/a)b(c)"],
+  ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
+    const line = `see ${raw}`;
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: isTerminalUrl(text) ? "url" : "path", text, start, end: start + text.length },
+    ]);
+  });
 
   it("finds separate URLs in a Markdown label and destination", () => {
     const label = "https://example.com/?q[0]=1";
