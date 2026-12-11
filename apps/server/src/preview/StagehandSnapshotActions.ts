@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import type { Page as StagehandPage, SnapshotResult } from "@browserbasehq/stagehand";
 import type { CDPSession, Frame, Page } from "playwright-core";
-import type { RefAction } from "stagehand-middleware";
+import type { StagehandBrowserAction } from "@t3tools/contracts";
 
 interface ActionSnapshot {
   readonly url: string;
@@ -65,7 +65,7 @@ function chromeFrameId(frame: Frame): string {
 async function performAction(
   page: StagehandPage,
   selector: string,
-  action: Exclude<RefAction, { op: "press" }>,
+  action: Exclude<StagehandBrowserAction, { op: "press" }>,
   checkCurrent: () => void,
 ) {
   const target = page.locator(selector);
@@ -84,7 +84,9 @@ async function performAction(
         action.delay === undefined ? undefined : { delay: action.delay },
       );
     case "select":
-      return target.selectOption(action.values);
+      return target.selectOption(
+        typeof action.values === "string" ? action.values : [...action.values],
+      );
   }
 }
 
@@ -92,7 +94,7 @@ async function runSnapshotAction(
   browserPage: Page,
   root: CDPSession,
   page: StagehandPage,
-  action: RefAction,
+  action: StagehandBrowserAction,
   frameOwners: readonly number[],
   nodeId: number,
   hasOriginalDocument: ActionSnapshot["hasOriginalDocument"],
@@ -196,7 +198,7 @@ export async function runSnapshotActions(
   cdp: CDPSession,
   page: StagehandPage,
   snapshot: ActionSnapshot | undefined,
-  actions: readonly RefAction[],
+  actions: readonly StagehandBrowserAction[],
   signal: AbortSignal,
 ) {
   if (!snapshot || (await page.url()) !== snapshot.url) {

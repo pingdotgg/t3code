@@ -1737,11 +1737,6 @@ const isToolRegistrationEnabled = (
 
 const stagehandBrowserToolNames: ReadonlySet<string> = new Set(STAGEHAND_BROWSER_TOOL_NAMES);
 
-const stagehandBrowserToolAllowed = (
-  name: string,
-  scope: McpInvocationContext.McpInvocationScope | undefined,
-) => !stagehandBrowserToolNames.has(name) || scope?.capabilities.has("preview") === true;
-
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
@@ -1752,16 +1747,7 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => {
-            const fiber = Fiber.getCurrent();
-            const scope =
-              fiber &&
-              Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
-            return (
-              stagehandBrowserToolAllowed(tool.name, scope) &&
-              isToolRegistrationEnabled(annotations)
-            );
-          },
+          isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -1908,11 +1894,8 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
-      const scope = Option.getOrUndefined(
-        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
-      );
-      if (!stagehandBrowserToolAllowed(target, scope)) return false;
-      const providerSessionId = scope?.thread?.providerSessionId;
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (providerSessionId !== undefined && headers[MCP_DIRECT_TOOLS_HEADER]?.trim() === "1") {
         return CODEX_DIRECT_ONLY_T3_TOOL_SET.has(target) || stagehandBrowserToolNames.has(target);
       }

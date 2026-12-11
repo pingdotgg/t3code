@@ -274,10 +274,8 @@ export class ServerBrowserContexts {
     }
     const { executable, ...options } = await this.launchOptions();
     const { chromium } = loadPlaywright();
-    const directory = isolated
-      ? await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-preview-chrome-"))
-      : this.profileDirectory(profileId);
-    const remove = () => NodeFSP.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+    // An empty userDataDir gives Chrome an extension-capable profile that Playwright removes.
+    const directory = isolated ? "" : this.profileDirectory(profileId);
     if (!isolated) await NodeFSP.mkdir(directory, { recursive: true });
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
@@ -285,16 +283,7 @@ export class ServerBrowserContexts {
         ...contextOptions,
         executablePath,
       }),
-    ).catch(async (cause: unknown) => {
-      if (isolated) await remove().catch(constVoid);
-      throw cause;
-    });
-    if (isolated)
-      context.once("close", () => {
-        const cleanup = remove().catch(constVoid);
-        this.profileRemovals.add(cleanup);
-        void cleanup.then(() => this.profileRemovals.delete(cleanup));
-      });
+    );
     stubWorkerBadges(context);
     return context;
   }
@@ -359,8 +348,6 @@ export class ServerBrowserContexts {
     return this.closing;
   }
 
-  private readonly profileRemovals = new Set<Promise<void>>();
-
   private async dispose() {
     clearTimeout(this.idleTimer);
     await Promise.allSettled([
@@ -370,6 +357,5 @@ export class ServerBrowserContexts {
     const browser = await this.browser?.catch(() => undefined);
     await browser?.close().catch(constVoid);
     this.contexts.clear();
-    await Promise.all(this.profileRemovals);
   }
 }

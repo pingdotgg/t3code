@@ -324,13 +324,7 @@ export function buildPiRpcLaunch(input: {
             [T3_MCP_URL_ENV]: input.mcpSession.endpoint,
             [T3_MCP_BROWSER_TOOLS_ENV]:
               input.mcpSession.capabilities?.has("preview") === true ? "1" : "0",
-            ...(input.mcpSession.stagehandBrowser
-              ? {
-                  [T3_PI_STAGEHAND_BROWSER_ENV]: input.mcpSession.capabilities?.has("preview")
-                    ? "enabled"
-                    : "disabled",
-                }
-              : {}),
+            ...(input.mcpSession.stagehandBrowser ? { [T3_PI_STAGEHAND_BROWSER_ENV]: "1" } : {}),
             [T3_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),

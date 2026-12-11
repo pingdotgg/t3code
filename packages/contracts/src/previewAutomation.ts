@@ -63,22 +63,36 @@ export const PreviewAutomationOperation = Schema.Literals([
   ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   ...PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS,
 ]);
-export type StagehandBrowserAction = {
-  readonly op: "click" | "hover" | "fill" | "type" | "press" | "select";
-  readonly id: string;
-  readonly value?: string | undefined;
-  readonly text?: string | undefined;
-  readonly delay?: number | undefined;
-  readonly key?: string | undefined;
-  readonly values?: string | readonly string[] | undefined;
-};
+const actionId = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(100));
+export const StagehandBrowserAction = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("click"), id: actionId }),
+  Schema.Struct({ op: Schema.Literal("hover"), id: actionId }),
+  Schema.Struct({ op: Schema.Literal("fill"), id: actionId, value: Schema.String }),
+  Schema.Struct({
+    op: Schema.Literal("type"),
+    id: actionId,
+    text: Schema.String,
+    delay: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("press"),
+    id: actionId,
+    key: Schema.String.check(Schema.isNonEmpty()),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("select"),
+    id: actionId,
+    values: Schema.Union([Schema.String, Schema.Array(Schema.String).check(Schema.isMinLength(1))]),
+  }),
+]);
+
+export type StagehandBrowserAction = typeof StagehandBrowserAction.Type;
 const isStagehandOperation = (operation: PreviewAutomationOperation) =>
   PREVIEW_AUTOMATION_STAGEHAND_OPERATIONS.some((candidate) => candidate === operation);
 
-export type StagehandBrowserRunInput = {
-  readonly code?: string | undefined;
-  readonly actions?: readonly StagehandBrowserAction[] | undefined;
-};
+export type StagehandBrowserRunInput =
+  | { readonly code: string; readonly actions?: never }
+  | { readonly actions: readonly StagehandBrowserAction[]; readonly code?: never };
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
 
 const PreviewAutomationTabTargetFields = {

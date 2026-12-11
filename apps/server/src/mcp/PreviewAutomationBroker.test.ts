@@ -724,3 +724,18 @@ it.effect("forgets a current tab that closed elsewhere instead of naming it", ()
     }),
   ),
 );
+
+it.effect("closes the current background tab without opening or showing another one", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const { openTabs, routed } = yield* connectTabHost(broker);
+    const { tabId } = yield* broker.runBrowser(scope, { newTab: true, background: true });
+    yield* broker.runBrowser(scope, { close: true });
+
+    expect(openTabs).toEqual([]);
+    expect(routed.map(({ operation, tabId }) => [operation, tabId])).toEqual([
+      ["open", undefined],
+      ["close", tabId],
+    ]);
+  }),
+);

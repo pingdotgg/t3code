@@ -43,10 +43,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
+import { browserToolInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
@@ -2049,10 +2046,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           hasT3Mcp = mcpSession !== undefined;
           browserInstructions =
             mcpSession?.capabilities?.has("preview") === true
-              ? (mcpSession.stagehandBrowser
-                  ? T3_CODE_STAGEHAND_BROWSER_TOOL_INSTRUCTIONS
-                  : T3_CODE_BROWSER_TOOL_INSTRUCTIONS
-                ).trim()
+              ? browserToolInstructions(mcpSession.stagehandBrowser).trim()
               : undefined;
           session = {
             ...session,

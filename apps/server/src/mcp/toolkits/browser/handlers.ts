@@ -4,11 +4,10 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationOperation,
   type PreviewAutomationRecordingStatus,
-  type PreviewAutomationStatus,
+  type PreviewAutomationError,
   type PreviewTabId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
 
 import * as PreviewManager from "../../../preview/Manager.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -32,12 +31,14 @@ const recoveryMessages = {
   preview_close: "browser_run with control.kind close",
   t3_preview_close: "browser_run with control.kind close",
 };
-const browserError = (error: { readonly message: string }) => {
+const browserError = (error: PreviewAutomationError | OrchestratorMcpFailure) => {
   const message = error.message.replace(
     /preview_status|preview_open|preview_dialog|preview_recording_stop|t3_preview_close|preview_close/g,
     (name) => recoveryMessages[name as keyof typeof recoveryMessages],
   );
-  return message;
+  return message === error.message
+    ? error
+    : new OrchestratorMcpFailure({ code: "invalid_request", message });
 };
 
 const invokeFor =
@@ -59,14 +60,7 @@ const invokeFor =
         ...(tabId === undefined ? {} : { tabId }),
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       })
-      .pipe(
-        Effect.mapError((error) => {
-          const message = browserError(error);
-          return message === error.message
-            ? error
-            : new OrchestratorMcpFailure({ code: "invalid_request", message });
-        }),
-      );
+      .pipe(Effect.mapError(browserError));
 
 const runControl = Effect.fn("BrowserToolkit.runControl")(function* (
   control: NonNullable<BrowserRunInput["control"]>,
@@ -136,18 +130,8 @@ const runControl = Effect.fn("BrowserToolkit.runControl")(function* (
   return { value: value ?? null };
 });
 
-const run = Effect.fn("BrowserToolkit.run")(function* ({
-  control,
-  code,
-  actions,
-  tabId,
-  url,
-  target,
-  profileId,
-  background,
-  newTab,
-  close,
-}: BrowserRunInput) {
+const run = Effect.fn("BrowserToolkit.run")(function* (input: BrowserRunInput) {
+  const { control, tabId } = input;
   if (control !== undefined) {
     return {
       ...(yield* runControl(control, tabId)),
@@ -156,61 +140,11 @@ const run = Effect.fn("BrowserToolkit.run")(function* ({
     };
   }
 
-  const { scope, broker, invoke } = yield* access;
-  const executing = code !== undefined || actions !== undefined;
-  const opens =
-    !executing ||
-    newTab === true ||
-    url !== undefined ||
-    target !== undefined ||
-    profileId !== undefined;
-  const current =
-    !opens && tabId === undefined
-      ? yield* broker.invoke<PreviewAutomationStatus>({
-          scope,
-          operation: "status",
-          input: {},
-          updateCurrentTab: false,
-        })
-      : undefined;
-
-  let opened: PreviewAutomationStatus | undefined;
-  if (opens || (!current?.control?.ownedByCaller && tabId === undefined && actions === undefined)) {
-    opened = yield* invoke<PreviewAutomationStatus>(
-      "open",
-      {
-        ...(url === undefined ? {} : { url }),
-        ...(profileId === undefined ? {} : { profileId }),
-        ...(background === undefined ? {} : { open: !background }),
-        ...(newTab === true ? { reuseExistingTab: false } : {}),
-      },
-      tabId,
-    );
-    if (opened.tabId === null)
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: "The Browser panel did not open a tab.",
-      });
-    tabId = opened.tabId;
-    if (target !== undefined) {
-      opened = yield* invoke<PreviewAutomationStatus>("navigate", { target }, tabId);
-    }
-  }
-  const executed = executing
-    ? yield* invoke<{ readonly tabId: PreviewTabId; readonly value: unknown }>(
-        "stagehandRun",
-        code === undefined ? { actions } : { code },
-        tabId,
-        60_000,
-      )
-    : { tabId, value: opened ?? null };
-  if (close === true) {
-    const closeResult = yield* Effect.result(invoke("close", {}, executed.tabId));
-    return Result.isSuccess(closeResult)
-      ? { ...executed, closed: true as const }
-      : { ...executed, closed: false as const, closeError: closeResult.failure.message };
-  }
-  return executed;
+  const { scope, broker } = yield* access;
+  const { closeError, ...result } = yield* broker
+    .runBrowser(scope, input)
+    .pipe(Effect.mapError(browserError));
+  return closeError ? { ...result, closeError: browserError(closeError).message } : result;
 });
 
 export const layer = McpToolAccess.toLayer(BrowserToolkit, {
