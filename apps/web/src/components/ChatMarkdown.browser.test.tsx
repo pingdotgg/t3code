@@ -619,6 +619,16 @@ describe("ChatMarkdown favicon privacy", () => {
       .poll(() => screen.container.querySelector("img")?.src)
       .toBe("https://www.w3.org/favicon.ico");
   });
+
+  it("requests the favicon from the link's own scheme and port", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text="[W3C](http://www.w3.org:8080/)" />,
+    );
+    await expect
+      .poll(() => screen.container.querySelector("img")?.src)
+      .toBe("http://www.w3.org:8080/favicon.ico");
+  });
 });
 
 describe("ChatMarkdown details", () => {

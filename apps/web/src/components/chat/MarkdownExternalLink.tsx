@@ -21,18 +21,29 @@ function sourceControlHostIcon(host: string): ReactNode {
   return <Icon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />;
 }
 
-const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
+const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({
+  host,
+  origin,
+}: {
+  host: string;
+  origin?: string | undefined;
+}) {
   const [faviconStage, setFaviconStage] = useState<{ host: string; index: number } | null>(null);
   const brandIcon = sourceControlHostIcon(host);
-  const faviconUrls = brandIcon ? [] : faviconUrlsForOrigin(`https://${host}`);
+  // The link's own scheme and port: a candidate built from the bare host could
+  // reach a different service than the one linked to.
+  const faviconOrigin = origin ?? `https://${host}`;
+  const faviconUrls = brandIcon ? [] : faviconUrlsForOrigin(faviconOrigin);
   const faviconIndex =
-    faviconStage?.host === host ? faviconStage.index : (resolvedFaviconIndexByHost.get(host) ?? 0);
+    faviconStage?.host === faviconOrigin
+      ? faviconStage.index
+      : (resolvedFaviconIndexByHost.get(faviconOrigin) ?? 0);
   const faviconUrl = faviconUrls[faviconIndex] ?? null;
   return (
     <span className="ms-[0.25em] me-[0.2em]" aria-hidden>
       {brandIcon ? (
         brandIcon
-      ) : faviconUrl === null || failedFaviconHosts.has(host) ? (
+      ) : faviconUrl === null || failedFaviconHosts.has(faviconOrigin) ? (
         <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : (
         <img
@@ -44,11 +55,11 @@ const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: 
           onError={() => {
             const nextIndex = faviconIndex + 1;
             if (nextIndex < faviconUrls.length) {
-              resolvedFaviconIndexByHost.set(host, nextIndex);
+              resolvedFaviconIndexByHost.set(faviconOrigin, nextIndex);
             } else {
-              failedFaviconHosts.add(host);
+              failedFaviconHosts.add(faviconOrigin);
             }
-            setFaviconStage({ host, index: nextIndex });
+            setFaviconStage({ host: faviconOrigin, index: nextIndex });
           }}
         />
       )}
@@ -78,10 +89,13 @@ function breakableExternalLinkText(text: string): ReactNode[] {
 
 export function MarkdownExternalLinkContent({
   host,
+  origin,
   plainText,
   children,
 }: {
   host: string;
+  /** The link's scheme, host and port; the host alone loses the first and last. */
+  origin?: string | undefined;
   plainText: string | null;
   children: ReactNode;
 }) {
@@ -90,7 +104,7 @@ export function MarkdownExternalLinkContent({
     return (
       <>
         <span className="whitespace-nowrap">
-          <MarkdownLinkFavicon host={host} />
+          <MarkdownLinkFavicon host={host} origin={origin} />
           {plainText.slice(0, leadingLength)}
         </span>
         {breakableExternalLinkText(plainText.slice(leadingLength))}
@@ -106,7 +120,7 @@ export function MarkdownExternalLinkContent({
     return (
       <>
         <span className="whitespace-nowrap">
-          <MarkdownLinkFavicon host={host} />
+          <MarkdownLinkFavicon host={host} origin={origin} />
           {firstChild.slice(0, leadingLength)}
         </span>
         {breakableExternalLinkText(firstChild.slice(leadingLength))}
@@ -118,7 +132,7 @@ export function MarkdownExternalLinkContent({
   return (
     <>
       <span className="[overflow-wrap:anywhere]">
-        <MarkdownLinkFavicon host={host} />
+        <MarkdownLinkFavicon host={host} origin={origin} />
         {firstChild}
       </span>
       {childNodes.slice(1)}

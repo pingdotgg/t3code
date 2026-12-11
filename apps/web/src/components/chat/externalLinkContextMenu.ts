@@ -92,6 +92,11 @@ export function resolveExternalWebLinkHost(href: string | undefined): string | n
   return resolveExternalWebLink(href)?.hostname || null;
 }
 
+/** Scheme, host and port as written, for requests that must hit the link's own origin. */
+export function resolveExternalWebLinkOrigin(href: string | undefined): string | null {
+  return resolveExternalWebLink(href)?.origin ?? null;
+}
+
 export async function showExternalLinkContextMenu({
   href,
   position,
