@@ -3,6 +3,7 @@ import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { expect, it } from "vite-plus/test";
 
+import { renderWordsHtml } from "../wordsMarkdown.ts";
 import { createReadAloudHighlight } from "./highlight.ts";
 
 const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
@@ -89,6 +90,64 @@ it("tints a mark set apart after the block's last word, as apps/web (#51011)", a
   words.emit({ start, end: start + 4 });
   expect(painted("t3-read-aloud-block")).toEqual(["Prêt ?"]);
   expect(painted("t3-read-aloud-word")).toEqual(["Prêt"]);
+  controller.stop();
+  unregister();
+  element.remove();
+});
+
+it("highlights each paragraph of a loose list item and a quote under a tight one on their own, and follows a block lit whole, as apps/web (#53089, #53164, #52531)", async () => {
+  const { controller, words } = wordsController();
+  const highlight = createReadAloudHighlight(controller);
+  const markdown =
+    "Then:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.";
+  const element = mountReply(renderWordsHtml(markdown));
+  const unregister = highlight.root("reply", element);
+  void controller.start("reply", markdown, settings);
+  await expect.poll(() => controller.getSnapshot().status).toBe("playing");
+  const spoken = readAloudText(markdown, true);
+  const read = (word: string) => {
+    const start = spoken.indexOf(word);
+    words.emit({ start, end: start + word.length });
+  };
+  read("The server stops");
+  expect(painted("t3-read-aloud-block")).toEqual(["The server stops."]);
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
+    "The server stops.",
+  );
+  read("Check the logs");
+  expect(painted("t3-read-aloud-block")).toEqual(["Check the logs."]);
+  read("Check the docs");
+  expect(painted("t3-read-aloud-block")).toEqual(["Check the docs."]);
+  controller.stop();
+  unregister();
+  element.remove();
+});
+
+it("skips footnote marks, back links and the hidden Footnotes heading, as apps/web (#53182, #53303)", async () => {
+  const { controller, words } = wordsController();
+  const highlight = createReadAloudHighlight(controller);
+  const markdown =
+    "This is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
+  const element = mountReply(renderWordsHtml(markdown));
+  const unregister = highlight.root("reply", element);
+  void controller.start("reply", markdown, settings);
+  await expect.poll(() => controller.getSnapshot().status).toBe("playing");
+  const spoken = readAloudText(markdown, true);
+  const paintedWord = (word: string, at = spoken.indexOf(word)) => {
+    words.emit({ start: at, end: at + word.length });
+    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
+      (range) =>
+        `${range.startContainer.parentElement?.closest("sup") ? "mark " : ""}${String(range)}`,
+    );
+  };
+  expect(paintedWord("This")).toEqual(["This"]);
+  // The mark is not said, so the spoken "1" is the reply's own.
+  expect(paintedWord("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
+  expect(paintedWord("explains")).toEqual(["explains"]);
+  const spec = [...element.querySelectorAll("p")].find((p) =>
+    p.textContent?.startsWith("Spec."),
+  )?.firstChild;
+  expect(spec && highlight.sourceAt("reply", markdown, spec, 0)).toBe(markdown.indexOf("Spec."));
   controller.stop();
   unregister();
   element.remove();
