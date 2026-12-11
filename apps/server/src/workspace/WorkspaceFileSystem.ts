@@ -735,6 +735,25 @@ export const make = Effect.gen(function* () {
         Effect.andThen(withFileMutationLease(fileSystem, path, path.resolve(input.cwd), effect)),
       );
 
+  // A disconnect cannot stop native filesystem work. Hold the lease through
+  // the refresh, leaving the wait for the lease and all preflight checks cancellable.
+  const commitMutation = (
+    cwd: string,
+    operation: {
+      readonly makeParent?: Effect.Effect<void, WorkspaceFileSystemOperationError>;
+      readonly try: () => Promise<void>;
+      readonly catch: (
+        cause: unknown,
+      ) => WorkspaceFileSystemOperationError | WorkspaceEntryExistsError;
+      readonly refresh?: boolean;
+    },
+  ) =>
+    (operation.makeParent ?? Effect.void).pipe(
+      Effect.andThen(Effect.tryPromise(operation)),
+      Effect.andThen(operation.refresh === false ? Effect.void : workspaceEntries.refresh(cwd)),
+      Effect.uninterruptible,
+    );
+
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
@@ -750,20 +769,10 @@ export const make = Effect.gen(function* () {
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
-    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new WorkspaceFileSystemOperationError({
-            workspaceRoot: input.cwd,
-            relativePath: input.relativePath,
-            resolvedPath: realTargetPath,
-            operationPath: path.dirname(realTargetPath),
-            operation: "make-directory",
-            cause,
-          }),
-      ),
-    );
-    yield* Effect.tryPromise({
+    yield* commitMutation(input.cwd, {
+      makeParent: makeParentDirectory(input, realTargetPath),
+      // Editor autosaves leave the indexed paths unchanged and the watcher picks up the contents.
+      refresh: !replacesFile,
       // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
       try: () =>
         NodeFSP.writeFile(realTargetPath, contents, {
@@ -773,22 +782,8 @@ export const make = Effect.gen(function* () {
             NodeFS.constants.O_TRUNC |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
+      catch: operationError(input, realTargetPath, "write-file"),
     });
-    // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
-    // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
-    // workspace, and the save would wait for it.
-    if (!replacesFile) {
-      yield* workspaceEntries.refresh(input.cwd);
-    }
     return { relativePath: target.relativePath };
   }, inKnownWorkspace);
 
@@ -866,8 +861,8 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const target = yield* resolveWriteTarget(input, { keepLeafLink: true });
     yield* assertAbsent(input, target.realTargetPath);
-    yield* makeParentDirectory(input, target.realTargetPath);
-    yield* Effect.tryPromise({
+    yield* commitMutation(input.cwd, {
+      makeParent: makeParentDirectory(input, target.realTargetPath),
       // O_EXCL and a non-recursive mkdir refuse an entry created since the check.
       try: () =>
         input.kind === "directory"
@@ -885,7 +880,6 @@ export const make = Effect.gen(function* () {
         input.kind === "directory" ? "make-directory" : "write-file",
       ),
     });
-    yield* workspaceEntries.refresh(input.cwd);
     return { relativePath: target.relativePath };
   }, inKnownWorkspace);
 
@@ -910,12 +904,11 @@ export const make = Effect.gen(function* () {
       path: source.realTargetPath,
       stat: sourceStat,
     });
-    yield* makeParentDirectory(destinationInput, destination.realTargetPath);
-    yield* Effect.tryPromise({
+    yield* commitMutation(input.cwd, {
+      makeParent: makeParentDirectory(destinationInput, destination.realTargetPath),
       try: () => renameExclusive(source.realTargetPath, destination.realTargetPath),
       catch: exclusiveEntryError(destinationInput, destination.realTargetPath, "rename"),
     });
-    yield* workspaceEntries.refresh(input.cwd);
     return { relativePath: destination.relativePath, sourcePath: source.relativePath };
   }, inKnownWorkspace);
 
@@ -931,14 +924,13 @@ export const make = Effect.gen(function* () {
         "remove",
       )(new Error("The entry type changed since deletion was requested."));
     }
-    yield* Effect.tryPromise({
+    yield* commitMutation(input.cwd, {
       try: () =>
         stat.isDirectory()
           ? NodeFSP.rm(target.realTargetPath, { recursive: true, force: true })
           : NodeFSP.unlink(target.realTargetPath),
       catch: operationError(input, target.realTargetPath, "remove"),
     });
-    yield* workspaceEntries.refresh(input.cwd);
     return { relativePath: target.relativePath };
   }, inKnownWorkspace);
 
