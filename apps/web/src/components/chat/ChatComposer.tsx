@@ -181,7 +181,6 @@ import {
 import {
   ComposerDictationLevel,
   ComposerSpeechControls,
-  ComposerSpeechDownload,
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -258,7 +257,11 @@ import {
   ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
-import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
+import {
+  CollapsedComposerStopAction,
+  ComposerFloatingNotice,
+  ComposerPrimaryActions,
+} from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -2346,8 +2349,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
-  // The mic shares the send button's pill, and its status floats above it, so no dictation state
-  // moves the footer. A pending question's text Submit stays apart, with the status inline.
+  // The mic shares the send button's pill. A pending question's text Submit stays apart from it.
+  // Either way its status floats above it, so no dictation state moves the footer.
   const joinsSpeechControls = pendingPrimaryAction === null;
   // The level row covers the draft from the first sound until the transcript lands, so stopping
   // never flashes the placeholder.
@@ -2357,16 +2360,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speechInput.state.phase === "post-processing";
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
   const speechControls =
-    speechDownload && !joinsSpeechControls ? (
-      <ComposerSpeechDownload
-        progress={speechDownload}
-        onCancel={() => void speechInput.setup.cancelDownload()}
-      />
-    ) : // Another draft's recording dims this mic in place, so the footer keeps its width.
+    // Another draft's recording dims this mic in place, so the footer keeps its width.
     speechInput.available || speechDownload || speechInput.busyElsewhere ? (
       <ComposerSpeechControls
         joined={joinsSpeechControls}
-        floatingStatus={joinsSpeechControls}
+        floatingStatus
         download={speechDownload}
         state={speechInput.state}
         shortcutLabel={dictationShortcutLabel}
@@ -2378,6 +2376,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onSkipPostProcessing={() => speechInput.skipPostProcessing()}
       />
     ) : null;
+  const speechNotice = (
+    <ComposerSpeechNotice
+      state={speechInput.state}
+      download={speechDownload}
+      disabled={dictationDisabled}
+      onStart={() => void speechInput.start()}
+      onCancel={() => speechInput.cancel()}
+      onCancelDownload={() => void speechInput.setup.cancelDownload()}
+      onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+    />
+  );
 
   const resolveActiveComposerTrigger = (): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -4877,22 +4886,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                    speechNotice={
-                      joinsSpeechControls ? (
-                        <ComposerSpeechNotice
-                          state={speechInput.state}
-                          download={speechDownload}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                          onCancel={() => speechInput.cancel()}
-                          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                        />
-                      ) : null
-                    }
+                    speechNotice={joinsSpeechControls ? speechNotice : null}
                     speechAction={joinsSpeechControls ? speechControls : null}
                   >
-                    {joinsSpeechControls ? null : speechControls}
+                    {joinsSpeechControls || !speechControls ? null : (
+                      <span className="relative flex shrink-0 items-center">
+                        <ComposerFloatingNotice>{speechNotice}</ComposerFloatingNotice>
+                        {speechControls}
+                      </span>
+                    )}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}
