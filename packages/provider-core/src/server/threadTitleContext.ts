@@ -22,6 +22,7 @@ const isAutomatedNotice = (message: ThreadTitleMessage) =>
 const MAX_CONTEXT = 8_000;
 const MAX_MESSAGE = 2_000;
 const MAX_LATER_USER_MESSAGE = 400;
+const MIN_LATER_USER_MESSAGE = 160;
 const OMITTED = "[Earlier content truncated]\n\n";
 const TRUNCATED = "\n[Content truncated]\n";
 
@@ -79,10 +80,16 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
 
   const firstUser = sections.find((section) => section.message.role === "user");
   if (firstUser) add(firstUser, MAX_MESSAGE);
-  for (const section of sections.toReversed()) {
-    if (section.message.role === "user") {
-      add(section, Math.min(MAX_LATER_USER_MESSAGE, remaining - 2_000));
-    }
+  const laterUsers = sections.filter(
+    (section) => section.message.role === "user" && section !== firstUser,
+  );
+  // Split the user budget evenly so a long run of detailed requests keeps its oldest ones.
+  const share = Math.max(
+    MIN_LATER_USER_MESSAGE,
+    Math.floor((remaining - 2_000) / Math.max(1, laterUsers.length)),
+  );
+  for (const section of laterUsers.toReversed()) {
+    add(section, Math.min(MAX_LATER_USER_MESSAGE, share, remaining - 2_000));
   }
   for (const section of sections.toReversed()) {
     if (section.message.role === "assistant") add(section, MAX_MESSAGE);

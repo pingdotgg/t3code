@@ -60,4 +60,20 @@ describe("thread title context", () => {
     expect(result.message).toContain("USER:\nMerge it when green.");
     expect(result.message).toContain("ASSISTANT:\nImplementation details.");
   });
+
+  it("keeps every request of a long run of detailed follow-ups", () => {
+    const requests = Array.from(
+      { length: 16 },
+      (_, index) => `Request ${index}: ${"x".repeat(800)}`,
+    );
+    const result = formatThreadTitleContext([
+      { role: "user", text: "Add a font picker" },
+      ...requests.flatMap((text) => [
+        { role: "user" as const, text },
+        { role: "assistant" as const, text: "Done." },
+      ]),
+    ]);
+    expect(result.message.length).toBeLessThanOrEqual(8_000);
+    for (const index of requests.keys()) expect(result.message).toContain(`Request ${index}:`);
+  });
 });
