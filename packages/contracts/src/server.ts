@@ -23,6 +23,7 @@ import {
   ResolvedKeybindingsConfig,
 } from "./keybindings.ts";
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
+import { LaunchFenceHold } from "./launchFence.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -1147,6 +1148,8 @@ export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateEr
     workInProgress: Schema.optionalKey(
       Schema.Struct({ workingThreads: NonNegativeInt, runningParts: NonNegativeInt }),
     ),
+    /** Set when the host refused because the launch fence does not authorize an update. */
+    launchFence: Schema.optionalKey(LaunchFenceHold),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {

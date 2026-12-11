@@ -1,4 +1,4 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE, type LaunchFenceHold } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Cross-process launcher contention uses real filesystem leases and IPC barriers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
@@ -19,6 +19,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
+import * as RestartGuard from "../dispatchPair/RestartGuard.ts";
+import * as ActivationGuard from "../launchFence/ActivationGuard.ts";
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import { serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
@@ -218,6 +221,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     failCommand: string | undefined;
     interruptCommand?: string;
     stateAfterStop?: string;
+    onStop?: Effect.Effect<void>;
     /** `undefined` makes `loginctl show-user` fail, as when logind does not know the user. */
     linger: string | undefined;
     loginctlUsername: string;
@@ -324,6 +328,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         command.startsWith("launchctl bootout --wait ")
       ) {
         control.active = false;
+        yield* control.onStop ?? Effect.void;
       }
       if (
         control.stateAfterStop !== undefined &&
@@ -467,6 +472,278 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
 
 const commandArgv = (invocations: ReadonlyArray<ProcessRunner.ProcessRunInput>) =>
   invocations.map(({ command, args }) => [command, ...args]);
+
+const activationOperations = [
+  {
+    name: "install",
+    action: (service: BootService.BootService["Service"]) => service.install(),
+    expected: "systemctl --user restart t3code.service",
+  },
+  {
+    name: "install for web service handover",
+    action: (service: BootService.BootService["Service"]) =>
+      service.install({ start: false, enable: true, allowWithoutLinger: true }),
+    expected: "t3code.service",
+  },
+  {
+    name: "restart",
+    action: (service: BootService.BootService["Service"]) => service.restart,
+    expected: "systemctl --user restart t3code.service",
+  },
+  {
+    name: "start after exit",
+    action: (service: BootService.BootService["Service"]) => service.startAfterExit(1234),
+    expected: "while kill -0 1234",
+  },
+  {
+    name: "stop and restore",
+    action: (service: BootService.BootService["Service"], commands: string[]) =>
+      service.withStopped(Effect.sync(() => commands.push("maintenance operation"))),
+    expected: "maintenance operation",
+  },
+] satisfies ReadonlyArray<{
+  name: string;
+  action: (
+    service: BootService.BootService["Service"],
+    commands: string[],
+  ) => Effect.Effect<unknown, BootService.BootServiceError>;
+  expected: string;
+}>;
+
+it.layer(NodeServices.layer)("boot service activation fence", (it) => {
+  it.effect.each(
+    activationOperations.flatMap((operation) =>
+      (
+        [
+          { scenario: "open", enforced: true, hold: null, queuedRuns: 0, reason: "open" },
+          {
+            scenario: "expired",
+            enforced: true,
+            hold: { state: "stale" },
+            queuedRuns: 0,
+            reason: "stale",
+          },
+          {
+            scenario: "unreadable",
+            enforced: true,
+            hold: { state: "unreadable" },
+            queuedRuns: 0,
+            reason: "unreadable",
+          },
+          {
+            scenario: "newly queued work",
+            enforced: true,
+            hold: { state: "closed" },
+            queuedRuns: 1,
+            reason: "protected-work",
+          },
+          {
+            scenario: "closed and quiet",
+            enforced: true,
+            hold: { state: "closed" },
+            queuedRuns: 0,
+            reason: null,
+          },
+          { scenario: "unenforced", enforced: false, hold: null, queuedRuns: 1, reason: null },
+        ] as const
+      ).map((testCase) => ({ ...operation, ...testCase })),
+    ),
+  )(
+    "$name on an installed service with $scenario",
+    ({ action, expected, enforced, hold, queuedRuns, reason }) =>
+      Effect.gen(function* () {
+        const { service, makeService, fs, statePath, baseDir, commands, control } =
+          yield* makeHarness();
+        const { unitPath } = yield* service.install();
+        const unit = yield* fs.readFileString(unitPath);
+        const state = yield* fs.readFileString(statePath);
+        let currentHold: LaunchFenceHold | null = { state: "closed" };
+        let workQueued = 0;
+        const guard = ActivationGuard.layerInProcess.pipe(
+          Layer.provide(
+            Layer.succeed(LaunchFence.LaunchFence, {
+              enforced,
+              read: Effect.sync(() => currentHold),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(RestartGuard.RestartGuard, {
+              ...RestartGuard.idle,
+              protectedWork: RestartGuard.idle.protectedWork.pipe(
+                Effect.map((idle) => ({ ...idle, queuedRuns: workQueued })),
+              ),
+            }),
+          ),
+        );
+        const guardedService = yield* makeService(undefined, "1.2.4").pipe(Effect.provide(guard));
+        yield* ActivationGuard.checkForHome(baseDir).pipe(Effect.provide(guard));
+        currentHold = hold;
+        workQueued = queuedRuns;
+        commands.length = 0;
+
+        if (reason !== null) {
+          expect(yield* action(guardedService, commands).pipe(Effect.flip)).toMatchObject({
+            _tag: "ActivationRefusedError",
+            reason,
+          });
+          expect(
+            commands.filter((command) =>
+              /stop |restart |daemon-reload|systemd-run|maintenance operation/.test(command),
+            ),
+          ).toEqual([]);
+          expect(yield* fs.readFileString(unitPath)).toBe(unit);
+          expect(yield* fs.readFileString(statePath)).toBe(state);
+          expect(control.active).toBe(true);
+          return;
+        }
+        yield* action(guardedService, commands);
+        if (expected === "t3code.service") {
+          expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe(
+            "1.2.4",
+          );
+        } else {
+          expect(commands.find((command) => command.includes(expected))).toContain(expected);
+        }
+      }),
+  );
+
+  it.effect(
+    "allows a new deferred install with an open fence but refuses a new install that starts",
+    () =>
+      Effect.gen(function* () {
+        const { makeService, fs, statePath, commands } = yield* makeHarness();
+        const service = yield* makeService().pipe(
+          Effect.provide(ActivationGuard.layerInProcess),
+          Effect.provideService(LaunchFence.LaunchFence, {
+            enforced: true,
+            read: Effect.succeed(null),
+          }),
+          Effect.provideService(RestartGuard.RestartGuard, RestartGuard.idle),
+        );
+        expect(yield* service.install().pipe(Effect.flip)).toMatchObject({ reason: "open" });
+        expect(yield* fs.exists(statePath)).toBe(false);
+        const plan = yield* service.install({ start: false });
+        expect(yield* fs.exists(plan.unitPath)).toBe(true);
+        expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.3");
+        expect(commands).not.toContain("systemctl --user restart t3code.service");
+      }),
+  );
+
+  it.effect.each([
+    { name: "open", restoredHold: null },
+    { name: "expired", restoredHold: { state: "stale" } },
+    { name: "unreadable", restoredHold: { state: "unreadable" } },
+    { name: "closed", restoredHold: { state: "closed" } },
+  ] as const)("restores after a failed operation when the fence is $name", ({ restoredHold }) =>
+    Effect.gen(function* () {
+      const { service, makeService, commands, control } = yield* makeHarness();
+      yield* service.install();
+      let hold: LaunchFenceHold | null = { state: "closed" };
+      const guardedService = yield* makeService().pipe(
+        Effect.provide(ActivationGuard.layerInProcess),
+        Effect.provideService(LaunchFence.LaunchFence, {
+          enforced: true,
+          read: Effect.sync(() => hold),
+        }),
+        Effect.provideService(RestartGuard.RestartGuard, RestartGuard.idle),
+      );
+      commands.length = 0;
+      const error = yield* guardedService
+        .withStopped(
+          Effect.failSync(() => {
+            hold = restoredHold;
+            return control.active ? "operation ran before stop" : "update failed";
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(error).toBe("update failed");
+      expect(commands.slice(-3)).toEqual([
+        "systemctl --user stop t3code.service",
+        "systemctl --user reset-failed t3code.service",
+        "systemctl --user restart t3code.service",
+      ]);
+      expect(control.active).toBe(true);
+    }),
+  );
+
+  it.effect("checks again when work arrives during install preparation", () =>
+    Effect.gen(function* () {
+      const { service, makeService, fs, statePath, commands, control } = yield* makeHarness();
+      const { unitPath } = yield* service.install();
+      const originalUnit = yield* fs.readFileString(unitPath);
+      const originalState = yield* fs.readFileString(statePath);
+      const idle = yield* RestartGuard.idle.protectedWork;
+      let work = idle;
+      const guardedService = yield* makeService(undefined, "1.2.4").pipe(
+        Effect.provide(ActivationGuard.layerInProcess),
+        Effect.provideService(LaunchFence.LaunchFence, {
+          enforced: true,
+          read: Effect.succeed({ state: "closed" } as const),
+        }),
+        Effect.provideService(RestartGuard.RestartGuard, {
+          ...RestartGuard.idle,
+          protectedWork: Effect.sync(() => work),
+        }),
+      );
+      control.beforeNextCommand = Effect.sync(() => {
+        work = { ...idle, owedWakes: 1 };
+      });
+      commands.length = 0;
+      expect(yield* guardedService.install().pipe(Effect.flip)).toMatchObject({
+        reason: "protected-work",
+      });
+      expect(commands).not.toContain("systemctl --user stop t3code.service");
+      expect(yield* fs.readFileString(unitPath)).toBe(originalUnit);
+      expect(yield* fs.readFileString(statePath)).toBe(originalState);
+    }),
+  );
+
+  it.effect(
+    "restarts the previously selected service after a failed install even if the fence opens",
+    () =>
+      Effect.gen(function* () {
+        const { service, makeService, fs, statePath, commands, control } = yield* makeHarness();
+        const { unitPath } = yield* service.install();
+        const originalUnit = yield* fs.readFileString(unitPath);
+        let hold: LaunchFenceHold | null = { state: "closed" };
+        const guardedService = yield* makeService(undefined, "1.2.4").pipe(
+          Effect.provide(ActivationGuard.layerInProcess),
+          Effect.provideService(LaunchFence.LaunchFence, {
+            enforced: true,
+            read: Effect.sync(() => hold),
+          }),
+          Effect.provideService(RestartGuard.RestartGuard, RestartGuard.idle),
+        );
+        control.onStop = Effect.sync(() => {
+          hold = null;
+        });
+        control.stateAfterStop = JSON.stringify({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.3",
+          update: {
+            id: "pending",
+            fromVersion: "1.2.3",
+            targetVersion: "1.2.4",
+            dbPath: "/scratch/state.sqlite",
+            status: "pending",
+          },
+        });
+        commands.length = 0;
+
+        expect(yield* guardedService.install().pipe(Effect.flip)).toMatchObject({
+          _tag: "BootServiceUpdatePendingError",
+        });
+        expect(commands.slice(-3)).toEqual([
+          "systemctl --user stop t3code.service",
+          "systemctl --user reset-failed t3code.service",
+          "systemctl --user restart t3code.service",
+        ]);
+        expect(control.active).toBe(true);
+        expect(yield* fs.readFileString(unitPath)).toBe(originalUnit);
+        expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.3");
+      }),
+  );
+});
 
 it.layer(NodeServices.layer)("boot service install", (it) => {
   it.effect.each([

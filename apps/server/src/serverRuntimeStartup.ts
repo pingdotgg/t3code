@@ -23,6 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -32,7 +33,10 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { flushCompileCache } from "./compileCache.ts";
+import * as RestartGuard from "./dispatchPair/RestartGuard.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as FenceReleaseRecovery from "./launchFence/FenceReleaseRecovery.ts";
+import { LaunchFence } from "./launchFence/LaunchFence.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -444,6 +448,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const legacyV1ThreadImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const providerRuntimeRecovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const fence = yield* LaunchFence;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const agentAwarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
@@ -540,10 +545,20 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ),
+      // Process-loss reconciliation retires stale effects before the worker can claim them.
       recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
-        orchestrator.recoverDelegatedTasks,
+        Effect.gen(function* () {
+          const initiallyHeld = (yield* fence.read) !== null;
+          if (!initiallyHeld) yield* orchestrator.recoverDelegatedTasks;
+          yield* FenceReleaseRecovery.start({
+            initiallyHeld,
+            recover: orchestrator.recoverDelegatedTasks.pipe(
+              Effect.andThen(orchestrator.resumeQueuedRuns.pipe(Effect.ignore)),
+            ),
+          });
+        }),
       ),
       startEffectWorker: runStartupPhase(
         "orchestration-v2.effect-worker.start",
@@ -564,6 +579,18 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ).pipe(Effect.map((targets): AutoBootstrapWelcomeTargets => targets)),
     });
     yield* Effect.logInfo("V2 orchestration recovery completed", recovery);
+    if (launcher.managed) {
+      const guard = yield* Effect.serviceOption(RestartGuard.RestartGuard);
+      yield* forkParked(
+        ServiceLauncherClient.respondToServiceLauncherUpdates({
+          checkQuiet: () =>
+            Option.match(guard, {
+              onNone: () => Effect.succeed(false),
+              onSome: ({ protectedWork }) => Effect.map(protectedWork, RestartGuard.isQuiet),
+            }),
+        }),
+      );
+    }
     // Runs after activation: the status check fetches every enabled project's
     // remote, and awaiting it here held command readiness for that long.
     const projectStore = yield* ProjectStore.ProjectStoreV2;

@@ -51,6 +51,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -508,6 +509,12 @@ export const layer = Layer.effect(
     const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
+    const launchFence = yield* LaunchFence.LaunchFence;
+    const refuseFencedLaunch = LaunchFence.refuseLaunch.pipe(
+      Effect.provideService(LaunchFence.LaunchFence, launchFence),
+    );
+    let fenceWasHeld = false;
+    let lastFenceRelease: DateTime.DateTime | undefined;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const runHandlers = yield* Ref.make<
@@ -1028,6 +1035,11 @@ export const layer = Layer.effect(
           },
     ) {
       const { trigger } = input;
+      if (trigger === "manual") {
+        yield* refuseFencedLaunch.pipe(
+          Effect.mapError((cause) => taskError(cause.message, { taskId: task.id, cause })),
+        );
+      }
       const webhook = input.trigger === "webhook" ? input : undefined;
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1067,6 +1079,10 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        if (trigger === "scheduled" && (yield* launchFence.read) !== null) {
+          fenceWasHeld = true;
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         const registration =
           trigger === "webhook" ? undefined : (yield* Ref.get(runHandlers)).get(active.id);
         // An earlier task can hold the poll past the grace period before a handler starts.
@@ -1075,7 +1091,12 @@ export const layer = Layer.effect(
         const missedAt =
           input.trigger === "scheduled" &&
           Option.isSome(parsedNextRunAt) &&
-          isMissedFixedTimeRun(active.schedule, parsedNextRunAt.value, checkedAt)
+          isMissedFixedTimeRun(
+            active.schedule,
+            // Time spent behind the fence does not count toward the missed-run grace.
+            DateTime.max(parsedNextRunAt.value, lastFenceRelease ?? parsedNextRunAt.value),
+            checkedAt,
+          )
             ? checkedAt
             : null;
         if (missedAt !== null && registration === undefined) {
@@ -1393,7 +1414,15 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
+        if ((yield* launchFence.read) !== null) {
+          fenceWasHeld = true;
+          return;
+        }
         const now = yield* localNow;
+        if (fenceWasHeld) {
+          lastFenceRelease = now;
+          fenceWasHeld = false;
+        }
         const nowMs = DateTime.toEpochMillis(now);
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
@@ -2299,6 +2328,10 @@ export const layer = Layer.effect(
             );
       const observe = (outcome: WebhookDeliveryOutcome) =>
         observeDelivery(request, outcome, receivedAt, now);
+      if ((yield* launchFence.read) !== null) {
+        yield* observe("rate_limited");
+        return { _tag: "rate_limited" as const, outcome: "rate_limited" as const };
+      }
       const deliveryId = ScheduledTaskWebhookDeliveryId.make(
         request.relayDeliveryId === undefined
           ? `delivery:${yield* random
@@ -2618,7 +2651,11 @@ export const layer = Layer.effect(
           }
           yield* observe("accepted");
           const permit = yield* webhookPermit(task.id);
-          yield* runWebhookDelivery(task, deliveryId, rendered.prompt).pipe(
+          yield* Effect.gen(function* () {
+            // This delivery already owns its relay claim and can wait behind an active run.
+            while ((yield* launchFence.read) !== null) yield* Effect.sleep("5 seconds");
+            yield* runWebhookDelivery(task, deliveryId, rendered.prompt);
+          }).pipe(
             permit.withPermits(1),
             Effect.ensuring(release),
             // A relay-delivered webhook is traced to the relay; the run it starts is local work
@@ -2648,6 +2685,7 @@ export const layer = Layer.effect(
     })(function* () {
       const now = DateTime.toEpochMillis(yield* localNow);
       if (yield* pendingWebhooks.isIdle(now)) return;
+      if ((yield* launchFence.read) !== null) return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;
       const tasks = yield* sql<{ task_id: ScheduledTaskId }>`
@@ -2667,6 +2705,7 @@ export const layer = Layer.effect(
           // Other tasks remain independent and ticks never reload an active task's payloads.
           const dispatch = Effect.gen(function* () {
             while (true) {
+              if ((yield* launchFence.read) !== null) return;
               const [entry] = yield* sql<{
                 delivery_id: string;
                 task_json: string;

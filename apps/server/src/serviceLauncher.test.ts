@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -36,6 +37,8 @@ import {
 } from "./serviceLauncher.ts";
 import {
   compareExactServiceVersions,
+  decodeServiceLauncherContext,
+  decodeServiceLauncherParentMessage,
   decodeServiceState,
   isExactServiceVersion,
   decodeServiceUnit,
@@ -1773,6 +1776,420 @@ if (context.update?.status === "pending") {
         } finally {
           restored.close();
         }
+      }),
+  );
+
+  const launchFenceFixture = (options: {
+    readonly initialFence: "closed" | "open" | "expired" | "unreadable";
+    readonly enforcement?: "false" | "true" | undefined;
+    readonly interruptedRequest?: boolean;
+    readonly expiresAt?: string;
+  }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launch-fence-" });
+      const runtimeDir = path.join(root, "runtime");
+      const statePath = path.join(runtimeDir, "service-state.json");
+      const backupDir = path.join(runtimeDir, "db-backup");
+      const dbPath = path.join(root, "state.sqlite");
+      const fenceDir = path.join(root, "operator-fence");
+      const fencePath = path.join(fenceDir, "service-test.json");
+      const setFence = (state: typeof options.initialFence) => {
+        if (state === "open") return fs.remove(fencePath, { force: true });
+        return fs.writeFileString(
+          fencePath,
+          state === "unreadable"
+            ? "{"
+            : JSON.stringify({
+                v: 1,
+                account: "service-test",
+                id: "service-test-fence",
+                operator: "operator",
+                reason: "service update",
+                closed_at: "2020-01-01T00:00:00Z",
+                expires_at:
+                  state === "expired"
+                    ? "2026-01-01T00:00:00Z"
+                    : (options.expiresAt ?? "2100-01-01T00:00:00Z"),
+                token_sha256: "a".repeat(64),
+              }),
+        );
+      };
+      yield* fs.makeDirectory(fenceDir);
+      yield* setFence(options.initialFence);
+      {
+        using seed = new NodeSqlite.DatabaseSync(dbPath);
+        seed.exec(
+          "PRAGMA journal_mode = WAL; CREATE TABLE work (item TEXT); INSERT INTO work VALUES ('owed');",
+        );
+      }
+
+      const childSource = `
+import { DatabaseSync } from "node:sqlite";
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+const db = new DatabaseSync(${JSON.stringify(dbPath)});
+db.exec("PRAGMA user_version = 1");
+if (context.update?.status === "pending") db.exec("UPDATE work SET item = 'changed by trial'");
+process.on("message", (message) => {
+  switch (message.type) {
+    case "request": process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: ${JSON.stringify(dbPath)} }); break;
+    case "report":
+      process.send(message.report);
+      process.send({ type: "report-sent" });
+      break;
+    case "prepare": process.send({ type: "prepared", updateId: context.update.id }); break;
+    case "ping": process.send({ type: "pong", pid: process.pid }); break;
+    case "fail": process.exit(1); break;
+    case "stop": db.close(); process.exit(0); break;
+    default: process.send(message);
+  }
+});
+process.send({ type: "ready", context });
+`;
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(fs, path, path.join(runtimeDir, "versions", version), childSource);
+      }
+      const initialState = {
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.0.0",
+        ...(options.interruptedRequest
+          ? {
+              update: {
+                id: "interrupted",
+                fromVersion: "1.0.0",
+                targetVersion: "1.1.0",
+                dbPath,
+                status: "pending",
+                awaitingQuietCheck: true,
+              },
+            }
+          : {}),
+      };
+      yield* fs.writeFileString(statePath, JSON.stringify(initialState));
+
+      type Observation = {
+        readonly type: string;
+        readonly checkId?: string;
+        readonly updateId?: string;
+        readonly reason?: string;
+        readonly pid?: number;
+        readonly context?: unknown;
+      };
+      const messages = new Map<string, ReturnType<typeof Promise.withResolvers<Observation>>>();
+      const next = (type: string) => {
+        let entry = messages.get(type);
+        if (entry === undefined) {
+          entry = Promise.withResolvers<Observation>();
+          messages.set(type, entry);
+        }
+        return entry;
+      };
+      const children: NodeChildProcess.ChildProcess[] = [];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          vi.useFakeTimers({
+            now: DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-01T00:00:00Z")),
+            toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
+          });
+          spawnHook.current = (child) => {
+            children.push(child);
+            child.on("message", (message: Observation) => next(message.type).resolve(message));
+          };
+        }),
+        () =>
+          Effect.sync(() => {
+            spawnHook.current = undefined;
+            vi.useRealTimers();
+          }),
+      );
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          environment: {
+            ...process.env,
+            DP_FENCE_DIR: fenceDir,
+            DP_FENCE_ACCOUNT: "service-test",
+            T3CODE_LAUNCH_FENCE_ENFORCE: options.enforcement,
+          },
+          backupSpaceProbe: { canClone: async () => false, readFreeBytes: async () => 1024 ** 4 },
+          stopChildOverIpc: true,
+        },
+      );
+      const running = launcher.run();
+      void running.catch(() => undefined);
+      yield* Effect.addFinalizer(() => Effect.promise(() => launcher.stop("SIGTERM")));
+      const observe = (...types: string[]) =>
+        Effect.promise(async () => {
+          const message = await Promise.race([
+            ...types.map((type) => next(type).promise),
+            running.then(() =>
+              Promise.reject(new Error(`Launcher stopped while waiting for ${types.join(", ")}`)),
+            ),
+          ]);
+          for (const type of types) messages.delete(type);
+          return message;
+        });
+      const ready = yield* observe("ready");
+      const active = children[0]!;
+      const request = () => Effect.sync(() => active.send({ type: "request" }));
+      const accepted = () =>
+        Effect.gen(function* () {
+          const reply = yield* observe("update-accepted", "update-rejected");
+          assert.equal(reply.type, "update-accepted", reply.reason);
+          return reply;
+        });
+      const report = (checkId: unknown, quiet: unknown) =>
+        Effect.gen(function* () {
+          active.send({ type: "report", report: { type: "quiet-report", checkId, quiet } });
+          yield* observe("report-sent");
+        });
+      const advance = (ms: number) => Effect.promise(() => vi.advanceTimersByTimeAsync(ms));
+      const state = Effect.promise(() => readServiceState(statePath));
+      const work = () => {
+        using db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        return db.prepare("SELECT item FROM work").get()?.item;
+      };
+      const assertOldChildRunning = () =>
+        Effect.gen(function* () {
+          active.send({ type: "ping" });
+          assert.equal((yield* observe("pong")).pid, active.pid);
+          assert.deepEqual(children, [active]);
+          assert.equal(work(), "owed");
+          assert.deepEqual(yield* state, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+          });
+        });
+      return {
+        fs,
+        runtimeDir,
+        statePath,
+        backupDir,
+        setFence,
+        state,
+        ready,
+        active,
+        children,
+        observe,
+        accepted,
+        request,
+        report,
+        advance,
+        work,
+        assertOldChildRunning,
+        running,
+      };
+    });
+
+  it.effect.each([
+    ["open", "no fence is held"],
+    ["expired", "the fence has expired"],
+    ["unreadable", "the fence record cannot be read"],
+  ] as const)(
+    "rejects an enforced request with a %s fence before touching disk",
+    ([initialFence, reason]) =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({ initialFence, enforcement: "true" });
+        const before = yield* fixture.fs.readFileString(fixture.statePath);
+        const runtimeEntries = (yield* fixture.fs.readDirectory(fixture.runtimeDir)).sort();
+        yield* fixture.request();
+        const reply = yield* fixture.observe("update-rejected", "update-accepted");
+        assert.equal(reply.type, "update-rejected");
+        assert.include(reply.reason, reason);
+        assert.equal(yield* fixture.fs.readFileString(fixture.statePath), before);
+        assert.deepEqual(
+          (yield* fixture.fs.readDirectory(fixture.runtimeDir)).sort(),
+          runtimeEntries,
+        );
+        yield* fixture.assertOldChildRunning();
+      }),
+  );
+
+  it.effect.each([
+    ["open", "no fence is held"],
+    ["expired", "the fence has expired"],
+    ["unreadable", "the fence record cannot be read"],
+  ] as const)(
+    "aborts an accepted update when the fence becomes %s during the handoff",
+    ([nextFence, reason]) =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({
+          initialFence: "closed",
+          enforcement: "true",
+          ...(nextFence === "expired" ? { expiresAt: "2026-01-01T00:00:02Z" } : {}),
+        });
+        yield* fixture.request();
+        const { updateId } = yield* fixture.accepted();
+        assert.isNotEmpty(updateId);
+        assert.isDefined(updateId);
+        assert.deepInclude((yield* fixture.state).update, { id: updateId, status: "pending" });
+        if (nextFence !== "expired") yield* fixture.setFence(nextFence);
+        yield* fixture.advance(2_000);
+        const aborted = yield* fixture.observe("update-aborted", "quiet-check", "ready");
+        assert.equal(aborted.type, "update-aborted");
+        assert.equal(aborted.updateId, updateId);
+        assert.include(aborted.reason, reason);
+        assert.deepEqual(yield* fixture.fs.readDirectory(fixture.backupDir), []);
+        yield* fixture.assertOldChildRunning();
+      }),
+  );
+
+  it.effect.each([
+    "busy",
+    "missing",
+    "at deadline",
+    "late",
+    "wrong id",
+    "malformed",
+    "released during check",
+  ] as const)(
+    "keeps the original child and discards the online backup after a %s quiet check",
+    (scenario) =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({ initialFence: "closed", enforcement: "true" });
+        yield* fixture.request();
+        const { updateId } = yield* fixture.accepted();
+        yield* fixture.advance(2_000);
+        const { checkId } = yield* fixture.observe("quiet-check");
+        assert.isNotEmpty(checkId);
+        assert.deepEqual(yield* fixture.fs.readDirectory(fixture.backupDir), [
+          `${updateId}.staging`,
+        ]);
+        let reason = "within five seconds";
+        if (scenario === "busy") {
+          yield* fixture.report(checkId, false);
+          reason = "not quiet";
+        } else if (scenario === "released during check") {
+          yield* fixture.setFence("open");
+          yield* fixture.report(checkId, true);
+          reason = "no fence is held";
+        } else {
+          if (scenario === "wrong id") yield* fixture.report("another-check", true);
+          if (scenario === "malformed") yield* fixture.report(checkId, "true");
+          if (scenario === "at deadline" || scenario === "late") {
+            const delay = scenario === "at deadline" ? 5_000 : 5_001;
+            using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + delay);
+            yield* fixture.report(checkId, true);
+          }
+          yield* fixture.advance(5_000);
+        }
+        const aborted = yield* fixture.observe("update-aborted", "ready");
+        assert.equal(aborted.type, "update-aborted");
+        assert.equal(aborted.updateId, updateId);
+        assert.include(aborted.reason, reason);
+        assert.deepEqual<unknown>(decodeServiceLauncherParentMessage(aborted), aborted);
+        assert.deepEqual(yield* fixture.fs.readDirectory(fixture.backupDir), []);
+        yield* fixture.assertOldChildRunning();
+      }),
+  );
+
+  it.effect(
+    "accepts a valid fence and switches on a matching quiet report just before the deadline",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({ initialFence: "closed", enforcement: "true" });
+        assert.deepInclude(fixture.ready.context, {
+          childVersion: "1.0.0",
+          supportsQuietCheck: true,
+        });
+        assert.deepInclude(decodeServiceLauncherContext(JSON.stringify(fixture.ready.context)), {
+          supportsQuietCheck: true,
+        });
+        assert.deepEqual(decodeServiceLauncherContext('{"protocol":3,"childVersion":"1.0.0"}'), {
+          protocol: 3,
+          childVersion: "1.0.0",
+        });
+        yield* fixture.request();
+        const { updateId } = yield* fixture.accepted();
+        yield* fixture.request();
+        assert.include((yield* fixture.observe("update-rejected")).reason, "already pending");
+        yield* fixture.advance(2_000);
+        const check = yield* fixture.observe("quiet-check");
+        const { checkId } = check;
+        assert.deepEqual<unknown>(decodeServiceLauncherParentMessage(check), check);
+        yield* fixture.advance(4_999);
+        yield* fixture.report(checkId, true);
+        assert.deepInclude((yield* fixture.observe("ready")).context, { childVersion: "1.1.0" });
+        fixture.children[1]!.send({ type: "prepare" });
+        assert.equal((yield* fixture.observe("committed")).updateId, updateId);
+        assert.equal((yield* fixture.state).activeVersion, "1.1.0");
+      }),
+  );
+
+  it.effect.each(["closed", "expired", "open"] as const)(
+    "restores the previous executable and database after a failed trial with the fence %s",
+    (nextFence) =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({ initialFence: "closed", enforcement: "true" });
+        yield* fixture.request();
+        const { updateId } = yield* fixture.accepted();
+        yield* fixture.advance(2_000);
+        const { checkId } = yield* fixture.observe("quiet-check");
+        yield* fixture.report(checkId, true);
+        assert.deepInclude((yield* fixture.observe("ready")).context, { childVersion: "1.1.0" });
+        assert.equal(fixture.work(), "changed by trial");
+        assert.isDefined(updateId);
+        yield* fixture.setFence(nextFence);
+        fixture.children[1]!.send({ type: "fail" });
+        assert.deepInclude((yield* fixture.observe("ready")).context, { childVersion: "1.0.0" });
+        assert.equal(fixture.work(), "owed");
+        assert.deepInclude((yield* fixture.state).update, { id: updateId, status: "rolled-back" });
+        assert.deepEqual(yield* fixture.fs.readDirectory(fixture.backupDir), []);
+      }),
+  );
+
+  it.effect.each([
+    [undefined, "open"],
+    ["false", "unreadable"],
+  ] as const)(
+    "switches without a quiet report when enforcement is %s and the fence is %s",
+    ([enforcement, initialFence]) =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({ initialFence, enforcement });
+        yield* fixture.request();
+        const { updateId } = yield* fixture.accepted();
+        yield* fixture.advance(2_000);
+        assert.deepInclude((yield* fixture.observe("ready", "quiet-check")).context, {
+          childVersion: "1.1.0",
+        });
+        fixture.children[1]!.send({ type: "prepare" });
+        assert.equal((yield* fixture.observe("committed")).updateId, updateId);
+      }),
+  );
+
+  it.effect(
+    "recovers the previous runtime after an interruption before the final quiet check",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({
+          initialFence: "open",
+          enforcement: "true",
+          interruptedRequest: true,
+        });
+        assert.deepInclude(fixture.ready.context, { childVersion: "1.0.0" });
+        yield* fixture.assertOldChildRunning();
+      }),
+  );
+
+  it.effect(
+    "preserves the old selection when the active child exits before the final quiet check",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* launchFenceFixture({ initialFence: "closed", enforcement: "true" });
+        yield* fixture.request();
+        yield* fixture.accepted();
+        fixture.active.send({ type: "fail" });
+        yield* Effect.promise(() =>
+          expect(fixture.running).rejects.toThrow("Active child exited unexpectedly (1)"),
+        );
+        assert.deepEqual(yield* fixture.state, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        });
+        assert.equal(fixture.children.length, 1);
+        assert.equal(fixture.work(), "owed");
       }),
   );
 

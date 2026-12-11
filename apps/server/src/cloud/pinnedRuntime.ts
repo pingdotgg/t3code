@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -26,7 +27,9 @@ import {
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readServiceEnvironment } from "../serviceLauncher.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { isExactServiceVersion, parseServiceState, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
 
@@ -955,7 +958,9 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
   readonly baseDir: string;
   readonly keep: ReadonlyArray<string>;
   readonly references: ReadonlyArray<string>;
+  readonly pruningAllowed: Effect.Effect<boolean>;
 }) {
+  if (!(yield* input.pruningAllowed)) return new Set<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
@@ -1053,9 +1058,15 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     const target = path.join(versionsDir, `${PINNED_RUNTIME_PRUNED_PREFIX}${version}`);
     // Renaming first means an interrupted removal never leaves a partial tree that still carries
     // its sentinel and would pass for a complete install.
+    if (!(yield* input.pruningAllowed)) break;
     yield* fs.remove(target, { recursive: true, force: true }).pipe(
-      Effect.andThen(fs.rename(versionDir, target)),
-      Effect.andThen(Effect.sync(() => pruned.add(target))),
+      Effect.andThen(
+        Effect.gen(function* () {
+          if (!(yield* input.pruningAllowed)) return;
+          yield* fs.rename(versionDir, target);
+          pruned.add(target);
+        }),
+      ),
       Effect.catch((cause) =>
         Effect.logWarning("Could not remove an unused t3 runtime.", { version, cause }),
       ),
@@ -1076,12 +1087,34 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Standalone CLI calls can prune before constructing server layers.
+  let fence = Context.getOrUndefined(yield* Effect.context(), LaunchFence.LaunchFence);
+  if (fence === undefined) {
+    const inherited = yield* HostProcess.Environment;
+    const environment = yield* Effect.promise(() =>
+      readServiceEnvironment(input.baseDir, inherited).catch(() => undefined),
+    );
+    if (environment === undefined) {
+      yield* Effect.logWarning("Could not read the service environment for runtime pruning.", {
+        baseDir: input.baseDir,
+      });
+      return [];
+    }
+    fence = yield* LaunchFence.resolveLocation.pipe(
+      Effect.provideService(HostProcess.Environment, environment),
+      Effect.flatMap(LaunchFence.make),
+    );
+  }
+  const pruningAllowed = fence.enforced
+    ? Effect.map(fence.read, (hold) => hold === null)
+    : Effect.succeed(true);
   // Only selection and the renames race an install; deleting renamed trees can take a while.
   const pruned = yield* pinnedRuntimeInstallLock.withPermit(
-    selectUnusedRuntimes({ ...input, references: input.references ?? [] }),
+    selectUnusedRuntimes({ ...input, references: input.references ?? [], pruningAllowed }),
   );
   const removed: Array<string> = [];
   for (const target of pruned) {
+    if (!(yield* pruningAllowed)) break;
     const name = path.basename(target);
     yield* fs.remove(target, { recursive: true, force: true }).pipe(
       Effect.andThen(

@@ -31,6 +31,7 @@ import {
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  LaunchFenceHeldError,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -244,6 +245,7 @@ import {
   unsettledByNewWork,
 } from "./ExternalHistory.ts";
 import { ExternalSessionHolds, externalSessionHeldMessage } from "./ExternalSessionHolds.ts";
+import { LaunchFence, readForLaunch, refuseLaunch } from "../launchFence/LaunchFence.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -470,6 +472,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSessionHeldExternallyError,
+  LaunchFenceHeldError,
   OrchestratorThreadDeletedError,
   OrchestratorThreadRunActiveError,
 ]);
@@ -1775,6 +1778,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const externalSessionHolds = yield* ExternalSessionHolds;
+  const launchFence = yield* LaunchFence;
+  const refuseFencedLaunch = refuseLaunch.pipe(Effect.provideService(LaunchFence, launchFence));
+  const readFenceForLaunch = readForLaunch.pipe(Effect.provideService(LaunchFence, launchFence));
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
@@ -2758,6 +2764,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
         return;
       }
+      if ((yield* readFenceForLaunch) !== null) return;
       // Failed worktree creation would run queued work in the project checkout; wait for the user.
       const failedRun = latestExecutedRun(projection.runs);
       const endedRunId = options?.latestRunEnded === true ? failedRun?.id : options?.endedRunId;
@@ -13546,39 +13553,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Run ${command.runId} is not awaiting workspace preparation.`,
         });
       }
+      const fenceHeld = (yield* readFenceForLaunch) !== null;
       const now = yield* DateTime.now;
-      const resolvedRuntimePolicy = yield* runtimePolicy
-        .resolve({ thread: projection.thread, modelSelection: state.run.modelSelection })
-        .pipe(mapDispatchError(command));
-      const checkpointScope = yield* checkpointService
-        .prepareRootRunScope({
+      const emitEvent = emit(events, command);
+      if (!fenceHeld) {
+        const resolvedRuntimePolicy = yield* runtimePolicy
+          .resolve({ thread: projection.thread, modelSelection: state.run.modelSelection })
+          .pipe(mapDispatchError(command));
+        const checkpointScope = yield* checkpointService
+          .prepareRootRunScope({
+            threadId: command.threadId,
+            runId: state.run.id,
+            rootNodeId: state.rootNode.id,
+            providerThreadId: state.providerThread.id,
+            cwd: resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
+            createdAt: now,
+          })
+          .pipe(mapDispatchError(command));
+        yield* emitEvent({
+          type: "checkpoint-scope.created",
           threadId: command.threadId,
           runId: state.run.id,
-          rootNodeId: state.rootNode.id,
-          providerThreadId: state.providerThread.id,
-          cwd: resolvedRuntimePolicy.cwd ?? projection.thread.worktreePath ?? process.cwd(),
-          createdAt: now,
-        })
-        .pipe(mapDispatchError(command));
-      const emitEvent = emit(events, command);
-      yield* emitEvent({
-        type: "checkpoint-scope.created",
-        threadId: command.threadId,
-        runId: state.run.id,
-        nodeId: state.rootNode.id,
-        providerInstanceId: state.run.providerInstanceId,
-        occurredAt: now,
-        payload: checkpointScope,
-      });
-      yield* emitEvent({
-        type: "node.updated",
-        threadId: command.threadId,
-        runId: state.run.id,
-        nodeId: state.rootNode.id,
-        providerInstanceId: state.run.providerInstanceId,
-        occurredAt: now,
-        payload: { ...state.rootNode, checkpointScopeId: checkpointScope.id },
-      });
+          nodeId: state.rootNode.id,
+          providerInstanceId: state.run.providerInstanceId,
+          occurredAt: now,
+          payload: checkpointScope,
+        });
+        yield* emitEvent({
+          type: "node.updated",
+          threadId: command.threadId,
+          runId: state.run.id,
+          nodeId: state.rootNode.id,
+          providerInstanceId: state.run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...state.rootNode, checkpointScopeId: checkpointScope.id },
+        });
+      }
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -13603,8 +13613,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: "starting" },
+        payload: fenceHeld
+          ? { ...state.run, status: "queued", queuePosition: 1 }
+          : { ...state.run, status: "starting" },
       });
+      if (fenceHeld) return;
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -17376,6 +17389,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const plan = yield* dispatchOnce(command, cascadeIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.tap((planned) => refuseExternallyHeldSession(command, planned.events)),
+      Effect.tap(({ events }) =>
+        events.some((event) => event.type === "run.created" || event.type === "run-attempt.created")
+          ? refuseFencedLaunch
+          : Effect.void,
+      ),
       Effect.filterOrFail(
         (planned) =>
           planned.events.length > 0 ||
@@ -17408,6 +17426,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSessionHeldExternallyError" ||
+            cause._tag === "LaunchFenceHeldError" ||
             cause._tag === "OrchestratorThreadRunActiveError" ||
             cause._tag === "OrchestratorThreadDeletedError"
           ) {
@@ -17560,14 +17579,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
+    const userStartedQueue = command.type === "queue.resume" || command.type === "queued-run.start";
     if (
-      command.type === "queue.resume" ||
-      command.type === "queued-run.start" ||
-      (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
+      userStartedQueue ||
+      (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined) ||
+      // Fence release recovery can finish before preparation commits its queued run.
+      (command.type === "prepared-run.release" &&
+        committed.storedEvents.some(
+          ({ event }) => event.type === "run.updated" && event.payload.status === "queued",
+        ))
     ) {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
+          userStarted: userStartedQueue,
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );

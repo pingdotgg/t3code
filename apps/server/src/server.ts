@@ -150,6 +150,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
+import * as ActivationGuard from "./launchFence/ActivationGuard.ts";
+import * as LaunchFence from "./launchFence/LaunchFence.ts";
+import * as LaunchFenceStatusHttp from "./launchFence/LaunchFenceStatusHttp.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
@@ -813,8 +816,13 @@ const layerBootServiceControl = BootServiceControl.layer.pipe(
           cliVersion: packageJson.version,
         });
       }),
-    ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(FetchHttpClient.layer)),
+    ).pipe(
+      Layer.provide(ActivationGuard.layerInProcess),
+      Layer.provide(ProcessRunner.layer),
+      Layer.provide(FetchHttpClient.layer),
+    ),
   ),
+  Layer.provide(layerDispatchPair),
 );
 
 const layerClaudeSessionRegistry = ClaudeSessionRegistry.layer.pipe(
@@ -1026,6 +1034,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
       Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
       Layer.provide(CloudHttp.layer),
+      Layer.provide(LaunchFenceStatusHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
       Layer.provide(ProjectHttp.layer),
@@ -1572,6 +1581,7 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provide(layerActivation),
+      Layer.provide(LaunchFence.layer),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
       ),

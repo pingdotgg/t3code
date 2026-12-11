@@ -13,6 +13,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
+import { LaunchFence } from "../launchFence/LaunchFence.ts";
 import {
   increment,
   metricAttributes,
@@ -70,6 +71,13 @@ const ownsStartingRun = (request: EffectOutbox.OrchestrationEffectV2["request"])
   request.type === "provider-turn.start" ||
   request.type === "provider-turn.restart" ||
   (request.type === "provider-session.detach" && request.handoffRunId !== undefined);
+
+const startsProviderTurn = (type: EffectOutbox.OrchestrationEffectRequestV2["type"]) =>
+  type === "provider-turn.start" ||
+  type === "provider-turn.restart" ||
+  type === "provider-runtime.continue";
+
+const FENCE_DEFERRAL_DELAY_MS = 5_000;
 
 const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
   Cause.findErrorOption(cause).pipe(
@@ -848,6 +856,7 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
+      const launchFence = yield* LaunchFence;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
@@ -862,37 +871,39 @@ export const layerWithOptions = (
       const requeueClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
+        reschedule?: Effect.Effect<boolean, EffectOutbox.EffectOutboxError>,
       ) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
-          : outbox
-              .retry({
+          : (
+              reschedule ??
+              outbox.retry({
                 effectId: effect.id,
                 workerId,
                 error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
                 delayMs: 0,
               })
-              .pipe(
-                retryWhileLocked,
-                Effect.flatMap((requeued) =>
-                  requeued
-                    ? Effect.logWarning("Requeued effect after unexpected worker failure", {
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                      })
-                    : Effect.logWarning("Could not requeue effect after worker lost its lease", {
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                      }),
-                ),
-                Effect.catchCause((requeueCause) =>
-                  Effect.logError("Failed to requeue effect after unexpected worker failure", {
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    error: Cause.pretty(requeueCause),
-                  }),
-                ),
-              );
+            ).pipe(
+              retryWhileLocked,
+              Effect.flatMap((requeued) =>
+                requeued
+                  ? Effect.logWarning("Requeued effect after unexpected worker failure", {
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                    })
+                  : Effect.logWarning("Could not requeue effect after worker lost its lease", {
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                    }),
+              ),
+              Effect.catchCause((requeueCause) =>
+                Effect.logError("Failed to requeue effect after unexpected worker failure", {
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  error: Cause.pretty(requeueCause),
+                }),
+              ),
+            );
       const terminalizeClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
@@ -984,6 +995,24 @@ export const layerWithOptions = (
             return false;
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
+
+          if (startsProviderTurn(effect.request.type) && (yield* launchFence.read) !== null) {
+            const deferral = outbox.defer(effect, FENCE_DEFERRAL_DELAY_MS);
+            const deferred = yield* deferral.pipe(
+              retryWhileLocked,
+              Effect.onError((cause) => requeueClaim(effect, cause, deferral)),
+            );
+            if (deferred) return true;
+            if (yield* wasCancelled(effect.id)) {
+              yield* outbox.clearCancellation(effect.id);
+              return true;
+            }
+            return yield* new OrchestrationEffectWorkerError({
+              operation: "defer",
+              effectId: effect.id,
+              cause: "The worker no longer owns the effect lease.",
+            });
+          }
 
           const execution = executor
             .execute(effect, { willRetry: effect.attemptCount < maxAttempts })

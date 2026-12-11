@@ -14,6 +14,16 @@ launcher protocol unless impossible, and validate protocol compatibility during 
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.
 
+## Account launch fence
+
+The [account launch fence](../../apps/server/src/launchFence/LaunchFence.ts) lives outside the RuCode
+home so it stays closed across a restart, a trial runtime, or a database restore. A closed fence
+refuses new launches, lets running work finish, and defers owed work until the operator releases it.
+
+On an enforced profile, updates, restarts, runtime publication, and pruning require a valid closed
+fence and quiet protected work. Stale or unreadable fences still block launches. Both maintenance
+requirements apply with `force`.
+
 ## Commit boundary and database rollback
 
 1. Record the pending update durably (atomic rename + fsync) before stopping the old child.

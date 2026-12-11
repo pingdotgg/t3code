@@ -15,6 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -30,7 +31,7 @@ import {
   prunePinnedRuntimes,
   resolveLauncherPath,
 } from "./pinnedRuntime.ts";
-import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
+import { SERVICE_ENV_FILE, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 const version = "1.2.3";
 const archiveName = `t3-${version}-linux-x64.tar.gz`;
@@ -766,6 +767,139 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     for (const version of versions) yield* install(version);
     return { baseDir, versionsDir, install };
   });
+
+  it.effect.each([
+    { state: "closed", content: "valid" },
+    { state: "stale", content: "expired" },
+    { state: "unreadable", content: "malformed" },
+  ])("keeps runtimes while the fence is $state and prunes after release", ({ content }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir, versionsDir, install } = yield* setup(["1.0.0", "2.0.0"]);
+      yield* install(".pruned-0.9.0");
+      yield* install(".staging-old", "never");
+      yield* fs.utimes(path.join(versionsDir, ".staging-old"), 0, 0);
+      const fencePath = path.join(baseDir, "test-account.json");
+      yield* fs.writeFileString(
+        fencePath,
+        content === "malformed"
+          ? "{"
+          : JSON.stringify({
+              v: 1,
+              account: "test-account",
+              id: "test-fence",
+              operator: "test-operator",
+              reason: "keep the restore runtime",
+              closed_at: "1970-01-01T00:00:00Z",
+              expires_at:
+                content === "expired" ? "1970-01-02T00:00:00Z" : "1970-01-02T00:00:00.001Z",
+              token_sha256: "a".repeat(64),
+            }),
+      );
+      yield* Effect.gen(function* () {
+        const prune = prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] });
+        assert.deepEqual(yield* prune, []);
+        assert.deepEqual((yield* fs.readDirectory(versionsDir)).toSorted(), [
+          ".pruned-0.9.0",
+          ".staging-old",
+          "1.0.0",
+          "2.0.0",
+        ]);
+        yield* fs.remove(fencePath);
+        assert.deepEqual((yield* prune).toSorted(), ["0.9.0", "1.0.0"]);
+        assert.deepEqual(yield* fs.readDirectory(versionsDir), ["2.0.0"]);
+      }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, {
+          DP_FENCE_DIR: baseDir,
+          DP_FENCE_ACCOUNT: "test-account",
+          T3CODE_LAUNCH_FENCE_ENFORCE: "true",
+        }),
+      );
+    }),
+  );
+
+  it.effect("honors the enforced fence from service.env when pruning from a plain shell", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir, versionsDir } = yield* setup(["1.0.0", "2.0.0"]);
+      const fencePath = path.join(baseDir, "service-account.json");
+      yield* fs.writeFileString(fencePath, "{");
+      yield* fs.writeFileString(
+        path.join(baseDir, SERVICE_ENV_FILE),
+        [
+          `DP_FENCE_DIR=${JSON.stringify(baseDir)}`,
+          "DP_FENCE_ACCOUNT=service-account",
+          "T3CODE_LAUNCH_FENCE_ENFORCE=true",
+        ].join("\n"),
+      );
+      const prune = prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, { HOME: baseDir }),
+      );
+
+      assert.deepEqual(yield* prune, []);
+      assert.isTrue(yield* fs.exists(path.join(versionsDir, "1.0.0")));
+      yield* fs.remove(fencePath);
+      assert.deepEqual(yield* prune, ["1.0.0"]);
+    }),
+  );
+
+  it.effect("keeps the restore runtime if the fence closes during the process scan", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir, versionsDir, install } = yield* setup(["1.0.0", "2.0.0"]);
+      yield* install(".pruned-0.9.0");
+      yield* install(".staging-old", "never");
+      yield* fs.utimes(path.join(versionsDir, ".staging-old"), 0, 0);
+      let closed = false;
+      const runner = lsofRunner("p1\nftxt\nn/bin/sh\n");
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+        Effect.provideService(LaunchFence.LaunchFence, {
+          enforced: true,
+          read: Effect.sync(() => (closed ? { state: "closed" as const } : null)),
+        }),
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.sync(() => {
+              closed = true;
+            }).pipe(Effect.andThen(runner.run(input))),
+        }),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.deepEqual(removed, []);
+      assert.deepEqual((yield* fs.readDirectory(versionsDir)).toSorted(), [
+        ".pruned-0.9.0",
+        ".staging-old",
+        "1.0.0",
+        "2.0.0",
+      ]);
+    }),
+  );
+
+  it.effect("still prunes with a closed fence on an unenforced profile", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { baseDir, versionsDir } = yield* setup(["1.0.0", "2.0.0"]);
+      const removed = yield* prunePinnedRuntimes({ baseDir, keep: ["2.0.0"] }).pipe(
+        Effect.provideService(LaunchFence.LaunchFence, {
+          enforced: false,
+          read: Effect.succeed({ state: "closed" as const }),
+        }),
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p1\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.deepEqual(removed, ["1.0.0"]);
+      assert.deepEqual(yield* fs.readDirectory(versionsDir), ["2.0.0"]);
+    }),
+  );
 
   it.effect("removes only completed runtimes nothing references", () =>
     Effect.gen(function* () {

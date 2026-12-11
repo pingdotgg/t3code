@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
+import * as ActivationGuard from "../launchFence/ActivationGuard.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -766,6 +767,7 @@ export class BootServiceBaseDirUnsupportedError extends Schema.TaggedError<BootS
 }
 
 export type BootServiceError =
+  | ActivationGuard.ActivationRefusedError
   | BootServiceUnsupportedError
   | BootServiceBaseDirUnsupportedError
   | BootServiceOtherBaseDirError
@@ -831,6 +833,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   readonly cliVersion: string;
   readonly host?: BootServiceHost;
 }) {
+  const activationGuard = yield* ActivationGuard.ActivationGuard;
+  const checkActivation = ActivationGuard.checkForHome(input.baseDir).pipe(
+    Effect.provideService(ActivationGuard.ActivationGuard, activationGuard),
+  );
   const hostExecPath = yield* HostProcess.ExecutablePath;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
@@ -1344,6 +1350,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
+    if (
+      start ||
+      (yield* fs
+        .exists(unitPath)
+        .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause }))))
+    ) {
+      yield* checkActivation;
+    }
     yield* fs
       .makeDirectory(input.logsDir, { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1422,6 +1436,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       // Stopping the unit from inside it kills this process before the start.
       // A transient unit runs the same install from outside, stop first, so it
       // still serialises with a remote update the launcher may be starting.
+      yield* checkActivation;
       yield* runStep("handing the install to a transient unit", "systemd-run", [
         "--user",
         "--collect",
@@ -1447,7 +1462,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       installed && start && runningInsideService && manager.kind === "schtasks"
         ? manager.handoff
         : undefined;
-    if (installed && start && handoff === undefined) {
+    const stopsInstalledService = installed && start && handoff === undefined;
+    if (stopsInstalledService) {
+      yield* checkActivation;
       yield* stopForRestart(manager.stop);
     }
 
@@ -1494,6 +1511,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               });
             }
           }
+          if (!stopsInstalledService && (currentlyInstalled || start)) yield* checkActivation;
           yield* fs
             .makeDirectory(path.dirname(unitPath), { recursive: true })
             .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1556,9 +1574,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         cause._tag === "PlatformError" ? new BootServiceInstallError({ cause }) : cause,
       ),
       Effect.tapError(() =>
-        installed && start && handoff === undefined
-          ? runSteps(manager.restart).pipe(Effect.ignore)
-          : Effect.void,
+        stopsInstalledService ? runSteps(manager.restart).pipe(Effect.ignore) : Effect.void,
       ),
     );
     return handoff !== undefined ? { ...installedPlan, handedOff: true } : installedPlan;
@@ -1566,6 +1582,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
   const startAfterExit = Effect.fn("cloud.boot_service.start_after_exit")(function* (pid: number) {
     const manager = yield* requireManager;
+    if (manager.kind === "schtasks") return yield* new BootServiceUnsupportedError({ platform });
+    yield* checkActivation;
     const wait = `while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done;`;
     if (manager.kind === "systemd") {
       yield* runStep("scheduling the service start", "systemd-run", [
@@ -1577,15 +1595,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         "-c",
         `${wait} exec systemctl --user restart ${BOOT_SERVICE_UNIT_FILE}`,
       ]);
-    } else if (manager.kind === "launchd") {
+    } else {
       // `set -m` gives the waiter its own process group; ProcessRunner kills the shell's group when it closes.
       // The log opens before the fork: a background job that cannot open it exits while the shell reports success.
       yield* runStep("scheduling the launch agent start", "/bin/sh", [
         "-c",
         `set -m; exec </dev/null >>${quoteShellWord(logPath)} 2>&1 || exit 1; ( trap "" HUP; ${wait} launchctl bootstrap gui/${uid} ${quoteShellWord(unitPath)} ) &`,
       ]);
-    } else {
-      return yield* new BootServiceUnsupportedError({ platform });
     }
   });
 
@@ -1618,6 +1634,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
       return "skipped" as const;
     }
+    yield* checkActivation;
     // Writes no state, and the launcher lets an update transition in flight
     // finish before the queued stop tears it down.
     if (runningInsideService && manager.handoff !== undefined) {
@@ -1671,6 +1688,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 !problems.includes("service-disabled") || !problems.includes("service-stopped"),
             )
           : yield* launchdJobLoaded;
+    yield* checkActivation;
     return yield* Effect.acquireUseRelease(
       // Require every stop before repair when restoring, so the server releases the database.
       // Otherwise stops are best-effort; launchd rejects bootout of an unloaded job.

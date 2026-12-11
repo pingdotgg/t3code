@@ -5,6 +5,8 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  LaunchFenceHeldError,
+  type LaunchFenceHold,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -15,9 +17,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as LaunchFence from "../launchFence/LaunchFence.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -185,13 +189,18 @@ const makeWorld = () => ({
     provider("claude-main", "claudeAgent", true),
     provider("codex", "codex", true),
   ],
+  providerReads: 0,
   delivery: "queued" as Delivery,
-  sendFailure: undefined as ThreadManagement.ThreadManagementError | undefined,
+  sendFailure: undefined as
+    | ThreadManagement.ThreadManagementError
+    | Orchestrator.OrchestratorV2Error
+    | undefined,
   launchFailure: false,
   launchSessionId: null as string | null,
   archiveRefused: false,
   archiveRefusalArchives: false,
   records: new Map<string, FakeRecords>(),
+  shellReads: [] as Array<string>,
   launches: [] as Array<ThreadLaunch.ThreadLaunchInput>,
   sends: [] as Array<ThreadManagement.ThreadManagementSendInput>,
   dispatches: [] as Array<OrchestrationV2ServerCommand>,
@@ -210,7 +219,11 @@ const layerFor = (world: World) =>
   layer.pipe(
     Layer.provide(
       Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: (threadId) => Effect.sync(() => world.shells.get(threadId) ?? null),
+        getThreadShell: (threadId) =>
+          Effect.sync(() => {
+            world.shellReads.push(threadId);
+            return world.shells.get(threadId) ?? null;
+          }),
         sendToThread: (input) =>
           Effect.suspend(() => {
             world.sends.push(input);
@@ -325,7 +338,10 @@ const layerFor = (world: World) =>
     ),
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.sync(() => world.providers),
+        getProviders: Effect.sync(() => {
+          world.providerReads += 1;
+          return world.providers;
+        }),
       }),
     ),
   );
@@ -352,6 +368,244 @@ const outcome = (fields: Partial<ExecutorOutcome>): ExecutorOutcome => ({
   delivery: "",
   reason: "",
   ...fields,
+});
+
+describe("IntentExecutor launch fence", () => {
+  const closed: LaunchFenceHold = { state: "closed" };
+  const heldFence = { enforced: false, read: Effect.succeed(closed) };
+
+  it.effect.each(["closed", "stale", "unreadable"] as const)(
+    "defers an unstarted launch when the fence is %s",
+    (state) =>
+      Effect.gen(function* () {
+        const world = makeWorld();
+        expect(yield* execute(world, launchIntent())).toEqual(outcome({}));
+        expect(world.launches).toEqual([]);
+        expect(world.shellReads).toEqual([threadIdOf("notes-ux.g3.1")]);
+      }).pipe(
+        Effect.provideService(LaunchFence.LaunchFence, {
+          enforced: false,
+          read: Effect.succeed({ state }),
+        }),
+      ),
+  );
+
+  it.effect.each(["", "thread-gone"])(
+    "defers before failing a launch with parent id %j while closed",
+    (parentId) =>
+      Effect.gen(function* () {
+        const world = makeWorld();
+        expect(yield* execute(world, launchIntent({ parent_thread_id: parentId }))).toEqual(
+          outcome({}),
+        );
+        expect(world.launches).toEqual([]);
+        expect(world.shellReads).toEqual([threadIdOf("notes-ux.g3.1")]);
+      }).pipe(Effect.provideService(LaunchFence.LaunchFence, heldFence)),
+  );
+
+  it.effect("defers a launch when the fence closes between the two reads", () => {
+    let reads = 0;
+    const world = makeWorld();
+    return Effect.gen(function* () {
+      expect(yield* execute(world, launchIntent())).toEqual(outcome({}));
+      expect(reads).toBe(2);
+      expect(world.shellReads).toEqual([threadIdOf("notes-ux.g3.1"), PLANNER]);
+      expect(world.launches).toEqual([]);
+    }).pipe(
+      Effect.provideService(LaunchFence.LaunchFence, {
+        enforced: false,
+        read: Effect.sync(() => {
+          reads += 1;
+          return world.providerReads === 0 ? null : closed;
+        }),
+      }),
+    );
+  });
+
+  it.effect("warns once per deferred intent across repeated passes", () => {
+    let hold: LaunchFenceHold | null = null;
+    const warnings: Array<unknown> = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+    const first = launchIntent();
+    const second = { ...first, id: "notes-ux.g3.2", seq: 2 };
+    return run(makeWorld(), (executor) =>
+      Effect.gen(function* () {
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), first)).toEqual(outcome({}));
+        expect(warnings).toHaveLength(1);
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), first)).toEqual(outcome({}));
+        expect(warnings).toHaveLength(1);
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), second)).toEqual(outcome({}));
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), second)).toEqual(outcome({}));
+        expect(warnings).toHaveLength(2);
+        expect(JSON.stringify(warnings[0])).toContain(first.id);
+        expect(JSON.stringify(warnings[1])).toContain(second.id);
+      }),
+    ).pipe(
+      Effect.provideService(LaunchFence.LaunchFence, {
+        enforced: false,
+        read: Effect.sync(() => {
+          const current = hold;
+          hold = closed;
+          return current;
+        }),
+      }),
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+  });
+
+  it.effect("starts the deferred launch with its original ids after release", () => {
+    let hold: LaunchFenceHold | null = closed;
+    const world = makeWorld();
+    const intent = launchIntent();
+    const threadId = threadIdOf("notes-ux.g3.1");
+    const messageId = messageIdOf("notes-ux.g3.1");
+    return run(world, (executor) =>
+      Effect.gen(function* () {
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), intent)).toEqual(outcome({}));
+        expect(world.launches).toEqual([]);
+
+        hold = null;
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), intent)).toEqual(
+          outcome({ stage: "accepted", threadId, messageId, delivery: "started" }),
+        );
+        expect(
+          world.launches.map((input) => [input.threadId, input.initialMessage?.messageId]),
+        ).toEqual([[threadId, messageId]]);
+      }),
+    ).pipe(
+      Effect.provideService(LaunchFence.LaunchFence, {
+        enforced: false,
+        read: Effect.sync(() => hold),
+      }),
+    );
+  });
+
+  it.effect("reports an existing seat and its first message while closed", () =>
+    Effect.gen(function* () {
+      const world = makeWorld();
+      const threadId = threadIdOf("notes-ux.g3.1");
+      const messageId = messageIdOf("notes-ux.g3.1");
+      world.shells.set(threadId, shell(threadId, "claude-main"));
+      world.shells.delete(PLANNER);
+      world.records.set(threadId, {
+        ...emptyRecords(),
+        messages: [{ id: messageId, runId: "run-1" }],
+        activeProviderThreadId: "pt-seat",
+        providerThreads: [
+          { id: "pt-seat", firstRunOrdinal: 1, nativeThreadRef: { nativeId: "sess-driver-1" } },
+        ],
+      });
+      expect(yield* execute(world, launchIntent())).toEqual(
+        outcome({
+          stage: "accepted",
+          threadId,
+          messageId,
+          delivery: "started",
+          providerSessionId: "sess-driver-1",
+        }),
+      );
+      expect(world.launches).toEqual([]);
+    }).pipe(Effect.provideService(LaunchFence.LaunchFence, heldFence)),
+  );
+
+  it.effect("defers a seat thread missing the launch message while closed", () =>
+    Effect.gen(function* () {
+      const world = makeWorld();
+      const threadId = threadIdOf("notes-ux.g3.1");
+      world.shells.set(threadId, shell(threadId, "claude-main"));
+      world.records.set(threadId, {
+        ...emptyRecords(),
+        messages: [{ id: "message-other", runId: "run-1" }],
+      });
+      expect(yield* execute(world, launchIntent())).toEqual(outcome({}));
+      expect(world.launches).toEqual([]);
+    }).pipe(Effect.provideService(LaunchFence.LaunchFence, heldFence)),
+  );
+
+  it.effect.each([
+    { intent: deliverIntent({ mode: "queue", text: "Rebase" }), threadId: DRIVER, stage: "queued" },
+    { intent: wakeIntent, threadId: SUPERVISOR, stage: "accepted" },
+    { intent: resetIntent, threadId: SUPERVISOR, stage: "queued" },
+  ] as const)("retries $intent.kind after send refusal", ({ intent, threadId, stage }) => {
+    let hold: LaunchFenceHold | null = closed;
+    const world = makeWorld();
+    const messageId = messageIdOf(intent.id);
+    world.sendFailure = new Orchestrator.OrchestratorDispatchError({
+      commandId: CommandId.make(commandIdOf(intent.id)),
+      commandType: "message.dispatch",
+      cause: new LaunchFenceHeldError({ hold }),
+    });
+    const delivery = intent.kind === "deliver" ? "queued" : "started";
+    world.delivery = delivery;
+    return run(world, (executor) =>
+      Effect.gen(function* () {
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), intent)).toEqual(outcome({}));
+        expect(world.sends.map((send) => [send.threadId, send.messageId])).toEqual([
+          [threadId, messageId],
+        ]);
+        hold = null;
+        world.sendFailure = undefined;
+        expect(yield* executor.execute(ENVIRONMENT, pairWith(), intent)).toEqual(
+          outcome({ stage, threadId, messageId, delivery }),
+        );
+        expect(world.sends.map((send) => [send.threadId, send.messageId])).toEqual([
+          [threadId, messageId],
+          [threadId, messageId],
+        ]);
+      }),
+    ).pipe(
+      Effect.provideService(LaunchFence.LaunchFence, {
+        enforced: false,
+        read: Effect.sync(() => hold),
+      }),
+    );
+  });
+
+  it.effect("cancels the pair's queued work and interrupts the seat while closed", () =>
+    Effect.gen(function* () {
+      const world = makeWorld();
+      world.records.set(DRIVER, {
+        ...emptyRecords(),
+        runs: [
+          {
+            id: "run-dp",
+            ordinal: 1,
+            status: "queued",
+            userMessageId: "message:dp-pair:dpi-b",
+            startedAt: null,
+          },
+        ],
+      });
+      expect(yield* execute(world, stopIntent)).toEqual(
+        outcome({ stage: "accepted", threadId: DRIVER }),
+      );
+      expect(world.dispatches).toEqual([
+        {
+          type: "queued-run.cancel",
+          commandId: `${commandIdOf("notes-ux.g3.10")}:cancel:run-dp`,
+          threadId: DRIVER,
+          runId: "run-dp",
+        },
+      ]);
+      expect(world.interrupts).toEqual([
+        { projectId: PROJECT, threadId: DRIVER, commandId: commandIdOf("notes-ux.g3.10") },
+      ]);
+    }).pipe(Effect.provideService(LaunchFence.LaunchFence, heldFence)),
+  );
+
+  it.effect("archives the seat while closed", () =>
+    Effect.gen(function* () {
+      const world = makeWorld();
+      expect(yield* execute(world, settleIntent)).toEqual(
+        outcome({ stage: "accepted", threadId: DRIVER }),
+      );
+      expect(world.dispatches).toEqual([
+        { type: "thread.archive", threadId: DRIVER, commandId: commandIdOf("notes-ux.g3.11") },
+      ]);
+    }).pipe(Effect.provideService(LaunchFence.LaunchFence, heldFence)),
+  );
 });
 
 describe("IntentExecutor launch", () => {

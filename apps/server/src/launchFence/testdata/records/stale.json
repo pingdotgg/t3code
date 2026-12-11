@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "account": "scratch",
+  "id": "f-abcd1234",
+  "operator": "maintenance operator",
+  "reason": "restore services",
+  "closed_at": "2026-12-10T09:00:00Z",
+  "expires_at": "2026-12-10T11:00:00Z",
+  "token_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
