@@ -2643,6 +2643,99 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect(
+    "refuses a changed selection and commits the reviewed index without rereading the file",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(cwd);
+        const path = NodePath.join(cwd, "notes.txt");
+        NodeFS.writeFileSync(path, "one\n");
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const preview = yield* git.prepareCommitContext(cwd, ["notes.txt"], {
+          includeFileVersions: true,
+          includePatch: true,
+        });
+        expect(preview?.stagedPatch).toContain("+one\n");
+        const reviewed = preview?.files ?? [];
+        expect(reviewed.map((file) => file.path)).toEqual(["notes.txt"]);
+        const input = {
+          cwd,
+          action: "commit" as const,
+          actionId: "commit-notes",
+          commitMessage: "Add notes",
+          filePaths: { reviewed },
+          allFilesListed: true,
+        };
+
+        NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "staged\n");
+        yield* runGit(cwd, ["add", "other.txt"]);
+        NodeFS.writeFileSync(path, "two\n");
+        const { manager } = yield* makeManager();
+        const error = yield* manager.runStackedAction(input).pipe(Effect.flip);
+        expect(error.message).toContain("selected files changed");
+        expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe(
+          "other.txt",
+        );
+
+        NodeFS.writeFileSync(path, "one\n");
+        const gate = {
+          matches: (args: readonly string[]) => args.includes("--raw") && args.includes("--cached"),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        const retry = yield* makeManager({ gitSpawnGate: gate });
+        const committing = yield* Effect.forkChild(retry.manager.runStackedAction(input));
+        yield* Deferred.await(gate.reached);
+        NodeFS.writeFileSync(path, "new\n");
+        yield* runGit(cwd, ["add", "notes.txt"]);
+        NodeFS.writeFileSync(path, "last\n");
+        yield* Deferred.succeed(gate.release, undefined);
+        yield* Fiber.join(committing);
+        expect((yield* runGit(cwd, ["show", "HEAD:notes.txt"])).stdout).toBe("one\n");
+        expect(NodeFS.readFileSync(path, "utf8")).toBe("last\n");
+        expect((yield* runGit(cwd, ["show", ":notes.txt"])).stdout).toBe("new\n");
+        expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe(
+          "notes.txt\nother.txt",
+        );
+      }),
+  );
+
+  it.effect("does not commit to another checkout after creating a feature branch", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      const before = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout;
+      NodeFS.writeFileSync(NodePath.join(cwd, "notes.txt"), "pending\n");
+      const { manager } = yield* makeManager();
+      const error = yield* runStackedAction(
+        manager,
+        {
+          cwd,
+          action: "commit",
+          expectedBranch: "main",
+          featureBranch: true,
+          commitMessage: "Add notes",
+          filePaths: ["notes.txt"],
+        },
+        {
+          progressReporter: {
+            publish: (event) =>
+              Effect.sync(() => {
+                if (event.kind === "phase_started" && event.phase === "commit") {
+                  NodeChildProcess.execFileSync("git", ["switch", "--quiet", "main"], { cwd });
+                }
+              }),
+          },
+        },
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain("is no longer checked out");
+      expect((yield* runGit(cwd, ["rev-parse", "main"])).stdout).toBe(before);
+      expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout.trim()).toBe("?? notes.txt");
+    }),
+  );
+
   it.effect("commits nothing when the checkout moves while the message is generated", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

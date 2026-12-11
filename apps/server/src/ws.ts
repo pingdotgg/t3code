@@ -4226,6 +4226,7 @@ export const layerWsRpc = (
                 refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
             }),
           ),
+        [WS_METHODS.gitGetCommitFiles]: (input) => gitWorkflow.getCommitFiles(input),
         [WS_METHODS.gitRunStackedAction]: (input) =>
           Stream.callback<
             GitActionProgressEvent,

@@ -4475,11 +4475,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { env, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
     ).pipe(Effect.map((names) => names.split("\0").filter(Boolean)));
 
+  // Git's raw records include both object IDs and modes. Use the same conversion and
+  // staging rules for review and commit, including clean filters, deletions and binary files.
+  const stagedFileVersions = Effect.fn("GitVcsDriver.commit.fileVersions")(function* (
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+  ) {
+    const raw = yield* runGitStdoutWithOptions(
+      "GitVcsDriver.commit.fileVersions",
+      cwd,
+      [
+        "-c",
+        "diff.relative=false",
+        "diff",
+        "--cached",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "-z",
+      ],
+      { env, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+    );
+    const records = raw.split("\0");
+    const files = [];
+    for (let i = 0; i < records.length - 1; i += 2) {
+      const entry = records[i];
+      const name = records[i + 1];
+      if (!entry?.startsWith(":") || !name || records[i + 2] === undefined) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.commit.fileVersions",
+          command: "git diff",
+          cwd,
+          detail: "Could not verify every file in the commit.",
+        });
+      }
+      files.push({ path: name, version: yield* sha256Hex(entry) });
+    }
+    return files;
+  });
+
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
     filePaths?: readonly string[],
     env?: NodeJS.ProcessEnv,
     allFilesListed = false,
+    checkedCommit = false,
   ) {
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
@@ -4487,21 +4530,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (filePaths && filePaths.length > 0) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
-      if (env) {
-        const head = yield* executeGit(
-          "GitVcsDriver.prepareCommitContext.head",
-          cwd,
-          ["rev-parse", "--verify", "--quiet", "HEAD"],
-          { allowNonZeroExit: true },
-        );
-        // Even with GIT_INDEX_FILE, reset clears the repository's merge state.
-        yield* runGit(
-          "GitVcsDriver.prepareCommitContext.readTree",
-          cwd,
-          [...config, "read-tree", ...(head.exitCode === 0 ? ["HEAD"] : ["--empty"])],
-          { env },
-        );
-      } else {
+      if (!env || checkedCommit) {
         const inProgressHeads = [
           { head: "MERGE_HEAD", operation: "merge" },
           { head: "CHERRY_PICK_HEAD", operation: "cherry-pick" },
@@ -4567,7 +4596,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--untracked-files=all",
             ]);
             if (status.split("\0").every((row) => !row || listed.has(row.slice(3)))) {
-              return yield* stageAll();
+              yield* stageAll();
+              return checkedCommit ? { ...selection, filePaths, fromStdin } : undefined;
             }
             return yield* new GitCommandError({
               operation: "GitVcsDriver.commit",
@@ -4584,6 +4614,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
+      }
+      if (env) {
+        const head = yield* executeGit(
+          "GitVcsDriver.prepareCommitContext.head",
+          cwd,
+          ["rev-parse", "--verify", "--quiet", "HEAD"],
+          { allowNonZeroExit: true },
+        );
+        // Even with GIT_INDEX_FILE, reset clears the repository's merge state.
+        yield* runGit(
+          "GitVcsDriver.prepareCommitContext.readTree",
+          cwd,
+          [...config, "read-tree", ...(head.exitCode === 0 ? ["HEAD"] : ["--empty"])],
+          { env },
+        );
+      } else {
         // A deletion already staged no longer matches git add unless we restore its index entry.
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
@@ -4778,6 +4824,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           yield* stageCommitChanges(cwd, filePaths, env);
 
+          if (options?.includeFileVersions) {
+            const files = yield* stagedFileVersions(cwd, env);
+            if (!options.includePatch) return { stagedSummary: "", stagedPatch: "", files };
+            const patch = yield* executeGit(
+              "GitVcsDriver.prepareCommitContext.review",
+              cwd,
+              [
+                "-c",
+                "diff.relative=false",
+                "diff",
+                "--cached",
+                "--no-renames",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--ignore-submodules=none",
+                "--patch",
+              ],
+              {
+                env,
+                maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
+                appendTruncationMarker: true,
+              },
+            );
+            return {
+              stagedSummary: "",
+              stagedPatch: patch.stdout,
+              truncated: patch.stdoutTruncated,
+              files,
+            };
+          }
           const stagedSummary = yield* runGitStdoutWithOptions(
             "GitVcsDriver.prepareCommitContext.stagedSummary",
             cwd,
@@ -4899,12 +4976,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "rev-parse",
         "--show-toplevel",
       ])).replace(/\n$/, "");
-      const listEntries = executeGit(
-        "GitVcsDriver.commit.snapshotIndex",
-        root,
-        ["ls-files", "--stage", "-z"],
-        { maxOutputBytes: Number.POSITIVE_INFINITY },
-      ).pipe(Effect.map((result) => indexEntriesByPath(result.stdout)));
+      const listEntries = (env?: NodeJS.ProcessEnv, paths: readonly string[] = []) =>
+        executeGit(
+          "GitVcsDriver.commit.snapshotIndex",
+          root,
+          ["ls-files", "--stage", "-z", "--", ...paths],
+          { env, maxOutputBytes: Number.POSITIVE_INFINITY },
+        ).pipe(Effect.map((result) => indexEntriesByPath(result.stdout)));
       let staged: Map<string, string> | undefined;
       const restore = Effect.acquireUseRelease(
         fileSystem.writeFile(lockPath, new Uint8Array(), { flag: "wx" }),
@@ -4914,7 +4992,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             if ((yield* readHead) !== head) return;
             if (staged !== undefined) {
               // Git unlocks the index while pre-commit runs. Keep entries others staged meanwhile.
-              const current = yield* listEntries;
+              const current = yield* listEntries();
               const records: string[] = [];
               for (const file of new Set([...staged.keys(), ...current.keys()])) {
                 const entries = current.get(file);
@@ -4938,7 +5016,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
       ).pipe(Effect.ignore({ log: true }));
       return {
-        recordStaged: listEntries.pipe(
+        index: { GIT_INDEX_FILE: backup },
+        headChanged: readHead.pipe(Effect.map((current) => current !== head)),
+        // ls-files has no --pathspec-from-file. For a large selection compare the full index.
+        selectedEntries: (paths: readonly string[]) => {
+          const specs = commitPathspecs(paths, false).args.slice(1);
+          const filter = specs.join(" ").length < 8_000 ? specs : [];
+          return (env: NodeJS.ProcessEnv) => listEntries(env, filter);
+        },
+        recordStaged: listEntries().pipe(
           Effect.map((entries) => {
             staged = entries;
           }),
@@ -4970,9 +5056,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const physicalCwd = yield* fileSystem.realPath(cwd);
-        const indexPath = yield* fileSystem.realPath(
-          path.resolve(physicalCwd, indexLocation.replace(/\n$/, "")),
-        );
+        const link = path.resolve(physicalCwd, indexLocation.replace(/\n$/, ""));
+        const indexPath = (yield* fileSystem.exists(link))
+          ? yield* fileSystem.realPath(link)
+          : link;
         const lockPath = `${indexPath}.lock`;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           directory: path.dirname(indexPath),
@@ -4984,7 +5071,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fileSystem.writeFile(lockPath, new Uint8Array(), { flag: "wx" }),
           () =>
             Effect.gen(function* () {
-              yield* copyIndexFile(indexPath, copy);
+              if (yield* fileSystem.exists(indexPath)) yield* copyIndexFile(indexPath, copy);
+              else
+                yield* runGit(operation, cwd, ["read-tree", "--empty"], {
+                  env: { GIT_INDEX_FILE: copy },
+                });
               const indexSyncFailed = yield* update({ GIT_INDEX_FILE: copy });
               // Node's rename can still publish after interruption. Keep the lock until it returns.
               yield* fileSystem.rename(copy, indexPath).pipe(Effect.uninterruptible);
@@ -5027,7 +5118,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     });
     yield* requireExpectedBranch();
-    if (options?.stage?.unverified) {
+    if (options?.stage?.unverified && !options.stage.reviewed) {
       const indexMatchesHead =
         (yield* executeGit("GitVcsDriver.commit.indexChanges", cwd, [...diffCached, "--quiet"], {
           allowNonZeroExit: true,
@@ -5045,48 +5136,74 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
-    const { selection, result } = yield* Effect.scoped(
+    const { selection, result, checkedIndex } = yield* Effect.scoped(
       Effect.gen(function* () {
         const snapshot = options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : undefined;
+        // --only re-reads the worktree, even after add. Commit the very index we checked.
+        const reviewed = options?.stage?.reviewed;
+        const env = reviewed ? snapshot?.index : undefined;
+        const read =
+          snapshot && reviewed
+            ? snapshot.selectedEntries(reviewed.map((file) => file.path))
+            : undefined;
+        const checkedIndex = read && env ? { read, before: yield* read(env) } : undefined;
         return yield* Effect.gen(function* () {
           const selection =
             options?.stage !== undefined
               ? yield* stageCommitChanges(
                   cwd,
                   options.stage.filePaths,
-                  undefined,
+                  env,
                   options.stage.allFilesListed,
+                  reviewed !== undefined,
                 )
               : undefined;
-          if (snapshot) yield* snapshot.recordStaged;
-          const hasStagedChanges = selection
-            ? yield* runGit(
-                "GitVcsDriver.commit.stagedChanges",
+          if (reviewed && snapshot) {
+            yield* GitVcsDriver.checkCommitFiles(
+              cwd,
+              reviewed,
+              yield* stagedFileVersions(cwd, snapshot.index),
+            );
+            if (yield* snapshot.headChanged) {
+              return yield* new GitCommandError({
+                operation: "GitVcsDriver.commit",
+                command: "git commit",
                 cwd,
-                [
-                  "commit",
-                  "--dry-run",
-                  "--short",
-                  "--untracked-files=no",
-                  "--only",
-                  ...selection.args,
-                ],
-                { stdin: selection.stdin, appendTruncationMarker: true },
-              ).pipe(
-                Effect.as(true),
-                Effect.catchIf(
-                  (error) => error.exitCode === 1,
-                  () => Effect.succeed(false),
-                ),
-              )
-            : (yield* executeGit(
-                "GitVcsDriver.commit.stagedChanges",
-                cwd,
-                [...diffCached, "--quiet"],
-                {
-                  allowNonZeroExit: true,
-                },
-              )).exitCode !== 0;
+                reason: "selection_changed",
+                detail: "The branch moved during staging. Review Changes before committing again.",
+              });
+            }
+          } else if (snapshot) yield* snapshot.recordStaged;
+          const hasStagedChanges =
+            reviewed !== undefined ||
+            (selection
+              ? yield* runGit(
+                  "GitVcsDriver.commit.stagedChanges",
+                  cwd,
+                  [
+                    "commit",
+                    "--dry-run",
+                    "--short",
+                    "--untracked-files=no",
+                    "--only",
+                    ...selection.args,
+                  ],
+                  { stdin: selection.stdin, appendTruncationMarker: true },
+                ).pipe(
+                  Effect.as(true),
+                  Effect.catchIf(
+                    (error) => error.exitCode === 1,
+                    () => Effect.succeed(false),
+                  ),
+                )
+              : (yield* executeGit(
+                  "GitVcsDriver.commit.stagedChanges",
+                  cwd,
+                  [...diffCached, "--quiet"],
+                  {
+                    allowNonZeroExit: true,
+                  },
+                )).exitCode !== 0);
           if (!hasStagedChanges) {
             // Like git commit, a merge resolved to HEAD's tree still records its merge commit.
             const mergeHeadPath = yield* runGitStdout("GitVcsDriver.commit.mergeHead", cwd, [
@@ -5137,7 +5254,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
           }
-          if (selection) {
+          if (selection && !env) {
             args.push("--only", ...selection.args);
           }
           const progress =
@@ -5154,12 +5271,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 };
           const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
             maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            stdin: selection?.stdin,
+            env,
+            stdin: env ? undefined : selection?.stdin,
             ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(progress ? { progress } : {}),
           });
-          return { selection, result };
-        }).pipe(Effect.onError(() => snapshot?.restore ?? Effect.void));
+          return { selection, result, checkedIndex };
+        }).pipe(Effect.onError(() => (env ? Effect.void : (snapshot?.restore ?? Effect.void))));
       }),
     );
     // Git prints the commit it created even when a post-commit hook has already moved HEAD.
@@ -5189,7 +5307,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ],
           { stdin: paths.stdin, env },
         );
-      if (!created) {
+      if (!created && !checkedIndex) {
         return yield* resetIndex(selection).pipe(Effect.as(false));
       }
       // --only commits from the hook's temporary index. Keep excluded entries that already
@@ -5214,7 +5332,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (file) => !isSelected(file),
       );
       let comparisonTruncated = false;
-      if (extraPaths.length === 0) {
+      if (extraPaths.length === 0 && !checkedIndex) {
         yield* resetIndex(selection);
       } else {
         comparisonTruncated = yield* withLockedCommitIndex(cwd, (env) =>
@@ -5224,6 +5342,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--verify",
               "HEAD",
             ])).trim();
+            // Another Git client may have staged a newer edit while the private index was in use.
+            let paths = selection.filePaths;
+            if (checkedIndex) {
+              if (currentHead !== commitSha) return true;
+              const current = yield* checkedIndex.read(env);
+              paths = paths.filter((file) => current.get(file) === checkedIndex.before.get(file));
+              if (extraPaths.length === 0) {
+                if (paths.length)
+                  yield* resetIndex(commitPathspecs(paths, selection.fromStdin), env);
+                return false;
+              }
+            }
             let advancedPaths: string[] = [];
             if (currentHead !== commitSha) {
               const ancestry = yield* executeGit(
@@ -5253,7 +5383,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               { ...output, env },
             );
             if (staged.stdoutTruncated) {
-              return yield* resetIndex(selection, env).pipe(Effect.as(true));
+              if (paths.length) yield* resetIndex(commitPathspecs(paths, selection.fromStdin), env);
+              return true;
             }
             const excluded = new Set([
               ...splitNullSeparatedGitStdoutPaths(staged).filter((file) => !isSelected(file)),
@@ -5269,10 +5400,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 !excludedDirectories.has(file) &&
                 ![...gitPathParents(file)].some((parent) => excluded.has(parent)),
             );
-            yield* resetIndex(
-              commitPathspecs([...selection.filePaths, ...safePaths], selection.fromStdin),
-              env,
-            );
+            if (paths.length || safePaths.length) {
+              yield* resetIndex(
+                commitPathspecs([...paths, ...safePaths], selection.fromStdin),
+                env,
+              );
+            }
             return false;
           }),
         );

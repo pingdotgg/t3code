@@ -134,6 +134,27 @@ export const VcsPullInput = Schema.Struct({
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
 
+const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
+export const GitGetCommitFilesInput = Schema.Struct({
+  cwd: NonBlankString,
+  filePaths: CommitPaths,
+  includePatch: Schema.optionalKey(Schema.Boolean),
+});
+export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
+export const GitCommitFiles = Schema.Array(
+  Schema.Struct({
+    path: GitFilePath,
+    version: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  }),
+);
+export type GitCommitFiles = typeof GitCommitFiles.Type;
+export const GitGetCommitFilesResult = Schema.Struct({
+  files: GitCommitFiles,
+  patch: Schema.optionalKey(Schema.String),
+  truncated: Schema.optionalKey(Schema.Boolean),
+});
+export type GitGetCommitFilesResult = typeof GitGetCommitFilesResult.Type;
+
 export const GitRunStackedActionInput = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,
   cwd: NonBlankString,
@@ -142,7 +163,13 @@ export const GitRunStackedActionInput = Schema.Struct({
   featureBranch: Schema.optional(Schema.Boolean),
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
-  filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  // Older hosts must reject a checked commit instead of ignoring its versions.
+  filePaths: Schema.optional(
+    Schema.Union([
+      CommitPaths,
+      Schema.Struct({ reviewed: GitCommitFiles.check(Schema.isMinLength(1)) }),
+    ]),
+  ),
   /** Permit finishing a merge, cherry-pick or revert only within the listed files. */
   allFilesListed: Schema.optionalKey(Schema.Boolean),
   threadId: Schema.optional(ThreadId),
@@ -405,6 +432,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "ref_name_conflict",
   "ref_not_found",
   "remote_unreachable",
+  "selection_changed",
   "tag_would_be_clobbered",
 ]);
 export type GitCommandFailureReason = typeof GitCommandFailureReason.Type;

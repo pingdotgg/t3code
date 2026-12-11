@@ -702,6 +702,34 @@ it.effect("answering a secret request with a reference needs provider management
   }),
 );
 
+it.effect("requires file read permission to include a patch in commit review", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.gitGetCommitFiles> =>
+          tag !== WS_METHODS.gitGetCommitFiles,
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          group.toLayerHandler(WS_METHODS.gitGetCommitFiles, () => Effect.succeed({ files: [] })),
+          RpcAuthorization.layer([AuthSourceControlWriteScope]),
+        ),
+      ),
+    );
+    const input = { cwd: "/repo", filePaths: ["notes.txt"] };
+    yield* client[WS_METHODS.gitGetCommitFiles](input);
+    expect(
+      yield* client[WS_METHODS.gitGetCommitFiles]({ ...input, includePatch: true }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthFilesystemReadScope });
+  }),
+);
+
 it.effect("requires task permission before attaching a prepared worktree to a thread", () =>
   Effect.gen(function* () {
     const group = WsRpcGroup.omit(

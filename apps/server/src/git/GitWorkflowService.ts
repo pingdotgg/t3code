@@ -22,6 +22,8 @@ import {
   type VcsPullResult,
   type VcsRemoveWorktreeInput,
   type GitResolvePullRequestResult,
+  type GitGetCommitFilesInput,
+  type GitGetCommitFilesResult,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
   type VcsStatusInput,
@@ -78,6 +80,9 @@ export class GitWorkflowService extends Context.Service<
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly getCommitFiles: (
+      input: GitGetCommitFilesInput,
+    ) => Effect.Effect<GitGetCommitFilesResult, GitCommandError>;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
@@ -442,6 +447,19 @@ export const make = Effect.gen(function* () {
       return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
         Effect.andThen(git.pullCurrentBranch(cwd)),
       );
+    }),
+    getCommitFiles: Effect.fn("GitWorkflowService.getCommitFiles")(function* (input) {
+      yield* ensureGitCommand("GitWorkflowService.getCommitFiles", input.cwd);
+      const preview = yield* git.prepareCommitContext(input.cwd, input.filePaths, {
+        includePatch: input.includePatch === true,
+        includeFileVersions: true,
+      });
+      return {
+        files: preview?.files ?? [],
+        ...(input.includePatch && preview
+          ? { patch: preview.stagedPatch, truncated: preview.truncated === true }
+          : {}),
+      };
     }),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(

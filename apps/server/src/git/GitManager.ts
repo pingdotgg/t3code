@@ -24,6 +24,7 @@ import {
   GitActionProgressEvent,
   GitActionProgressPhase,
   GitCommandError,
+  type GitCommitFiles,
   GitPreparePullRequestThreadInput,
   GitPreparePullRequestThreadResult,
   GitPullRequestRefInput,
@@ -2880,6 +2881,7 @@ export const make = Effect.gen(function* () {
     actionId?: string,
     expectedBranch?: string,
     allFilesListed?: boolean,
+    reviewed?: GitCommitFiles,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -2916,6 +2918,13 @@ export const make = Effect.gen(function* () {
       });
     }
     if (!suggestion) {
+      if (reviewed) {
+        return yield* new GitManagerError({
+          operation: "runCommitStep",
+          cwd,
+          detail: "The selected changes are gone. Review Changes before trying again.",
+        });
+      }
       return { status: "skipped_no_changes" as const };
     }
 
@@ -2976,6 +2985,7 @@ export const make = Effect.gen(function* () {
         stage: {
           ...(filePaths ? { filePaths } : {}),
           ...(allFilesListed ? { allFilesListed } : {}),
+          ...(reviewed ? { reviewed } : {}),
           ...(!preResolvedSuggestion && customCommit ? { unverified: true } : {}),
         },
         ...(commitProgress ? { progress: commitProgress } : {}),
@@ -4623,6 +4633,7 @@ export const make = Effect.gen(function* () {
     beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
     commitMessage?: string,
     filePaths?: readonly string[],
+    reviewed?: GitCommitFiles,
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
@@ -4655,6 +4666,13 @@ export const make = Effect.gen(function* () {
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
+    if (reviewed) {
+      const current = yield* gitCore.prepareCommitContext(cwd, filePaths, {
+        includeFileVersions: true,
+        includePatch: false,
+      });
+      yield* GitVcsDriver.checkCommitFiles(cwd, reviewed, current?.files ?? []);
+    }
     yield* beforeCheckout;
     // Another checkout can switch HEAD while the branch name is generated.
     const checkedOutBranch = yield* gitCore.readCurrentBranch(cwd);
@@ -4701,6 +4719,12 @@ export const make = Effect.gen(function* () {
         GitManagerServiceError
       > {
         const initialStatus = yield* gitCore.statusDetails(input.cwd);
+        const selection = input.filePaths;
+        const reviewed = selection && "reviewed" in selection ? selection.reviewed : undefined;
+        const filePaths =
+          selection && "reviewed" in selection
+            ? selection.reviewed.map((file) => file.path)
+            : selection;
         const wantsCommit = isCommitAction(input.action);
         const wantsPush =
           input.action === "push" ||
@@ -4750,9 +4774,6 @@ export const make = Effect.gen(function* () {
             detail: `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
           });
         }
-        // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
-        const stepBranch = input.featureBranch ? undefined : input.expectedBranch;
-
         let branchStep: { status: "created" | "skipped_not_requested"; name?: string };
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
@@ -4802,7 +4823,8 @@ export const make = Effect.gen(function* () {
             (branch) => Ref.set(createdBranch, branch),
             options?.beforeCheckout ?? Effect.void,
             input.commitMessage,
-            input.filePaths,
+            filePaths,
+            reviewed,
           );
           branchStep = result.branchStep;
           commitMessageForStep = result.resolvedCommitMessage;
@@ -4812,6 +4834,7 @@ export const make = Effect.gen(function* () {
         }
 
         const currentBranch = branchStep.name ?? initialStatus.branch;
+        const stepBranch = branchStep.name ?? input.expectedBranch;
         const commitAction = isCommitAction(input.action) ? input.action : null;
         const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
@@ -4834,11 +4857,12 @@ export const make = Effect.gen(function* () {
                   currentBranch,
                   commitMessageForStep,
                   preResolvedCommitSuggestion,
-                  input.filePaths,
+                  filePaths,
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
                   input.allFilesListed,
+                  reviewed,
                 ),
               ),
             )
@@ -4923,11 +4947,16 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const phase = yield* Ref.get(currentPhase);
             const branch = yield* Ref.get(createdBranch);
+            const stillCheckedOut =
+              branch !== undefined &&
+              (yield* gitCore
+                .readCurrentBranch(input.cwd)
+                .pipe(Effect.orElseSucceed(() => null))) === branch;
             yield* progress.emit({
               kind: "action_failed",
               phase: Option.getOrNull(phase),
               message: error.message,
-              ...(branch !== undefined ? { createdBranch: branch } : {}),
+              ...(stillCheckedOut ? { createdBranch: branch } : {}),
             });
           }),
         ),

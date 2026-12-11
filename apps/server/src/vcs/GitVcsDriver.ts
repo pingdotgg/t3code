@@ -15,6 +15,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import {
   GitCommandError,
+  type GitCommitFiles,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -129,8 +130,30 @@ export interface GitRemoteStatusDetails {
 }
 
 export interface GitPreparedCommitContext {
+  readonly files?: GitCommitFiles;
+  readonly truncated?: boolean;
   stagedSummary: string;
   stagedPatch: string;
+}
+
+export function checkCommitFiles(cwd: string, reviewed: GitCommitFiles, staged: GitCommitFiles) {
+  const expected = new Map(reviewed.map((file) => [file.path, file.version]));
+  if (
+    expected.size !== reviewed.length ||
+    staged.length !== reviewed.length ||
+    staged.some((file) => file.version !== expected.get(file.path))
+  ) {
+    return Effect.fail(
+      new GitCommandError({
+        operation: "GitVcsDriver.commit",
+        command: "git commit",
+        cwd,
+        reason: "selection_changed",
+        detail: "The selected files changed. Review Changes before committing again.",
+      }),
+    );
+  }
+  return Effect.void;
 }
 
 export interface ExecuteGitProgress {
@@ -201,6 +224,7 @@ export interface GitCommitOptions {
   readonly stage?: {
     readonly filePaths?: readonly string[];
     readonly allFilesListed?: boolean;
+    readonly reviewed?: GitCommitFiles;
     /** The caller has not run `prepareCommitContext`, so an empty result must keep the index. */
     readonly unverified?: boolean;
   };
@@ -451,7 +475,7 @@ export class GitVcsDriver extends Context.Service<
     readonly prepareCommitContext: (
       cwd: string,
       filePaths?: readonly string[],
-      options?: { readonly includePatch?: boolean },
+      options?: { readonly includePatch?: boolean; readonly includeFileVersions?: boolean },
     ) => Effect.Effect<GitPreparedCommitContext | null, GitCommandError>;
     readonly commit: (
       cwd: string,
