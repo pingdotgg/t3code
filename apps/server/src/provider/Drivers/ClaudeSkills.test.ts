@@ -139,6 +139,15 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           userInvocable: false,
         },
       ]);
+
+      yield* fs.writeFileString(
+        path.join(configDir, "remote-settings.json"),
+        '{"enabledPlugins":{"disabled@shop":true}}',
+      );
+      assert.deepEqual(
+        (yield* discoverClaudeSkills({ homePath: configDir })).map((skill) => skill.name),
+        ["disabled:hidden", "manifest-plugin:plain", "manifest-plugin:review-alias"],
+      );
     }),
   );
 

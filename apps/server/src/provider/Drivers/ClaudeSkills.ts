@@ -124,6 +124,7 @@ function claudeManagedDirectory(
 
 function claudeManagedSettingsPaths(
   path: Path.Path,
+  configDirPath: string,
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
 ): ReadonlyArray<string> {
@@ -133,6 +134,8 @@ function claudeManagedSettingsPaths(
   return [
     ...(programData ? [path.join(programData, "ClaudeCode", "managed-settings.json")] : []),
     ...(managedDirectory ? [path.join(managedDirectory, "managed-settings.json")] : []),
+    // Claude Code caches the organization's claude.ai-managed settings here.
+    path.join(configDirPath, "remote-settings.json"),
   ];
 }
 
@@ -155,7 +158,7 @@ function claudeSettingsPaths(
         ]
       : []),
     ...(root ? [path.join(root, ".claude", "settings.local.json")] : []),
-    ...claudeManagedSettingsPaths(path, platform, environment),
+    ...claudeManagedSettingsPaths(path, configDirPath, platform, environment),
   ];
 }
 
@@ -267,7 +270,9 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   const overridesByName = new Map<string, SkillOverride>();
   const enabledPlugins = new Map<string, boolean>();
   const managedPluginNames = new Set<string>();
-  const managedPaths = new Set(claudeManagedSettingsPaths(path, platform, environment));
+  const managedPaths = new Set(
+    claudeManagedSettingsPaths(path, configDirPath, platform, environment),
+  );
   let syncedPluginsHidden = false;
   let syncedSkillsHidden = false;
   const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
