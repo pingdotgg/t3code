@@ -259,20 +259,28 @@ function ThreadRowContext({
 function DisabledCommandPaletteResultRow(props: { item: CommandPaletteResultItem }) {
   return (
     <div className="flex min-h-8 select-none items-center gap-2 rounded-control px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
-      <CommandPaletteRowContent item={props.item} />
+      {/* A disabled row's description says why; keep all of it. */}
+      <CommandPaletteRowContent item={props.item} descriptionBelow />
     </div>
   );
 }
 
 /** Icon, title (with optional description or thread match below it) and trailing title content. */
-function CommandPaletteRowContent({ item }: { item: CommandPaletteResultItem }) {
+function CommandPaletteRowContent({
+  item,
+  descriptionBelow,
+}: {
+  item: CommandPaletteResultItem;
+  descriptionBelow?: boolean;
+}) {
   const title = (
     <>
       {item.titleLeadingContent}
       <CommandPaletteTitle item={item} />
     </>
   );
-  const stacked = item.threadContentMatch || item.matchHint || item.descriptionBelow;
+  const stacked =
+    item.threadContentMatch || item.matchHint || (descriptionBelow ?? item.descriptionBelow);
   return (
     <>
       <CommandPaletteTitleIcon

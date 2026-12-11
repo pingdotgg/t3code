@@ -523,7 +523,7 @@ const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "thread.editQueuedMessage": msg("Edit last queued message"),
   "thread.previous": msg("Previous thread"),
   "thread.next": msg("Next thread"),
-  "thread.copyReference": msg("Copy link to pull request or thread"),
+  "thread.copyReference": msg("Copy link to right panel or thread"),
   "thread.settle": msg("Settle thread"),
   "thread.pin": msg("Pin thread"),
   "thread.undo": msg("Undo last thread action"),

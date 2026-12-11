@@ -4,7 +4,11 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 
-import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments";
+import {
+  githubHeadingSlug,
+  normalizeMarkdownFragmentId,
+} from "~/components/chat/markdownFragments";
+import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
@@ -178,14 +182,32 @@ export function renderedMarkdownText(
 // A piece's shown text for find and its fragment ids, parsed once. Splitting a file again makes
 // new chunk and footnote objects, so entries for old text are dropped with them.
 const findTextByPiece = new WeakMap<object, string>();
-const fragmentIdsByPiece = new WeakMap<object, Set<string>>();
+const fragmentsByPiece = new WeakMap<object, readonly PieceFragment[]>();
 
-function collectFragmentIds(node: Nodes, ids = new Set<string>()): Set<string> {
-  if (node.type !== "element" && node.type !== "root") return ids;
-  const id = node.type === "element" ? node.properties.id : undefined;
-  if (typeof id === "string") ids.add(normalizeMarkdownFragmentId(id));
-  for (const child of node.children) collectFragmentIds(child, ids);
-  return ids;
+/** An id a piece renders; `slug` is set when a heading's id was derived from its text. */
+interface PieceFragment {
+  readonly id: string;
+  readonly slug: string | null;
+}
+
+const HEADING_TAG = /^h[1-6]$/;
+
+function collectFragments(node: Nodes, fragments: PieceFragment[] = []): PieceFragment[] {
+  if (node.type !== "element" && node.type !== "root") return fragments;
+  const rawId = node.type === "element" ? node.properties.id : undefined;
+  if (typeof rawId === "string") {
+    const id = normalizeMarkdownFragmentId(rawId);
+    const slug =
+      node.type === "element" && HEADING_TAG.test(node.tagName)
+        ? githubHeadingSlug(hastPlainTextDeep(node))
+        : "";
+    const derived =
+      slug !== "" &&
+      (id === slug || (id.startsWith(`${slug}-`) && /^\d+$/.test(id.slice(slug.length + 1))));
+    fragments.push({ id, slug: derived ? slug : null });
+  }
+  for (const child of node.children) collectFragments(child, fragments);
+  return fragments;
 }
 
 const savedPositions = createPositionMemory<{
@@ -299,6 +321,59 @@ export function ChunkedMarkdown(props: {
     return text;
   };
 
+  const pieceFragments = (item: Extract<ChunkItem, { kind: "chunk" }>) => {
+    let fragments = fragmentsByPiece.get(item.chunk);
+    if (fragments) return fragments;
+    const { text, footnotesMode } = prepareMarkdownChunk(
+      item.chunk.text,
+      item.index,
+      props.definitions,
+      props.footnotes,
+    );
+    fragments = collectFragments(
+      wordsHast(maskMarkdownFrontmatter(text), {
+        math,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
+      }),
+    );
+    fragmentsByPiece.set(item.chunk, fragments);
+    return fragments;
+  };
+
+  // Numbers repeated heading slugs across the whole file, as a single render would, and
+  // returns the piece holding the target with the id that piece rendered for it.
+  const findDocumentFragment = (normalizedId: string) => {
+    const taken = new Set<string>();
+    const nextSuffix = new Map<string, number>();
+    for (const item of items) {
+      if (item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
+        continue;
+      }
+      const fragments = pieceFragments(item);
+      for (const fragment of fragments) {
+        if (fragment.slug === null) taken.add(fragment.id);
+      }
+      for (const fragment of fragments) {
+        let id = fragment.id;
+        if (fragment.slug !== null) {
+          let count = nextSuffix.get(fragment.slug) ?? 0;
+          id = fragment.slug;
+          while (taken.has(id)) {
+            count += 1;
+            id = `${fragment.slug}-${count}`;
+          }
+          nextSuffix.set(fragment.slug, count);
+          taken.add(id);
+        }
+        if (id === normalizedId) return { index: item.index, id: fragment.id };
+      }
+    }
+    return null;
+  };
+
   const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (
       event.defaultPrevented ||
@@ -326,64 +401,55 @@ export function ChunkedMarkdown(props: {
       props.footnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(normalizedId) : null;
 
     // The clicked piece first: without shared footnotes each piece keeps its own section.
+    // Heading ids restart per piece, so a heading found here may not be the one the link names.
     const piece = anchor.closest<HTMLElement>(".chat-markdown");
     const local =
       (piece && findScopedFragmentTarget(piece, normalizedId)) ??
       findScopedFragmentTarget(container, normalizedId);
-    if (local) {
+    if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
       event.preventDefault();
       event.stopPropagation();
       local.scrollIntoView({ block: "start" });
       return;
     }
 
-    let targetIndex: number | null = null;
+    let destination: { readonly index: number; readonly id: string } | null = null;
     if (isFootnoteTarget) {
-      targetIndex = footnotesItemIndex;
+      if (footnotesItemIndex !== null)
+        destination = { index: footnotesItemIndex, id: normalizedId };
     } else if (props.footnotes && refMatch) {
       const fnNumber = Number(refMatch[1]);
       const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
-      targetIndex = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
+      const index = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
+      if (index !== null) destination = { index, id: normalizedId };
     } else {
-      // The target, such as a heading, sits in a piece the list has not mounted.
-      const index = items.findIndex((item) => {
-        if (item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)
-          return false;
-        let ids = fragmentIdsByPiece.get(item.chunk);
-        if (!ids) {
-          const { text, footnotesMode } = prepareMarkdownChunk(
-            item.chunk.text,
-            item.index,
-            props.definitions,
-            props.footnotes,
-          );
-          ids = collectFragmentIds(
-            wordsHast(maskMarkdownFrontmatter(text), {
-              math,
-              breaks: false,
-              escapeHtml: false,
-              insights: false,
-              extensions: chunkExtensions(footnotesMode) ?? NO_EXTENSIONS,
-            }),
-          );
-          fragmentIdsByPiece.set(item.chunk, ids);
-        }
-        return ids.has(normalizedId);
-      });
-      targetIndex = index === -1 ? null : index;
+      destination = findDocumentFragment(normalizedId);
     }
-    if (targetIndex === null || !listRef.current) return;
+    if (destination === null) {
+      if (!local) return;
+      event.preventDefault();
+      event.stopPropagation();
+      local.scrollIntoView({ block: "start" });
+      return;
+    }
 
     event.preventDefault();
     event.stopPropagation();
+    const { index, id } = destination;
+    const findMounted = () => {
+      const row = containerRef.current?.querySelector<HTMLElement>(
+        `[data-markdown-find-row="${index}"]`,
+      );
+      return row ? findScopedFragmentTarget(row, id) : null;
+    };
+    const mounted = findMounted();
+    if (mounted) {
+      mounted.scrollIntoView({ block: "start" });
+      return;
+    }
     void listRef.current
-      .scrollToIndex({ index: targetIndex, viewPosition: 0, animated: false })
-      .then(() => {
-        const mounted = containerRef.current
-          ? findScopedFragmentTarget(containerRef.current, normalizedId)
-          : null;
-        mounted?.scrollIntoView({ block: "start" });
-      });
+      ?.scrollToIndex({ index, viewPosition: 0, animated: false })
+      .then(() => findMounted()?.scrollIntoView({ block: "start" }));
   };
 
   // Rows re-render only when this changes; a new workspace revision re-mints their images.

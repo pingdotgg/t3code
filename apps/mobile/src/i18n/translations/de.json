@@ -14230,5 +14230,25 @@
   "b23f85a777e5e54b": "Merge-Konflikt",
   "d03f0261e0fef489": "Rebase nötig",
   "de3f1ddaa50a9b8c": "Aus der Merge-Queue entfernt",
-  "b0246e6a66aa33fa": "Beobachtung beendet"
+  "b0246e6a66aa33fa": "Beobachtung beendet",
+  "771962ef67527f6f": "Leertaste zum Übernehmen",
+  "688280f8a1e75025": "Deaktivieren",
+  "6a8ce5846e51d3bd": [["server"], " für Agenten in T3 Code deaktivieren"],
+  "2f534072153fe558": "Deaktiviert",
+  "a10f79215faceff5": [["preview"], ", deaktiviert"],
+  "c58b93a7d1fc5b54": "Issue",
+  "ed38905fcb789a13": [
+    "Deine Sitzung auf ",
+    ["targetName"],
+    " kann keine Kopplungscodes erstellen."
+  ],
+  "1ea17acfdb86b419": "Stattdessen einen Kopplungscode verwenden",
+  "0f383e3376d7de0b": ["Zugriff auf ", ["target"], " wird geprüft…"],
+  "375a5129f8602c27": [["target"], " ist in dieser App ausgeschaltet."],
+  "99cddd640ca89e9f": "Einschalten, um ohne Kopplungscode zu verknüpfen.",
+  "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
+  "a225a064cdcfc41a": [["target"], " hat dieses Gerät noch nicht genehmigt."],
+  "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
+  "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
+  "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen."
 }

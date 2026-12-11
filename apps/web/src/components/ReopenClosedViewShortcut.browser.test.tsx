@@ -313,4 +313,15 @@ describe("root reopen shortcut", () => {
       selectedEnvironmentId: "remote",
     });
   });
+
+  it("leaves thread.copyReference to the layout's forwarded key chords", async () => {
+    setup();
+    await using _view = await renderShortcut();
+
+    // A forwarded menu command would win over the layout's key chord, which the panes answer.
+    expect(state.setShortcuts).toHaveBeenCalled();
+    expect(state.setShortcuts).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ command: "thread.copyReference" })]),
+    );
+  });
 });

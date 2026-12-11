@@ -81,7 +81,10 @@ export function usePullRequestListFilters(props: {
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
-  readonly onChange: (value: PullRequestListControls) => void;
+  /** Typed authors the menu cannot show still apply, so Reset stays available to clear them. */
+  readonly hidesAuthor: boolean;
+  /** `reset` also clears what the menu cannot show, like a hidden stored author. */
+  readonly onChange: (value: PullRequestListControls, reset?: boolean) => void;
   readonly authors: readonly string[];
   readonly labels: readonly string[];
   /** Dot colors by lowercased label name, for the labels that have one. */
@@ -117,7 +120,7 @@ export function usePullRequestListFilters(props: {
           props.onEnvironmentChange(next);
         break;
       case "reset":
-        props.onChange(DEFAULT_PR_LIST_CONTROLS);
+        props.onChange(DEFAULT_PR_LIST_CONTROLS, true);
         // The Android header menu also holds the environment, so its reset clears that too.
         if (next === "environment") props.onEnvironmentChange(null);
         break;
@@ -255,6 +258,7 @@ export function usePullRequestListFilters(props: {
     attributes: {
       disabled:
         count === 0 &&
+        !props.hidesAuthor &&
         value.sort === "updated" &&
         (!withEnvironment || props.environmentId === null),
     },

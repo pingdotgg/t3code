@@ -23,4 +23,23 @@ describe("FileChip", () => {
     expect(chip.element().textContent).toBe("logo.svg");
     expect(screen.container.querySelector("img")).toBeNull();
   });
+
+  it("keeps the upload status in its accessible label", async () => {
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <FileChip
+          name="logo.svg"
+          isVideo={false}
+          error
+          accessibleLabel="Retry upload for logo.svg"
+          suffix="upload failed"
+          tooltip="logo.svg"
+          onOpen={() => {}}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Retry upload for logo.svg, upload failed" }))
+      .toBeInTheDocument();
+  });
 });

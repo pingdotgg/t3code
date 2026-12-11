@@ -3,6 +3,7 @@ import {
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import type { SpeechPcm } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -11,7 +12,7 @@ export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
   readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly decode: (path: string) => Promise<Uint8Array>;
-  readonly upload: (pcm: Uint8Array, signal: AbortSignal) => Promise<string>;
+  readonly upload: (pcm: SpeechPcm, signal: AbortSignal) => Promise<string>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -56,9 +57,7 @@ export function createEnvironmentTranscriber(input: {
               ? new Int16Array(decoded.buffer, decoded.byteOffset, decoded.byteLength / 2)
               : new Int16Array(Uint8Array.from(decoded).buffer);
           if (!samples.some((sample) => sample !== 0)) return "";
-          const pcm = new Float32Array(samples.length);
-          for (let i = 0; i < samples.length; i++) pcm[i] = samples[i]! / 32768;
-          const text = await input.upload(new Uint8Array(pcm.buffer), transcribeSignal);
+          const text = await input.upload({ s16le: decoded }, transcribeSignal);
           check(transcribeSignal);
           return text;
         },

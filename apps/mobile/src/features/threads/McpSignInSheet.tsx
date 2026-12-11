@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { formatMcpServerDisplayName } from "@t3tools/client-runtime/work-log/presentation";
+import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { isT3McpServer } from "@t3tools/shared/agentTools";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -58,9 +60,14 @@ export function McpSignInSheet(props: {
     reportDefect: false,
   });
   const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const dismissedServers = useAtomValue(
-    serverEnvironment.settingsValueAtom(props.environmentId),
-  )?.dismissedMcpSignIns;
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const dismissedServers = settings?.dismissedMcpSignIns;
+  // A server T3 gives agents is switched in Settings; the agent's own one is turned off.
+  // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
+  const ownServer =
+    settings != null &&
+    !isT3McpServer(settings, props.target.server) &&
+    !props.target.server.includes(".");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "stop MCP sign-in notices",
     reportFailure: false,
@@ -186,9 +193,35 @@ export function McpSignInSheet(props: {
             fullWidth
           />
         ) : null}
-        {canDismiss &&
-        dismissedServers !== undefined &&
-        !dismissedServers.includes(props.target.server) ? (
+        {canDismiss && settings != null && ownServer ? (
+          <Button
+            label={gt`Turn off`}
+            accessibilityLabel={gt`Turn off ${{ server: displayServer }} for agents in T3 Code`}
+            tone="secondary"
+            disabled={busy}
+            onPress={async () => {
+              setBusy(true);
+              setError(null);
+              const result = await writeAgentMcpServerOff(
+                props.environmentId,
+                settings.disabledAgentMcpServers,
+                { server: props.target.server, off: true },
+                (disabledAgentMcpServers) =>
+                  updateSettings({
+                    environmentId: props.environmentId,
+                    input: { patch: { disabledAgentMcpServers } },
+                  }),
+              );
+              if (closed.current) return;
+              setBusy(false);
+              if (result._tag === "Success") close();
+              else failed(result);
+            }}
+            fullWidth
+          />
+        ) : canDismiss &&
+          dismissedServers !== undefined &&
+          !dismissedServers.includes(props.target.server) ? (
           <Button
             label={gt`Don't ask again`}
             tone="secondary"

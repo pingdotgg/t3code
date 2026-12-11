@@ -20,7 +20,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "subagent") {
     return (
       <WorkLogBlock continues={row.continuesWorkLog} precedesPrompt={row.precedesPrompt}>
-        <V2SubagentGroup key={row.id} row={row} />
+        <V2SubagentGroup key={`${ctx.routeThreadKey}:${row.id}`} row={row} />
       </WorkLogBlock>
     );
   }
