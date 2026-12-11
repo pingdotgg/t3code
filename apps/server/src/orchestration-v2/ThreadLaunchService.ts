@@ -766,10 +766,9 @@ const make = Effect.gen(function* () {
                 );
               thread = yield* projections.findThread(threadId);
             }
-            // Only a completed title job sets titleRenamed to false on a new thread.
-            // Never turn the raw message seed or a manually chosen title into a Git ref.
+            // The queued title job can read different instructions from the branch job.
             if (
-              thread?.titleRenamed !== false ||
+              thread?.titleEligibleForBranch !== true ||
               thread.titleRegeneration != null ||
               thread.forkedFrom != null ||
               thread.lastTitleRegeneration != null

@@ -3130,6 +3130,47 @@ it.effect.each(["early", "late"])(
     }),
 );
 
+it.effect("never names a branch from a title generated while custom instructions were active", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as({ branch: "t3/fix-connection" }),
+        ),
+      generateTitle: ({ instructions }) =>
+        Effect.succeed({ title: instructions || "Default title" }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const titles = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const input = launchInput({
+        command: "launch:custom-title",
+        thread: "thread:custom-title",
+        message: "Fix the connection",
+        workspace: { type: "worktree", baseRef: "main" },
+      });
+      const launched = yield* launches.launch({ ...input, generateTitle: true });
+      yield* Deferred.await(started);
+      yield* settings.updateSettings({ threadTitleInstructions: "Private title" });
+      yield* titles.execute({
+        threadId: launched.threadId,
+        requestId: input.commandId,
+        kind: { type: "initial", messageId: MessageId.make("Fix the connection:id") },
+      });
+      yield* settings.updateSettings({ threadTitleInstructions: "" });
+      yield* TestClock.adjust("9 seconds");
+      yield* Deferred.succeed(finish, undefined);
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.thread.title, "Private title");
+      assert.equal(projection.thread.branch, "t3/fix-connection");
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("starts the agent on the temporary branch when branch naming hangs", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();
