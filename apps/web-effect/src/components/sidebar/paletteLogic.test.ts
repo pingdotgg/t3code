@@ -187,7 +187,11 @@ describe("command palette rows", () => {
     assert.deepStrictEqual(row?.action, {
       _tag: "SelectThread",
       thread: matched.ref,
-      find: { query: "Migration", entryId: "message-7" },
+      find: {
+        query: "Migration",
+        entryId: "message-7",
+        near: { before: "the ", after: "s ran twice" },
+      },
     });
     // With the excerpt on the second line, the project shows beside the title, as apps/web.
     assert.strictEqual(row?.context, "App");
