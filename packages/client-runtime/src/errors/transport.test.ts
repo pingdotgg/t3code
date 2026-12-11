@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { NETWORK_BLOCKING_HINT } from "./network.ts";
-import { isTransportConnectionErrorMessage, sanitizeThreadErrorMessage } from "./transport.ts";
+import { isTransportConnectionErrorMessage } from "./transport.ts";
 
 describe("isTransportConnectionErrorMessage", () => {
   it("returns true for React Native disconnected socket errors", () => {
@@ -27,6 +27,7 @@ describe("isTransportConnectionErrorMessage", () => {
     ).toBe(false);
   });
 });
+<<<<<<< HEAD
 
 describe("isTransportConnectionErrorMessage server WebSocket wording", () => {
   it.each([
@@ -42,3 +43,12 @@ describe("sanitizeThreadErrorMessage", () => {
     expect(sanitizeThreadErrorMessage("SocketCloseError: oops")).toBeNull();
   });
 });
+||||||| 163c174803
+
+describe("sanitizeThreadErrorMessage", () => {
+  it("strips transport errors", () => {
+    expect(sanitizeThreadErrorMessage("SocketCloseError: oops")).toBeNull();
+  });
+});
+=======
+>>>>>>> 48308f146c

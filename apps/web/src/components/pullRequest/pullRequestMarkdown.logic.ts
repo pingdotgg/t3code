@@ -4,21 +4,118 @@ import type { Nodes } from "hast";
 
 import {
   splitPullRequestBody as splitBody,
-  type PullRequestBodySegment,
+  type PullRequestBodySegment as BodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
 import {
+  markdownFootnoteCitations,
+  markdownFootnoteLabels,
   markdownReferenceDefinitions,
   wordsHast,
   type MarkdownExtensions,
 } from "~/markdown/wordsHast";
 
-export type { PullRequestBodySegment };
+type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 
+/** `footnotes` is how a markdown segment renders the body's footnotes. */
+export type PullRequestBodySegment = BodySegment & { readonly footnotes?: FootnoteMode };
+
+/** How much text the footnote stubs and seeds may add across all segments. */
+const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
+
+/**
+ * Lifted media renders each markdown segment as its own document. A segment that cites footnotes
+ * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
+ * and one trailing segment renders the body's notes.
+ */
 export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
-  return splitBody(body, markdownReferenceDefinitions);
+  const segments = splitBody(body, markdownReferenceDefinitions);
+  if (segments.length < 2 || !body.includes("[^")) return segments;
+  const labels = markdownFootnoteLabels(body);
+  if (labels.length === 0) return segments;
+  const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
+  const definitions = markdownReferenceDefinitions(body);
+  const leading = definitions.length > 0 ? definitions.join("\n").length + 2 : 0;
+  // GitHub reads a cell's text as Markdown only after a blank line; before one it is raw HTML.
+  const readAsMarkdown = (cell: BodySegment) =>
+    cell.kind !== "markdown" ||
+    /\n[ \t]*\r?\n[ \t]*$/u.test(body.slice(0, cell.sourceOffset + leading));
+  const inReadingOrder = (segment: BodySegment): ReadonlyArray<BodySegment> =>
+    segment.kind === "table"
+      ? segment.rows
+          .flat()
+          .flatMap((cell) => cell.segments.filter(readAsMarkdown).flatMap(inReadingOrder))
+      : [segment];
+  const cited: string[] = [];
+  const withStubs = new Map<BodySegment, PullRequestBodySegment>();
+  let added = 0;
+  for (const segment of segments.flatMap(inReadingOrder)) {
+    const bomLength =
+      segment.kind === "markdown" && segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF")
+        ? 1
+        : 0;
+    const citations =
+      segment.kind === "markdown"
+        ? markdownFootnoteCitations(segment.text.slice(bomLength), labels)
+        : [];
+    if (segment.kind !== "markdown" || citations.length === 0) {
+      continue;
+    }
+    // The comment closes the last stub, so a segment opening with indented code stays code.
+    const seed = cited.map((label) => `[^${label}]`).join(" ") || "<!-- -->";
+    const prefix = `${stubs}\n\n${seed}\n\n`;
+    // Seeds grow with segments times citations; past the budget the body renders as one document.
+    added += prefix.length;
+    if (added > FOOTNOTE_PREFIX_MAX_ADDED_LENGTH) {
+      const text = body.replace(/^(?:\r|\n)+/u, "");
+      return [
+        {
+          id: "markdown:0",
+          kind: "markdown",
+          text: text.trimEnd(),
+          sourceOffset: body.length - text.length,
+        },
+      ];
+    }
+    const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
+    cited.push(...citations);
+    withStubs.set(segment, {
+      ...segment,
+      text: prefix + segment.text.slice(bomLength),
+      sourceOffset: segment.sourceOffset + bomLength - prefix.length,
+      footnotes,
+    });
+  }
+  if (cited.length === 0) return segments;
+  const stubbed = (segment: BodySegment): PullRequestBodySegment =>
+    segment.kind === "table"
+      ? {
+          ...segment,
+          rows: segment.rows.map((cells) =>
+            cells.map((cell) => ({ ...cell, segments: cell.segments.map(stubbed) })),
+          ),
+        }
+      : (withStubs.get(segment) ?? segment);
+  return [
+    ...segments.map(stubbed),
+    { id: "footnotes", kind: "markdown", text: body, sourceOffset: 0, footnotes: "only" },
+  ];
 }
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
+const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
+
+/** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
+export function pullRequestFootnoteExtensions(
+  extensions: MarkdownExtensions | undefined,
+  footnotes: FootnoteMode,
+): MarkdownExtensions {
+  const base = extensions ?? NO_EXTENSIONS;
+  let byMode = footnoteExtensions.get(base);
+  if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
+  let withMode = byMode.get(footnotes);
+  if (withMode === undefined) byMode.set(footnotes, (withMode = { ...base, footnotes }));
+  return withMode;
+}
 const markdownExtensions = new Map<string, MarkdownExtensions>();
 
 /**

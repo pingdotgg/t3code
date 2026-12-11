@@ -1,4 +1,5 @@
 import { RelayProtectedError } from "@t3tools/contracts/relay";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -28,8 +29,14 @@ export function relayRequestError(cause: unknown): RelayRequestError {
     ? cause
     : new RelayRequestError({
         rejection: "unavailable",
-        description: `Could not complete the T3 Connect relay request. ${isHttpClientError(cause) ? `The relay request failed (${cause.reason._tag}).` : "The relay returned an unexpected response."} Check this machine's network connection and relay availability, then retry.`,
+        description: `Could not complete the T3 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`,
       });
+}
+
+function relayFailureReason(cause: unknown): string {
+  if (isHttpClientError(cause)) return `The relay request failed (${cause.reason._tag}).`;
+  if (Cause.isTimeoutError(cause)) return "The relay did not respond in time.";
+  return "The relay returned an unexpected response.";
 }
 
 export const shouldRetryRelayRequest = (error: unknown): boolean =>

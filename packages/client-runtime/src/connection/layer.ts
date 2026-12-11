@@ -1,10 +1,13 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
+import { RelayConnectionTarget } from "./model.ts";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -69,9 +72,90 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
   },
 );
 
-export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
+/**
+ * Saves every compatible environment the T3 Connect account lists, so a signed-in client
+ * connects to all of them. A listing saves only in the relay generation it started in, so a
+ * listing still in memory does not undo the sign-out cleanup.
+ */
+export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
+  function* () {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+    // Unset until a listing starts here: what discovery already holds may predate a sign-out.
+    let listingGeneration: number | undefined;
+    let asked = false;
+    const scope = yield* Effect.scope;
+    yield* SubscriptionRef.changes(discovery.state).pipe(
+      // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
+      // generation it started in and a sign-out cleanup in between still rejects it.
+      Stream.mapEffect(
+        Effect.fnUntraced(function* (current) {
+          if (!asked) {
+            // The first state replays what discovery holds. Discovery lists only on request, and
+            // nothing else asks before a settings page opens, so ask once this subscription is live.
+            asked = true;
+            yield* discovery.refresh.pipe(Effect.forkIn(scope));
+          } else if (!current.listed && current.refreshing) {
+            // Only a refresh that starts. A reset or an offline update is not a new listing.
+            listingGeneration = yield* registry.relayGeneration;
+          }
+          return { current, generation: listingGeneration };
+        }),
+      ),
+      Stream.buffer({ capacity: "unbounded" }),
+      Stream.runForEach(
+        Effect.fnUntraced(function* ({ current, generation }) {
+          if (!current.listed || generation === undefined) return;
+          const saved = yield* SubscriptionRef.get(registry.entries);
+          for (const { environment, availability, status } of current.environments.values()) {
+            const environmentId = environment.environmentId;
+            // A machine saved over another route gets no T3 Connect route. An incompatible host
+            // is saved when a later health check accepts it.
+            const descriptor = Option.getOrUndefined(status)?.descriptor;
+            if (
+              saved.has(environmentId) ||
+              availability === "checking" ||
+              (descriptor !== undefined &&
+                orchestrationProtocolCompatibilityError(descriptor) !== null)
+            ) {
+              continue;
+            }
+            yield* registry
+              .register(
+                new RelayConnectionRegistration({
+                  target: new RelayConnectionTarget({ environmentId, label: environment.label }),
+                }),
+                { adopt: generation },
+              )
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Could not save a discovered T3 Connect environment.", {
+                    environmentId,
+                    error,
+                  }),
+                ),
+              );
+          }
+        }),
+      ),
+    );
+  },
+);
+
+export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
+  RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
+    readonly routeOrder?: ConnectionDriver.RouteOrder;
+  };
+
+export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerDriver = ConnectionDriver.layer.pipe(
-    Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer(options))),
+    Layer.provide(
+      Layer.mergeAll(
+        ConnectionResolver.layer,
+        RpcSession.layer(options),
+        Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
+      ),
+    ),
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
@@ -87,15 +171,34 @@ export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
+      // Platform environments are applied first, or this machine's own environment, which the
+      // account also lists, would be saved as a T3 Connect one. An empty scan is a local backend
+      // that has not answered yet. The wait is bounded so a dead one does not block the rest.
+      const platformApplied = yield* Deferred.make<void>();
+      const markPlatformApplied = Deferred.succeed(platformApplied, undefined);
       yield* platformSource.registrations.pipe(
-        Stream.runForEach(registry.reconcilePlatform),
+        Stream.runForEach((registrations) =>
+          registry
+            .reconcilePlatform(registrations)
+            .pipe(Effect.andThen(registrations.length > 0 ? markPlatformApplied : Effect.void)),
+        ),
+        Effect.ensuring(markPlatformApplied),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(platformApplied).pipe(
+        Effect.timeoutOption("10 seconds"),
+        Effect.andThen(adoptDiscoveredEnvironments()),
         Effect.forkScoped,
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
-    Layer.provideMerge(RemoteEnvironmentAuthorization.layer),
+    Layer.provideMerge(
+      RemoteEnvironmentAuthorization.layerWithOptions(
+        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+      ),
+    ),
   );
 }
 

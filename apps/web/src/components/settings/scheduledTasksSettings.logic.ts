@@ -1,4 +1,10 @@
-import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { isWebhookDedupeTemplate } from "@t3tools/contracts";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -25,7 +31,7 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import {
   resolveProjectSettings,
@@ -33,7 +39,11 @@ import {
 } from "@t3tools/shared/projectSettings";
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
+import {
+  formatDateTimeTimestamp,
+  formatRelativeTime,
+  formatTimeOfDay,
+} from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -56,14 +66,14 @@ export function scheduleLabel(
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
     return resolve(
-      msg("Once, {time}", { time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }),
+      msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }}`,
     );
   }
   if (schedule.type === "interval") {
     const minutes = schedule.everyMs / 60_000;
     return Number.isInteger(minutes)
-      ? resolve(msg("Every {minutes} min", { minutes }))
-      : resolve(msg("Every {seconds} sec", { seconds: Math.round(schedule.everyMs / 1000) }));
+      ? resolve(msg`Every ${{ minutes }} min`)
+      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
   }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
@@ -72,18 +82,18 @@ export function scheduleLabel(
   const zone = scheduleTimeZoneLabel(timeZone, runAt);
   if (weekdays.length === 0 || weekdays.length === 7) {
     return zone === undefined
-      ? resolve(msg("Daily at {time}", { time }))
-      : resolve(msg("Daily at {time} {zone}", { time, zone }));
+      ? resolve(msg`Daily at ${{ time }}`)
+      : resolve(msg`Daily at ${{ time }} ${{ zone }}`);
   }
   if (weekdays.length === 5 && weekdays.every((day) => day >= 1 && day <= 5)) {
     return zone === undefined
-      ? resolve(msg("Weekdays at {time}", { time }))
-      : resolve(msg("Weekdays at {time} {zone}", { time, zone }));
+      ? resolve(msg`Weekdays at ${{ time }}`)
+      : resolve(msg`Weekdays at ${{ time }} ${{ zone }}`);
   }
   const days = weekdays.map((day) => weekdayShortLabel(day, locale)).join(", ");
   return zone === undefined
-    ? resolve(msg("{days} at {time}", { days, time }))
-    : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
+    ? resolve(msg`${{ days }} at ${{ time }}`)
+    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
 export function matchesScheduledTaskScope(
@@ -100,13 +110,21 @@ export function matchesScheduledTaskScope(
   return true;
 }
 
-export function validateScheduledTasksSearch(raw: Record<string, unknown>) {
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeScheduledTaskId = Schema.decodeUnknownOption(ScheduledTaskId);
+
+export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
+  environmentId?: EnvironmentId | undefined;
+  taskId?: ScheduledTaskId | undefined;
+} {
+  // A present but invalid key decodes to explicit undefined so the router's search merge cannot
+  // keep the raw value; an absent key stays absent so retainSettingsScope still carries the scope.
   return {
-    ...(typeof raw.environmentId === "string" && raw.environmentId.trim()
-      ? { environmentId: EnvironmentId.make(raw.environmentId) }
+    ...(Object.hasOwn(raw, "environmentId")
+      ? { environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)) }
       : {}),
-    ...(typeof raw.taskId === "string" && raw.taskId.trim()
-      ? { taskId: ScheduledTaskId.make(raw.taskId) }
+    ...(Object.hasOwn(raw, "taskId")
+      ? { taskId: Option.getOrUndefined(decodeScheduledTaskId(raw.taskId)) }
       : {}),
   };
 }
@@ -186,9 +204,7 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
       {
         title: resolve(msg("Invalid age limit")),
         description: resolve(
-          msg("Enter whole minutes from 1 to {max}, or leave it blank.", {
-            max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-          }),
+          msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
         ),
       },
     ];
@@ -212,11 +228,11 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   return errors;
 }
 
-const WEBHOOK_DELIVERY_LABELS: Record<string, string> = {
+const WEBHOOK_DELIVERY_LABELS: Record<string, string | Msg> = {
   dispatch_failed: msg("Run failed"),
-  duplicate: msg("Duplicate", { $context: "webhook delivery outcome" }),
+  duplicate: msg({ context: "webhook delivery outcome" })`Duplicate`,
   coalesced: msg("Coalesced"),
-  filtered: msg("Filtered", { $context: "webhook delivery outcome" }),
+  filtered: msg({ context: "webhook delivery outcome" })`Filtered`,
   rejected_signature: msg("Bad signature"),
   disabled: msg("Task paused"),
   rate_limited: msg("Rate limited"),
@@ -233,7 +249,7 @@ export function webhookDeliveryLabel(
   if (delivery.outcome === "accepted") {
     return delivery.pendingWindow
       ? resolve(msg("Opened window"))
-      : resolve(msg("Ran", { $context: "webhook delivery outcome" }));
+      : resolve(msg({ context: "webhook delivery outcome" })`Ran`);
   }
   const label = WEBHOOK_DELIVERY_LABELS[delivery.outcome];
   return label ? resolve(label) : delivery.outcome.replaceAll("_", " ");
@@ -408,16 +424,13 @@ export function scheduledTaskDestinationThreads(
     readonly query: string;
   },
 ): ReadonlyArray<EnvironmentThreadShell> {
-  const search = target.query.trim().toLocaleLowerCase();
-  return threads
+  return filterSearchableThreads(threads)
     .filter(
       (thread) =>
         thread.environmentId === target.environmentId &&
         thread.projectId === target.projectId &&
         thread.id !== target.currentThreadId &&
-        thread.archivedAt === null &&
-        isListedThreadLineage(thread.lineage) &&
-        thread.title.toLocaleLowerCase().includes(search),
+        threadTitleMatchesQuery(thread.title, target.query),
     )
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
@@ -476,4 +489,25 @@ export function defaultScheduledTaskProjectId<
       (scopedToProject ? scopedProjects[0] : undefined)
     )?.id ?? ""
   );
+}
+
+/** formatRelativeTime handles only the past; upcoming runs need future labels. */
+export function scheduledRelativeLabel(
+  value: string | null,
+  nowMs: number,
+  resolve: MessageResolver = m,
+): string {
+  if (!value) return resolve(msg("Not scheduled"));
+  const diffMs = new Date(value).getTime() - nowMs;
+  if (diffMs <= 0) {
+    const relative = formatRelativeTime(value, nowMs, resolve);
+    if (!relative) return resolve(msg("Not scheduled"));
+    return relative.label;
+  }
+  const minutes = Math.ceil(diffMs / 60_000);
+  if (minutes < 2) return resolve(msg("in under a minute"));
+  if (minutes < 60) return resolve(msg`in ${{ minutes }}m`);
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return resolve(msg`in ${{ hours }}h`);
+  return resolve(msg`in ${{ days: Math.round(hours / 24) }}d`);
 }

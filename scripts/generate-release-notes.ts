@@ -141,7 +141,9 @@ function trimPullRequestBody(body: string, limit = PULL_REQUEST_BODY_LIMIT): str
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
-  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+  if (text.length <= limit) return text;
+  // Keep half an emoji out: a lone surrogate is not well-formed Unicode, so the request can be rejected.
+  return `${text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "")}...`;
 }
 
 function buildSummaryInput(

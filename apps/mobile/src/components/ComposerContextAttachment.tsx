@@ -9,7 +9,7 @@ import * as Dialog from "./ui/Dialog";
 import type { ComposerContextRecord, EnvironmentId } from "@t3tools/contracts";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
-import { useId, useState } from "react";
+import { use, useEffect, useId, useRef, useState } from "react";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { composerAttachmentInlineUri, isFileBackedComposerAttachment } from "../lib/composerImages";
 import {
@@ -22,6 +22,7 @@ import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
 import { AppText as Text } from "./ui/AppText";
 import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
+import { SheetOpenContext } from "./ui/SheetOpenContext";
 
 export function ComposerContextAttachment(props: {
   record: Extract<ComposerContextRecord, { attachmentId: string }>;
@@ -44,16 +45,24 @@ export function ComposerContextAttachment(props: {
   const asset = useAssetUrlState(remoteEnvironmentId, resource);
   const refresh = useRefreshAssetUrl(remoteEnvironmentId, resource);
   const localPreview = useLocalAttachmentPreview(local ?? null);
-  const error = localPreview.error ? gt("The local file is unavailable. Attach it again.") : null;
+  const error = localPreview.error ? gt`The local file is unavailable. Attach it again.` : null;
   const [sharing, setSharing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const sheetOpen = use(SheetOpenContext);
+  const shareRequest = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight share once its sheet starts closing or unmounts
+  useEffect(() => {
+    if (!sheetOpen) shareRequest.current?.abort();
+    return () => shareRequest.current?.abort();
+  }, [sheetOpen]);
   const uri = local
     ? localPreview.uri
     : (inlineUri ?? (asset._tag === "Success" ? asset.url : null));
   const share = async () => {
-    if (sharing) return;
+    if (shareRequest.current) return;
     setSharing(true);
     const controller = new AbortController();
+    shareRequest.current = controller;
     const result = await settlePromise(async () => {
       if (local) {
         const preview = await loadLocalAttachmentPreview(local, controller.signal);
@@ -66,7 +75,7 @@ export function ComposerContextAttachment(props: {
         return;
       }
       const url = await refresh();
-      if (!url) throw new Error(gt("Reconnect to the environment and try again."));
+      if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
       await downloadAndShareAttachment({
         url,
         attachment: record,
@@ -74,14 +83,14 @@ export function ComposerContextAttachment(props: {
         sourceIdentifier: shareSourceIdentifier,
       });
     });
+    if (controller.signal.aborted) return;
+    shareRequest.current = null;
     setSharing(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt("Could not open attachment"),
-        cause instanceof Error
-          ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt("Try again."),
+        gt`Could not open attachment`,
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
       );
     }
   };
@@ -90,7 +99,7 @@ export function ComposerContextAttachment(props: {
       {record.kind === "image" && uri ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Preview {name}", { name: record.name })}
+          accessibilityLabel={gt`Preview ${{ name: record.name }}`}
           onPress={() => setPreviewOpen(true)}
         >
           <Image
@@ -112,7 +121,7 @@ export function ComposerContextAttachment(props: {
       ) : null}
       <PresentationSource identifier={shareSourceIdentifier}>
         <Button
-          label={sharing ? gt("Opening attachment…") : gt("Open or share attachment")}
+          label={sharing ? gt`Opening attachment…` : gt`Open or share attachment`}
           tone="secondary"
           disabled={sharing}
           onPress={() => void share()}

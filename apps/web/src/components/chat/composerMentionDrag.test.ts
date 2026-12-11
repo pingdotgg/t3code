@@ -82,6 +82,7 @@ describe("makeComposerMentionDragHandlers", () => {
     expect(calls).toEqual([]);
     expect(log).toEqual([]);
   });
+<<<<<<< HEAD
 
   it("stops the native event too, not just the synthetic one", () => {
     const { host } = makeHost();
@@ -157,4 +158,25 @@ describe("makeComposerMentionDragHandlers", () => {
     expect(calls).toEqual([]);
     expect(log).toEqual([]);
   });
+||||||| 163c174803
+
+  it("stops the native event too, not just the synthetic one", () => {
+    const { host } = makeHost();
+    const handlers = makeComposerMentionDragHandlers(host);
+    const { event, calls } = makeDragEvent();
+    handlers.onDrop(event);
+    expect(calls).toContain("preventDefault");
+    expect(calls).toContain("stopPropagation");
+    expect(calls).toContain("nativeStopPropagation");
+  });
+
+  it('answers dragover with the "move" effect the tree allows', () => {
+    const { host } = makeHost();
+    const handlers = makeComposerMentionDragHandlers(host);
+    const { event } = makeDragEvent();
+    handlers.onDragOver(event);
+    expect(event.dataTransfer.dropEffect).toBe("move");
+  });
+=======
+>>>>>>> 48308f146c
 });

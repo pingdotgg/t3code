@@ -5,8 +5,17 @@ export const ja: Messages = {
     defaultTitle: "RuCode",
     defaultDescription: "RuCode。オープンソースのコーディングエージェント制御プレーン。",
     socialImageAlt:
+<<<<<<< HEAD
       "RuCode：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、Cursor、OpenCode、Grok、Antigravity に対応。",
     homeLabel: "RuCode ホーム",
+||||||| 163c174803
+      "RuCode：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、Cursor、OpenCode、Grok、Antigravity に対応。",
+    homeLabel: "RuCode ホーム",
+=======
+      "RuCode：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Muse Code、Antigravity に対応。",
+    homeLabel: "RuCode ホーム",
+    docs: "ドキュメント",
+>>>>>>> 48308f146c
     download: "ダウンロード",
     starsLabel: "GitHub で RuCode にスターを付ける（{stars} スター）",
     githubStars: "GitHub スター {stars}",
@@ -23,7 +32,7 @@ export const ja: Messages = {
     description: "RuCode。オープンソースのコーディングエージェント制御プレーン。",
     heroTitle: ["オープンソースの", "コーディングエージェント", "制御プレーン。"],
     heroSub:
-      "Claude Code、Codex、Antigravity、OpenCode、Cursor、Grok をひとつの画面からオーケストレーション。サブスクリプションは手持ちのものをそのまま。まるごとフォークも自由です。",
+      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。サブスクリプションは手持ちのものをそのまま。まるごとフォークも自由です。",
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",
@@ -39,7 +48,13 @@ export const ja: Messages = {
     readPost: "X で {handle} の投稿を読む",
     harnessTitle: "サブスクは持ち込みで",
     harnessBody:
+<<<<<<< HEAD
       "RuCode はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Cursor、Grok をつなぐだけ。RuCode は制御プレーンのみを提供。プランは今のままで。",
+||||||| 163c174803
+      "RuCode はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Cursor、Grok をつなぐだけ。RuCode は制御プレーンのみを提供。プランは今のままで。",
+=======
+      "RuCode はトークンの上乗せ販売を行いません。すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。RuCode は制御プレーンのみを提供。プランは今のままで。",
+>>>>>>> 48308f146c
     googleSignIn: "Google でサインイン",
     harnessPoints: [
       "キーの再販なし。使用量の上限なし。",

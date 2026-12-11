@@ -4,6 +4,7 @@ import {
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
+import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   ThreadId,
   type EnvironmentId,
@@ -12,8 +13,8 @@ import {
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { T, useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { T, useGT, useMessages, select } from "gt-react-native";
+import { Fragment, useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -49,6 +50,8 @@ export function ThreadWorkflowGroup(props: {
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
   readonly onOpen: (threadId: ThreadId) => void;
+  readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
+  readonly renderDescendant?: (row: ThreadSubagentOverviewRow) => ReactNode;
 }) {
   const { group } = props;
   const gt = useGT();
@@ -68,8 +71,8 @@ export function ThreadWorkflowGroup(props: {
         <View className="flex-row items-center">
           <RowPressable
             accessibilityRole="button"
-            accessibilityLabel={gt("{label} workflow, {status}", { label, status: statusLabel })}
-            accessibilityHint={open ? gt("Collapses the workflow") : gt("Opens the current phase")}
+            accessibilityLabel={gt`${{ label }} workflow, ${{ status: statusLabel }}`}
+            accessibilityHint={open ? gt`Collapses the workflow` : gt`Opens the current phase`}
             accessibilityState={{ expanded: open !== undefined }}
             disabled={rail.length === 0}
             onPress={() => setSelected(nextWorkflowSelection(rail, selected))}
@@ -115,21 +118,26 @@ export function ThreadWorkflowGroup(props: {
                   selected={item.key === selected}
                   accessibilityLabel={
                     count
-                      ? gt(
-                          "{title} phase, {tone, select, working {working} completed {completed} failed {failed} stopped {stopped} other {queued}}, {count} completed",
+                      ? gt`${{ title: item.title }} phase, ${select(
+                          { tone: item.tone },
                           {
-                            title: item.title,
-                            tone: item.tone,
-                            count,
+                            working: "working",
+                            completed: "completed",
+                            failed: "failed",
+                            stopped: "stopped",
+                            other: "queued",
                           },
-                        )
-                      : gt(
-                          "{title} phase, {tone, select, working {working} completed {completed} failed {failed} stopped {stopped} other {queued}}",
+                        )}, ${{ count }} completed`
+                      : gt`${{ title: item.title }} phase, ${select(
+                          { tone: item.tone },
                           {
-                            title: item.title,
-                            tone: item.tone,
+                            working: "working",
+                            completed: "completed",
+                            failed: "failed",
+                            stopped: "stopped",
+                            other: "queued",
                           },
-                        )
+                        )}`
                   }
                   onPress={() => setSelected(nextWorkflowSelection(rail, selected, item.key))}
                 />
@@ -145,15 +153,25 @@ export function ThreadWorkflowGroup(props: {
             <T>No agents yet</T>
           </Text>
         ) : (
-          open.members.map((member) => (
-            <WorkflowMemberRow
-              key={member.id}
-              environmentId={props.environmentId}
-              member={member}
-              provider={provider}
-              onOpen={props.onOpen}
-            />
-          ))
+          open.members.map((member) => {
+            const memberThreadId =
+              member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
+            const descendants =
+              memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
+            return (
+              <Fragment key={member.id}>
+                <WorkflowMemberRow
+                  environmentId={props.environmentId}
+                  member={member}
+                  provider={provider}
+                  onOpen={props.onOpen}
+                />
+                {descendants && props.renderDescendant
+                  ? descendants.map((descendant) => props.renderDescendant!(descendant))
+                  : null}
+              </Fragment>
+            );
+          })
         )}
       </ListSection>
     </View>
@@ -199,7 +217,7 @@ function WorkflowMemberRow(props: {
         ...(error === null ? [] : [error]),
       ].join(", ")}
       accessibilityHint={
-        canOpen ? gt("Opens this agent's thread") : gt("Its thread is not available yet")
+        canOpen ? gt`Opens this agent's thread` : gt`Its thread is not available yet`
       }
       disabled={!canOpen}
       onPress={() => threadId !== null && props.onOpen(threadId)}

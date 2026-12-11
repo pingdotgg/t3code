@@ -1,6 +1,7 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
@@ -39,6 +40,16 @@ function ThreadNowLine({
   readonly role?: "alert" | "status";
   readonly wrap?: boolean;
 }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
+  useLayoutEffect(() => {
+    const text = textRef.current;
+    if (!text) return;
+    const measure = () =>
+      text.parentElement?.toggleAttribute("data-text-cut-off", text.scrollWidth > text.clientWidth);
+    measure();
+    return observeResize(text, measure);
+  });
   return (
     <div
       role={role}
@@ -54,7 +65,13 @@ function ThreadNowLine({
       >
         {item.icon}
       </span>
+<<<<<<< HEAD
       <span className={cn("min-w-0", wrap ? "flex-1 basis-40 wrap-anywhere" : "truncate")}>
+||||||| 163c174803
+      <span className="min-w-0 truncate">
+=======
+      <span ref={textRef} className="min-w-0 truncate">
+>>>>>>> 48308f146c
         {item.title}
         {item.description ? (
           <>
@@ -74,11 +91,11 @@ function ThreadNowLine({
   );
 }
 
-function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
+export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
   const m = useMessages();
   return (
     <div
-      className={lineClassName}
+      className={cn(lineClassName, "pb-0")}
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
@@ -90,13 +107,12 @@ function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
 
 /**
  * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * the sync status while messages load, then the goal.
+ * then the goal.
  */
 export function ThreadNow({
   attention,
   pair = null,
   work,
-  syncPhase,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
@@ -104,7 +120,6 @@ export function ThreadNow({
   /** The line a dispatch pair started from this chat puts here. */
   readonly pair?: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
-  readonly syncPhase: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
@@ -114,7 +129,6 @@ export function ThreadNow({
         <ThreadNowLine item={pair} role={pair.needsPerson ? "alert" : "status"} wrap />
       ) : null}
       {work ? <ThreadNowLine item={work} /> : null}
-      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );
