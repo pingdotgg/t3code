@@ -52,6 +52,7 @@ import {
   WsSpacesDatabasesSubscribeChangesRpc,
   WsSpacesPagesSubscribeChangesRpc,
   WsSpacesDatabasesRowsGetRpc,
+  WsSpacesDatabasesRowsAgentRunsRpc,
   WsSpacesDatabasesCreateRpc,
   WsSpacesDatabasesUpdateRpc,
   WsSpacesDatabasesDataSourcesCreateRpc,
@@ -177,6 +178,7 @@ export const group = RpcGroup.make(
   ),
   WsSpacesPagesSubscribeChangesRpc.setPayload(strictPayload(C.SpacePageChangesSubscribeInput)),
   WsSpacesDatabasesRowsGetRpc.setPayload(strictPayload(C.SpaceDatabaseRowGetInput)),
+  WsSpacesDatabasesRowsAgentRunsRpc.setPayload(strictPayload(C.SpaceRowAgentRunsInput)),
   WsSpacesDatabasesCreateRpc.setPayload(
     strictPayload(C.SpaceDatabaseCreateInput, (input) => ({ operation: "createDatabase", input })),
   ),
@@ -308,6 +310,7 @@ export const handlers = Effect.fn("SpacesRpc.handlers")(function* (callerId: str
       service.subscribeDatabaseChanges(input),
     [WS_METHODS.spacesPagesSubscribeChanges]: (input) => service.subscribePageChanges(input),
     [WS_METHODS.spacesDatabasesRowsGet]: (input) => service.getDatabaseRows(input),
+    [WS_METHODS.spacesDatabasesRowsAgentRuns]: (input) => service.listRowAgentRuns(input),
     [WS_METHODS.spacesDatabasesCreate]: (input) => service.createDatabase(input),
     [WS_METHODS.spacesDatabasesUpdate]: (input) => service.updateDatabase(input),
     [WS_METHODS.spacesDatabasesDataSourcesCreate]: (input) => service.createDataSource(input),

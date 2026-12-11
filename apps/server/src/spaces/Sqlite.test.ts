@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- subprocess fixture leaves committed WAL uncheckpointed.
+// oxlint-disable effecttsgo/node-builtin-import -- subprocess fixture leaves committed WAL uncheckpointed.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -95,6 +95,7 @@ it.effect("keeps Spaces and chat connections, transactions, and migration ledger
       { migration_id: 28, name: "PageSessions" },
       { migration_id: 29, name: "AgentRequests" },
       { migration_id: 30, name: "PageLinks" },
+      { migration_id: 31, name: "RowAgentRuns" },
     ]);
     assert.equal(
       (yield* chat`SELECT name FROM effect_sql_migrations WHERE migration_id = 1`)[0]?.name,
@@ -760,7 +761,7 @@ it.layer(NodeServices.layer)("Spaces file persistence", (it) => {
           assert.equal((yield* sql`SELECT COUNT(*) AS count FROM spaces`)[0]?.count, 2);
           assert.equal(
             (yield* sql`SELECT COUNT(*) AS count FROM effect_sql_migrations`)[0]?.count,
-            30,
+            31,
           );
           assert.equal(
             (yield* Effect.flip(sql`DELETE FROM spaces WHERE is_default = 1`))._tag,
@@ -874,7 +875,7 @@ it.layer(NodeServices.layer)("Spaces file persistence", (it) => {
             yield* sql`UPDATE effect_sql_migrations SET name = 'Unrelated' WHERE migration_id = 1`;
             break;
           case "newer":
-            yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (31, 'NewerSpaces')`;
+            yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (32, 'NewerSpaces')`;
             break;
           case "missing":
             yield* sql`DROP TABLE effect_sql_migrations`;

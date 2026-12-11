@@ -51,6 +51,13 @@ const findRequest = Effect.fn("SpacesAgentAsks.find")(function* (requestId: stri
   return row;
 });
 
+export const purgeAgentRequests = Effect.fn("SpacesAgentAsks.purge")(function* (nowMs: number) {
+  const sql = yield* SpacesSql.SpacesSql;
+  yield* sql`DELETE FROM spaces_agent_requests WHERE request_id IN (
+    SELECT request_id FROM spaces_agent_requests WHERE created_at_ms < ${nowMs - REQUEST_RETENTION_MS}
+    ORDER BY created_at_ms LIMIT ${PURGE_BATCH})`;
+});
+
 const livePage = Effect.fn("SpacesAgentAsks.page")(function* (pageId: C.SpacePageId) {
   const page = yield* getPageRow(pageId);
   if (page.trash_batch_id !== null || !(yield* Liveness.pageLive(page.page_id)))
@@ -109,9 +116,7 @@ export const make = (rt: Runtime) => {
         });
         const sql = yield* SpacesSql.SpacesSql;
         const page = yield* getPageRow(input.pageId);
-        yield* sql`DELETE FROM spaces_agent_requests WHERE request_id IN (
-          SELECT request_id FROM spaces_agent_requests WHERE created_at_ms < ${meta.observed_time_ms - REQUEST_RETENTION_MS}
-          ORDER BY created_at_ms LIMIT ${PURGE_BATCH})`;
+        yield* purgeAgentRequests(meta.observed_time_ms);
         yield* sql`INSERT INTO spaces_agent_requests (request_id, page_id, project_id, thread_id, run_id, created_at_ms)
           VALUES (${input.requestId}, ${page.page_id}, ${input.projectId}, ${input.threadId}, ${input.runId}, ${meta.observed_time_ms})
           ON CONFLICT (request_id) DO NOTHING`;

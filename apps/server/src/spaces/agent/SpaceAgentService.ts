@@ -17,8 +17,10 @@ import * as SpacesService from "../SpacesService.ts";
 import { agentAskMessage } from "./askMessage.ts";
 import { makeAgentDelivery } from "./delivery.ts";
 import { pageReferencesOf } from "./pageReferences.ts";
+import { rowAgentRunMessage } from "./rowRunMessage.ts";
 
 const SEEN_MESSAGES_MAX = 512;
+const SESSION_TITLE_MAX = 80;
 
 export class SpaceAgentService extends Context.Service<
   SpaceAgentService,
@@ -27,6 +29,10 @@ export class SpaceAgentService extends Context.Service<
     readonly ask: (
       input: C.SpaceAgentAskInput,
     ) => Effect.Effect<C.SpaceAgentAskResult, C.SpaceServiceError>;
+    /** Starts or continues a session for a database row's Run agent button; the same request id is the same run. */
+    readonly runRow: (
+      input: C.SpaceRowAgentRunInput,
+    ) => Effect.Effect<C.SpaceRowAgentRunResult, C.SpaceServiceError>;
     /** Notes the sessions that referenced a page; started once with the server. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -135,7 +141,70 @@ export const make = Effect.gen(function* () {
     return { status: "sent" as const, ...recorded };
   });
 
-  return { ask, start };
+  const runRow = Effect.fn("SpaceAgentService.runRow")(function* (input: C.SpaceRowAgentRunInput) {
+    const { requestId, environmentId, dataSourceId, pageId, propertyId } = input;
+    const newThreadId = ThreadId.make(`space-row-run-thread:${requestId}`);
+    const prepared = yield* spaces.prepareRowAgentRun({
+      environmentId,
+      requestId,
+      dataSourceId,
+      pageId,
+      propertyId,
+      ...(input.target.kind === "new" ? { threadId: newThreadId } : {}),
+    });
+    if (prepared.existing !== undefined) return { status: "sent" as const, ...prepared.existing };
+
+    const captured = yield* spaces
+      .captureContextSnapshot({
+        environmentId,
+        contextId: `row-run-${requestId}`,
+        target: { kind: "page", pageId },
+      })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const delivery = {
+      commandId: CommandId.make(`space-row-run:${requestId}`),
+      messageId: MessageId.make(`space-row-run-message:${requestId}`),
+      text: rowAgentRunMessage({
+        label: prepared.label,
+        rowTitle: prepared.row.title,
+        databaseTitle: prepared.databaseTitle,
+        prompt: prepared.prompt,
+        lines: prepared.lines,
+        environmentId,
+        databaseId: prepared.databaseId,
+        dataSourceId,
+        pageId,
+      }),
+      context:
+        captured?.status === "captured"
+          ? ({ version: 1, records: [captured.record] } satisfies OrchestrationMessageContext)
+          : undefined,
+      createdBy: "user",
+      creationSource: input.creationSource,
+    } as const;
+    const sent = yield* input.target.kind === "thread"
+      ? sendExisting(input.target.threadId, delivery)
+      : startNew(input.target.projectId, newThreadId, {
+          ...delivery,
+          title: C.clipUtf16(
+            `${prepared.label || "Run agent"}: ${prepared.row.title || "Untitled"}`,
+            SESSION_TITLE_MAX,
+          ),
+        });
+    const recorded = yield* spaces.recordRowAgentRun({
+      environmentId,
+      requestId,
+      dataSourceId,
+      pageId,
+      propertyId,
+      projectId: sent.projectId,
+      threadId: sent.threadId,
+      runId: sent.run.id,
+    });
+    return { status: "sent" as const, ...recorded };
+  });
+
+  return { ask, runRow, start };
 });
 
 export const layer = Layer.effect(SpaceAgentService, make);

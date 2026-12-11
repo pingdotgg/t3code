@@ -30,7 +30,6 @@ import type { TerminalMetadataStreamEvent } from "@t2code/contracts/terminal";
 import { OrchestrationSearchThreadsError } from "@t2code/contracts/threadSearch";
 import { WorkflowRequestError } from "@t2code/contracts/workflow";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t2code/shared/FeatureFlags";
 import * as HostProcess from "@t2code/shared/HostProcess";
@@ -1144,6 +1143,7 @@ const ServerWsRpcGroup = WsRpcGroup.omit(
   WS_METHODS.spacesDatabasesGet,
   WS_METHODS.spacesDatabasesQuery,
   WS_METHODS.spacesDatabasesRowsGet,
+  WS_METHODS.spacesDatabasesRowsAgentRuns,
   WS_METHODS.spacesDatabasesCreate,
   WS_METHODS.spacesDatabasesUpdate,
   WS_METHODS.spacesDatabasesDataSourcesCreate,

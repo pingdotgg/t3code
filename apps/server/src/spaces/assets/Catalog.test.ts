@@ -130,6 +130,7 @@ describe("Spaces asset catalog", () => {
             { migration_id: 28, name: "PageSessions" },
             { migration_id: 29, name: "AgentRequests" },
             { migration_id: 30, name: "PageLinks" },
+            { migration_id: 31, name: "RowAgentRuns" },
           ]);
           expect(yield* sql`SELECT 1 FROM spaces WHERE is_default = 1`).toHaveLength(1);
           expect(yield* Catalog.usage()).toEqual({

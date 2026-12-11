@@ -215,6 +215,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesCommentsReopen,
             WS_METHODS.spacesCommentsDispatch,
             WS_METHODS.spacesAgentAsk,
+            WS_METHODS.spacesAgentRunRow,
             WS_METHODS.spacesBookmarksPreview,
           ]) {
             const permission = createCommandPermissions(runtime, tag);
@@ -234,6 +235,7 @@ describe("command permissions", () => {
             WS_METHODS.spacesDatabasesGet,
             WS_METHODS.spacesDatabasesQuery,
             WS_METHODS.spacesDatabasesRowsGet,
+            WS_METHODS.spacesDatabasesRowsAgentRuns,
           ]) {
             const search = createCommandPermissions(runtime, tag);
             expect(registry.get(search.permissionAtom(env))).toBe(true);

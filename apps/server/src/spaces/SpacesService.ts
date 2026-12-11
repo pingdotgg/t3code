@@ -32,6 +32,7 @@ import * as RevisionOps from "./service/Revisions.ts";
 import * as RevisionDiffOps from "./service/RevisionDiff.ts";
 import * as PageSessionOps from "./service/PageSessionOps.ts";
 import * as AgentAskOps from "./service/AgentAsks.ts";
+import * as RowAgentRunOps from "./service/RowAgentRuns.ts";
 import * as ListOps from "./service/Lists.ts";
 import * as DatabaseChangeOps from "./service/DatabaseChanges.ts";
 import * as PageChangeOps from "./service/PageChanges.ts";
@@ -249,6 +250,15 @@ export class SpacesService extends Context.Service<
     readonly recordAgentAsk: (
       input: AgentAskOps.RecordAgentAskInput,
     ) => Effect.Effect<AgentAskOps.AskSession, C.SpaceServiceError>;
+    readonly prepareRowAgentRun: (
+      input: RowAgentRunOps.PrepareRowAgentRunInput,
+    ) => Effect.Effect<RowAgentRunOps.PreparedRowAgentRun, C.SpaceServiceError>;
+    readonly recordRowAgentRun: (
+      input: RowAgentRunOps.RecordRowAgentRunInput,
+    ) => Effect.Effect<AgentAskOps.AskSession, C.SpaceServiceError>;
+    readonly listRowAgentRuns: (
+      input: unknown,
+    ) => Effect.Effect<C.SpaceRowAgentRunsResult, C.SpaceServiceError>;
     readonly setPageTemplate: (input: unknown) => Effect.Effect<{}, C.SpaceServiceError>;
     readonly listTemplates: (
       input: unknown,
@@ -477,6 +487,7 @@ const make = Effect.fn("SpacesService.make")(function* (
   const revisionDiffs = RevisionDiffOps.make(runtime);
   const pageSessions = PageSessionOps.make(runtime);
   const agentAsks = AgentAskOps.make(runtime);
+  const rowAgentRuns = RowAgentRunOps.make(runtime);
   const reads = ReadOps.make(runtime);
   const synced = SyncedOps.make(runtime);
   const comments = CommentOps.make(runtime);
@@ -544,6 +555,9 @@ const make = Effect.fn("SpacesService.make")(function* (
     recordPageReferences: pageSessions.recordPageReferences,
     prepareAgentAsk: agentAsks.prepareAgentAsk,
     recordAgentAsk: agentAsks.recordAgentAsk,
+    prepareRowAgentRun: rowAgentRuns.prepareRowAgentRun,
+    recordRowAgentRun: rowAgentRuns.recordRowAgentRun,
+    listRowAgentRuns: rowAgentRuns.listRowAgentRuns,
     setPageTemplate: templates.setPageTemplate,
     listTemplates: templates.listTemplates,
     updatePage: mutations.updatePage,

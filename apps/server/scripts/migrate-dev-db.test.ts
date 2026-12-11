@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics nodeBuiltinImport:off -- subprocess fixture retains committed Spaces WAL.
+// oxlint-disable effecttsgo/node-builtin-import -- subprocess fixture retains committed Spaces WAL.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -749,6 +749,7 @@ it.layer(layer)("migrate-dev-db", (it) => {
               { migration_id: 28, name: "PageSessions" },
               { migration_id: 29, name: "AgentRequests" },
               { migration_id: 30, name: "PageLinks" },
+              { migration_id: 31, name: "RowAgentRuns" },
             ],
           );
         }),

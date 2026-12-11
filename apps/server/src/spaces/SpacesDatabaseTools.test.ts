@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- subprocess fixture retains real committed SQLite sidecars.
+// oxlint-disable effecttsgo/node-builtin-import -- subprocess fixture retains real committed SQLite sidecars.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -130,6 +130,7 @@ it.effect("completes competing initializations with one valid default space", ()
           { migration_id: 28, name: "PageSessions" },
           { migration_id: 29, name: "AgentRequests" },
           { migration_id: 30, name: "PageLinks" },
+          { migration_id: 31, name: "RowAgentRuns" },
         ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
