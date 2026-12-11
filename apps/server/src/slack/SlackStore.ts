@@ -129,6 +129,14 @@ export interface SlackStoreShape {
     ref: ConversationRef,
     sync: SlackHistorySync,
   ) => Effect.Effect<void, SlackStoreError>;
+  /** The thread parent's `last_read` as Slack last reported it, keyed `${channelId}:${threadTs}`. */
+  readonly threadLastReads: (
+    refs: ReadonlyArray<{ channelId: string; threadTs: string }>,
+  ) => Effect.Effect<ReadonlyMap<string, string>, SlackStoreError>;
+  readonly setThreadLastRead: (
+    ref: { channelId: string; threadTs: string },
+    ts: string,
+  ) => Effect.Effect<void, SlackStoreError>;
   /** Newest `sortTs` first. */
   readonly listEntries: (tab: SlackListTab) => Effect.Effect<
     {
@@ -157,6 +165,7 @@ export class SlackStore extends Context.Service<SlackStore, SlackStoreShape>()(
 ) {}
 
 const DIRECTORY_LOADED_AT = "directory_loaded_at";
+const THREAD_LAST_READ_PREFIX = "thread_last_read:";
 
 // Slack timestamps are not zero-padded, so text order is not time order: compare this padded
 // form, which the migration stores beside every timestamp that is ordered in SQL.
@@ -396,6 +405,13 @@ const make = Effect.gen(function* () {
     execute: () => sql`SELECT value AS "value" FROM slack_meta WHERE key = ${DIRECTORY_LOADED_AT}`,
   });
 
+  const threadLastReadRows = SqlSchema.findAll({
+    Request: Schema.Array(Schema.String),
+    Result: Schema.Struct({ key: Schema.String, value: Schema.String }),
+    execute: (keys) =>
+      sql`SELECT key AS "key", value AS "value" FROM slack_meta WHERE key IN ${sql.in(keys)}`,
+  });
+
   const page = (ref: ConversationRef, beforeTs: string | undefined, limit: number) =>
     newestFirst({
       ...ref,
@@ -623,6 +639,34 @@ const make = Effect.gen(function* () {
         `;
       },
       Effect.mapError(sqlOrDecodeError("setSlackHistorySync")),
+    ),
+
+    threadLastReads: Effect.fn("SlackStore.threadLastReads")(
+      function* (refs) {
+        const keyed = new Map(
+          refs.map((ref) => [`${THREAD_LAST_READ_PREFIX}${refKey(ref)}`, refKey(ref)]),
+        );
+        if (keyed.size === 0) return new Map<string, string>();
+        const rows = yield* threadLastReadRows([...keyed.keys()]);
+        return new Map(
+          rows.flatMap((row) => {
+            const key = keyed.get(row.key);
+            return key === undefined ? [] : [[key, row.value] as const];
+          }),
+        );
+      },
+      Effect.mapError(sqlOrDecodeError("readSlackThreadLastReads")),
+    ),
+
+    setThreadLastRead: Effect.fn("SlackStore.setThreadLastRead")(
+      function* (ref, ts) {
+        yield* sql`
+          INSERT INTO slack_meta (key, value)
+          VALUES (${`${THREAD_LAST_READ_PREFIX}${refKey(ref)}`}, ${ts})
+          ON CONFLICT (key) DO UPDATE SET value = excluded.value
+        `;
+      },
+      Effect.mapError(sqlOrDecodeError("setSlackThreadLastRead")),
     ),
 
     listEntries: Effect.fn("SlackStore.listEntries")(

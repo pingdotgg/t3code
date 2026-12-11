@@ -540,6 +540,31 @@ test("remembers when the directory last loaded", () =>
     assert.deepEqual(yield* store.directoryLoadedAt, Option.some(1_700_000_005_000));
   }));
 
+test("keeps a thread parent's last read per channel and thread", () =>
+  Effect.gen(function* () {
+    const store = yield* SlackStore;
+    const first = { channelId: "C1", threadTs: "100.000000" };
+    const sameTsElsewhere = { channelId: "C2", threadTs: "100.000000" };
+    assert.deepEqual(yield* store.threadLastReads([first, sameTsElsewhere]), new Map());
+    assert.deepEqual(yield* store.threadLastReads([]), new Map());
+
+    yield* store.setThreadLastRead(first, "101.000000");
+    yield* store.setThreadLastRead(sameTsElsewhere, "50.000000");
+    assert.deepEqual(
+      yield* store.threadLastReads([first, sameTsElsewhere]),
+      new Map([
+        ["C1:100.000000", "101.000000"],
+        ["C2:100.000000", "50.000000"],
+      ]),
+    );
+
+    yield* store.setThreadLastRead(first, "102.000000");
+    assert.deepEqual(
+      yield* store.threadLastReads([first]),
+      new Map([["C1:100.000000", "102.000000"]]),
+    );
+  }));
+
 test("keeps a history sync per channel and per thread", () =>
   Effect.gen(function* () {
     const store = yield* SlackStore;

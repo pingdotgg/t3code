@@ -134,7 +134,6 @@ interface ConversationRef {
 interface ReaderPage {
   readonly messages: ReadonlyArray<SlackStoredMessage>;
   readonly nextCursor: string | undefined;
-  readonly parentLastRead?: SlackTs | undefined;
 }
 
 const idleTab: TabRuntime = {
@@ -412,6 +411,19 @@ export const make = Effect.gen(function* () {
       Effect.map((latest) => latest.get(storeKey({ channelId, threadTs }))),
     );
 
+  const storeParentLastRead = (
+    channelId: SlackChannelId,
+    threadTs: SlackTs,
+    response: HistoryResponse,
+  ) => {
+    const lastRead = optionalTs(
+      response.messages?.find((message) => message.ts === threadTs)?.last_read,
+    );
+    return lastRead === undefined
+      ? Effect.void
+      : local(store.setThreadLastRead({ channelId, threadTs }, lastRead));
+  };
+
   const syncThreadSummary = Effect.fn("SlackReads.syncThreadSummary")(
     function* (entry: SearchHit & { readonly threadTs: SlackTs }, now: number) {
       const { channelId, threadTs } = entry;
@@ -423,6 +435,7 @@ export const make = Effect.gen(function* () {
       });
       const parent =
         first.messages?.find((message) => message.ts === threadTs) ?? first.messages?.[0];
+      yield* storeParentLastRead(channelId, threadTs, first);
       const updates =
         parent === undefined ? [] : [storedMessageFromHistory(channelId, parent, now)];
       const latestReply = optionalTs(parent?.latest_reply);
@@ -625,9 +638,13 @@ export const make = Effect.gen(function* () {
       store.messages({ channelId, threadTs: null, beforeTs: tsAfter(threadTs), limit: 1 }),
     );
     const recent = yield* local(store.messages({ channelId, threadTs, limit: THREAD_READ_SCAN }));
+    const lastReads = yield* local(store.threadLastReads([{ channelId, threadTs }]));
     return {
       parent: parent?.ts === threadTs ? parent : undefined,
-      ownNewest: newestOwnTs(recent, me),
+      lastReadTs: maxSlackTs(
+        optionalTs(lastReads.get(storeKey({ channelId, threadTs }))),
+        newestOwnTs(recent, me),
+      ),
     };
   });
 
@@ -688,8 +705,8 @@ export const make = Effect.gen(function* () {
                 },
                 readable: info?.readable ?? true,
                 degraded: info === undefined,
-                // A thread the user replied in is read at least up to their own reply.
-                slackLastReadTs: thread.ownNewest,
+                // A thread is read up to Slack's marker on the parent, or the user's own newest reply.
+                slackLastReadTs: thread.lastReadTs,
                 latestTs: optionalTs(thread.parent?.latestReplyTs),
                 unreadCountDisplay: undefined,
               };
@@ -890,6 +907,9 @@ export const make = Effect.gen(function* () {
         oldest: newestTs,
         cursor,
       });
+      if (ref.threadTs !== undefined) {
+        yield* storeParentLastRead(ref.channelId, ref.threadTs, response);
+      }
       yield* local(
         store.upsertMessages(
           decodeHistory(ref.channelId, response, now).filter(isWithin(historyCutoffTs(now))),
@@ -949,6 +969,9 @@ export const make = Effect.gen(function* () {
 
   const firstPage = Effect.fnUntraced(function* (ref: ConversationRef, limit: number, now: number) {
     const response = yield* fetchHistory(ref, { limit });
+    if (ref.threadTs !== undefined) {
+      yield* storeParentLastRead(ref.channelId, ref.threadTs, response);
+    }
     const messages = decodeHistory(ref.channelId, response, now);
     const cutoff = historyCutoffTs(now);
     const kept = messages.filter(isWithin(cutoff));
@@ -978,16 +1001,12 @@ export const make = Effect.gen(function* () {
           : backfillChannel(ref, oldestFetched ?? HISTORY_START),
       );
     }
-    const parent = isThread
-      ? response.messages?.find((message) => message.ts === ref.threadTs)
-      : undefined;
     return {
       messages,
       nextCursor:
         !isThread && hasMore && oldestFetched !== undefined
           ? localCursor(oldestFetched)
           : undefined,
-      parentLastRead: optionalTs(parent?.last_read),
     };
   });
 
@@ -1103,10 +1122,16 @@ export const make = Effect.gen(function* () {
     const ref = { channelId, ...(threadTs === undefined ? {} : { threadTs }) };
     const parent =
       threadTs === undefined ? undefined : page.messages.find((message) => message.ts === threadTs);
+    const threadLastRead =
+      threadTs === undefined
+        ? undefined
+        : (yield* local(store.threadLastReads([{ channelId, threadTs }]))).get(
+            storeKey({ channelId, threadTs }),
+          );
     const slackLastReadTs =
       threadTs === undefined
         ? info.slackLastReadTs
-        : maxSlackTs(page.parentLastRead, newestOwnTs(page.messages, me));
+        : maxSlackTs(optionalTs(threadLastRead), newestOwnTs(page.messages, me));
     const latestKnownTs = maxSlackTs(
       optionalTs(page.messages.at(-1)?.ts),
       threadTs === undefined ? info.latestTs : optionalTs(parent?.latestReplyTs),

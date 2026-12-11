@@ -692,6 +692,122 @@ describe("SlackReads.listConversations threads", () => {
       );
     }));
 
+  test("keeps same-ts threads in different channels apart and reads each parent's marker", () =>
+    Effect.gen(function* () {
+      const { reads, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_search: () =>
+          Effect.succeed({
+            results: {
+              messages: [
+                hit("CDEPLOYS", "101.000000", "mine A", mine, "100.000000"),
+                hit("CINCIDENTS", "105.000000", "mine B", mine, "100.000000"),
+              ],
+            },
+          }),
+        slack_get_thread_replies: ({ channel_id, oldest }) => {
+          const inDeploys = channel_id === "CDEPLOYS";
+          if (oldest === undefined) {
+            return Effect.succeed({
+              messages: [
+                {
+                  ts: "100.000000",
+                  reply_count: 2,
+                  latest_reply: inDeploys ? "102.000000" : "106.000000",
+                  last_read: inDeploys ? "102.000000" : "50.000000",
+                },
+              ],
+            });
+          }
+          return Effect.succeed({
+            messages: [
+              {
+                ts: inDeploys ? "102.000000" : "106.000000",
+                thread_ts: "100.000000",
+                user: "UBEN",
+                text: "reply",
+              },
+            ],
+          });
+        },
+      });
+      const { rows } = yield* reads.listConversations({ tab: "threads" });
+      expect(rows.map((row) => [row.ref, row.ts, row.unread])).toStrictEqual([
+        [{ channelId: "CINCIDENTS", threadTs: "100.000000" }, "106.000000", true],
+        [{ channelId: "CDEPLOYS", threadTs: "100.000000" }, "102.000000", false],
+      ]);
+      expect(argsOf("slack_get_thread_replies")).toHaveLength(4);
+    }));
+
+  test("keeps a thread's read markers when the channel info lookup fails", () =>
+    Effect.gen(function* () {
+      const { reads } = yield* setup({
+        ...directoryHandlers,
+        slack_get_channel_info: () => Effect.fail(unavailable),
+        slack_search: () =>
+          Effect.succeed({
+            results: { messages: [hit("CDEPLOYS", "101.000000", "mine", mine, "100.000000")] },
+          }),
+        slack_get_thread_replies: ({ oldest }) =>
+          Effect.succeed({
+            messages:
+              oldest === undefined
+                ? [
+                    {
+                      ts: "100.000000",
+                      reply_count: 2,
+                      latest_reply: "102.000000",
+                      last_read: "102.000000",
+                    },
+                  ]
+                : [{ ts: "102.000000", thread_ts: "100.000000", user: "UBEN", text: "reply" }],
+          }),
+      });
+      const list = yield* reads.listConversations({ tab: "threads" });
+      expect(list.rows.map((row) => [row.ts, row.unread, row.replyCount])).toStrictEqual([
+        ["102.000000", false, 2],
+      ]);
+      expect(list.degraded).toBe(true);
+    }));
+
+  test("reads a thread as read when Slack's marker covers its newest reply and the user has no reply in it", () =>
+    Effect.gen(function* () {
+      const { reads } = yield* setup({
+        ...directoryHandlers,
+        slack_search: () =>
+          Effect.succeed({
+            results: {
+              messages: [hit("CDEPLOYS", "101.000000", "from Ben", ben, "100.000000")],
+            },
+          }),
+        slack_get_thread_replies: ({ oldest }) =>
+          Effect.succeed({
+            messages:
+              oldest === undefined
+                ? [
+                    {
+                      ts: "100.000000",
+                      user: "UADA",
+                      reply_count: 2,
+                      latest_reply: "102.000000",
+                      last_read: "102.000000",
+                    },
+                  ]
+                : [{ ts: "102.000000", thread_ts: "100.000000", user: "UBEN", text: "reply" }],
+          }),
+      });
+      yield* reads.setIdentity(ident);
+      const list = yield* reads.listConversations({ tab: "threads" });
+      expect(list.rows.map((row) => [row.ts, row.unread])).toStrictEqual([["102.000000", false]]);
+
+      const thread = yield* reads.readThread({
+        channelId: deploys,
+        threadTs: SlackTs.make("100.000000"),
+      });
+      expect(thread.slackLastReadTs).toBe("102.000000");
+      expect(thread.unread).toBe(false);
+    }));
+
   test("keeps the newest fifteen threads", () =>
     Effect.gen(function* () {
       const hits = Array.from({ length: 16 }, (_, index) => ({
@@ -1288,6 +1404,49 @@ describe("SlackReads.readConversation first read", () => {
       expect(argsOf("slack_get_thread_replies")).toStrictEqual([
         { channel_id: "CDEPLOYS", thread_ts: "100.000000", limit: 50, resolve_names: true },
       ]);
+    }));
+
+  test("keeps the parent's marker when a stored thread is read with after", () =>
+    Effect.gen(function* () {
+      const { reads, argsOf } = yield* setup({
+        ...readHandlers,
+        slack_get_thread_replies: () =>
+          Effect.succeed({
+            messages: [
+              {
+                ts: "100.000000",
+                user: "UADA",
+                text: "parent",
+                reply_count: 2,
+                latest_reply: "102.000000",
+                last_read: "101.000000",
+              },
+              { ts: "101.000000", thread_ts: "100.000000", user: "UBEN", text: "one" },
+              { ts: "102.000000", thread_ts: "100.000000", user: "UBEN", text: "two" },
+            ],
+          }),
+      });
+      const threadTs = SlackTs.make("100.000000");
+      yield* reads.readConversation({ channelId: deploys, threadTs });
+
+      const refresh = yield* reads.readConversation({
+        channelId: deploys,
+        threadTs,
+        after: SlackTs.make("101.000000"),
+      });
+      expect(tsList(refresh)).toStrictEqual(["102.000000"]);
+      expect(refresh.slackLastReadTs).toBe("101.000000");
+      expect(refresh.unread).toBe(true);
+
+      const caughtUp = yield* reads.readConversation({
+        channelId: deploys,
+        threadTs,
+        after: SlackTs.make("102.000000"),
+      });
+      expect(caughtUp.messages).toStrictEqual([]);
+      expect(caughtUp.slackLastReadTs).toBe("101.000000");
+      expect(caughtUp.unread).toBe(true);
+      expect(argsOf("slack_get_thread_replies")).toHaveLength(1);
     }));
 });
 
