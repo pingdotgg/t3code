@@ -289,13 +289,47 @@ export const make = (
         ),
       { concurrency: 64, discard: true },
     );
+    const misspelled = (names: ReadonlyArray<string>, index: number) =>
+      !listings.get(names.slice(0, index).join("/"))?.has(normalize(names[index] ?? ""));
+    const suspects = paths.filter((entryPath) =>
+      entryPath.split("/").some((_name, index, names) => misspelled(names, index)),
+    );
+    const folders = new Set<string>();
+    for (const entryPath of suspects) {
+      const names = entryPath.split("/");
+      for (let index = 0; index < names.length - 1; index += 1) {
+        if (misspelled(names, index)) folders.add(names.slice(0, index + 1).join("/"));
+      }
+    }
+    if (folders.size === 0) return new Set(suspects);
+    // Git spells a new file's folders as HEAD does, whatever the disk says, so a folder HEAD
+    // tracks under this spelling is not a rename.
+    const listed = yield* execute({
+      operation,
+      cwd: topLevel,
+      args: ["ls-tree", "-d", "--name-only", "-z", "HEAD", "--", ...folders],
+      env: { GIT_LITERAL_PATHSPECS: "1" },
+      allowNonZeroExit: true,
+      maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+      outputMode: "truncate",
+    });
+    const tracked = new Set<string>();
+    if (listed.exitCode === 0 && !listed.stdoutTruncated) {
+      // A folder listed with one beneath it is reported only through the deeper one.
+      for (const folder of listed.stdout.split("\0")) {
+        for (let end = folder.length; end > 0; end = folder.lastIndexOf("/", end - 1)) {
+          tracked.add(folder.slice(0, end));
+        }
+      }
+    }
     return new Set(
-      paths.filter((entryPath) =>
+      suspects.filter((entryPath) =>
         entryPath
           .split("/")
           .some(
-            (name, index, names) =>
-              !listings.get(names.slice(0, index).join("/"))?.has(normalize(name)),
+            (_name, index, names) =>
+              misspelled(names, index) &&
+              (index === names.length - 1 || !tracked.has(names.slice(0, index + 1).join("/"))),
           ),
       ),
     );
