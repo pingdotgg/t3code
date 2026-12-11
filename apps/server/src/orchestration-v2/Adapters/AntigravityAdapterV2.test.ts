@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests run the native status fixture on a loopback HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run the native status fixture on a loopback HTTP server.
 import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
 
@@ -2079,6 +2079,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
+  const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
   const instanceId = ProviderInstanceId.make("antigravity-wake-test");
   const threadId = ThreadId.make("thread-antigravity-wake");
@@ -2252,6 +2253,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             ? {}
             : { continuationRequests: adapterOptions.continuationRequests }),
           testHooks: {
+            afterPromptCallback: () => Queue.offer(promptCallbacks, undefined),
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
             afterPromptSettledWithBackgroundWork: () =>
               Queue.offer(promptSettledWithBackgroundWork, undefined),
@@ -2343,6 +2345,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     offers,
     scheduledFinalizes,
     promptSettledWithBackgroundWork,
+    promptCallbacks,
     inactivityChecks,
     send,
     events,
@@ -3360,6 +3363,94 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           assert.isBelow(firstReplyItem!.ordinal, persistedSteer!.ordinal);
           assert.isBelow(persistedSteer!.ordinal, secondReplyItem!.ordinal);
         }).pipe(Effect.provide(layerIngest)),
+    );
+
+    // agy keeps the steered prompt open while it waits on a background command, then the
+    // wakeup runs a tool before its summary. The answer to the steer must still stay visible.
+    it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          { initialToolCalls: [], skipInitialReply: true, skipInitialUsage: true },
+        );
+        const { session, providerThread, usage, send, startTurn, until } = opened;
+        const steerId = MessageId.make("message-antigravity-wait-steer");
+
+        yield* startTurn(1, false);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "I'll report when the job finishes." },
+        });
+        yield* send(usage);
+        const beforeSteer = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        const providerTurnId = beforeSteer.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+
+        yield* session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(steerId, "Which config does the job read?"),
+        });
+        const steerAnswer = "It reads config/prod.yaml, falling back to config/default.yaml.";
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: steerAnswer },
+        });
+        yield* send(usage);
+        // A second steer while the prompt is still open must not mistake the first answer
+        // for unfinished work, or its own answer would be taken for a pre-steer reply.
+        const secondSteerId = MessageId.make("message-antigravity-wait-steer-2");
+        yield* session.steerTurn({
+          threadId: ThreadId.make("thread-antigravity-wake"),
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: makeSteerMessage(secondSteerId, "And which port does it use?"),
+        });
+        const secondSteerAnswer = "It listens on port 8080.";
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: secondSteerAnswer },
+        });
+        yield* send(usage);
+        // The background job finishes: the wakeup reads its log before summarizing.
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "The job finished; checking its log." },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_log_tail",
+          kind: "execute",
+          title: "tail -n 20 job.log",
+          status: "completed",
+          rawInput: { CommandLine: "tail -n 20 job.log" },
+          rawOutput: { output: "done", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "The job finished cleanly." },
+        });
+        yield* send(usage);
+        yield* opened.releaseSteer;
+        const run = yield* until((event) => event.type === "turn.terminal");
+
+        const finals = finalAssistantTexts([...beforeSteer, ...run]);
+        assert.include(finals, steerAnswer);
+        assert.include(finals, secondSteerAnswer);
+        assert.deepStrictEqual(
+          steerEvents(run).filter(([messageId]) => messageId === secondSteerId),
+          [],
+        );
+      }).pipe(Effect.provide(layerSession)),
     );
 
     it.effect.each([
@@ -5340,6 +5431,8 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           throughTerminal,
           cancels,
           prompts,
+          releaseSteer,
+          promptCallbacks,
         } = yield* openSessionWithRunningCommand(
           { WaitMsBeforeAsync: 10000 },
           undefined,
@@ -5494,6 +5587,10 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
             : undefined,
           [],
         );
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        yield* releaseSteer;
+        yield* Queue.take(promptCallbacks);
+        yield* Queue.take(promptCallbacks);
         assert.isFalse(yield* session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
   );

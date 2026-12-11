@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real temporary files exercise the native portal URI boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Real temporary files exercise the native portal URI boundary.
 import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
