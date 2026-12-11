@@ -9,6 +9,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
@@ -223,4 +224,71 @@ it.effect("starts a timed run only after its gate script exits 0", () =>
       yield* Deferred.await(launched);
     }).pipe(Effect.provide(gatedLayer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { worktreePath: "/worktree", expected: "/worktree" },
+  { worktreePath: null, expected: "/project" },
+  { worktreePath: "/cleaned-up", expected: "/project" },
+])(
+  "checks a bound thread's gate script in $expected when its worktree is $worktreePath",
+  ({ worktreePath, expected }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+      const gateCwds = yield* Queue.unbounded<string | undefined>();
+      const gatedLayer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            dependencies,
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  projectId: input.projectId,
+                  worktreePath,
+                  deletedAt: null,
+                  archivedAt: null,
+                } as never),
+              getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+            }),
+            Layer.mock(ProcessRunner.ProcessRunner)({
+              run: ({ cwd }) =>
+                cwd === "/cleaned-up"
+                  ? Effect.fail(
+                      new ProcessRunner.ProcessSpawnError({
+                        command: "/bin/sh",
+                        argumentCount: 2,
+                        cwd,
+                        cause: "ENOENT",
+                      }),
+                    )
+                  : Queue.offer(gateCwds, cwd).pipe(
+                      Effect.as({ code: 1, timedOut: false } as never),
+                    ),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO projection_projects ${sql.insert({
+          project_id: input.projectId,
+          title: "Project",
+          workspace_root: "/project",
+          scripts_json: "[]",
+          created_at: "2026-11-01T08:00:00.000Z",
+          updated_at: "2026-11-01T08:00:00.000Z",
+        })}`;
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(
+          yield* decodeInput({
+            ...input,
+            threadId: "thread-gated",
+            gateScript: "test -f ready",
+            schedule: { type: "interval", everyMs: 60_000 },
+          }),
+        );
+        yield* TestClock.adjust("66 seconds");
+        expect(yield* Queue.take(gateCwds)).toBe(expected);
+      }).pipe(Effect.provide(gatedLayer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
