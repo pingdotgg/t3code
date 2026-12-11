@@ -51,23 +51,26 @@ function taskScheduleLine(
 ) {
   return (
     <>
-      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
+      <span className="overflow-hidden text-ellipsis">
+        {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
+        {task.blockedByPolicy !== undefined ? ` · ${task.blockedByPolicy}` : ""}
+      </span>
       {task.blockedByPolicy !== undefined ? (
-        ` · ${task.blockedByPolicy}`
+        ""
       ) : task.enabled && task.nextRunAt !== null ? (
-        <>
+        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
           {" · "}
           <T>
             next <ScheduledRelativeLabel value={task.nextRunAt} />
           </T>
-        </>
+        </span>
       ) : task.enabled ? (
         ""
       ) : (
-        <>
+        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
           {" · "}
           <T context="automation state">paused</T>
-        </>
+        </span>
       )}
     </>
   );
@@ -211,7 +214,7 @@ export function ThreadAutomationsPanel(props: {
               <span className="block truncate text-sm font-medium text-foreground/80">
                 {task.title}
               </span>
-              <p className="truncate text-2xs text-muted-foreground">
+              <p className="flex whitespace-pre text-2xs text-muted-foreground">
                 {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
             </SharedTooltipTrigger>
