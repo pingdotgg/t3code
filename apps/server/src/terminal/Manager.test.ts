@@ -1218,15 +1218,22 @@ it.layer(
 
   it.effect("reports whether any terminal session for a thread has an active subprocess", () =>
     Effect.gen(function* () {
+      let duringNextInspection: Effect.Effect<void> = Effect.void;
       const { manager } = yield* createManager(5, {
-        processTable: Effect.succeed([
-          { pid: 9000, ppid: 1, name: "zsh" },
-          { pid: 100, ppid: 9000, name: "zsh" },
-          { pid: 9001, ppid: 1, name: "zsh" },
-          { pid: 200, ppid: 9001, name: "node" },
-          { pid: 9002, ppid: 1, name: "zsh" },
-          { pid: 300, ppid: 9002, name: "node" },
-        ]),
+        processTable: Effect.suspend(() => {
+          const during = duringNextInspection;
+          duringNextInspection = Effect.void;
+          return during;
+        }).pipe(
+          Effect.as([
+            { pid: 9000, ppid: 1, name: "zsh" },
+            { pid: 100, ppid: 9000, name: "zsh" },
+            { pid: 9001, ppid: 1, name: "zsh" },
+            { pid: 200, ppid: 9001, name: "node" },
+            { pid: 9002, ppid: 1, name: "zsh" },
+            { pid: 300, ppid: 9002, name: "node" },
+          ]),
+        ),
       }).pipe(Effect.provide(layerWithHostPlatform("linux")));
       yield* manager.open(openInput({ terminalId: "idle", threadId: "thread-idle" }));
       yield* manager.open(openInput({ terminalId: "dev-server", threadId: "thread-active" }));
@@ -1239,6 +1246,12 @@ it.layer(
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-idle" })).toBe(false);
       expect(yield* manager.hasActiveSubprocess({ threadId: "thread-active" })).toBe(true);
       // An update about to end every terminal counts across threads, settle-scoped ones included.
+      expect(yield* manager.countBusyNow).toBe(2);
+      // A command typed into an idle shell while the process table is read counts as running.
+      duringNextInspection = manager
+        .write({ threadId: "thread-idle", terminalId: "idle", data: "sleep 60\n" })
+        .pipe(Effect.orDie);
+      expect(yield* manager.countBusyNow).toBe(3);
       expect(yield* manager.countBusyNow).toBe(2);
     }),
   );

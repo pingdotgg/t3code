@@ -154,25 +154,27 @@ describe("DesktopRemoteUpdates", () => {
   });
 
   it.effect("refuses an automatic install while another backend runs", () => {
-    const harness = makeHarness({ wslBackend: true });
+    const installed = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      wslBackend: true,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+      quitAndInstall: Deferred.succeed(installed, undefined),
+    });
 
-    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests, commits }) =>
       Effect.gen(function* () {
         yield* Queue.offer(requests, request("req-1"));
-        yield* settle;
-        harness.emit("update-available", { version: "1.2.4" });
-        yield* settle;
-        harness.emit("update-downloaded", { version: "1.2.4" });
-        yield* settle;
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.equal((yield* takeTerminalReport).outcome, "ready-to-install");
         const commit = { version: 1, type: "commitDesktopUpdate", requestId: "req-1" } as const;
 
         yield* Queue.offer(commits, { ...commit, automatic: true });
-        yield* settle;
-        assert.equal(harness.quitAndInstalls(), 0);
-        assert.equal(terminalReports(reports).at(-1)?.outcome, "failed");
+        const refused = yield* takeTerminalReport;
+        assert.deepEqual([refused.outcome, harness.quitAndInstalls()], ["failed", 0]);
 
         yield* Queue.offer(commits, commit);
-        yield* settle;
+        yield* Deferred.await(installed);
         assert.equal(harness.quitAndInstalls(), 1);
       }),
     );

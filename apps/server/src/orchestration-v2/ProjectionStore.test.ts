@@ -1720,6 +1720,22 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       assert.equal(yield* updateWaits, status !== "completed");
     }
     assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0], held);
+
+    // Readiness passes read active runs and pending tasks through their partial indexes only.
+    const trace = traceSqlStatements();
+    yield* Effect.forEach(["running-work", "waiting-work"] as const, (kind) =>
+      store.getRecoveryThreadIds(kind),
+    ).pipe(Effect.withTracer(trace.tracer));
+    assert.lengthOf(trace.statements, 2);
+    for (const statement of trace.statements) {
+      const plan = yield* queryPlan(statement);
+      for (const detail of plan) {
+        if (/^SCAN (run|orchestration_v2_projection_runs|provider)\b/.test(detail)) {
+          assert.match(detail, /provider_threads_pending_tasks_idx/, plan.join("\n"));
+        }
+      }
+      assert.include(plan.join("\n"), "orchestration_v2_projection_runs_recovery_idx");
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

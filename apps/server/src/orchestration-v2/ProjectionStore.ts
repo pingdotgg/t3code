@@ -6241,7 +6241,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "running-work":
               return sql`
                 SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
-                WHERE run.status IN ('preparing', 'starting', 'running')
+                -- The recovery index's predicate, so completed history is never read.
+                WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND (run.status IN ('preparing', 'starting', 'running')
                   OR (run.status = 'queued'
                     AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
                     AND EXISTS (
@@ -6252,7 +6254,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_runs AS waiting
                       WHERE waiting.thread_id = run.thread_id AND waiting.status = 'waiting'
-                    ))
+                    )))
               `;
             case "background-work":
               return sql`
@@ -6278,10 +6280,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
             case "waiting-work":
               return sql`
-                SELECT thread_id FROM orchestration_v2_projection_runs WHERE status = 'waiting'
+                -- Both predicates match the recovery and pending-tasks partial indexes.
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  AND status = 'waiting'
                 UNION
                 SELECT provider.thread_id FROM orchestration_v2_projection_provider_threads AS provider
-                WHERE json_valid(provider.payload_json) AND EXISTS (
+                WHERE CASE WHEN json_valid(provider.payload_json)
+                  THEN json_array_length(provider.payload_json, '$.pendingBackgroundTasks') > 0
+                  ELSE 0 END
+                  AND EXISTS (
                   SELECT 1 FROM json_each(provider.payload_json, '$.pendingBackgroundTasks') AS task
                   WHERE json_extract(task.value, '$.needsUserAction') IS 1
                 )

@@ -4977,19 +4977,39 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const countBusyNow = Effect.gen(function* () {
-    const running = [...(yield* readManagerState).sessions.values()].filter(
-      (session): session is TerminalSessionState & { pid: number } =>
-        session.status === "running" && Number.isInteger(session.pid),
+    const runningSessions = Effect.map(readManagerState, (state) =>
+      [...state.sessions.values()].filter(
+        (session): session is TerminalSessionState & { pid: number } =>
+          session.status === "running" && Number.isInteger(session.pid),
+      ),
     );
+    const running = yield* runningSessions;
     if (running.length === 0) return 0;
+    const before = new Map(
+      running.map((session) => [session, `${session.pid}:${terminalActivityMark(session)}`]),
+    );
     const { inspector } = yield* acquireSubprocessInspector(
       platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
     );
     const inspect = yield* Effect.fromResult(inspector);
-    const busy = yield* Effect.filter(running, (session) =>
-      inspect(session.pid, session.shell).pipe(Effect.map((result) => result.hasRunningSubprocess)),
+    const idle = new Set<TerminalSessionState>();
+    yield* Effect.forEach(
+      running,
+      (session) =>
+        inspect(session.pid, session.shell).pipe(
+          Effect.map((result) => {
+            if (!result.hasRunningSubprocess) idle.add(session);
+          }),
+        ),
+      { discard: true },
     );
-    return busy.length;
+    // The process table can predate input or a new shell that arrived during the inspection,
+    // so only a session unchanged since before it counts as idle.
+    return (yield* runningSessions).filter(
+      (session) =>
+        !idle.has(session) ||
+        before.get(session) !== `${session.pid}:${terminalActivityMark(session)}`,
+    ).length;
   }).pipe(Effect.withSpan("terminal.countBusyNow"));
 
   return TerminalManager.of({

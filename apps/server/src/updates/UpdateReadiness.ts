@@ -113,12 +113,14 @@ const make = Effect.gen(function* () {
   const runBlockers = Effect.fn("UpdateReadiness.runBlockers")(
     function* (overdue: boolean, recentlyUsed: boolean) {
       const blockers: Array<UpdateBlocker> = [];
-      const running = yield* threadsIn("running-work");
-      if (running > 0) {
-        blockers.push({
-          kind: "running-work",
-          detail: `${plural(running, "thread is", "threads are")} working.`,
-        });
+      if (!overdue) {
+        const background = yield* threadsIn("background-work");
+        if (background > 0) {
+          blockers.push({
+            kind: "background-work",
+            detail: `${plural(background, "thread has", "threads have")} background work running.`,
+          });
+        }
       }
       const waiting = yield* threadsIn("waiting-work");
       // Past the deadline, a question or sign-in nobody has looked at for a while waits
@@ -129,14 +131,13 @@ const make = Effect.gen(function* () {
           detail: `${plural(waiting, "thread is", "threads are")} waiting for an answer.`,
         });
       }
-      if (!overdue) {
-        const background = yield* threadsIn("background-work");
-        if (background > 0) {
-          blockers.push({
-            kind: "background-work",
-            detail: `${plural(background, "thread has", "threads have")} background work running.`,
-          });
-        }
+      // Last, so a turn started during the earlier reads is still seen.
+      const running = yield* threadsIn("running-work");
+      if (running > 0) {
+        blockers.push({
+          kind: "running-work",
+          detail: `${plural(running, "thread is", "threads are")} working.`,
+        });
       }
       return blockers;
     },
@@ -171,24 +172,31 @@ const make = Effect.gen(function* () {
       : [];
   }).pipe(Effect.catchCause(unknown("scheduled tasks")));
 
-  const restartOnlyBlockers = Effect.fn("UpdateReadiness.restartOnlyBlockers")(
-    function* (overdue: boolean, final: boolean) {
-      const blockers: Array<UpdateBlocker> = [];
-      const recordings = yield* browser.activeRecordings;
-      if (recordings > 0) {
-        blockers.push({ kind: "recording", detail: "A browser recording is running." });
-      }
-      if (overdue) return blockers;
-      const busyTerminals = final
+  const terminalBlockers = Effect.fn("UpdateReadiness.terminalBlockers")(
+    function* (final: boolean) {
+      const busy = final
         ? yield* terminals.countBusyNow
         : (yield* terminals.listMetadata).filter((terminal) => terminal.hasRunningSubprocess)
             .length;
-      if (busyTerminals > 0) {
-        blockers.push({
-          kind: "terminal",
-          detail: `${plural(busyTerminals, "terminal is", "terminals are")} running a command.`,
-        });
+      return busy === 0
+        ? []
+        : [
+            {
+              kind: "terminal" as const,
+              detail: `${plural(busy, "terminal is", "terminals are")} running a command.`,
+            },
+          ];
+    },
+    Effect.catchCause(unknown("terminals")),
+  );
+
+  const sessionBlockers = Effect.fn("UpdateReadiness.sessionBlockers")(
+    function* (overdue: boolean) {
+      const blockers: Array<UpdateBlocker> = [];
+      if ((yield* browser.activeRecordings) > 0) {
+        blockers.push({ kind: "recording", detail: "A browser recording is running." });
       }
+      if (overdue) return blockers;
       const sessions = (yield* devices.state).sessions.length;
       if (sessions > 0) {
         blockers.push({
@@ -198,26 +206,34 @@ const make = Effect.gen(function* () {
       }
       return blockers;
     },
-    Effect.catchCause(unknown("terminals, recordings, and devices")),
+    Effect.catchCause(unknown("recordings and devices")),
   );
 
   const check: UpdateReadiness["Service"]["check"] = Effect.fn("UpdateReadiness.check")(
     function* (kind, options) {
       const overdue = options?.overdue === true;
-      const idleFor = yield* sinceLastUse;
-      const recentlyUsed = Duration.isLessThan(idleFor, idlePeriod);
-      const blockers: Array<UpdateBlocker> = [];
-      if (recentlyUsed && !overdue) {
-        blockers.push({ kind: "recent-use", detail: recentUseDetail });
-      }
-      blockers.push(...(yield* runBlockers(overdue, recentlyUsed)));
-      blockers.push(...(yield* workflowBlockers));
+      const restart = kind === "restart";
+      // The process-table read is the one slow step, so it runs first; every read after it is a
+      // SQLite round trip or in memory, and the caller hands off as soon as this returns.
+      const terminal = restart && !overdue ? yield* terminalBlockers(options?.final === true) : [];
+      const workflows = yield* workflowBlockers;
       // A task that runs more often than the lookahead is always due soon; slots that pass
       // during the restart run after boot, so past the deadline it stops holding the update.
-      if (!overdue) blockers.push(...(yield* scheduledBlockers));
-      if (kind === "restart") {
-        blockers.push(...(yield* restartOnlyBlockers(overdue, options?.final === true)));
-      }
+      const scheduled = overdue ? [] : yield* scheduledBlockers;
+      const idleFor = yield* sinceLastUse;
+      const recentlyUsed = Duration.isLessThan(idleFor, idlePeriod);
+      const runs = yield* runBlockers(overdue, recentlyUsed);
+      const sessions = restart ? yield* sessionBlockers(overdue) : [];
+      const blockers: Array<UpdateBlocker> = [
+        ...(recentlyUsed && !overdue
+          ? [{ kind: "recent-use" as const, detail: recentUseDetail }]
+          : []),
+        ...runs,
+        ...workflows,
+        ...scheduled,
+        ...sessions,
+        ...terminal,
+      ];
       return { ready: blockers.length === 0, blockers };
     },
   );
