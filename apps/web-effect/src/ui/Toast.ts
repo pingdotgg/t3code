@@ -1,6 +1,9 @@
-import { Command, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema, View } from "effect/ui";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -21,7 +24,29 @@ import { mergeClasses } from "./internal.ts";
 // `$.send(Toast.Owner, Toast.close(id))`. The look follows apps/web's toast.tsx at its default
 // top-right position.
 
-export const Owner = KitToastProvider;
+const OWNER_REQUESTS = ["RequestedAdd", "RequestedUpdate", "RequestedClose"] as const;
+
+/**
+ * What senders post to: the kit's provider in App, or a pop-out's relay to it. A key, so the
+ * pop-out's root can own it too.
+ */
+export const Owner = Component.sharedKey({
+  name: "Toasts",
+  schema: Schema.Struct({}),
+  message: KitToastProvider.receives,
+  receives: OWNER_REQUESTS,
+});
+
+const OwnerRelay = Html.component({
+  name: "Toasts",
+  model: Schema.Null,
+  message: KitToastProvider.receives,
+  shares: { key: Owner, value: () => ({}), schema: Schema.Struct({}), receives: OWNER_REQUESTS },
+  restore: false,
+}).make({
+  init: () => null,
+  update: ($, request) => $.send(KitToastProvider, request),
+});
 
 export type ToastVariant = "default" | "success" | "error" | "warning" | "info" | "loading";
 
@@ -106,6 +131,15 @@ const ScopedMessage = UiSchema.TaggedEnum({
   ChangedVisibility: { visible: Schema.Boolean },
   StampedAttention: { at: Schema.Number },
   ElapsedVisibleTime: { id: Schema.String },
+});
+
+const SCOPED_REQUESTS = ["RequestedScopedAdd", "RequestedScopedClose"] as const;
+
+const ScopedKey = Component.sharedKey({
+  name: "ScopedToasts",
+  schema: Schema.Struct({}),
+  message: ScopedMessage,
+  receives: SCOPED_REQUESTS,
 });
 
 /**
@@ -235,7 +269,12 @@ export const ScopedOwner = Html.component({
   }),
   model: ScopedModel,
   message: ScopedMessage,
-  shares: { value: () => ({}), receives: ["RequestedScopedAdd", "RequestedScopedClose"] },
+  shares: {
+    key: ScopedKey,
+    value: () => ({}),
+    schema: Schema.Struct({}),
+    receives: SCOPED_REQUESTS,
+  },
   restore: false,
 }).make({
   init: () => ({
@@ -494,152 +533,256 @@ export const Provider = <M, C extends View.Children<M>>(
     },
     onEmit: (event) => onDismissed?.(event.id),
     view: (toastProvider) =>
-      h.div.class("contents").children(
-        typeof options.children === "function"
-          ? options.children(
-              toastProvider.toasts
-                .filter((toast) => toast.transitionStatus !== "ending")
-                .map((toast) => toast.id),
-              toastProvider.expanded || toastProvider.swiping,
-            )
-          : options.children,
-        toastProvider
-          .viewport(h.div.attr("data-slot", "toast-viewport").class(mergeClasses(VIEWPORT)))
-          .attr(
-            "aria-label",
-            m(msg({ context: "screen reader name of the toast area" })`Notifications`),
-          )
-          .children(
-            toastProvider.toasts.map((toast, index) => {
-              const requested = action?.(toast) ?? null;
-              const actions: ReadonlyArray<ToastAction<M>> =
-                requested === null ? [] : "label" in requested ? [requested] : requested;
-              const button = actions.at(-1) ?? null;
-              const extras = actions.slice(0, -1);
-              // apps/web's "stacked-end" layout: several actions sit in their own row below.
-              const stacked = extras.length > 0;
-              const fullDescription =
-                isToastExtras(toast.data) && toast.data.fullDescription === true;
-              const type = toast.type;
-              const copyText =
-                type === "error" && toast.description !== undefined ? toast.description : null;
-              const trailing = button !== null || copyText !== null;
-              const icon = leadingIcon?.(toast) ?? null;
-              return toastProvider
-                .root({
-                  element: h.div
-                    .attr("data-slot", "toast")
-                    .class(mergeClasses(`${ROOT} ${index > 0 ? BEHIND : FRONT}`)),
-                  toast,
-                })
-                .children(
-                  h.div.class("absolute -top-1.5 -right-1.5 z-20").children(
-                    toastProvider
-                      .close({
-                        element: h.button
-                          .attr("data-slot", "toast-close")
-                          .attr("aria-label", m(msg("Dismiss notification")))
-                          .class(CLOSE_ORB),
-                        toast,
-                      })
-                      .children(LucideIcon(h, X, { size: 12, strokeWidth: 2.25 })),
-                  ),
-                  toastProvider
-                    .content({
-                      element: h.div.class(
-                        CONTENT,
-                        stacked ? "flex-wrap pr-3.5" : trailing ? "pr-6" : "pr-3.5",
-                      ),
+      OwnerRelay(h, {
+        view: () =>
+          h.div.class("contents").children(
+            typeof options.children === "function"
+              ? options.children(
+                  toastProvider.toasts
+                    .filter((toast) => toast.transitionStatus !== "ending")
+                    .map((toast) => toast.id),
+                  toastProvider.expanded || toastProvider.swiping,
+                )
+              : options.children,
+            toastProvider
+              .viewport(h.div.attr("data-slot", "toast-viewport").class(mergeClasses(VIEWPORT)))
+              .attr(
+                "aria-label",
+                m(msg({ context: "screen reader name of the toast area" })`Notifications`),
+              )
+              .children(
+                toastProvider.toasts.map((toast, index) => {
+                  const requested = action?.(toast) ?? null;
+                  const actions: ReadonlyArray<ToastAction<M>> =
+                    requested === null ? [] : "label" in requested ? [requested] : requested;
+                  const button = actions.at(-1) ?? null;
+                  const extras = actions.slice(0, -1);
+                  // apps/web's "stacked-end" layout: several actions sit in their own row below.
+                  const stacked = extras.length > 0;
+                  const fullDescription =
+                    isToastExtras(toast.data) && toast.data.fullDescription === true;
+                  const type = toast.type;
+                  const copyText =
+                    type === "error" && toast.description !== undefined ? toast.description : null;
+                  const trailing = button !== null || copyText !== null;
+                  const icon = leadingIcon?.(toast) ?? null;
+                  return toastProvider
+                    .root({
+                      element: h.div
+                        .attr("data-slot", "toast")
+                        .class(mergeClasses(`${ROOT} ${index > 0 ? BEHIND : FRONT}`)),
                       toast,
                     })
                     .children(
-                      h.div
-                        .class(
-                          "flex min-h-0 min-w-0 flex-col gap-0.5",
-                          stacked ? "basis-full pr-5" : "flex-1",
-                        )
+                      h.div.class("absolute -top-1.5 -right-1.5 z-20").children(
+                        toastProvider
+                          .close({
+                            element: h.button
+                              .attr("data-slot", "toast-close")
+                              .attr("aria-label", m(msg("Dismiss notification")))
+                              .class(CLOSE_ORB),
+                            toast,
+                          })
+                          .children(LucideIcon(h, X, { size: 12, strokeWidth: 2.25 })),
+                      ),
+                      toastProvider
+                        .content({
+                          element: h.div.class(
+                            CONTENT,
+                            stacked ? "flex-wrap pr-3.5" : trailing ? "pr-6" : "pr-3.5",
+                          ),
+                          toast,
+                        })
                         .children(
-                          h.div.class("flex min-w-0 gap-2", !trailing && "pr-6").children(
-                            icon === null
-                              ? TypeIcon(h, type)
-                              : h.div
-                                  .attr("data-slot", "toast-icon")
-                                  .class("flex h-lh w-4 shrink-0 items-center justify-center")
-                                  .children(icon),
-                            toast.title === undefined
-                              ? null
-                              : toastProvider
-                                  .title({
-                                    element: h.div
-                                      .attr("data-slot", "toast-title")
-                                      .class("min-w-0 wrap-break-word font-medium"),
-                                    toast,
-                                  })
-                                  .children(toast.title),
-                          ),
-                          toast.description === undefined
-                            ? null
-                            : toastProvider
-                                .description({
-                                  element: h.div
-                                    .attr("data-slot", "toast-description")
-                                    .class(
-                                      "min-w-0 select-text wrap-break-word text-muted-foreground",
-                                      !fullDescription &&
-                                        copyText !== null &&
-                                        copyText.length >= ERROR_DESCRIPTION_CLAMP_MIN_CHARS &&
-                                        "line-clamp-4",
-                                    ),
-                                  toast,
-                                })
-                                .children(toast.description),
-                        ),
-                      trailing &&
-                        h.div
-                          .class(
-                            "flex items-center gap-1.5",
-                            stacked ? "w-full justify-end pt-1.5" : "shrink-0",
-                          )
-                          .children(
-                            copyText !== null &&
-                              CopyButton(h, {
-                                key: `copy:${toast.id}`,
-                                text: copyText,
-                                label: m(msg("Copy error")),
-                                variant: "ghost-muted",
-                                size: "icon-micro",
-                                iconOnly: true,
-                              }),
-                            extras.map((extra, extraIndex) =>
-                              Button(h, {
-                                variant: extra.variant ?? "outline",
-                                size: "xs",
-                                onPress: extra.onPress,
-                                disabled: extra.disabled,
-                              })
-                                .key(`extra:${extraIndex}`)
-                                .attr("data-slot", "toast-secondary-action")
-                                .class("shrink-0")
-                                .children(extra.label),
+                          h.div
+                            .class(
+                              "flex min-h-0 min-w-0 flex-col gap-0.5",
+                              stacked ? "basis-full pr-5" : "flex-1",
+                            )
+                            .children(
+                              h.div.class("flex min-w-0 gap-2", !trailing && "pr-6").children(
+                                icon === null
+                                  ? TypeIcon(h, type)
+                                  : h.div
+                                      .attr("data-slot", "toast-icon")
+                                      .class("flex h-lh w-4 shrink-0 items-center justify-center")
+                                      .children(icon),
+                                toast.title === undefined
+                                  ? null
+                                  : toastProvider
+                                      .title({
+                                        element: h.div
+                                          .attr("data-slot", "toast-title")
+                                          .class("min-w-0 wrap-break-word font-medium"),
+                                        toast,
+                                      })
+                                      .children(toast.title),
+                              ),
+                              toast.description === undefined
+                                ? null
+                                : toastProvider
+                                    .description({
+                                      element: h.div
+                                        .attr("data-slot", "toast-description")
+                                        .class(
+                                          "min-w-0 select-text wrap-break-word text-muted-foreground",
+                                          !fullDescription &&
+                                            copyText !== null &&
+                                            copyText.length >= ERROR_DESCRIPTION_CLAMP_MIN_CHARS &&
+                                            "line-clamp-4",
+                                        ),
+                                      toast,
+                                    })
+                                    .children(toast.description),
                             ),
-                            button !== null &&
-                              Button(h, {
-                                variant: "default",
-                                size: "xs",
-                                onPress: button.onPress,
-                                disabled: button.disabled,
-                                element: toastProvider.action({
-                                  element: h.button.attr("data-slot", "toast-action"),
-                                  toast,
-                                }),
-                              })
-                                .class("shrink-0")
-                                .children(button.label),
-                          ),
-                    ),
-                );
-            }),
+                          trailing &&
+                            h.div
+                              .class(
+                                "flex items-center gap-1.5",
+                                stacked ? "w-full justify-end pt-1.5" : "shrink-0",
+                              )
+                              .children(
+                                copyText !== null &&
+                                  CopyButton(h, {
+                                    key: `copy:${toast.id}`,
+                                    text: copyText,
+                                    label: m(msg("Copy error")),
+                                    variant: "ghost-muted",
+                                    size: "icon-micro",
+                                    iconOnly: true,
+                                  }),
+                                extras.map((extra, extraIndex) =>
+                                  Button(h, {
+                                    variant: extra.variant ?? "outline",
+                                    size: "xs",
+                                    onPress: extra.onPress,
+                                    disabled: extra.disabled,
+                                  })
+                                    .key(`extra:${extraIndex}`)
+                                    .attr("data-slot", "toast-secondary-action")
+                                    .class("shrink-0")
+                                    .children(extra.label),
+                                ),
+                                button !== null &&
+                                  Button(h, {
+                                    variant: "default",
+                                    size: "xs",
+                                    onPress: button.onPress,
+                                    disabled: button.disabled,
+                                    element: toastProvider.action({
+                                      element: h.button.attr("data-slot", "toast-action"),
+                                      toast,
+                                    }),
+                                  })
+                                    .class("shrink-0")
+                                    .children(button.label),
+                              ),
+                        ),
+                    );
+                }),
+              ),
           ),
-      ),
+      }),
   });
 };
+
+type ForwardedRequest =
+  | Component.Shared.Receives<typeof Owner>
+  | Component.Shared.Receives<typeof ScopedKey>;
+
+/**
+ * Toasts posted in another root, such as a thread pop-out's, on their way to App's owners. App
+ * provides it and renders `ForwardedRelay` below its `ScopedOwner`; the other root renders
+ * `ForwardingOwners`.
+ */
+export class ToastForwarding extends Context.Service<
+  ToastForwarding,
+  {
+    readonly post: (request: ForwardedRequest) => Effect.Effect<void>;
+    readonly requests: Stream.Stream<ForwardedRequest>;
+  }
+>()("@t3tools/web-effect/ui/Toast/ToastForwarding") {
+  static readonly layer = Layer.effect(
+    ToastForwarding,
+    Effect.map(Queue.unbounded<ForwardedRequest>(), (queue) =>
+      ToastForwarding.of({
+        post: Effect.fn("ToastForwarding.post")(function* (request: ForwardedRequest) {
+          yield* Queue.offer(queue, request);
+        }),
+        requests: Stream.fromQueue(queue),
+      }),
+    ),
+  );
+}
+
+const ForwardedRequestSchema = Schema.Union([Owner.receives, ScopedKey.receives]);
+
+class Forward extends Command.Service<Forward>()("t3/ui/ForwardToast", {
+  args: { request: ForwardedRequestSchema },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      ToastForwarding,
+      (forwarding) =>
+        ({ request }) =>
+          Effect.as(forwarding.post(request), Component.noop),
+    ),
+  );
+}
+
+/** What App provides for `ToastForwarding`, so another root's toasts reach it. */
+export const forwardingLayer = Forward.layer.pipe(Layer.provideMerge(ToastForwarding.layer));
+
+const ForwardingOwner = Html.component({
+  name: "Toasts",
+  model: Schema.Null,
+  message: KitToastProvider.receives,
+  shares: { key: Owner, value: () => ({}), schema: Schema.Struct({}), receives: OWNER_REQUESTS },
+  restore: false,
+}).make({
+  init: () => null,
+  update: ($, request) => $.run(Forward.make({ request })),
+});
+
+const ForwardingScopedOwner = Html.component({
+  name: "ScopedToasts",
+  model: Schema.Null,
+  message: ScopedKey.receives,
+  shares: {
+    key: ScopedKey,
+    value: () => ({}),
+    schema: Schema.Struct({}),
+    receives: SCOPED_REQUESTS,
+  },
+  restore: false,
+}).make({
+  init: () => null,
+  update: ($, request) => $.run(Forward.make({ request })),
+});
+
+/** Owns the toasts posted in `view` and hands them to App's owners through `ToastForwarding`. */
+export const ForwardingOwners = <M, R>(h: Html.H<M>, view: () => View.Content<M, R>) =>
+  ForwardingOwner(h, { view: () => ForwardingScopedOwner(h, { view }) });
+
+const forwarded = [
+  Subscription.make(
+    "ToastForwarding",
+    Stream.unwrap(ToastForwarding.useSync((forwarding) => forwarding.requests)),
+  ),
+];
+
+/** Passes forwarded toasts to the owners above it. Render it once, below App's `ScopedOwner`. */
+export const ForwardedRelay = Html.component({
+  name: "ForwardedToastRelay",
+  model: Schema.Null,
+  message: ForwardedRequestSchema,
+}).make({
+  init: () => null,
+  update: ($, request) =>
+    request._tag === "RequestedScopedAdd" || request._tag === "RequestedScopedClose"
+      ? $.send(ScopedKey, request)
+      : $.send(Owner, request),
+  subscriptions: () => forwarded,
+  view: () => View.text(""),
+});

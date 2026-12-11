@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
@@ -18,7 +17,7 @@ import { ThreadPopoutArgs, ThreadPopoutResult } from "./threadPopout.ts";
 
 // apps/web/src/threadPopoutStore.ts and ThreadPopoutHost.tsx: the window, and the thread's own root
 // in it. The root runs on App's services, so it shares this page's connections and state; it has
-// its own language and toasts, as an account page's root does. Dialogs stay in the main window.
+// its own language, as an account page's root does. Its toasts and dialogs show in the main window.
 
 const ThreadPopoutRootMessage = UiSchema.TaggedEnum({
   EmittedFromThread: { event: ThreadViewEvents },
@@ -44,22 +43,13 @@ const ThreadPopoutRoot = Html.component({
       key: "i18n",
       props: { locale },
       view: () =>
-        Toast.Provider(h, {
-          resolve: messagesFor(locale),
-          children: (toasts, expanded) => [
-            Toast.ScopedOwner(h, {
-              props: { scope: threadKey(view), toasts, expanded },
-              view: () =>
-                h.div
-                  .class("flex h-dvh min-h-0 flex-col bg-background text-foreground")
-                  .children(
-                    primary
-                      ? ThreadViewInEnv(h, { props, onEmit })
-                      : ThreadView(h, { props, onEmit }),
-                  ),
-            }),
-          ],
-        }),
+        Toast.ForwardingOwners(h, () =>
+          h.div
+            .class("flex h-dvh min-h-0 flex-col bg-background text-foreground")
+            .children(
+              primary ? ThreadViewInEnv(h, { props, onEmit }) : ThreadView(h, { props, onEmit }),
+            ),
+        ),
     });
   },
 });

@@ -1,4 +1,4 @@
-import { UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { ToastProvider } from "effect/ui/kit";
@@ -104,6 +104,71 @@ it.effect("a thread's toast shows only while that thread is open, as apps/web's"
     yield* TestClock.adjust("5 seconds");
     yield* play.click(HtmlLocator.role("button", { name: "B" }));
     yield* play.expect(shownToast).toBeAbsent();
+  }).pipe(Effect.provide(TestHost.layer())),
+);
+
+const PopoutSenderMessage = UiSchema.TaggedEnum({ PressedCopy: {}, PressedScoped: {} });
+
+const PopoutSender = Html.component({
+  name: "PopoutSender",
+  model: Schema.Null,
+  message: PopoutSenderMessage,
+}).make({
+  init: () => null,
+  update: {
+    PressedCopy: ($) => $.send(Toast.Owner, Toast.add({ id: "copied", title: "Copied" })),
+    PressedScoped: ($) =>
+      $.send(Toast.ScopedOwner, Toast.addScoped("thread-b", { id: "pushed", title: "Pushed" })),
+  },
+  view: (h) =>
+    h.div(
+      h.button.on("click", () => PopoutSenderMessage.PressedCopy()).children("Copy"),
+      h.button.on("click", () => PopoutSenderMessage.PressedScoped()).children("Notify"),
+    ),
+});
+
+// The pop-out's own root stands nested here: its owners shadow App's, as a separate root has none.
+const ForwardingHarness = Html.component({
+  name: "ForwardingHarness",
+  model: Schema.Struct({ scope: Schema.String }),
+  message: HarnessMessage,
+})
+  .make({
+    init: () => ({ scope: "thread-a" }),
+    update: {
+      Opened: ($, { scope }) => $.evolve({ scope }),
+      PressedHold: ($) => $.model,
+    },
+    view: (h, { scope }) =>
+      Toast.Provider(h, {
+        children: (toasts, expanded) => [
+          Toast.ScopedOwner(h, {
+            props: { scope, toasts, expanded },
+            view: () =>
+              h.div(
+                Toast.ForwardedRelay(h, {}),
+                Toast.ForwardingOwners(h, () => h.div(PopoutSender(h, {}))),
+                h.button
+                  .on("click", () => HarnessMessage.Opened({ scope: "thread-b" }))
+                  .children("B"),
+              ),
+          }),
+        ],
+      }),
+  })
+  .pipe(Component.provide(Toast.forwardingLayer));
+
+it.effect("a toast posted in a thread pop-out shows in App's stack, as apps/web's", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(ForwardingHarness, {});
+    yield* play.click(HtmlLocator.role("button", { name: "Copy" }));
+    yield* play.expect(shownToast).toHaveText(/Copied/);
+    // A thread's toast keeps its scope: it shows once App opens that thread.
+    yield* play.click(HtmlLocator.role("button", { name: "Notify" }));
+    const stack = Locator.attr("data-slot", "toast-viewport");
+    yield* play.expect(stack).toHaveText(/^Copied$/);
+    yield* play.click(HtmlLocator.role("button", { name: "B" }));
+    yield* play.expect(stack).toHaveText(/Pushed/);
   }).pipe(Effect.provide(TestHost.layer())),
 );
 

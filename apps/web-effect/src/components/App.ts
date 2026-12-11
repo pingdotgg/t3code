@@ -2335,7 +2335,7 @@ export const AppNoDeps = Html.component({
                         // classes that animate also check reduced motion.
                         .attr("data-panel-animations", panelAnimations > 0 ? "true" : "false")
                         .style({ "--panel-animation-duration": `${panelAnimations}ms` })
-                        .children(AppView(h, model)),
+                        .children(AppView(h, model), Toast.ForwardedRelay(h, {})),
                   }),
                   ToasterRelay(h, {}),
                 ],
@@ -2376,6 +2376,7 @@ export const AppNoDeps = Html.component({
       Confirmations.layer,
       ImageLightbox.layer,
       Toaster.layer,
+      Toast.forwardingLayer,
       // App-wide, so the composer's sends, the prompt and App's toast buttons share one instance.
       ChooseStarPromptAction.layer.pipe(
         Layer.provideMerge(GitHubStarPromptService.layer),
