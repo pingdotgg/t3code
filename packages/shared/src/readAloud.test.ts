@@ -86,11 +86,21 @@ it("reads shortcut symbols as key names, leaving arrows in prose to the voice", 
 });
 
 it("reads emoji by the names it is given, mapped back to the emoji", () => {
-  const markdown = "Done 🎉, all pass 👍.";
-  const names: Record<string, string> = { "🎉": "party popper", "👍": "thumbs up" };
+  const england = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+  const markdown = `Done 🎉, all pass 👍 in ${england}.`;
+  const names: Record<string, string> = {
+    "🎉": "party popper",
+    "👍": "thumbs up",
+    [england]: "flag england",
+    "🏴": "black flag",
+  };
   const speech = readAloudSpeech(markdown, true, { emoji: (emoji) => names[emoji] });
-  expect(speech.text).toBe("Done party popper, all pass thumbs up.");
+  expect(speech.text).toBe("Done party popper, all pass thumbs up in flag england.");
   expect(speech.sources[speech.text.indexOf("popper")]).toBe(markdown.indexOf("🎉") + 1);
+  expect(speech.named.at(-1)).toEqual({
+    start: markdown.indexOf(england),
+    end: markdown.indexOf(england) + england.length,
+  });
   expect(readAloudText(markdown, true)).toBe(markdown);
 });
 
