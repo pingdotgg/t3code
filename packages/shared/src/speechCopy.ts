@@ -10,7 +10,7 @@ export function cloudSpeechDisclosure(
 ) {
   return provider === "openrouter"
     ? resolve(
-        msg`After you stop, ${{ environment }} sends the recording to OpenRouter. OpenRouter chooses who runs your model. T3 requests zero data retention; your OpenRouter account may allow safety retention.`,
+        msg`After you stop, ${{ environment }} sends the recording to OpenRouter. OpenRouter chooses who runs your model. RuCode requests zero data retention; your OpenRouter account may allow safety retention.`,
       )
     : resolve(
         msg`After you stop, ${{ environment }} sends your recording and vocabulary hints, including project names, to ${{ provider: CLOUD_SPEECH_PROVIDER_NAMES[provider] }}.`,
