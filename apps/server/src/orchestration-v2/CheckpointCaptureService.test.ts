@@ -14,6 +14,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -79,11 +80,11 @@ const modelSelection = {
 
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   it.effect.each([
-    { ordinal: 1, refLookupFails: false },
-    { ordinal: 128, refLookupFails: false },
+    { ordinal: 1, refLookupFails: false, staleResult: false },
+    { ordinal: 128, refLookupFails: false, staleResult: true },
   ])(
     "captures without decoding history or losing newer delegated completion, ordinal=$ordinal, ref lookup fails=$refLookupFails",
-    ({ ordinal, refLookupFails }) =>
+    ({ ordinal, refLookupFails, staleResult }) =>
       Effect.gen(function* () {
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
@@ -112,7 +113,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           providerThreadId,
           userMessageId: MessageId.make("message:checkpoint-capture-user"),
           rootNodeId,
-          activeAttemptId: null,
+          activeAttemptId: RunAttemptId.make("attempt:checkpoint-capture"),
           status: "completed",
           requestedAt: now,
           startedAt: now,
@@ -312,6 +313,21 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           "Failure",
         );
 
+        // A remote result can commit its pre-completion snapshot while Git captures.
+        const updateCohort = projectionStore.apply({
+          id: EventId.make("event:checkpoint-capture:newer-cohort"),
+          type: "run.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerInstanceId,
+          occurredAt: later,
+          payload: {
+            ...staleRun,
+            ...(staleResult ? { status: "running" as const, completedAt: null } : {}),
+            delegatedCompletion: newerCohort,
+          },
+        });
         const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
         const layerCapture = CheckpointCaptureService.layer.pipe(
           Layer.provide(
@@ -347,7 +363,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                       Effect.die(
                         "baseline materialization must be skipped when ordinal 0 is ready",
                       ),
-                    capture: () => Effect.succeed(captured),
+                    capture: () =>
+                      staleResult
+                        ? updateCohort.pipe(Effect.orDie, Effect.as(captured))
+                        : Effect.succeed(captured),
                   }),
               Layer.mock(EventSink.EventSinkV2)({
                 commitCommand: (input) =>
@@ -397,20 +416,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "checkpoint capture must omit delegatedCompletion so ProjectionStore can keep a newer cohort",
           );
 
-          yield* projectionStore.apply({
-            id: EventId.make("event:checkpoint-capture:newer-cohort"),
-            type: "run.updated",
-            threadId,
-            runId,
-            nodeId: rootNodeId,
-            providerInstanceId,
-            occurredAt: later,
-            payload: {
-              ...staleRun,
-              delegatedCompletion: newerCohort,
-            },
-          });
-
+          if (!staleResult) yield* updateCohort;
           yield* projectionStore.apply(runUpdated);
 
           const projectedRun = (yield* projectionStore.getCheckpointCaptureContext(threadId, {
