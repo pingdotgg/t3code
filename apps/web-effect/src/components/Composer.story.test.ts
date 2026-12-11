@@ -1464,6 +1464,65 @@ describe("Composer linked prompt", () => {
     assert.strictEqual(s.current.model.draft, "Review the diff");
   });
 
+  it("asks before replacing an image-only draft, and its Replace clears the image", () => {
+    const s = start().send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: {
+          type: "image",
+          id: ChatAttachmentId.make("upload-shot"),
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+          environmentId: memoryEnvironmentId,
+        },
+        previewUrl: null,
+      }),
+    );
+    settle(s);
+    s.send(
+      ComposerMessage.ReceivedPlacePromptRequest({
+        seq: 1,
+        text: "Review the diff",
+        hiddenCharacters: 0,
+        replace: false,
+      }),
+    )
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: linkedPromptReadyId,
+          variant: "info",
+          title: "Linked prompt ready",
+          description: "This thread already has a draft. Replace it with the linked prompt?",
+          timeout: 0,
+        }),
+      )
+      .emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    settle(s);
+    s.send(
+      ComposerMessage.ReceivedPlacePromptRequest({
+        seq: 2,
+        text: "Review the diff",
+        hiddenCharacters: 0,
+        replace: true,
+      }),
+    )
+      .sent(Toast.Owner, Toast.close(linkedPromptReadyId))
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-linked-prompt-added",
+          variant: "info",
+          title: "Prompt added from a link",
+          description: "Read it before you send.",
+        }),
+      )
+      .emitted(ComposerEvents.HandledRequest({ seq: 2 }));
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "Review the diff");
+    assert.lengthOf(s.current.model.attachments, 0);
+  });
+
   it("a link that failed to open says why and leaves the draft", () => {
     const s = start().send(
       ComposerMessage.ReceivedLinkedPromptFailure({ seq: 1, message: "The link expired." }),

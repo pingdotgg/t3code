@@ -6009,7 +6009,11 @@ const threadScopeOf = (props: ComposerProps) =>
 const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: boolean) => {
   const existing = $.model.draft;
   const readyId = linkedPromptReadyToastId(threadScopeOf($.props));
-  if (!replace && existing.trim().length > 0 && existing !== text) {
+  // apps/web asks before replacing anything else the draft holds, an image still preparing too.
+  if (
+    !replace &&
+    ((existing.trim().length > 0 && existing !== text) || draftHoldsMoreThanText($.model))
+  ) {
     return $.send(
       Toast.Owner,
       Toast.add({
@@ -6021,7 +6025,12 @@ const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: 
       }),
     );
   }
-  return writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length))
+  const caret = Math.min($.model.cursor ?? text.length, text.length);
+  return (
+    draftHoldsMoreThanText($.model)
+      ? replaceDraftContent($, text, caret)
+      : writeDraft($, text, caret)
+  )
     .send(Toast.Owner, Toast.close(readyId))
     .send(
       Toast.Owner,
@@ -6032,6 +6041,58 @@ const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: 
         description: m(msg("Read it before you send.")),
       }),
     );
+};
+
+const draftHoldsMoreThanText = (model: ComposerModel) =>
+  model.attachments.length > 0 ||
+  model.pending.length > 0 ||
+  model.reattach.length > 0 ||
+  model.annotations.length > 0 ||
+  model.threadMentions.length > 0;
+
+/**
+ * apps/web's discardComposerDraftContent before placing `text`: the draft's files and context go
+ * now, with no undo; their uploads were already started, so they are released.
+ */
+const replaceDraftContent = ($: ComposerStep, text: string, caret: number) => {
+  const model = $.model;
+  const release = [
+    ...model.attachments.flatMap((attachment) => [
+      ReleaseUpload.make({
+        id: attachment.id,
+        environmentId: $.props.environmentId,
+        uploaded: true,
+      }),
+      ...releaseParkedUpload($, attachment.id),
+    ]),
+    ...model.pending.flatMap((entry) => [
+      ReleaseUpload.make({ id: entry.id, environmentId: $.props.environmentId, uploaded: false }),
+      ...releaseParkedUpload($, entry.id),
+    ]),
+    ...[
+      ...Object.values(model.previews),
+      ...Object.values(model.fullImages),
+      ...model.pending.flatMap((entry) => (entry.previewUrl === null ? [] : [entry.previewUrl])),
+    ].flatMap((url) => (url.startsWith("blob:") ? [RevokePreview.make({ url })] : [])),
+  ];
+  return writeDraft($, text, caret, { stored: { attachments: [], previews: {} } })
+    .evolve({
+      attachments: [],
+      previews: {},
+      fullImages: {},
+      imageBytes: {},
+      parkedUploads: {},
+      pending: [],
+      uploading: 0,
+      sendAfterUpload: false,
+      screenshots: {},
+      imageKeys: {},
+      reattach: [],
+      annotations: [],
+      threadMentions: [],
+      previewing: null,
+    })
+    .run(...release);
 };
 
 /** apps/web's warnAboutHiddenCharacters. */

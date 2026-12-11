@@ -209,11 +209,11 @@ class PlaceThreadPrompt extends Command.Service<PlaceThreadPrompt>()("t3/PromptL
       return ({ thread, prompt, replace }) =>
         Effect.gen(function* () {
           const key = threadKey(thread);
-          const existing = Option.match(yield* composer.loadDraft(key), {
-            onNone: () => "",
-            onSome: (draft) => draft.text,
-          });
-          if (!replace && existing.trim().length > 0 && existing !== prompt) {
+          const draft = Option.getOrNull(yield* composer.loadDraft(key));
+          const existing = draft?.text ?? "";
+          // apps/web asks before replacing files too, an image-only draft included.
+          const files = (draft?.attachments.length ?? 0) + (draft?.files?.length ?? 0);
+          if (!replace && ((existing.trim().length > 0 && existing !== prompt) || files > 0)) {
             return NewThreadLinkMessage.FoundThreadDraft({ thread });
           }
           yield* composer.saveDraft(key, { text: prompt, attachments: [] });
