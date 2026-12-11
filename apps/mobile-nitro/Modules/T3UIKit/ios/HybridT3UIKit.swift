@@ -421,7 +421,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   ) throws {
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        guard let host = topViewController()?.view else { return }
+        guard let top = topViewController(), let host = ToastView.host(over: top) else { return }
         ToastView.show(
           in: host, message: message, actionTitle: actionTitle, onAction: onAction,
           onDismiss: onDismiss)
