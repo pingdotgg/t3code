@@ -61,6 +61,7 @@ import {
   recordPlacementLimit,
   recordSessionSample,
   recordUnroutableEntry,
+  recordWeeklySample,
   releaseDelegateFailure,
 } from "./PlacementBook.ts";
 
@@ -315,6 +316,19 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
       creationSource: "server",
     });
   });
+
+  /**
+   * Counts a move in the load the rest of this sweep decides with, so an account sheds only the
+   * threads it cannot carry and its target fills up as threads arrive.
+   */
+  const countMove = (from: ModelSelection | null, to: ModelSelection) => {
+    if (from !== null) {
+      const key = placementEntryKey(from);
+      book.running.set(key, Math.max(0, (book.running.get(key) ?? 0) - 1));
+    }
+    const key = placementEntryKey(to);
+    book.running.set(key, (book.running.get(key) ?? 0) + 1);
+  };
 
   const continueOn = Effect.fnUntraced(function* (thread: OrchestrationV2ThreadShell, move: Move) {
     const key = `${thread.id}:${move.runId}`;
@@ -692,7 +706,8 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     book.running.clear();
     for (const thread of shell.threads) {
       if (!isLive(thread)) continue;
-      const key = placementEntryKey(thread.modelSelection);
+      // A thread on its way out still runs here until its continuation starts on the target.
+      const key = placementEntryKey(queuedMoves.get(thread.id)?.to ?? thread.modelSelection);
       book.running.set(key, (book.running.get(key) ?? 0) + 1);
     }
     const entries = new Map<string, ModelSelection>();
@@ -711,6 +726,14 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         recordSessionSample(book, key, {
           at: nowMs,
           used: session.usedPercent,
+          running: book.running.get(key) ?? 0,
+        });
+      }
+      const weekly = windows?.find((window) => window.kind === "weekly");
+      if (weekly !== undefined) {
+        recordWeeklySample(book, key, {
+          at: nowMs,
+          used: weekly.usedPercent,
           running: book.running.get(key) ?? 0,
         });
       }
@@ -901,6 +924,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
           reason: target.reason,
           at: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
         }).pipe(
+          Effect.andThen(Effect.sync(() => countMove(null, target.to))),
           Effect.catchCause((cause) =>
             Effect.logWarning("placement.limit-move-failed", { threadId: thread.id, cause }),
           ),
@@ -924,7 +948,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         placementLimitedUntil(book, thread.modelSelection, nowMs) === null &&
         !placementSelectionOutOfUsage(thread.modelSelection, providers, book.sources, nowMs);
       const target =
-        placementMoveTarget(decision, thread.modelSelection) ??
+        placementMoveTarget(decision, thread.modelSelection, { planned: true }) ??
         (canCompact && compactReason !== undefined && !Equal.equals(previous, window)
           ? { to: thread.modelSelection, reason: compactReason }
           : null);
@@ -983,6 +1007,7 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
         ),
       );
       if (started === true && inPlace(move)) compactedWindow.set(thread.id, window);
+      else if (started === true) countMove(move.from, move.to);
     }
   });
 

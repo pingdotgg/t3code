@@ -271,6 +271,25 @@ describe("rankPlacementProfile", () => {
     expect(stateOf(92, 99.2, 3, null)?.state).not.toBe("over_threshold");
   });
 
+  it("moves a thread before its weekly limit runs out at the measured weekly pace", () => {
+    const decision = rank({
+      entries: [{ selection: david, enabled: true }],
+      accounts: [account("claude-david.json", david.model, windows(20, 98))],
+      load: () => ({ running: 2, burnPerThreadPerHour: 10, weeklyBurnPerThreadPerHour: 3 }),
+    });
+    // Two threads at 3% per hour leave 2% for 20 minutes; at 5% per hour, 12.
+    expect(decision.ranked[0]?.state).not.toBe("over_threshold");
+    const faster = rank({
+      entries: [{ selection: david, enabled: true }],
+      accounts: [account("claude-david.json", david.model, windows(20, 98))],
+      load: () => ({ running: 2, burnPerThreadPerHour: 10, weeklyBurnPerThreadPerHour: 5 }),
+    });
+    expect(faster.ranked[0]).toMatchObject({
+      state: "over_threshold",
+      reason: expect.stringContaining("weekly limit is at 98%"),
+    });
+  });
+
   it("runs into the limit while the weekly allowance still has to be spent", () => {
     const decision = rank({
       entries: [{ selection: david, enabled: true, sessionShareOfWeekly: 10 }],
@@ -450,6 +469,25 @@ describe("placementMoveTarget", () => {
 
   it("moves a thread whose model is not in the profile", () => {
     expect(placementMoveTarget(decision, alex)?.reason).toContain("not part of");
+  });
+  it("plans a move only onto an account that lasts with the moved work", () => {
+    const planned = rank({
+      entries: [
+        { selection: david, enabled: true },
+        { selection: one, enabled: true },
+        { selection: alex, enabled: true },
+      ],
+      accounts: [
+        account("claude-david.json", david.model, windows(96, 50)),
+        // 5% of the week left lasts 50 minutes at the moved work's 6% per hour.
+        account("claude-1.json", one.model, windows(10, 95, 40)),
+        account("claude-alex.json", alex.model, windows(10, 20)),
+      ],
+      load: () => ({ running: 0, modelPace: { session: 20, weekly: 6 } }),
+    });
+    expect(placementMoveTarget(planned, david, { planned: true })).toMatchObject({ to: alex });
+    // A thread that already hit its limit takes any account that runs.
+    expect(placementMoveTarget(planned, david)).toMatchObject({ to: one });
   });
 });
 
