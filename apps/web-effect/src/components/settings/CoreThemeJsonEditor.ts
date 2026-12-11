@@ -8,7 +8,7 @@ import * as Stream from "effect/Stream";
 const MAX_HIGHLIGHTED_JSON_LENGTH = 20_000;
 
 const TOKEN_PATTERN =
-  /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
+  /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
 
 const KEY_CLASS = "text-[var(--app-theme-accent,var(--color-blue-600))]";
 const STRING_CLASS = "text-[var(--app-theme-message-action,var(--color-emerald-600))]";
@@ -27,6 +27,12 @@ export function highlightJsonSegments(value: string): ReadonlyArray<JsonSegment>
     const token = match[0];
     const index = match.index ?? 0;
     if (index > cursor) segments.push({ text: value.slice(cursor, index), className: null });
+    cursor = index + token.length;
+    // Comments are matched only so quotes inside them cannot open a string; they stay unstyled.
+    if (token.startsWith("/")) {
+      segments.push({ text: token, className: null });
+      continue;
+    }
     segments.push({
       text: token,
       className: token.startsWith('"')
@@ -37,7 +43,6 @@ export function highlightJsonSegments(value: string): ReadonlyArray<JsonSegment>
           ? LITERAL_CLASS
           : NUMBER_CLASS,
     });
-    cursor = index + token.length;
   }
   if (cursor < value.length) segments.push({ text: value.slice(cursor), className: null });
   return segments;
