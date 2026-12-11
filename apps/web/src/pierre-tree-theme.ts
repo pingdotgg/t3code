@@ -13,6 +13,9 @@ export const PIERRE_TREE_UNSAFE_CSS = `
   [data-truncate-marker] { display: none; }
   button[data-type='item'], button[data-type='item']::before { border-radius: var(--radius-md); }
   svg[data-icon-name='t3-tree-icon-loading'] { opacity: 0.6; }
+  @media (forced-colors: active) {
+    :host { --trees-selected-bg-override: Highlight; }
+  }
   @media (prefers-reduced-motion: no-preference) {
     svg[data-icon-name='t3-tree-icon-loading'] { animation: t3-tree-spin 1s linear infinite; }
   }
