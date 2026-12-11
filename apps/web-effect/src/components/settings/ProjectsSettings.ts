@@ -651,13 +651,13 @@ export const ProjectsSettings = Html.component({
                                 16,
                               ),
                               h.span
-                                .class("min-w-0 flex-1")
+                                .class("flex min-w-0 flex-1 items-baseline gap-2")
                                 .children(
                                   h.span
-                                    .class("block truncate text-sm font-medium")
+                                    .class("min-w-0 truncate text-sm font-medium")
                                     .children(entry.displayName),
                                   h.span
-                                    .class("block truncate text-xs text-muted-foreground")
+                                    .class("min-w-16 flex-1 truncate text-xs text-muted-foreground")
                                     .attr("title", secondary)
                                     .children(secondary),
                                 ),
