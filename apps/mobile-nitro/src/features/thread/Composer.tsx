@@ -386,7 +386,7 @@ function ComposerSurface(props: { readonly radius: number; readonly children: Re
 
 const LEVEL_PILL_WIDTH = 160;
 const LEVEL_PILL_HEIGHT = 36;
-// Clears the native scroll-to-latest button, centered in the 50 (iOS) or 56 (Android) points above the composer.
+// Clears the native scroll-to-latest button: on iOS it is centered in the 50 points above the composer.
 const LEVEL_PILL_GAP = 60;
 const LEVEL_PILL_BAR_HEIGHT = 20;
 
