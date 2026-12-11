@@ -21,6 +21,7 @@ import {
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
+  sidebarListItemId,
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
@@ -648,7 +649,13 @@ describe("Working shelf (beta)", () => {
         { name: "out of its group", drag: "g2", over: "b", group: null, order: "g1 b g2" },
         { name: "last in its own group", drag: "g1", over: "g2", group: "G", order: "g2 g1 b" },
         { name: "above its own group", drag: "g1", over: "heading:G", group: null, order: "g1 g2" },
-        { name: "on a collapsed heading", drag: "c", over: "heading:H", group: "H", order: "c h1" },
+        {
+          name: "up onto a collapsed heading",
+          drag: "c",
+          over: "heading:H",
+          group: null,
+          order: "b c h1",
+        },
       ])("a thread dropped $name ends in group $group", ({ drag, over, group, order }) => {
         const target = resolveSidebarDropTarget(grouped, drag, over)!;
         expect(target.group).toBe(group);
@@ -685,6 +692,19 @@ describe("Working shelf (beta)", () => {
           return members[0] === key ? members : [];
         });
         expect(listed).toEqual(target.activeOrder);
+      });
+
+      it("lets a thread dragged up land directly above a collapsed group", () => {
+        // Some drop target must put c between b and the collapsed H, outside H, as an
+        // expanded group's heading does.
+        const slots = grouped.map((item) =>
+          resolveSidebarDropTarget(grouped, "c", sidebarListItemId(item)),
+        );
+        expect(
+          slots.some(
+            (target) => target?.group === null && target.activeOrder.join(" ").includes("b c h1"),
+          ),
+        ).toBe(true);
       });
 
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
