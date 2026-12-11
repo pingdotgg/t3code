@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - Effect's symlink cannot make the Windows junction.
+import * as NodeFSP from "node:fs/promises";
+
 import { ProviderDriverKind, type CodexSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -152,11 +155,24 @@ export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedError<
   }
 }
 
+export class CodexShadowHomeSymlinkRightError extends Schema.TaggedError<CodexShadowHomeSymlinkRightError>()(
+  "CodexShadowHomeSymlinkRightError",
+  {
+    ...CodexShadowHomeContext,
+    entryName: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Windows refused to link the Codex file '${this.entryName}' into the shadow home '${this.effectiveHomePath}'. Turn on Developer Mode in Windows Settings > System > For developers, then restart T3 Code.`;
+  }
+}
+
 export const CodexShadowHomeError = Schema.Union([
   CodexShadowHomeFileSystemError,
   CodexShadowHomePathConflictError,
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePrivateEntrySymlinkError,
+  CodexShadowHomeSymlinkRightError,
 ]);
 export type CodexShadowHomeError = typeof CodexShadowHomeError.Type;
 
@@ -180,6 +196,14 @@ function isNotSymlinkError(error: PlatformError.PlatformError): boolean {
     cause !== null &&
     "code" in cause &&
     cause.code === "EINVAL"
+  );
+}
+
+function isPermissionDenied(error: PlatformError.PlatformError): boolean {
+  const cause = error.reason.cause;
+  return (
+    error.reason._tag === "PermissionDenied" ||
+    (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EPERM")
   );
 }
 
@@ -256,7 +280,36 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
     linkPath: link,
   });
 
+  const windows = (yield* HostProcess.Platform) === "win32";
+  // Windows refuses symlinks without Developer Mode. A junction aliases a folder without that
+  // right. A file has no safe stand-in: Codex replaces files by rename, which breaks a hard link,
+  // and SQLite keeps journals beside its database, so a link or copy would silently diverge.
+  const linkWithoutSymlinkRight = Effect.gen(function* () {
+    const info = yield* input.fileSystem.stat(target);
+    if (info.type !== "Directory") {
+      return yield* new CodexShadowHomeSymlinkRightError({
+        sharedHomePath: input.sharedHomePath,
+        effectiveHomePath: input.effectiveHomePath,
+        entryName: input.entryName,
+      });
+    }
+    return yield* Effect.tryPromise({
+      try: () => NodeFSP.symlink(target, link, "junction"),
+      catch: (cause) =>
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method: "symlink",
+          pathOrDescriptor: link,
+          cause,
+        }),
+    });
+  });
   const createLink = input.fileSystem.symlink(target, link).pipe(
+    Effect.catchIf(
+      (error) => windows && isPermissionDenied(error),
+      () => linkWithoutSymlinkRight,
+    ),
     Effect.catchTags({
       PlatformError: (cause) =>
         new CodexShadowHomeFileSystemError({

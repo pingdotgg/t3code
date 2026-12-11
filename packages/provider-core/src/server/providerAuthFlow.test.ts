@@ -98,7 +98,15 @@ it.effect("cancellation rejects late consent and permits another login", () =>
     const { controller, started, phase } = yield* makeHarness;
     const state = yield* controller.start("owner");
     yield* Deferred.await(started);
+    const before = yield* controller.credentialGeneration!;
+    const external = yield* controller.externalChanges!.pipe(
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* controller.reportExternalChange!;
+    assert.notStrictEqual(yield* controller.credentialGeneration!, before);
     yield* controller.cancel("owner", state.flowId!);
+    assert.isTrue(Option.isSome(yield* Fiber.join(external)));
     assert.strictEqual((yield* phase("cancelled")).phase, "cancelled");
     assert.isTrue(
       (yield* controller.respond!("owner", {
@@ -113,24 +121,44 @@ it.effect("cancellation rejects late consent and permits another login", () =>
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("keeps admitted provider processes and blocks new ones while login is pending", () =>
-  Effect.gen(function* () {
-    const { controller, started } = yield* makeHarness;
-    let closed = false;
-    yield* controller.withAccess!(
-      Effect.addFinalizer(() =>
+it.effect(
+  "keeps admitted provider processes alive through sign-in and hands them to stopSessions after success",
+  () =>
+    Effect.gen(function* () {
+      const { controller, phase, started, verified } = yield* makeHarness;
+      let closed = false;
+      let stopped = false;
+      yield* controller.withAccess!(
+        Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            closed = true;
+          }),
+        ),
+      );
+      const state = yield* controller.start(
+        "owner",
         Effect.sync(() => {
-          closed = true;
+          stopped = true;
         }),
-      ),
-    );
-    yield* controller.start("owner");
-    yield* Deferred.await(started);
-    assert.isFalse(closed);
-    assert.isTrue(
-      (yield* controller.withAccess!(Effect.void).pipe(Effect.result))._tag === "Failure",
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      );
+      yield* Deferred.await(started);
+      assert.isFalse(closed);
+      assert.isTrue(
+        (yield* controller.withAccess!(Effect.void).pipe(Effect.result))._tag === "Failure",
+      );
+      yield* controller.respond!("owner", {
+        instanceId,
+        flowId: state.flowId!,
+        interactionId: "consent",
+        response: { type: "browser", action: "accept" },
+      });
+      yield* phase("verifying");
+      assert.isFalse(stopped);
+      yield* Deferred.succeed(verified, undefined);
+      yield* phase("succeeded");
+      assert.isTrue(stopped);
+      assert.isFalse(closed);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect("shared credential invalidation closes admitted processes before permitting reuse", () =>
@@ -387,7 +415,7 @@ it.effect("rebuilding a controller leaves sessions it admitted to their owners",
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect("profile import stops owned sessions and gates access until credentials are saved", () =>
+it.effect("profile import keeps owned sessions and gates access until credentials are saved", () =>
   Effect.gen(function* () {
     const controller = yield* ProviderAuthFlow.make({
       instanceId,
@@ -409,7 +437,7 @@ it.effect("profile import stops owned sessions and gates access until credential
     const imported = yield* controller.adoptCredentials!(
       Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release))),
       Effect.sync(() => {
-        assert.isTrue(closed);
+        assert.isFalse(closed);
       }),
     ).pipe(Effect.forkChild);
     yield* Deferred.await(writing);
@@ -424,4 +452,36 @@ it.effect("profile import stops owned sessions and gates access until credential
       "new credential process",
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "an outside account change while idle stops sessions still starting and moves the credential generation",
+  () =>
+    Effect.gen(function* () {
+      const { controller } = yield* makeHarness;
+      let closed = false;
+      yield* controller.withAccess!(
+        Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            closed = true;
+          }),
+        ),
+      );
+      const opening = yield* Deferred.make<void>();
+      const starting = yield* controller.withAccess!(
+        Deferred.succeed(opening, undefined).pipe(Effect.andThen(Effect.never)),
+      ).pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(opening);
+      const before = yield* controller.credentialGeneration!;
+      const external = yield* controller.externalChanges!.pipe(
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* controller.reportExternalChange!;
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(starting)));
+      assert.isTrue(Option.isSome(yield* Fiber.join(external)));
+      // A started session is the caller's to release after its turn.
+      assert.isFalse(closed);
+      assert.notStrictEqual(yield* controller.credentialGeneration!, before);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

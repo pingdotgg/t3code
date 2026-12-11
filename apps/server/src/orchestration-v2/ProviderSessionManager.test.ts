@@ -521,6 +521,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
+    readonly credentialsChanged?: Effect.Effect<boolean>;
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -646,6 +647,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.canResumeAfterRestart === undefined
             ? {}
             : { canResumeAfterRestart: options.canResumeAfterRestart }),
+          ...(options.credentialsChanged === undefined
+            ? {}
+            : { credentialsChanged: options.credentialsChanged }),
           ...(options.runtimeIdleTimeoutMs === undefined
             ? {}
             : { idleTimeoutMs: options.runtimeIdleTimeoutMs }),
@@ -731,6 +735,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
+  readonly credentialsChanged?: Effect.Effect<boolean>;
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -795,6 +800,9 @@ function layerTest(input: {
       ...(input.canResumeAfterRestart === undefined
         ? {}
         : { canResumeAfterRestart: input.canResumeAfterRestart }),
+      ...(input.credentialsChanged === undefined
+        ? {}
+        : { credentialsChanged: input.credentialsChanged }),
       ...(input.runtimeIdleTimeoutMs === undefined
         ? {}
         : { runtimeIdleTimeoutMs: input.runtimeIdleTimeoutMs }),
@@ -1903,9 +1911,13 @@ it.effect.each([
     }),
 );
 
-const idleReleaseAroundRun = (start: "compactThread" | "resumeTurn") =>
+const idleReleaseAroundRun = (
+  start: "compactThread" | "resumeTurn",
+  release: "timeout" | "afterTurn" | "missedChange" = "timeout",
+) =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const changed = yield* Ref.make(false);
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1966,6 +1978,35 @@ const idleReleaseAroundRun = (start: "compactThread" | "resumeTurn") =>
           })
         : runtime.resumeTurn!({ ...run, messageId });
 
+      const providerTurnId = idAllocator.derive.providerTurn({
+        driver: CODEX_DRIVER,
+        nativeTurnId: `native-turn-${start}`,
+      });
+      if (release !== "timeout") {
+        if (release === "afterTurn") {
+          yield* manager.releaseAfterTurn({ providerSessionId, reason: "manual_shutdown" });
+        } else {
+          yield* Ref.set(changed, true);
+        }
+        const message = {
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          messageId,
+          text: "keep going",
+          attachments: [],
+        };
+        const refused = yield* runtime
+          .startTurn({ ...run, runOrdinal: 2, message })
+          .pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "ProviderAdapterTurnStartError");
+        const other = ThreadId.make("other-thread");
+        const reopen = yield* manager
+          .open({ threadId: other, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.strictEqual(reopen._tag, "ProviderSessionOpenError");
+        const active = Option.getOrThrow(yield* manager.get(providerSessionId));
+        yield* active.steerTurn({ ...run, providerTurnId, message });
+      }
       // A running compaction or continuation can go minutes without a provider event.
       yield* TestClock.adjust("2 seconds");
       assert.isTrue(yield* manager.isLive(providerSessionId));
@@ -1976,20 +2017,23 @@ const idleReleaseAroundRun = (start: "compactThread" | "resumeTurn") =>
         type: "turn.terminal",
         driver: CODEX_DRIVER,
         providerThreadId: providerThread.id,
-        providerTurnId: idAllocator.derive.providerTurn({
-          driver: CODEX_DRIVER,
-          nativeTurnId: `native-turn-${start}`,
-        }),
+        providerTurnId,
         runOrdinal: 1,
         status: "completed",
         failure: null,
         threadDisposition: "reusable",
       });
-      // The event pump marks the run idle before it publishes the event.
-      yield* Fiber.join(terminal);
-      yield* TestClock.adjust("2 seconds");
+      // Release must deliver the completed turn before closing the subscriber.
+      const delivered = Option.getOrThrow(yield* Fiber.join(terminal));
+      assert.strictEqual(delivered.type === "turn.terminal" && delivered.status, "completed");
+      // Only an explicit release can close the session before the idle timeout.
+      yield* TestClock.adjust(release === "timeout" ? "2 seconds" : "1 millis");
       assert.isFalse(yield* manager.isLive(providerSessionId));
-    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 1_000, credentialsChanged: Ref.get(changed) }),
+      ),
+    );
   });
 
 it.effect.each([
@@ -1998,6 +2042,43 @@ it.effect.each([
 ] as const)(
   "ProviderSessionManagerV2 keeps a session through a $run that outlasts the idle timeout",
   ({ start }) => idleReleaseAroundRun(start),
+);
+
+it.effect.each(["afterTurn", "missedChange"] as const)(
+  "ProviderSessionManagerV2 lets only the running turn finish after a sign-in change (%s)",
+  (release) => idleReleaseAroundRun("resumeTurn", release),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 refuses a session whose sign-in changed before it was visible",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const changed = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-sign-in-changed-while-opening");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+        const refused = yield* open.pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "ProviderSessionOpenError");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+
+        yield* Ref.set(changed, false);
+        yield* open;
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(Effect.provide(layerTest({ state, credentialsChanged: Ref.get(changed) })));
+    }),
 );
 
 it.effect.each(["session metadata", "session status changes", "provider work"] as const)(

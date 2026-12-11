@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
+import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -80,8 +80,53 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+const decodeAuthFileApiKey = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ OPENAI_API_KEY: Schema.optional(Schema.NullOr(Schema.String)) }),
+  ),
+);
 
 const DRIVER_KIND = ProviderDriverKind.make("codex");
+
+export interface CodexAccount {
+  readonly key: string;
+  /** Workspace id or API key digest. A failed probe leaves the last known value intact. */
+  readonly identity: string | undefined;
+}
+
+export interface CodexAccountState {
+  /** The account sessions last started under; a signed-out gap keeps it. */
+  readonly sessionAccount: CodexAccount | undefined;
+  readonly signedIn: boolean;
+}
+
+export const initialCodexAccountState: CodexAccountState = {
+  sessionAccount: undefined,
+  signedIn: false,
+};
+
+// `current` is null when signed out and undefined when the check failed, which changes nothing.
+// Signing out or signing in to a different account releases sessions.
+export function nextCodexAccountState(
+  state: CodexAccountState,
+  current: CodexAccount | null | undefined,
+): { readonly state: CodexAccountState; readonly release: boolean } {
+  if (current === undefined) return { state, release: false };
+  if (current === null) {
+    return { state: { ...state, signedIn: false }, release: state.signedIn };
+  }
+  const previous = state.sessionAccount;
+  const sameKey = previous?.key === current.key;
+  const sessionAccount = sameKey && current.identity === undefined ? previous : current;
+  return {
+    state: { sessionAccount, signedIn: true },
+    release:
+      previous !== undefined &&
+      (!sameKey ||
+        (previous.identity !== undefined && previous.identity !== sessionAccount.identity)),
+  };
+}
+
 const CODEX_STANDALONE_HOME_PATTERN = /^(.*)\/packages\/standalone\//is;
 
 function codexStandaloneHome(commandPath: string): string | null {
@@ -490,6 +535,25 @@ export const CodexDriver: ProviderDriver<
         return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
       }),
     );
+    // An API key has no email, so its digest tells two keys apart without keeping the key.
+    const digest = yield* Digest.Digest;
+    const apiKeyDigest = fileSystem.readFileString(pathService.join(accountKey, "auth.json")).pipe(
+      Effect.map(decodeAuthFileApiKey),
+      Effect.flatMap((key) =>
+        Option.isSome(key) && key.value.OPENAI_API_KEY
+          ? digest.digestHex(Digest.sha256, new TextEncoder().encode(key.value.OPENAI_API_KEY))
+          : Effect.undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    // Null when signed out; undefined when the check failed, which confirms no change.
+    const accountOf = Effect.fnUntraced(function* (provider: ServerProvider) {
+      if (provider.auth.status === "unknown") return undefined;
+      if (provider.auth.status !== "authenticated") return null;
+      const { type, email, workspaceId } = provider.auth;
+      const identity = type === "apiKey" ? yield* apiKeyDigest : workspaceId;
+      return { key: [type, email].join("|"), identity };
+    });
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
@@ -498,6 +562,20 @@ export const CodexDriver: ProviderDriver<
             Effect.andThen(snapshot.refresh),
             Effect.ignoreCause({ log: true }),
           ),
+        ),
+        Effect.ignoreCause({ log: true }),
+        Effect.forkScoped,
+      );
+      // Running sessions keep the account they started with, so a different account restarts
+      // them. Every check counts, whichever refresh ran it.
+      let accountState = initialCodexAccountState;
+      yield* Stream.concat(Stream.fromEffect(snapshot.getSnapshot), snapshot.streamChanges).pipe(
+        Stream.runForEach((provider) =>
+          Effect.gen(function* () {
+            const next = nextCodexAccountState(accountState, yield* accountOf(provider));
+            accountState = next.state;
+            if (next.release) yield* auth.reportExternalChange!;
+          }),
         ),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,

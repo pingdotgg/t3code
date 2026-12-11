@@ -200,6 +200,21 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
 }
 
 /**
+ * Whether the client runs on this machine, so a page it opens can reach this machine's loopback.
+ * Anything forwarded (Tailscale Serve, a tunnel) or carried by Cloudflare runs elsewhere.
+ */
+export function isSameMachineRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = readRemoteAddressFromSource(request.source);
+  return (
+    peer !== undefined &&
+    isLoopbackIpAddress(peer) &&
+    request.headers["cf-ray"] === undefined &&
+    request.headers["x-forwarded-for"] === undefined &&
+    request.headers["forwarded"] === undefined
+  );
+}
+
+/**
  * Whether the peer itself has a Tailscale address and nothing forwarded the request. The client
  * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
  */

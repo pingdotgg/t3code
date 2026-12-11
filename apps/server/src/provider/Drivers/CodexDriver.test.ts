@@ -40,7 +40,12 @@ import {
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
-import { CodexDriver } from "./CodexDriver.ts";
+import {
+  CodexDriver,
+  type CodexAccount,
+  initialCodexAccountState,
+  nextCodexAccountState,
+} from "./CodexDriver.ts";
 import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -890,4 +895,29 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(yield* Queue.take(probes)).toBe(true);
     }),
   );
+});
+
+const accountA = (identity?: string): CodexAccount => ({ key: "chatgpt|a@example.com", identity });
+const accountB: CodexAccount = { key: "chatgpt|b@example.com", identity: "ws-b" };
+const apiKey = (identity?: string): CodexAccount => ({ key: "apiKey|", identity });
+
+it.each([
+  ["workspace probe recovers", [accountA(), accountA("ws-1")], 0],
+  ["workspace probe fails once", [accountA("ws-1"), accountA(), accountA("ws-1")], 0],
+  ["workspace changes after a failed probe", [accountA("ws-1"), accountA(), accountA("ws-2")], 1],
+  ["sign out and in to another account", [accountA("ws-1"), null, accountB], 2],
+  ["failed check between the same account", [accountA("ws-1"), undefined, accountA("ws-1")], 0],
+  ["sign out and back in to the same account", [accountA("ws-1"), null, null, accountA("ws-1")], 1],
+  ["rotated API key", [apiKey("one"), apiKey("one"), apiKey("two")], 1],
+  ["unreadable API key", [apiKey("one"), apiKey(), apiKey("one")], 0],
+  ["starting signed out", [null, accountA("ws-1")], 0],
+] as const)("Codex account checks: %s", (_, checks, reports) => {
+  let state = initialCodexAccountState;
+  let changes = 0;
+  for (const account of checks) {
+    const next = nextCodexAccountState(state, account);
+    state = next.state;
+    if (next.release) changes += 1;
+  }
+  expect(changes).toBe(reports);
 });

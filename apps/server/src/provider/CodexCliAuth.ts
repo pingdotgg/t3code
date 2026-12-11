@@ -157,13 +157,24 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     // Only a client on this machine (server mode) reaches the CLI's localhost callback itself;
     // other clients use a device code unless they chose browser sign-in and paste the redirect.
     const browser = methodId === "chatgpt-browser" || context.callbackMode === "server";
-    const started = yield* client
-      .request("account/login/start", { type: browser ? "chatgpt" : "chatgptDeviceCode" })
-      .pipe(
-        Effect.mapError((cause) =>
-          loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
-        ),
-      );
+    const startLogin = (type: "chatgpt" | "chatgptDeviceCode") =>
+      client
+        .request("account/login/start", { type })
+        .pipe(
+          Effect.mapError((cause) =>
+            loginFailure(isRequestError(cause) ? cause.errorMessage : null, cause),
+          ),
+        );
+    // ChatGPT refuses device codes until the account turns them on; browser sign-in with a
+    // pasted redirect works from any device.
+    const started = yield* browser
+      ? startLogin("chatgpt")
+      : startLogin("chatgptDeviceCode").pipe(
+          Effect.catchIf(
+            (error) => error.detail === DEVICE_CODE_DISABLED_DETAIL,
+            () => startLogin("chatgpt"),
+          ),
+        );
     if (started.type !== "chatgpt" && started.type !== "chatgptDeviceCode")
       return yield* failure("start", "Codex returned an unexpected sign-in response.");
     const { loginId } = started;

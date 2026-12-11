@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -95,13 +96,35 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   const snapshot = yield* SubscriptionRef.make({ owner: null as string | null, state: empty });
   let active: Flow | undefined;
   let operation: "idle" | "auth" | "stopping" | "closed" = "idle";
+  const externalChanges = yield* PubSub.sliding<void>(1);
   const sessions = new Set<Scope.Closeable>();
-  const stopOwnedSessions = Effect.suspend(() =>
-    Effect.forEach(Array.from(sessions), (session) => Scope.close(session, Exit.void), {
-      discard: true,
-      concurrency: "unbounded",
-    }),
-  );
+  // Admitted sessions whose startup has not returned yet; the caller cannot see them to stop.
+  const startingSessions = new Set<Scope.Closeable>();
+  const closeAll = (scopes: Set<Scope.Closeable>) =>
+    Effect.suspend(() =>
+      Effect.forEach(Array.from(scopes), (session) => Scope.close(session, Exit.void), {
+        discard: true,
+        concurrency: "unbounded",
+      }),
+    );
+  const stopOwnedSessions = closeAll(sessions);
+  // Bumped before sessions stop for a credential change, so a session that becomes visible to the
+  // caller after that stop can still tell it started on the old credentials.
+  let credentialGeneration = 0;
+  const stopStartingSessions = Effect.suspend(() => {
+    credentialGeneration += 1;
+    return closeAll(startingSessions);
+  });
+  const notifyExternalChange = PubSub.publish(externalChanges, undefined).pipe(Effect.asVoid);
+  // A successful operation releases sessions itself. A cancelled or failed login must still
+  // honor an outside account change observed while waiting for the user.
+  let pendingExternalChange = false;
+  const finishOperation = (succeeded: boolean) => {
+    operation = "idle";
+    const notify = pendingExternalChange && !succeeded;
+    pendingExternalChange = false;
+    return notify ? notifyExternalChange : Effect.void;
+  };
   const publish = (flow: Flow, patch: Partial<ProviderAuthState>) =>
     Effect.suspend(() =>
       active === flow
@@ -163,7 +186,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
         }),
       );
       const result = yield* Effect.gen(function* () {
-        yield* stopOwnedSessions;
+        yield* stopStartingSessions;
         yield* stopSessions;
         yield* update;
         yield* refreshMethods;
@@ -177,7 +200,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       yield* lock.withPermit(
         Effect.gen(function* () {
           yield* SubscriptionRef.set(snapshot, { owner: null, state });
-          operation = "idle";
+          yield* finishOperation(Exit.isSuccess(result));
         }),
       );
       if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
@@ -220,6 +243,13 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       }),
     ),
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
+    credentialGeneration: Effect.sync(() => credentialGeneration),
+    externalChanges: Stream.fromPubSub(externalChanges),
+    reportExternalChange: Effect.suspend(() => {
+      if (operation === "idle") return Effect.andThen(stopStartingSessions, notifyExternalChange);
+      pendingExternalChange = true;
+      return stopStartingSessions;
+    }),
     withAccess: (task) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -234,10 +264,12 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 });
               const child = yield* Scope.make();
               sessions.add(child);
+              startingSessions.add(child);
               yield* Scope.addFinalizer(
                 child,
                 Effect.sync(() => {
                   sessions.delete(child);
+                  startingSessions.delete(child);
                 }),
               );
               yield* Scope.addFinalizer(parent, Scope.close(child, Exit.void));
@@ -249,6 +281,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
             Effect.forkIn(child),
           );
           return yield* restore(Fiber.await(fiber)).pipe(
+            Effect.ensuring(Effect.sync(() => startingSessions.delete(child))),
             Effect.flatten,
             Effect.onExit((result) =>
               Exit.isFailure(result) ? Scope.close(child, Exit.void) : Effect.void,
@@ -303,8 +336,9 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                 operation: "start",
                 detail: "The provider did not advertise this sign-in method.",
               });
+            // The caller releases running sessions after their turn. Closing their scopes would cut it short.
             const credentialsChanged = yield* Effect.cached(
-              stopSessions.pipe(Effect.ensuring(stopOwnedSessions), Effect.uninterruptible),
+              stopStartingSessions.pipe(Effect.andThen(stopSessions), Effect.uninterruptible),
             );
             yield* options.authenticate(methodId, {
               credentialsChanged,
@@ -378,7 +412,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                         : failureMessage(result.cause),
                     });
                     active = undefined;
-                    operation = "idle";
+                    yield* finishOperation(Exit.isSuccess(result));
                   }),
                 );
               }),
@@ -476,7 +510,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       );
       if (flow.responseFiber) yield* Fiber.interrupt(flow.responseFiber);
       if (flow.fiber) yield* Fiber.interrupt(flow.fiber);
-      operation = "idle";
+      yield* finishOperation(false);
       return snapshot.value.state;
     }, Effect.uninterruptible),
     logout: Effect.fn("providerAuthFlow.logout")(function* (stopSessions) {
@@ -497,7 +531,9 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       const result = yield* Effect.gen(function* () {
         if (flow?.responseFiber) yield* Fiber.interrupt(flow.responseFiber);
         if (flow?.fiber) yield* Fiber.interrupt(flow.fiber);
-        yield* stopSessions.pipe(Effect.ensuring(stopOwnedSessions));
+        yield* stopSessions.pipe(
+          Effect.ensuring(Effect.andThen(stopStartingSessions, stopOwnedSessions)),
+        );
         const message = yield* options.logout;
         if (options.refreshMethodsAfterAuth) yield* refreshMethods;
         return message;
@@ -513,7 +549,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       yield* lock.withPermit(
         Effect.gen(function* () {
           yield* SubscriptionRef.set(snapshot, { owner: null, state });
-          operation = "idle";
+          yield* finishOperation(Exit.isSuccess(result));
         }),
       );
       if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);

@@ -151,3 +151,32 @@ it.effect(
       assert.instanceOf(error.cause, ProviderSetupError);
     }),
 );
+
+it.effect("a signed-in session keeps reporting the adapter's current session state", () =>
+  Effect.gen(function* () {
+    const unused = () => Effect.die("unused auth operation");
+    const auth: ProviderAuthController = {
+      start: unused,
+      complete: unused,
+      cancel: unused,
+      logout: unused,
+      subscribe: () => Stream.empty,
+    };
+    let providerSession = "opened";
+    const adapter = {
+      ...personalAdapter,
+      openSession: () =>
+        Effect.succeed({
+          get providerSession() {
+            return providerSession;
+          },
+        } as never),
+    };
+    const opened = yield* openOn({ ...makeInstance(personalId, adapter), auth });
+    assert.isTrue(Exit.isSuccess(opened));
+    if (!Exit.isSuccess(opened)) return;
+    providerSession = "renamed";
+    assert.strictEqual(opened.value.providerSession as unknown, "renamed");
+    assert.isFalse(yield* opened.value.credentialsChanged!);
+  }),
+);
