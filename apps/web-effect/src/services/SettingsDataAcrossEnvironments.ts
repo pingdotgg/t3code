@@ -20,21 +20,18 @@ const make = Effect.gen(function* () {
   const services = yield* EnvironmentServices.EnvironmentServices;
   // The primary (or its stand-in), then the other environments connected now.
   const targets: Effect.Effect<readonly [EnvironmentId, ReadonlyArray<EnvironmentId>]> =
-    Effect.flatMap(environments.rootId, (root) =>
-      environments.entries.pipe(
-        Stream.runHead,
-        Effect.map(
-          (entries) =>
-            [
-              root,
-              (entries._tag === "Some" ? entries.value : [])
-                .filter(
-                  (env) => !env.primary && env.phase === "connected" && env.environmentId !== root,
-                )
-                .map((env) => env.environmentId),
-            ] as const,
-        ),
-      ),
+    Effect.zipWith(
+      environments.rootId,
+      Stream.runHead(environments.entries),
+      (root, entries) =>
+        [
+          root,
+          (entries._tag === "Some" ? entries.value : [])
+            .filter(
+              (env) => !env.primary && env.phase === "connected" && env.environmentId !== root,
+            )
+            .map((env) => env.environmentId),
+        ] as const,
     );
 
   const on = <A, E>(

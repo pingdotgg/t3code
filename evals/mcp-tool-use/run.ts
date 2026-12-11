@@ -3584,6 +3584,7 @@ const main = Effect.gen(function* () {
     }
     return;
   }
+  // oxlint-disable-next-line t3code/prefer-redacted-config -- the runner strips this key from its own output through privateValues
   const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
   const out = flags.out;
   if ((!apiKey && !codex) || out === undefined) {

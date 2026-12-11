@@ -374,6 +374,7 @@ export const sessionGrantsScopeOnceConnected = (
   scope: AuthEnvironmentScope,
 ) =>
   Environments.use((environments) => environments.sessionGrants(environmentId)).pipe(
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- waits only while the environment is still connecting; any other error or interruption ends it
     Effect.retry({
       while: (error) => isNotConnected(error.cause),
       schedule: Schedule.spaced("500 millis"),

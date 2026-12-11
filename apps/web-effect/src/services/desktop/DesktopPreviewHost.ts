@@ -944,6 +944,7 @@ const make = Effect.gen(function* () {
         return event.type === "failed" ? Effect.void : ensure(event.snapshot);
       }),
     ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- the preview event subscription must come back after a server restart; forked in the service scope, so only shutdown ends it
     Effect.retry(Schedule.spaced("2 seconds")),
     Effect.ignore,
     Effect.forkScoped,

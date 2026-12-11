@@ -41,6 +41,9 @@ describe("extractTerminalLinks", () => {
     ["/Users/jane/My App", "/Users/jane/My App/src/index.ts:12:7"],
     [String.raw`C:\Users\Jane Doe\app`, String.raw`C:\Users\Jane Doe\app\src\index.ts:12`],
     [String.raw`C:\Work\My App`, "C:/Work/My App/src/index.ts:12"],
+    ["/Users/jane/My [App](v1)", "/Users/jane/My [App](v1)/src/index.ts:12"],
+    ["/Users/jane/My App", "/Users/jane/My App/src/foo[bar](baz).ts"],
+    ["/Users/jane/My App", "/Users/jane/My App/src/foo](baz).ts"],
   ])(
     "finds an unquoted path under the terminal's folder %s, whose name has a space",
     (folder, text) => {
@@ -49,6 +52,7 @@ describe("extractTerminalLinks", () => {
         `    at run (${text})`,
         `error at ${text}: failed`,
         `**${text}**`,
+        `${text}。次へ`,
       ]) {
         const start = line.indexOf(text);
         expect(extractTerminalLinks(line, folder)).toEqual([
@@ -57,6 +61,18 @@ describe("extractTerminalLinks", () => {
       }
     },
   );
+
+  it("ends a path under the terminal's spaced folder at a Markdown link destination", () => {
+    expect(
+      extractTerminalLinks(
+        "[see /Users/jane/My App/src/index.ts](https://example.com)",
+        "/Users/jane/My App",
+      ),
+    ).toEqual([
+      { kind: "path", text: "/Users/jane/My App/src/index.ts", start: 5, end: 36 },
+      { kind: "url", text: "https://example.com", start: 38, end: 57 },
+    ]);
+  });
 
   it("does not read a sibling folder as the terminal's folder", () => {
     expect(
@@ -173,6 +189,34 @@ describe("extractTerminalLinks", () => {
   ])("keeps a bracketed copy suffix in the quoted name of %j", (line, texts) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(texts);
   });
+
+  it.each([
+    ["'Smith, John.pdf'  notes.md", [["Smith, John.pdf", []]]],
+    ['  File "Launch plan, v2!.py", line 3, in <module>', [["Launch plan, v2!.py:3", []]]],
+    ["'Q&A notes/file.md'", [["Q&A notes/file.md", ["notes/file.md"]]]],
+    [
+      'raise ValueError("Bad config, config/app.yaml:12 and src/a.ts")',
+      [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
+    ],
+    ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    [
+      'echo "Bad config, a/b redis://host/0 src/a.ts"',
+      [
+        ["a/b", []],
+        ["src/a.ts", []],
+      ],
+    ],
+  ])(
+    "keeps a comma, ampersand or exclamation mark in the quoted name of %j and offers the paths inside it",
+    (line, links) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          (link.inner ?? []).map((inner) => inner.text),
+        ]),
+      ).toEqual(links);
+    },
+  );
 
   it("finds no path in the tail of a scheme URL with an apostrophe", () => {
     expect(extractTerminalLinks("at s3://bucket/Theo’s/key")).toEqual([]);

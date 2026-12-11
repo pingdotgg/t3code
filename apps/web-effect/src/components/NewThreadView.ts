@@ -889,14 +889,12 @@ export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThrea
           )
           .pipe(
             Effect.timeout("5 seconds"),
-            Effect.flatMap(({ resources, alwaysOn }) =>
-              Effect.map(Clock.currentTimeMillis, (receivedAt) => ({
-                resources,
-                receivedAt,
-                failed: false,
-                alwaysOn,
-              })),
-            ),
+            Effect.zipWith(Clock.currentTimeMillis, ({ resources, alwaysOn }, receivedAt) => ({
+              resources,
+              receivedAt,
+              failed: false,
+              alwaysOn,
+            })),
             Effect.orElseSucceed(() => ({ resources: null, receivedAt: 0, failed: true })),
           );
       return ({ candidates, instanceId, driver, forSend }) =>

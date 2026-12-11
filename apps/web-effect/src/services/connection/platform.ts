@@ -376,6 +376,7 @@ const layerPrimarySource = Layer.effect(
     );
     // Discovery retries until the page's server answers once; then the registration is fixed.
     const registration = yield* Effect.cached(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the page cannot reach any environment until its own server answers once; the page's lifetime ends it
       discover.pipe(Effect.retry({ schedule: Schedule.spaced("3 seconds") }), Effect.orDie),
     );
     return PlatformConnectionSource.PlatformConnectionSource.of({

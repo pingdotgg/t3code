@@ -117,20 +117,15 @@ const make = Effect.gen(function* () {
   /** apps/web's hostReads: which hosts each environment could read, for project assignment. */
   const hostReads = yield* Ref.make<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(new Map());
   // The primary (or its stand-in), then the other environments connected now.
-  const targets: Effect.Effect<ReadonlyArray<EnvironmentId>> = Effect.flatMap(
+  const targets: Effect.Effect<ReadonlyArray<EnvironmentId>> = Effect.zipWith(
     environments.rootId,
-    (root) =>
-      environments.entries.pipe(
-        Stream.runHead,
-        Effect.map((entries) => [
-          root,
-          ...(entries._tag === "Some" ? entries.value : [])
-            .filter(
-              (env) => !env.primary && env.phase === "connected" && env.environmentId !== root,
-            )
-            .map((env) => env.environmentId),
-        ]),
-      ),
+    Stream.runHead(environments.entries),
+    (root, entries) => [
+      root,
+      ...(entries._tag === "Some" ? entries.value : [])
+        .filter((env) => !env.primary && env.phase === "connected" && env.environmentId !== root)
+        .map((env) => env.environmentId),
+    ],
   );
 
   const on = <A>(

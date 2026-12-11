@@ -45,8 +45,8 @@ export function markdownImageCopy(alt: string, src: string, title: string | unde
     .replaceAll("[", "\\[")
     .replaceAll("]", "\\]")
     .replaceAll("<", "\\<")
-    // Alt text is plain, so its emphasis and code marks were literal.
-    .replace(/[*_`~]/g, "\\$&")
+    // Alt text is plain, so its emphasis, code and math marks were literal.
+    .replace(/[*_`~$]/g, "\\$&")
     .replace(CHARACTER_REFERENCE, "\\&")
     // Escapes after a bare drive colon would paste back literally; `C\:` opts out of that.
     .replace(DRIVE_COLON, "$1$2\\:");

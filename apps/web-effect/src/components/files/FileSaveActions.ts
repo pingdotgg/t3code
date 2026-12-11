@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { Copy, Download } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { writeClipboardText } from "../../lib/clipboardText.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 import { Icons } from "../Icons.ts";
@@ -21,6 +22,7 @@ import { LucideIcon, Toast } from "../../ui/index.ts";
 /** A save or copy that failed: the server's reason, or null when the download itself failed. */
 export class FileActionError extends Schema.TaggedError<FileActionError>()("FileActionError", {
   reason: Schema.NullOr(Schema.String),
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 const FileRef = {
@@ -35,7 +37,7 @@ const fileName = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const fetchFile = (client: HttpClient.HttpClient, url: string) =>
   client.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.mapError(() => new FileActionError({ reason: null })),
+    Effect.mapError((cause) => new FileActionError({ reason: null, cause })),
   );
 
 /** Mints the file's download URL, fetches it, and hands the browser the bytes to save. */
@@ -60,7 +62,7 @@ export class SaveFile extends Command.Service<SaveFile>()("t3/files/SaveFile", {
             );
           const response = yield* fetchFile(client, url);
           const bytes = yield* response.arrayBuffer.pipe(
-            Effect.mapError(() => new FileActionError({ reason: null })),
+            Effect.mapError((cause) => new FileActionError({ reason: null, cause })),
           );
           yield* HtmlFiles.download(new File([bytes], fileName(relativePath)));
         });
@@ -81,12 +83,15 @@ export class CopyFileText extends Command.Service<CopyFileText>()("t3/files/Copy
       return ({ url }) =>
         fetchFile(client, url).pipe(
           Effect.flatMap((response) => response.text),
-          Effect.mapError(() => new FileActionError({ reason: null })),
+          Effect.mapError((cause) => new FileActionError({ reason: null, cause })),
           Effect.flatMap((text) =>
             Effect.tryPromise({
-              try: () => navigator.clipboard.writeText(text),
+              try: () => writeClipboardText(text),
               catch: (cause) =>
-                new FileActionError({ reason: cause instanceof Error ? cause.message : null }),
+                new FileActionError({
+                  reason: cause instanceof Error ? cause.message : null,
+                  cause,
+                }),
             }),
           ),
         );

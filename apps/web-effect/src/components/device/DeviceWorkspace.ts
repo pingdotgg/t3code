@@ -594,6 +594,7 @@ export const DeviceWorkspace = HtmlComponent.component({
                     Effect.flatMap((access) =>
                       androidFold(access, deviceId, messagesFor(undefined)),
                     ),
+                    // oxlint-disable-next-line t3code/no-unbounded-retry -- the fold read waits for the device hub to answer; the subscription ends it when its keys change or the view closes
                     Effect.retry(Schedule.spaced("3 seconds")),
                   ),
                 ),
