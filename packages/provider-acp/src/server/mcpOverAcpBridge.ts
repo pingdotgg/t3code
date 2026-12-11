@@ -18,6 +18,7 @@ import {
 const MAX_CONNECTIONS = 16;
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
 const SERVER_ID = "t3-code";
+const REQUEST_SCOPED_PROTOCOL_VERSION = McpProtocol.v2026_07_28.protocolVersion;
 // Runtime teardown waits on disconnect, so an endpoint that never answers must not hold it.
 const DISCONNECT_TIMEOUT = "5 seconds";
 
@@ -63,6 +64,9 @@ const isJson = Schema.is(Schema.Json);
 const isMcpResponse = Schema.is(McpSchema.JsonRpcResponse);
 const isMcpNotification = Schema.is(McpSchema.JsonRpcNotification);
 const isMcpParams = Schema.is(Schema.Record(Schema.String, Schema.Json));
+const isMcpDiscoveryResult = Schema.is(
+  Schema.Struct({ supportedVersions: Schema.Array(Schema.String) }),
+);
 
 type NotifyMcp = (notification: AcpSchema.RequestScopedMcpMessage) => Effect.Effect<void, AcpError>;
 
@@ -245,7 +249,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
       const response = yield* post(
         { jsonrpc: "2.0", id: requestId, method, ...(params == null ? {} : { params }) },
         {
-          "mcp-protocol-version": McpProtocol.v2026_07_28.protocolVersion,
+          "mcp-protocol-version": REQUEST_SCOPED_PROTOCOL_VERSION,
           "mcp-method": method,
           ...(name === undefined ? {} : { "mcp-name": name }),
         },
@@ -274,8 +278,16 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
             : `T3 Code MCP endpoint responded with HTTP ${response.status}.`,
         });
       }
-      const outcome =
-        "error" in reply.value ? { error: reply.value.error } : { result: reply.value.result };
+      let result = reply.value.result;
+      if (method === "server/discover" && isMcpDiscoveryResult(result)) {
+        result = {
+          ...result,
+          supportedVersions: result.supportedVersions.filter(
+            (version) => version === REQUEST_SCOPED_PROTOCOL_VERSION,
+          ),
+        };
+      }
+      const outcome = "error" in reply.value ? { error: reply.value.error } : { result };
       if (isJson(outcome)) return outcome;
       return yield* new AcpMcpOverAcpError({ message: "MCP server returned an invalid response." });
     });

@@ -85,6 +85,30 @@ describe("AcpMcpOverAcpBridge", () => {
     }),
   );
 
+  it.effect("advertises only the MCP version supported by the request-scoped binding", () =>
+    Effect.gen(function* () {
+      const result = {
+        supportedVersions: ["2025-06-18", "2026-07-28"],
+        capabilities: { tools: {} },
+        _meta: { fixture: true },
+      };
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        allocateConnectionId: Effect.die("Unexpected connection allocation"),
+        fetchImplementation: () =>
+          Promise.resolve(Response.json({ jsonrpc: "2.0", id: "discover-1", result })),
+      });
+      expect(
+        yield* bridge.message({
+          serverId: "t3-code",
+          requestId: "discover-1",
+          method: "server/discover",
+        }),
+      ).toEqual({ result: { ...result, supportedVersions: ["2026-07-28"] } });
+    }),
+  );
+
   it.effect("preserves MCP errors from a non-2xx response", () =>
     Effect.gen(function* () {
       const error = { code: -32602, message: "Unknown tool", data: { name: "missing" } };
