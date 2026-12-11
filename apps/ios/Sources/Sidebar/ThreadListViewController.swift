@@ -262,8 +262,9 @@ class ThreadListViewController: UITableViewController {
             if placement(saved) == .unchanged { return saved }
         }
         let offset = tableView.contentOffset.y
-        let atTop = offset <= 1 - tableView.adjustedContentInset.top
-        guard !atTop || selected != nil else { return nil }
+        // Following a selected row here would move Search under the navigation
+        // bar when another machine inserts a Working section.
+        guard offset > 1 - tableView.adjustedContentInset.top else { return nil }
         let viewport = tableView.bounds.inset(by: tableView.adjustedContentInset)
         var quiet, moved: ReadingPosition?
         for path in tableView.indexPathsForVisibleRows ?? [] {
@@ -271,7 +272,7 @@ class ThreadListViewController: UITableViewController {
             guard frame.minY >= viewport.minY, frame.minY < viewport.maxY,
                   let (id, updated) = threadAt(path) else { continue }
             let row: ReadingPosition = (id, updated, frame.minY - offset)
-            if beforeDisconnect == nil, !atTop, !selecting, pendingReveal == nil, offline(id.machine) {
+            if beforeDisconnect == nil, !selecting, pendingReveal == nil, offline(id.machine) {
                 beforeDisconnect = row
             }
             switch placement(row) {
@@ -283,7 +284,6 @@ class ThreadListViewController: UITableViewController {
             case .removed: break
             }
         }
-        guard !atTop else { return nil }
         return quiet ?? moved
     }
 

@@ -233,11 +233,11 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
             range = NSRange(location: index < lineStarts.count ? lineStarts[index] : textStorage.length, length: 0)
         }
         beginReadingScroll()
-        revealLine(range, column: column, countsBytes: countsBytes, inPlace: true)
+        revealLine(range, column: column, countsBytes: countsBytes)
     }
 
     // Only a matching compiler diagnostic can select text for the first keystroke to replace.
-    func revealLine(_ range: NSRange, column: DiagnosticColumn? = nil, countsBytes: Bool = true, inPlace: Bool = false) {
+    func revealLine(_ range: NSRange, column: DiagnosticColumn? = nil, countsBytes: Bool = true) {
         guard NSMaxRange(range) <= textStorage.length else { return }
         var selection = NSRange(location: range.location, length: 0)
         var end = range.location
@@ -249,16 +249,12 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         }
         selectedRange = selection
         reading = nil
-        if inPlace {
-            // Relocating TextKit's viewport directly can leave the previous
-            // paragraphs under the new highlight. Let UITextView scroll first.
-            repairedViewport = false
-            UIView.performWithoutAnimation {
-                scrollRangeToVisible(selection)
-                layoutIfNeeded()
-            }
-        } else {
-            revealPosition(at: selection.location)
+        // Relocating TextKit's viewport directly can leave the previous
+        // paragraphs under the new highlight. Let UITextView scroll first.
+        repairedViewport = false
+        UIView.performWithoutAnimation {
+            scrollRangeToVisible(selection)
+            layoutIfNeeded()
         }
         // Keep the insertion point through later changes to estimated line heights.
         followedSelection = (selection, false, bounds.inset(by: adjustedContentInset).height / 3)
