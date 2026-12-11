@@ -31,7 +31,13 @@ describe("fileChangePatch", () => {
         oldStr: "alpha\nbeta\ngamma\n",
         newStr: "alpha\nBETA\ngamma\n",
       }),
-    ).toBe("--- notes.txt\n+++ notes.txt\n@@ -1,3 +1,3 @@\n alpha\n-beta\n+BETA\n gamma\n");
+    ).toBe("--- notes.txt\n+++ notes.txt\n@@\n alpha\n-beta\n+BETA\n gamma\n");
+  });
+
+  it("shows a created file's recorded text as added", () => {
+    expect(fileChangePatch({ fileName: "new.txt", status: "completed", newStr: "alpha\n" })).toBe(
+      "--- new.txt\n+++ new.txt\n@@\n+alpha\n",
+    );
   });
 
   it("builds no patch from text cut for transport", () => {

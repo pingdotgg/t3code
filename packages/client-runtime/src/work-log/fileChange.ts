@@ -1,5 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
+import { structuredPatch } from "diff";
 
 type FileChangeTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "file_change" }>;
 
@@ -18,8 +18,10 @@ export function fileChangePathLines(
 }
 
 /**
- * The recorded patch of a file change fetched with getTurnItem, or a patch built from its
- * recorded before and after text when the provider sent no patch.
+ * The recorded patch of a file change fetched with getTurnItem, or the change between its
+ * recorded before and after text when the provider sent no patch. That text can be a snippet
+ * with no known place in the file, so its hunks carry no line numbers. A missing side is a
+ * created or deleted file.
  */
 export function fileChangePatch(
   item: Pick<
@@ -28,7 +30,8 @@ export function fileChangePatch(
   >,
 ): string | null {
   if (item.diffStr?.trim()) return item.diffStr;
-  const { oldStr, newStr } = item;
+  const oldStr = item.oldStr ?? (item.newStr === undefined ? undefined : "");
+  const newStr = item.newStr ?? (item.oldStr === undefined ? undefined : "");
   if (
     item.status !== "completed" ||
     (item.changes?.length ?? 0) > 1 ||
@@ -41,15 +44,20 @@ export function fileChangePatch(
     return null;
   }
   const change = item.changes?.[0];
-  return (
-    createTwoFilesPatch(
-      change?.oldPath ?? item.fileName,
-      change?.path ?? item.fileName,
-      oldStr,
-      newStr,
-      undefined,
-      undefined,
-      { context: 3, maxEditLength: 1_000, headerOptions: FILE_HEADERS_ONLY },
-    ) ?? null
+  const patch = structuredPatch(
+    change?.oldPath ?? item.fileName,
+    change?.path ?? item.fileName,
+    oldStr,
+    newStr,
+    undefined,
+    undefined,
+    { context: 3, maxEditLength: 1_000 },
   );
+  if (!patch) return null;
+  return [
+    `--- ${patch.oldFileName}`,
+    `+++ ${patch.newFileName}`,
+    ...patch.hunks.flatMap((hunk) => ["@@", ...hunk.lines]),
+    "",
+  ].join("\n");
 }
