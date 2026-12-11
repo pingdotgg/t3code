@@ -51,9 +51,13 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   session there) would start a second thread and lose the first. The modes are read as each tool
   request leaves, after its session is set up, since setup can outlast a change to the caller. A
   task that ended meanwhile, or whose launch was refused when asked again, is never launched
-  again. The refusal is stored with the launch, so a restart keeps it. Its thread is only looked
-  for, by the id the receiving side derives from the link session and the key, for as long as an
-  earlier send may still arrive, then followed or stopped.
+  again. Stop therefore ends a task that is still launching in its own commit, not in the effect
+  that stops its other tasks, which would leave the launch open to be asked again until it runs.
+  Asked again, `orchestration_error` means no answer yet, and any other code is the receiving
+  side's answer. A refusal that every retry would repeat must not be reported there as
+  `orchestration_error`. The refusal is stored with the launch, so a restart keeps it. Its thread
+  is only looked for, by the id the receiving side derives from the link session and the key, for
+  as long as an earlier send may still arrive, then followed or stopped.
 - **The linking side reads the receiving side's ids.** It takes the link session from the `sid`
   claim of the link token and derives the launch's thread id as
   [`launchCommandId`](../../apps/server/src/mcp/McpInvocationContext.ts) does. A receiving side

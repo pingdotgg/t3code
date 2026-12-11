@@ -25,7 +25,10 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as DocumentText from "../../../provider/DocumentText.ts";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -59,8 +62,11 @@ const clientLaunchHarness = (input: {
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
   readonly hostedAppUrl?: string;
-  /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
-  readonly refusedByCeiling?: true;
+  /**
+   * The orchestrator refuses the new thread: its mode, as under a managed ceiling, or because
+   * its command was refused before, as a keyed retry of a refused launch is.
+   */
+  readonly refusedBy?: "ceiling" | "earlier refusal";
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
 }) => {
@@ -149,20 +155,27 @@ const clientLaunchHarness = (input: {
       checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
       launch: (launch) => {
         input.launched.push(launch);
-        if (input.refusedByCeiling) {
+        if (input.refusedBy !== undefined) {
           return Effect.fail(
             new ThreadLaunch.ThreadLaunchError({
               operation: "create-thread",
               commandId: launch.commandId,
               projectId: launch.projectId,
-              cause: new OrchestratorRuntimeModeAboveCeilingError({
-                commandId: launch.commandId,
-                threadId: launch.threadId ?? ThreadId.make("thread:refused"),
-                refused: "mode",
-                runtimeMode: launch.runtimeMode,
-                maxRuntimeMode: "approval-required",
-                organization: "Example Corp",
-              }),
+              cause:
+                input.refusedBy === "ceiling"
+                  ? new OrchestratorRuntimeModeAboveCeilingError({
+                      commandId: launch.commandId,
+                      threadId: launch.threadId ?? ThreadId.make("thread:refused"),
+                      refused: "mode",
+                      runtimeMode: launch.runtimeMode,
+                      maxRuntimeMode: "approval-required",
+                      organization: "Example Corp",
+                    })
+                  : new OrchestratorCommandPreviouslyRejectedError({
+                      commandId: launch.commandId,
+                      commandType: "thread.create",
+                      detail: "stored-detail-7c2e",
+                    }),
             }),
           );
         }
@@ -229,10 +242,10 @@ it.effect(
           readonly targeted?: false;
           readonly overrideModel?: ModelSelection;
           readonly hostedAppUrl?: string;
-          readonly refusedByCeiling?: true;
+          readonly refusedBy?: "ceiling" | "earlier refusal";
         },
       ) {
-        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, ...input } = params;
+        const { targeted, overrideModel, hostedAppUrl, refusedBy, ...input } = params;
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         const { projectId, modelSelection, dependencies } = clientLaunchHarness({
           runtimeModeCeiling,
@@ -240,7 +253,7 @@ it.effect(
           launched,
           ...(overrideModel === undefined ? {} : { overrideModel }),
           ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
-          ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
+          ...(refusedBy === undefined ? {} : { refusedBy }),
         });
         const toolkit = yield* ProjectToolkit.pipe(
           Effect.provide(
@@ -342,11 +355,22 @@ it.effect(
       // An administrator's ceiling the orchestrator enforces is named, not reported as unavailable.
       const managed = yield* launchWith("full-access", "full-access", {
         title: "Fix",
-        refusedByCeiling: true,
+        refusedBy: "ceiling",
       });
       expect(managed.result).toMatchObject({
         code: "invalid_request",
         message: "Example Corp limits threads to Supervised.",
+      });
+
+      // A keyed retry of a launch whose thread was refused is a refusal too, without the stored
+      // detail. As "unavailable", a caller that lost the first answer would ask again forever.
+      const refusedBefore = yield* launchWith("full-access", "full-access", {
+        title: "Fix",
+        refusedBy: "earlier refusal",
+      });
+      expect(refusedBefore.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.not.stringContaining("stored-detail-7c2e"),
       });
     }),
 );

@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -62,6 +63,11 @@ export class PeerMcpClient extends Context.Service<
        * the caller to be lowered meanwhile. A failure sends nothing.
        */
       readonly limitsAtSend?: Effect.Effect<PeerCallLimits, OrchestratorMcpFailure> | undefined;
+      /**
+       * How long a tool request that left may wait for its answer; unset, as long as the peer
+       * takes, which a thread wait needs. Run out, the call may still have run there.
+       */
+      readonly replyTimeout?: Duration.Duration | undefined;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -131,6 +137,11 @@ export const transportFailure = {
     code: "orchestration_error",
     message: `The connection to the linked environment dropped before its reply arrived. ${OUTCOME_UNKNOWN}`,
   }),
+  /** The tool request left and its reply did not come within the caller's `replyTimeout`. */
+  replyTimedOut: new OutcomeUnknown({
+    code: "orchestration_error",
+    message: `The linked environment did not answer in time. ${OUTCOME_UNKNOWN}`,
+  }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
   gateway: (status: number, toolRequestSent: boolean) =>
     new (toolRequestSent ? OutcomeUnknown : OrchestratorMcpFailure)({
@@ -150,6 +161,9 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
   status: Schema.Number,
   toolRequestSent: Schema.Boolean,
 }) {}
+
+/** A tool request that left got no reply within `replyTimeout`. It says nothing about the link. */
+class PeerReplyTimedOut extends Schema.TaggedError<PeerReplyTimedOut>()("PeerReplyTimedOut", {}) {}
 
 /** `limitsAtSend` failed, so nothing was sent. It says nothing about the link. */
 class PeerCallHeld extends Schema.TaggedError<PeerCallHeld>()("PeerCallHeld", {
@@ -272,7 +286,8 @@ const make = Effect.gen(function* () {
       }
       return sessionId;
     },
-    // Only the handshake is bounded: a forwarded tool call may wait for minutes.
+    // The handshake is always bounded. A forwarded tool call may wait for minutes, so only its
+    // caller's `replyTimeout` bounds it.
     (effect, { url }) =>
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
@@ -324,28 +339,39 @@ const make = Effect.gen(function* () {
         ),
       };
       const sessionKey = `${input.environmentId} ${resolved.url}`;
+      // Bounds each wait on the tool request's reply: its headers, then its body, which an
+      // event-stream reply holds until the tool ends.
+      const awaitReply = <A, E, R>(reply: Effect.Effect<A, E, R>) =>
+        input.replyTimeout === undefined
+          ? reply
+          : reply.pipe(
+              Effect.timeout(input.replyTimeout),
+              Effect.catchTags({ TimeoutError: () => Effect.fail(new PeerReplyTimedOut()) }),
+            );
       const callOnce = Effect.fnUntraced(function* (sessionId: string) {
         if (input.limitsAtSend !== undefined) {
           limits = yield* input.limitsAtSend.pipe(
             Effect.mapError((failure) => new PeerCallHeld({ failure })),
           );
         }
-        return yield* post(
-          resolved.url,
-          resolved.token,
-          {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: input.tool, arguments: input.arguments },
-          },
-          {
-            ...limitHeader(),
-            ...senderHeader,
-            ...labelHeader,
-            "mcp-session-id": sessionId,
-            "mcp-protocol-version": PROTOCOL_VERSION,
-          },
+        return yield* awaitReply(
+          post(
+            resolved.url,
+            resolved.token,
+            {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: input.tool, arguments: input.arguments },
+            },
+            {
+              ...limitHeader(),
+              ...senderHeader,
+              ...labelHeader,
+              "mcp-session-id": sessionId,
+              "mcp-protocol-version": PROTOCOL_VERSION,
+            },
+          ),
         );
       });
       const existing = (yield* Ref.get(sessions)).get(sessionKey);
@@ -379,7 +405,7 @@ const make = Effect.gen(function* () {
       }
       yield* recordLinkExpiry(resolved.link, response.headers);
       const body = yield* decodeToolCallResponse(
-        responseJson(response.headers["content-type"], yield* response.text),
+        responseJson(response.headers["content-type"], yield* awaitReply(response.text)),
       ).pipe(
         // Cut short or mangled on the way back: the call may have run there all the same.
         Effect.mapError(
@@ -440,6 +466,7 @@ const make = Effect.gen(function* () {
           // "did not answer" would only outlast the peer waking up.
           error === linkChanged ||
           error._tag === "PeerCallHeld" ||
+          error._tag === "PeerReplyTimedOut" ||
           error._tag === "HttpClientError" ||
           error._tag === "PeerSessionNotStarted" ||
           error._tag === "PeerGatewayError" ||
@@ -452,6 +479,7 @@ const make = Effect.gen(function* () {
         Effect.catchTags({
           PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
           PeerCallHeld: ({ failure }) => Effect.fail(failure),
+          PeerReplyTimedOut: () => Effect.fail(transportFailure.replyTimedOut),
           PeerSessionNotStarted: () => Effect.fail(transportFailure.sessionNotStarted),
           PeerGatewayError: (error) =>
             Effect.fail(transportFailure.gateway(error.status, error.toolRequestSent)),
