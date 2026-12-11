@@ -1,6 +1,5 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { pullRequestWatchHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -71,7 +70,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { delegatedTaskWillWake, pullRequestWaitRunId } from "./pendingGoalWake.ts";
+import { delegatedTaskWillWake, hasPendingPullRequestWake } from "./pendingGoalWake.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -840,18 +839,7 @@ export const layerWithOptions = (
                   Effect.flatMap(
                     Effect.fnUntraced(function* (records) {
                       if (delegatedTaskWillWake(records)) return true;
-                      const { thread } = records;
-                      if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
-                      const awaited = thread.pullRequests?.filter(pullRequestWatchHoldsCompletion);
-                      if (!awaited?.length) return false;
-                      return (
-                        (yield* pullRequestWaitRunId(
-                          records.runs,
-                          thread,
-                          awaited,
-                          projectionStore,
-                        )) !== undefined
-                      );
+                      return yield* hasPendingPullRequestWake(records, projectionStore);
                     }),
                   ),
                   Effect.orElseSucceed(() => false),

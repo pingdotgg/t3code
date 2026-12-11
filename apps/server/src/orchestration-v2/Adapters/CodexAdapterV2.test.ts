@@ -10572,6 +10572,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.equal(harness.subagentUpdates().at(-1)?.subagent.status, "completed");
       assert.lengthOf(harness.continuationRequests, 1);
       assert.include(harness.continuationRequests[0]?.detail, "NATIVE_CHILD_16900_DONE");
+      assert.equal(
+        harness.continuationRequests[0]?.notification?.sourceRunId,
+        RunId.make("run-attempt-codex-late-child"),
+      );
       assert.equal(harness.continuationRequests[0]?.delivery, "message_text");
     }).pipe(
       Effect.provide(
@@ -12494,6 +12498,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               ),
               8,
             ),
+            notification("empty final before activation", "item/completed", {
+              threadId: nativeThreadId,
+              turnId: "wake-turn",
+              completedAtMs: 1782622442000,
+              item: {
+                type: "agentMessage",
+                id: "empty-wake-final",
+                text: "",
+                phase: "final_answer",
+                memoryCitation: null,
+              },
+            }),
             ...request(
               9,
               "thread/goal/set",
@@ -12508,6 +12524,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
+        let wakeReads = 0;
         yield* (yield* McpProviderSessions.McpProviderSessions).set({
           environmentId: EnvironmentId.make("test"),
           threadId: harness.threadId,
@@ -12516,13 +12533,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
-          hasPendingWake: Deferred.succeed(lookupStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(lookupAnswered)),
-            Effect.as(true),
-          ),
+          hasPendingWake: Effect.suspend(() => {
+            wakeReads++;
+            return wakeReads === 2
+              ? Deferred.succeed(lookupStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(lookupAnswered)),
+                  Effect.as(true),
+                )
+              : Effect.succeed(true);
+          }),
         });
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Delegate and wait"));
         yield* Deferred.await(lookupStarted);
+        assert.isEmpty(harness.terminalEvents());
         yield* Deferred.succeed(lookupAnswered, undefined);
         // Settles without waiting out the continuation grace.
         yield* harness.firstTerminal;
@@ -12557,6 +12580,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "/goal"));
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Child finished"));
         yield* harness.until(() => providerGoals(harness.events).at(-1) === "active");
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "message.updated" &&
+              event.message.role === "assistant" &&
+              event.message.text === "",
+          ),
+        );
+        assert.isAtLeast(wakeReads, 3, "the wake final checks while activation is pending");
       }).pipe(
         Effect.scoped,
         Effect.provide(

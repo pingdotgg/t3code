@@ -1595,6 +1595,8 @@ const MonitorPullRequestStamp = Schema.Struct({
   /** Null when the wake is not about one head, so a newer push does not outdate it. */
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   watchEnded: Schema.optional(Schema.Boolean),
+  /** The run responsible for this part of a batched notice, in case other parts go stale. */
+  sourceRunId: Schema.optional(RunId),
   /** Set on a wake covering several pull requests. */
   section: Schema.optional(PullRequestWakeSection),
 });

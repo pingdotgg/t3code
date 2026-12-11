@@ -1,10 +1,14 @@
-import { pullRequestWatchHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  pendingPullRequestRelease,
+  pullRequestWatchHoldsCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   isOrchestrationV2WorkActive,
   isCompactionCommandMessage,
   type OrchestrationV2ConversationMessage,
   parseGoalCommand,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type RunId,
@@ -14,7 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
-import { monitorPullRequestStamps, type MonitorPullRequestStamp } from "./pullRequestWatch.ts";
+import { pullRequestSnapshotEndsWatch, monitorPullRequestStamps } from "./pullRequestWatch.ts";
 import { latestStartedRun } from "./RestartBackgroundNote.ts";
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
@@ -132,29 +136,6 @@ const taskBefore = Effect.fnUntraced(function* (
   return undefined;
 });
 
-/** Older wakes have no source run. A matching registration can still identify the previous run. */
-const legacyMonitorParent = Effect.fnUntraced(function* (
-  history: RunHistory,
-  run: OrchestrationV2Run,
-  thread: OrchestrationV2AppThread,
-  stamps: ReadonlyArray<MonitorPullRequestStamp>,
-  store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
-) {
-  const adopters = new Set<RunId>();
-  for (const stamp of stamps) {
-    const link = thread.pullRequests?.find((candidate) =>
-      threadPullRequestKeysEqual(candidate, stamp),
-    );
-    for (const watch of [link?.watch, link?.endedWatch]) {
-      if (watch?.startedAt === stamp.watchStartedAt && watch.adoptedByRunId)
-        adopters.add(watch.adoptedByRunId);
-    }
-  }
-  if (!adopters.size) return undefined;
-  const prior = (yield* taskBefore(run, history, adopters, store))?.run;
-  return prior && adopters.has(prior.id) ? prior.id : undefined;
-});
-
 function watchStart(link: ThreadPullRequestLink, history: RunHistory): RunStart {
   const watch = link.watch!;
   const owner = watch.adoptedByRunId && history.byId.get(watch.adoptedByRunId);
@@ -258,12 +239,14 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
     }
 
     const notification = message?.notification;
+    // An unattributed PR notice still interrupts the current task. Follow that task for
+    // wait eligibility without recording it as the cause of the unrelated notice.
     const wakeParent =
       message?.creationSource === "server" && message.createdBy === "agent"
         ? stamps.length > 0
           ? (notification?.sourceRunId ??
-            (yield* legacyMonitorParent(history(), run, thread, stamps, store)))
-          : notification?.source.kind === "command"
+            (yield* taskBefore(run, history(), adopters, store))?.run.id)
+          : notification?.source.kind === "command" || notification?.source.kind === "subagent"
             ? notification.sourceRunId
             : undefined
         : undefined;
@@ -293,27 +276,103 @@ export const pullRequestWaitRunId = Effect.fn("PendingGoalWake.pullRequestWaitRu
   return undefined;
 });
 
+export const quietReleaseMessagePrefix = "message:pr-watch-release:";
+
+export function quietReleaseWatch(
+  thread: OrchestrationV2AppThread,
+  message: OrchestrationV2ConversationMessage,
+) {
+  if (
+    message.creationSource !== "server" ||
+    message.createdBy !== "agent" ||
+    !message.id.startsWith(quietReleaseMessagePrefix)
+  )
+    return undefined;
+  const stamp = monitorPullRequestStamps(message.notification?.source)[0];
+  if (!stamp) return undefined;
+  const link = thread.pullRequests?.find(
+    (l) => l.source !== "stack-dismissed" && threadPullRequestKeysEqual(l, stamp),
+  );
+  if (
+    !link ||
+    (stamp.watchEnded ? link.watch !== undefined : pullRequestWatchHoldsCompletion(link))
+  )
+    return undefined;
+  if (!stamp.watchEnded && pullRequestSnapshotEndsWatch(link.snapshot, stamp.watchStartedAt))
+    return undefined;
+  const watch = stamp.watchEnded ? link.endedWatch : link.watch;
+  if (
+    !watch ||
+    watch.startedAt !== stamp.watchStartedAt ||
+    (stamp.headSha !== null && watch.headSha !== stamp.headSha)
+  )
+    return undefined;
+  return {
+    ...link,
+    watch: message.notification?.sourceRunId
+      ? { ...watch, adoptedByRunId: message.notification.sourceRunId }
+      : watch,
+  };
+}
+
+/** Undelivered releases remain wake sources until delivery or a change of task or watch. */
+export const hasPendingPullRequestWake = Effect.fn("PendingGoalWake.hasPendingPullRequestWake")(
+  function* (
+    records: Pick<OrchestrationV2ThreadProjection, "runs" | "thread">,
+    store: ProjectionStore.ProjectionStoreV2Shape,
+  ) {
+    const { thread, runs } = records;
+    if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+    const awaited = (thread.pullRequests ?? []).flatMap((link) => {
+      if (link.source === "stack-dismissed") return [];
+      const pending = pendingPullRequestRelease(link);
+      return pending
+        ? [{ ...link, watch: pending }]
+        : pullRequestWatchHoldsCompletion(link)
+          ? [link]
+          : [];
+    });
+    const queued = runs.filter(
+      (r) =>
+        r.status === "queued" &&
+        r.providerThreadId === thread.activeProviderThreadId &&
+        r.userMessageId.startsWith(quietReleaseMessagePrefix),
+    );
+    if (queued.length) {
+      const inputs = yield* store.getMessagesById(
+        thread.id,
+        queued.map((r) => r.userMessageId),
+      );
+      for (const msg of inputs.values()) {
+        const link = quietReleaseWatch(thread, msg);
+        if (link) awaited.push(link);
+      }
+    }
+    return (yield* pullRequestWaitRunId(runs, thread, awaited, store)) !== undefined;
+  },
+);
+
 /** A release without PR news needs a turn only if this goal has no other wake to wait for. */
 export const releasesGoalWait = Effect.fn("PendingGoalWake.releasesGoalWait")(function* (
   store: ProjectionStore.ProjectionStoreV2Shape,
   thread: OrchestrationV2AppThread,
   released: ThreadPullRequestLink,
 ) {
-  const records = yield* store.getThreadRecords(thread.id, [
-    "runs",
-    "providerThreads",
-    "subagents",
-  ]);
-  const goal = records.providerThreads.find(
-    (provider) => provider.id === thread.activeProviderThreadId,
-  )?.goal;
-  if (goal?.status !== "active" && !(goal?.status === "paused" && goal.resumeOnWake)) return false;
-  if (delegatedTaskWillWake(records)) return false;
+  if (!thread.activeProviderThreadId) return undefined;
+  const { providerThreads } = yield* store.getThreadRecords(thread.id, ["providerThreads"], {
+    providerThreadIds: [thread.activeProviderThreadId],
+  });
+  const goal = providerThreads[0]?.goal;
+  if (goal?.status !== "active" && !(goal?.status === "paused" && goal.resumeOnWake))
+    return undefined;
+  const records = yield* store.getThreadRecords(thread.id, ["runs", "subagents"]);
+  if (delegatedTaskWillWake(records)) return undefined;
   const awaits = (links: ReadonlyArray<ThreadPullRequestLink>) =>
     pullRequestWaitRunId(records.runs, thread, links, store);
-  if (!(yield* awaits([released]))) return false;
+  const owner = yield* awaits([released]);
+  if (!owner) return undefined;
   const others = thread.pullRequests?.filter(
     (link) => !threadPullRequestKeysEqual(link, released) && pullRequestWatchHoldsCompletion(link),
   );
-  return !others?.length || !(yield* awaits(others));
+  return others?.length && (yield* awaits(others)) ? undefined : owner;
 });

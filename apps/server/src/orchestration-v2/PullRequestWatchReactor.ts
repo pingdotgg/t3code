@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type ThreadPullRequestWatch,
 } from "@t3tools/contracts";
+import { pendingPullRequestRelease } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { commandIndicatesFailure, compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import {
@@ -391,11 +392,16 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     });
   });
 
+  let retryFailures = new Set<MessageId>();
+  let recoverReleases = true;
   const retryPendingReleases = Effect.fn("PullRequestWatchReactor.retryPendingReleases")(function* (
     thread: Pick<ProjectionStore.ProjectionThreadPullRequests, "id" | "pullRequests">,
+    failedOnly?: ReadonlySet<MessageId>,
   ) {
     for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
-      if (!link.watch?.pendingGoalReleaseId) continue;
+      const pending = pendingPullRequestRelease(link);
+      const id = pending?.pendingGoalReleaseId;
+      if (!pending || !id || (failedOnly && !failedOnly.has(id))) continue;
       const uuid = yield* random.uuidV4();
       yield* engine
         .dispatch({
@@ -403,13 +409,18 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           commandId: CommandId.make(`server:retry-pr-release:${uuid}`),
           threadId: thread.id,
           ...identityOf(link),
-          startedAt: link.watch.startedAt,
+          startedAt: pending.startedAt,
           watch: null,
           retryGoalRelease: true,
         })
         .pipe(
-          Effect.catchCause(
-            logFailure("pull request release retry failed", { threadId: thread.id }),
+          Effect.tap(() => Effect.sync(() => void retryFailures.delete(id))),
+          Effect.catchCause((cause) =>
+            Effect.sync(() => void retryFailures.add(id)).pipe(
+              Effect.andThen(
+                logFailure("pull request release retry failed", { threadId: thread.id })(cause),
+              ),
+            ),
           ),
         );
     }
@@ -841,6 +852,14 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
   const pass = Effect.fnUntraced(function* (changed: string | undefined) {
     held = [];
     const threads = yield* projections.getThreadsWithPullRequests();
+    if (changed === undefined && (recoverReleases || retryFailures.size)) {
+      const failedOnly = recoverReleases ? undefined : retryFailures;
+      recoverReleases = false;
+      retryFailures = new Set();
+      yield* Effect.forEach(threads, (thread) => retryPendingReleases(thread, failedOnly), {
+        discard: true,
+      });
+    }
     const targets = threads.flatMap((thread) =>
       visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) =>
         link.watch === undefined ||
@@ -1073,18 +1092,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
     );
     yield* forkParked(
-      projections.getThreadsWithPullRequests().pipe(
-        Effect.flatMap((threads) =>
-          Effect.forEach(threads, retryPendingReleases, { discard: true }),
-        ),
-        Effect.catchCause(logFailure("pull request release recovery failed", {})),
-        Effect.andThen(
-          sweep.pipe(
-            Effect.andThen(follow),
-            Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)),
-            Effect.asVoid,
-          ),
-        ),
+      sweep.pipe(
+        Effect.andThen(follow),
+        Effect.repeat(Schedule.spaced(`${SWEEP_MINUTES} minutes`)),
+        Effect.asVoid,
       ),
     );
   });

@@ -1939,6 +1939,30 @@ it.effect(
           yield* captured!.hasPendingWake!,
           "the background command wake keeps the PR wait",
         );
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: deliveryId,
+              occurredAt: deliveredAt,
+              payload: {
+                ...wakeMessage,
+                notification: {
+                  source: { kind: "subagent", childThreadId: ThreadId.make("native-child") },
+                  sourceRunId: runId,
+                  outcome: "completed",
+                  summary: "Child finished",
+                },
+              },
+            },
+          ],
+        });
+        assert.isTrue(
+          yield* captured!.hasPendingWake!,
+          "native child result inherits the parent wait",
+        );
         const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const nextGoalMessageId = MessageId.make("replacement-goal");
         const queuedAt = DateTime.add(now, { seconds: 2 });

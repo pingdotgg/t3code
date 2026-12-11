@@ -17,6 +17,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { hasPendingPullRequestWake } from "./pendingGoalWake.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -274,7 +275,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
     }),
   );
 
-  it.effect.each(["policy", "reopened"] as const)(
+  it.effect.each(["policy", "reopened", "cleared", "own-merge", "policy-ended"] as const)(
     "retains only an eligible quiet PR release (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -283,6 +284,8 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
         const threadId = ThreadId.make(`quiet-release-${scenario}`);
         yield* createThread(threadId);
         yield* engine.dispatch(sendMessage(threadId, `${threadId}:goal`));
+        const blocked = scenario === "policy" || scenario === "policy-ended";
+        const ended = scenario === "own-merge" || scenario === "policy-ended";
         const key = { threadId, host: "github.com", repository: "test/repo", number: 1 };
         yield* engine.dispatch({
           type: "thread.pull-request.watch",
@@ -317,7 +320,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
               },
             ],
           });
-        yield* updateRun(scenario === "policy" ? "completed" : "running");
+        yield* updateRun(blocked ? "completed" : "running");
         yield* sink.write({
           events: [
             {
@@ -331,7 +334,7 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
                 updatedAt: now,
               },
             },
-            ...(scenario === "policy"
+            ...(blocked
               ? [
                   {
                     id: EventId.make(`${threadId}:old-mode`),
@@ -352,20 +355,37 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             startedAt: watch.startedAt,
             watch: { ...watch, headSha: "same-head", checksPending },
           });
-        yield* sync("release", false);
+        if (ended) {
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.sync",
+            commandId: CommandId.make(`${threadId}:own-end`),
+            ...key,
+            startedAt: watch.startedAt,
+            watch: null,
+          });
+        } else yield* sync("release", false);
         const shell = yield* engine.getThreadShell(threadId);
-        assert.equal(shell?.pullRequests?.[0]?.watch?.checksPending, false);
+        const link = shell?.pullRequests?.[0];
+        if (ended) assert.isUndefined(link?.watch);
+        else assert.equal(link?.watch?.checksPending, false);
+        const marker = (link?.watch ?? link?.endedWatch)?.pendingGoalReleaseId;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const pending = store
+          .getThreadRecords(threadId, ["runs"])
+          .pipe(Effect.flatMap((records) => hasPendingPullRequestWake(records, store)));
+        assert.isTrue(yield* pending, "the queued or deferred notice must keep the goal resumable");
+
         const releaseRuns = engine
           .getThreadRecords(threadId, ["runs"])
           .pipe(Effect.map(({ runs }) => runs.filter((run) => run.id !== root.id)));
-        if (scenario === "policy") {
+        if (blocked) {
           assert.lengthOf(yield* releaseRuns, 0);
-          assert.isDefined(shell?.pullRequests?.[0]?.watch?.pendingGoalReleaseId);
+          assert.isDefined(marker);
           assert.isTrue(
             shell?.pendingBackgroundTasks?.some((task) => task.kind === "monitor" && task.awaited),
             "the thread stays unsettled until its deferred wake is handled",
           );
-          yield* sync("repeat-blocked", false);
+          if (!ended) yield* sync("repeat-blocked", false);
           yield* engine.dispatch({
             type: "thread.runtime-mode.set",
             commandId: CommandId.make(`${threadId}:lower`),
@@ -383,21 +403,34 @@ it.layer(layerWithCeiling)("runtime mode ceiling", (it) => {
             });
           yield* retry("mode-change");
           yield* retry("recovery");
+          assert.isFalse(yield* pending, "a started release cannot wait for itself");
           assert.deepEqual(
             (yield* releaseRuns).map((r) => [r.status, r.userMessageId]),
-            [["starting", shell?.pullRequests?.[0]?.watch?.pendingGoalReleaseId]],
+            [["starting", marker]],
           );
         } else {
           assert.deepEqual(
             (yield* releaseRuns).map((r) => r.status),
             ["queued"],
           );
-          yield* sync("reopen", true);
+          if (scenario === "reopened") yield* sync("reopen", true);
+          if (scenario === "cleared")
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`${threadId}:clear`),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...providerThreads[0]!, goal: null, updatedAt: now },
+                },
+              ],
+            });
           yield* updateRun("completed");
           yield* engine.resumeQueuedRuns;
           assert.deepEqual(
             (yield* releaseRuns).map((r) => r.status),
-            ["cancelled"],
+            [scenario === "own-merge" ? "starting" : "cancelled"],
           );
         }
       }),

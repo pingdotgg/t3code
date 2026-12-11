@@ -6824,12 +6824,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const completedTextsBefore =
               (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(payload.turnId) ??
               new Set<string>();
+            const goal = goalsByNativeThread.get(payload.threadId);
+            const activation = goalActivations.get(payload.threadId);
             const blankGoalFinal =
               finalAnswer &&
               payload.item.text.length === 0 &&
               !imageTurns.has(payload.turnId) &&
               context.subagent === null &&
-              goalsByNativeThread.get(payload.threadId)?.status === "active";
+              (goal?.status === "active" ||
+                (goal?.status === "paused" &&
+                  (goalsPausedForWake.has(payload.threadId) ||
+                    (activation &&
+                      !activation.stopped &&
+                      activation.wakeObjective === goal.objective))));
             const pendingWake = blankGoalFinal
               ? (yield* mcpSessions.read(context.input.threadId))?.hasPendingWake
               : undefined;
@@ -8046,14 +8053,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     detail: codexNativeSubagentDetail(task),
                     // The detail is the whole wake; Codex buffers no output for it.
                     delivery: "message_text",
-                    notification: backgroundWorkNotification([
-                      {
-                        kind: "subagent",
-                        label: codexNativeSubagentLabel(task),
-                        outcome: input.status,
-                        childThreadId: input.context.subagent.childThreadId,
-                      },
-                    ]),
+                    notification: {
+                      ...backgroundWorkNotification([
+                        {
+                          kind: "subagent",
+                          label: codexNativeSubagentLabel(task),
+                          outcome: input.status,
+                          childThreadId: input.context.subagent.childThreadId,
+                        },
+                      ]),
+                      sourceRunId: parent.input.runId,
+                    },
                   });
                 }
               }

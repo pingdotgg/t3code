@@ -107,6 +107,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import {
   combinePullRequestWatchWakes,
   monitorPullRequestStamps,
+  pullRequestSnapshotEndsWatch,
   type MonitorPullRequestStamp,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
@@ -114,6 +115,8 @@ import {
   classifyGoalWaitInput,
   pullRequestWaitRunId,
   releasesGoalWait,
+  quietReleaseMessagePrefix,
+  quietReleaseWatch,
 } from "./pendingGoalWake.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
@@ -128,6 +131,7 @@ import {
   hasPendingBackgroundSubagent,
   pendingBackgroundTurnItems,
   pullRequestWatchHoldsCompletion,
+  pendingPullRequestRelease,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1272,34 +1276,15 @@ function usageLimitHoldsQueue(
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
 }
 
-function pullRequestSnapshotEndsWatch(
-  snapshot: ThreadPullRequestLink["snapshot"],
-  watchStartedAt: ThreadPullRequestWatch["startedAt"],
-): boolean {
-  return (
-    snapshot?.state === "merged" ||
-    // A restarted watch can see a closed snapshot from before the PR reopened.
-    (snapshot?.state === "closed" &&
-      DateTime.isGreaterThanOrEqualTo(
-        DateTime.makeUnsafe(snapshot.syncedAt),
-        DateTime.makeUnsafe(watchStartedAt),
-      ))
-  );
-}
-
-const quietReleaseMessagePrefix = "message:pr-watch-release:";
-
 function isStalePullRequestWatchStamp(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
   stamp: MonitorPullRequestStamp,
-  quietRelease = false,
 ): boolean {
   const link = threadPullRequestsOf(projection.thread).find(
     (candidate) =>
       candidate.source !== "stack-dismissed" && threadPullRequestKeysEqual(candidate, stamp),
   );
   if (link === undefined) return true;
-  if (quietRelease && (!link.watch || pullRequestWatchHoldsCompletion(link))) return true;
   if (stamp.watchEnded === true) {
     // The final notice outlives its watch, but a replacement watch supersedes it.
     const latestWatch = link.watch ?? link.endedWatch;
@@ -1328,22 +1313,6 @@ function isStalePullRequestWatchStamp(
   );
 }
 
-function isStalePullRequestWatchWake(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages">,
-  run: OrchestrationV2Run,
-): boolean {
-  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  const stamps = monitorPullRequestStamps(message?.notification?.source);
-  const quietRelease =
-    message?.creationSource === "server" &&
-    message.createdBy === "agent" &&
-    message.id.startsWith(quietReleaseMessagePrefix);
-  return (
-    stamps.length > 0 &&
-    stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp, quietRelease))
-  );
-}
-
 /**
  * A queued wake covering several pull requests, rebuilt from the ones still current, or
  * undefined when it needs no change.
@@ -1358,6 +1327,7 @@ function currentPullRequestWatchWake(
   const current = stamps.filter((stamp) => !isStalePullRequestWatchStamp(projection, stamp));
   const [first, ...rest] = current;
   if (first === undefined || rest.length === stamps.length - 1) return undefined;
+  const retainedSource = current.find((stamp) => stamp.sourceRunId)?.sourceRunId;
   const sections = current.flatMap(({ section }) => (section === undefined ? [] : [section]));
   if (sections.length !== current.length) return undefined;
   const wake = combinePullRequestWatchWakes(
@@ -1371,9 +1341,7 @@ function currentPullRequestWatchWake(
     text: wake.text,
     notification: {
       ...wake.notification,
-      ...(message.notification?.sourceRunId !== undefined && {
-        sourceRunId: message.notification.sourceRunId,
-      }),
+      ...(retainedSource !== undefined && { sourceRunId: retainedSource }),
       source: {
         kind: "monitor",
         pullRequest: rest.length === 0 ? withoutSection(first) : first,
@@ -2791,10 +2759,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
-      while (
-        storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
-      ) {
+      const staleWatchWake = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+        if (!message) return false;
+        if (
+          message.creationSource === "server" &&
+          message.createdBy === "agent" &&
+          message.id.startsWith(quietReleaseMessagePrefix)
+        ) {
+          const release = quietReleaseWatch(projection.thread, message);
+          return (
+            !release || !(yield* releasesGoalWait(projectionStore, projection.thread, release))
+          );
+        }
+        const stamps = monitorPullRequestStamps(message.notification?.source);
+        return (
+          stamps.length > 0 &&
+          stamps.every((stamp) => isStalePullRequestWatchStamp(projection, stamp))
+        );
+      });
+      while (storedQueuedRun !== undefined && (yield* staleWatchWake(storedQueuedRun))) {
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
@@ -4652,24 +4636,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.runtimeMode,
         runtimeModeCeiling?.maxRuntimeMode,
       );
+      let retryEnded = false;
       if (command.retryGoalRelease) {
         const key = normalizeThreadPullRequestKey(command);
         const link = threadPullRequestsOf(thread).find((candidate) =>
           threadPullRequestKeysEqual(candidate, key),
         );
-        if (
-          modeBlocked ||
-          !link?.watch?.pendingGoalReleaseId ||
-          link.watch.startedAt !== command.startedAt
-        )
-          return;
+        const pending = link && pendingPullRequestRelease(link);
+        if (modeBlocked || !pending || pending.startedAt !== command.startedAt) return;
+        retryEnded = !link?.watch;
         command = {
           type: command.type,
           commandId: command.commandId,
           threadId: thread.id,
           ...key,
-          startedAt: link.watch.startedAt,
-          watch: link.watch,
+          startedAt: pending.startedAt,
+          watch: link?.watch ?? null,
+          ...(retryEnded && { endedWatch: pending }),
         };
       }
       const { others = [], wake: requestedWake, ...primary } = command;
@@ -4698,40 +4681,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.handoff?.state === "departed" ||
         isProviderNativeSubagentThread(thread);
       const link = entries[0]!.link;
+      const registration = retryEnded ? link?.endedWatch : link?.watch;
       let deferredRelease: MessageId | undefined;
-      let quietRelease = false;
-      // A quiet host read can release a native goal's last wait without producing PR news.
-      // Commit the resume turn with that transition so a retry cannot strand or wake it twice.
+      let quietOwner: RunId | undefined;
+      // The watch update and its last-wait notification commit together, including a silent end.
       if (
         !inactive &&
         !wake &&
         others.length === 0 &&
-        link?.watch?.startedAt === command.startedAt &&
-        command.watch !== null &&
-        (pullRequestWatchHoldsCompletion(link) ||
-          (link.watch.pendingGoalReleaseId !== undefined &&
-            link.watch.headSha === command.watch.headSha)) &&
-        !pullRequestWatchHoldsCompletion({
-          ...link,
-          watch: syncedPullRequestWatch(link.watch, command),
-        }) &&
-        (yield* releasesGoalWait(projectionStore, thread, link).pipe(mapDispatchError(command)))
+        link &&
+        registration?.startedAt === command.startedAt
       ) {
-        const messageId =
-          link.watch.pendingGoalReleaseId ??
-          MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);
-        if (modeBlocked) deferredRelease = messageId;
-        else {
-          quietRelease = true;
-          wake = {
-            messageId,
-            text: `The wait for checks on pull request #${link.number} (${link.url}) has ended. The pull request is still watched.`,
-            notification: {
-              source: { kind: "monitor" },
-              outcome: "updated",
-              summary: `#${link.number}: check wait ended`,
-            },
-          };
+        const release = { ...link, watch: registration };
+        const next = syncedPullRequestWatch(registration, command);
+        if (
+          (pullRequestWatchHoldsCompletion(release) ||
+            (registration.pendingGoalReleaseId &&
+              (!next || registration.headSha === next.headSha))) &&
+          !pullRequestWatchHoldsCompletion({ ...link, watch: next })
+        ) {
+          quietOwner = yield* releasesGoalWait(projectionStore, thread, release).pipe(
+            mapDispatchError(command),
+          );
+          if (quietOwner) {
+            const messageId =
+              registration.pendingGoalReleaseId ??
+              MessageId.make(`${quietReleaseMessagePrefix}${command.commandId}`);
+            if (modeBlocked) deferredRelease = messageId;
+            else
+              wake = {
+                messageId,
+                text: next
+                  ? `The wait for checks on pull request #${link.number} (${link.url}) has ended. The pull request is still watched.`
+                  : `The watch on pull request #${link.number} (${link.url}) has ended.`,
+                notification: {
+                  source: { kind: "monitor" },
+                  outcome: "updated",
+                  summary: `#${link.number}: PR wait ended`,
+                },
+              };
+          }
         }
       }
       // An idle thread dispatches immediately, bypassing queued-wake validation.
@@ -4742,7 +4731,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           pullRequestSnapshotEndsWatch(link?.snapshot ?? null, entry.startedAt),
       );
       if (
-        entries.some(({ entry, link }) => link?.watch?.startedAt !== entry.startedAt) ||
+        entries.some(
+          ({ entry, link }) =>
+            (retryEnded ? link?.endedWatch : link?.watch)?.startedAt !== entry.startedAt,
+        ) ||
         (wake && inactive) ||
         // One wake cannot drop the news of just some of its pull requests; the sender splits it.
         (entries.length > 1 && outdated.some(Boolean))
@@ -4753,21 +4745,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The pull request watch ended or its thread settled while it was read.",
         });
       }
-      for (const { entry } of entries) {
+      for (const { entry, link: previous } of entries) {
         const { includesRemarks: _, ...mutation } = entry;
-        const watch = mutation.watch;
-        yield* dispatchThreadMutation(
-          watch && watch.pendingGoalReleaseId !== deferredRelease
-            ? { ...mutation, watch: { ...watch, pendingGoalReleaseId: deferredRelease } }
-            : mutation,
-          events,
-          effects,
-        );
+        const state = mutation.watch ?? mutation.endedWatch ?? previous?.watch;
+        if (state && state.pendingGoalReleaseId !== deferredRelease) {
+          const updated = { ...state, pendingGoalReleaseId: deferredRelease };
+          yield* dispatchThreadMutation(
+            mutation.watch ? { ...mutation, watch: updated } : { ...mutation, endedWatch: updated },
+            events,
+            effects,
+          );
+        } else yield* dispatchThreadMutation(mutation, events, effects);
       }
       if (wake === undefined || outdated[0]) return;
       const { sections, ...wakeMessage } = wake;
+      // Keep causal attribution on each reported registration so pruning a queued batch
+      // cannot attribute the surviving PR to a run that only watched a removed one.
+      const owners = quietOwner
+        ? [quietOwner]
+        : wake.notification.source.kind === "monitor"
+          ? yield* projectionStore.getThreadRecords(thread.id, ["runs"]).pipe(
+              Effect.flatMap(({ runs }) =>
+                Effect.forEach(entries, ({ link }) =>
+                  link?.watch
+                    ? pullRequestWaitRunId(runs, thread, [link], projectionStore)
+                    : Effect.undefined,
+                ),
+              ),
+              mapDispatchError(command),
+            )
+          : [];
+      const sourceRunId = owners.find((owner) => owner !== undefined);
       const stamps = entries.map(({ entry, key }, index) => ({
         ...key,
+        ...(entries.length > 1 && owners[index] !== undefined && { sourceRunId: owners[index] }),
         watchStartedAt: entry.startedAt,
         headSha: entry.includesRemarks === true ? null : (entry.watch?.headSha ?? null),
         ...(entry.watch === null ? { watchEnded: true } : {}),
@@ -4775,20 +4786,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { section: sections[index] }
           : {}),
       }));
-      const awaited =
-        quietRelease && link
-          ? [link]
-          : threadPullRequestsOf(thread).filter(pullRequestWatchHoldsCompletion);
-      // Use the pre-sync watches: this read may have just settled the PR that triggered the wake.
-      const sourceRunId =
-        wake.notification.source.kind === "monitor" && awaited.length > 0
-          ? yield* projectionStore.getThreadRecords(thread.id, ["runs"]).pipe(
-              Effect.flatMap(({ runs }) =>
-                pullRequestWaitRunId(runs, thread, awaited, projectionStore),
-              ),
-              mapDispatchError(command),
-            )
-          : undefined;
       yield* dispatchMessage(
         {
           type: "message.dispatch",
@@ -4798,7 +4795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: wakeMessage.text,
           notification: {
             ...wakeMessage.notification,
-            ...(sourceRunId !== undefined && { sourceRunId }),
+            ...(wake.notification.source.kind === "monitor" && { sourceRunId }),
             source:
               wake.notification.source.kind === "monitor"
                 ? {
@@ -6161,11 +6158,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     command.until,
                     watchRunId ?? existing.watch?.adoptedByRunId,
                   );
-          if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
+          if (
+            watch === existing.watch &&
+            links === linked &&
+            final?.pendingGoalReleaseId === existing.endedWatch?.pendingGoalReleaseId
+          )
+            return thread;
           return {
             ...thread,
             pullRequests: links.map((link) =>
