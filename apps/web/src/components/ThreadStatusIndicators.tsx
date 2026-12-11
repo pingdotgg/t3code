@@ -854,12 +854,12 @@ export function ThreadPullRequestsMiniList({
   return (
     <>
       <ul className={cn("flex flex-col", onOpenPullRequest ? "gap-1" : "gap-1.5")}>
-        {shown.map(({ group, lines }) =>
-          group.length < 2 ? (
+        {shown.map((lines) =>
+          lines.length < 2 ? (
             lines.map(row)
           ) : (
             <li
-              key={group[0]!.chainKey}
+              key={lines[0]!.chainKey}
               className={cn(
                 "rounded-md outline outline-border/60",
                 onOpenPullRequest ? "py-0.5" : "-mx-1.5 px-1.5 py-1",
@@ -872,13 +872,13 @@ export function ThreadPullRequestsMiniList({
                 </span>
                 <span className="min-w-0 truncate">
                   {gt`${plural(
-                    { count: group.length },
+                    { count: lines.length },
                     {
-                      one: part`${{ count: group.length }} ${select(
+                      one: part`${{ count: lines.length }} ${select(
                         { term: stackTerm(lines) },
                         { mr: "merge request", cr: "change request", other: "pull request" },
                       )}`,
-                      other: part`${{ count: group.length }} ${select(
+                      other: part`${{ count: lines.length }} ${select(
                         { term: stackTerm(lines) },
                         { mr: "merge requests", cr: "change requests", other: "pull requests" },
                       )}`,
@@ -910,13 +910,13 @@ function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
   }
   const isOpen = (line: PullRequestListLine) =>
     line.link.snapshot === null || line.link.snapshot.state === "open";
-  const shown: Array<{ group: Array<PullRequestListLine>; lines: Array<PullRequestListLine> }> = [];
+  const shown: Array<Array<PullRequestListLine>> = [];
   let budget = LINKED_ITEMS_PREVIEW_LIMIT;
   for (const group of groups.toSorted(
     (left, right) => Number(right.some(isOpen)) - Number(left.some(isOpen)),
   )) {
     if (budget <= 0) break;
-    shown.push({ group, lines: group.slice(0, budget) });
+    shown.push(group.slice(0, budget));
     budget -= group.length;
   }
   return { shown, hiddenCount: lines.length - LINKED_ITEMS_PREVIEW_LIMIT };
