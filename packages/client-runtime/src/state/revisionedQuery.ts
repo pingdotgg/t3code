@@ -22,7 +22,7 @@ const hasNode = (registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) 
 
 // A query's own node can go with its last reader while the atom it takes its value from
 // (an environment query's cache, on an idle TTL) still holds the value.
-const isCached = (registry: AtomRegistry.AtomRegistry, query: Atom.Atom<unknown>) =>
+export const isCached = (registry: AtomRegistry.AtomRegistry, query: Atom.Atom<unknown>) =>
   hasNode(registry, query) ||
   (query.initialValueTarget !== undefined && hasNode(registry, query.initialValueTarget));
 

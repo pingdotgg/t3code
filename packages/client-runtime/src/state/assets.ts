@@ -25,6 +25,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
+import { isCached } from "./revisionedQuery.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
@@ -159,9 +160,11 @@ export function makeRevisionedAssetUrlFamily(
   ) => Atom.Atom<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>,
   now: () => number = Date.now,
 ) {
-  // The backing query survives view unmounts until its idle TTL expires.
-  // Once it is evicted, its next request is already a fresh mint.
-  const mintedUnder = new WeakMap<object, Map<string, string | null>>();
+  // Outside the nodes: a node is dropped once unmounted, and the next read of
+  // its revision must still see the revisions minted since. Never pruned on
+  // purpose: pruning would forget the revision and re-mint on the next mount.
+  // It holds one short entry per file shown, and goes with the registry.
+  const mintedUnder = new WeakMap<AtomRegistry.AtomRegistry, Map<string, string | null>>();
   // Also per resource: a new revision builds a new node, which must keep the URL on screen.
   const shownUnder = new WeakMap<
     AtomRegistry.AtomRegistry,
@@ -171,20 +174,19 @@ export function makeRevisionedAssetUrlFamily(
     const [environmentId, resource, revision] = parseRevisionedAssetUrlKey(key);
     const resourceKey = JSON.stringify([environmentId, resource]);
     const query = createUrl({ environmentId, input: { resource } });
-    const cache = query.initialValueTarget ?? query;
-    const cacheKey = Atom.isSerializable(cache) ? cache[Atom.SerializableTypeId].key : cache;
     return Atom.transform(
       query,
       (get) => {
-        const current = get.once(query);
-        const node = get.registry.getNodes().get(cacheKey) ?? get.registry.ensureNode(query);
-        let minted = mintedUnder.get(node);
+        // Nothing cached, as after the query's idle TTL: the read below mints fresh.
+        const cached = isCached(get.registry, query);
+        let minted = mintedUnder.get(get.registry);
         if (minted === undefined) {
           minted = new Map();
-          mintedUnder.set(node, minted);
+          mintedUnder.set(get.registry, minted);
         }
-        const firstRead = !minted.has(resourceKey);
+        const firstRead = !cached || !minted.has(resourceKey);
         let pending = minted.get(resourceKey) !== revision;
+        const current = get.once(query);
         if (pending && (firstRead || isSettled(current))) {
           pending = false;
           minted.set(resourceKey, revision);

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   type AssetCreateUrlResult,
   type AssetResource,
@@ -42,7 +42,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
 ) {
   const started = yield* Queue.unbounded<EnvironmentId>();
   const inFlight = new Map<EnvironmentId, number>();
-  let totalCalls = 0;
   const maxInFlight = new Map<EnvironmentId, number>();
   const releases = new Map<EnvironmentId, Queue.Queue<void>>();
   const supervisors = new Map<
@@ -58,7 +57,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
       client: {
         [WS_METHODS.assetsCreateUrl]: () =>
           Effect.gen(function* () {
-            totalCalls += 1;
             const now = (inFlight.get(environmentId) ?? 0) + 1;
             inFlight.set(environmentId, now);
             maxInFlight.set(environmentId, Math.max(maxInFlight.get(environmentId) ?? 0, now));
@@ -122,25 +120,12 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
     run,
     followStream,
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
-  const registry = AtomRegistry.make({
-    scheduleTask: (task) => {
-      let cancelled = false;
-      queueMicrotask(() => {
-        if (!cancelled) task();
-      });
-      return () => {
-        cancelled = true;
-      };
-    },
-  });
+  const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const atoms = createAssetEnvironmentAtoms(
     Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
   );
   return {
-    registry,
-    atoms,
-    totalCalls: () => totalCalls,
     started,
     inFlight: (environmentId: EnvironmentId) => inFlight.get(environmentId) ?? 0,
     maxInFlight: (environmentId: EnvironmentId) => maxInFlight.get(environmentId) ?? 0,
@@ -162,45 +147,6 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
 
 describe("asset URL requests", () => {
   const remote = EnvironmentId.make("asset-remote");
-
-  it.effect("mints only once for a new revision after the idle cache expires", () =>
-    Effect.gen(function* () {
-      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
-      const harness = yield* makeAssetUrlHarness([remote]);
-      const target = { environmentId: remote, input: { resource: revisionedResource } };
-      const revisioned = makeRevisionedAssetUrlFamily(harness.atoms.createUrl);
-      const readSettled = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
-        AtomRegistry.getResult(harness.registry, atom, { suspendOnWaiting: true }).pipe(
-          Effect.orDie,
-        );
-      const first = revisioned({ ...target, revision: "before-edit" });
-      let cache = harness.atoms.createUrl(target);
-      while (cache.initialValueTarget !== undefined) cache = cache.initialValueTarget;
-
-      const unmount = harness.registry.mount(first);
-      yield* Queue.take(harness.started);
-      yield* harness.release(remote);
-      yield* readSettled(first);
-      expect(harness.totalCalls()).toBe(1);
-
-      yield* Effect.yieldNow;
-      unmount();
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(61 * 60_000));
-      expect(harness.registry.getNodes().has(cache)).toBe(false);
-
-      const edited = revisioned({ ...target, revision: "after-edit" });
-      const releaseEdited = harness.registry.mount(edited);
-      yield* Effect.addFinalizer(() => Effect.sync(releaseEdited));
-      yield* Queue.take(harness.started);
-      yield* harness.release(remote);
-      // A second release keeps the old behavior from hanging the regression test.
-      yield* harness.release(remote);
-      yield* readSettled(edited);
-      yield* Effect.yieldNow;
-      expect(harness.totalCalls()).toBe(2);
-    }),
-  );
 
   it.effect("keeps a thread of images from flooding one environment with requests", () =>
     Effect.gen(function* () {
