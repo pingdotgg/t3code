@@ -14,6 +14,7 @@ import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/stat
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Scheduler from "effect/Scheduler";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -539,20 +540,27 @@ const PrefetchPressedThreads = Mount.make(
   { args: { selected: Schema.NullOr(Schema.String) } },
   (node: HTMLElement, initial, changes) =>
     Effect.gen(function* () {
-      const runFork = Effect.runForkWith(
-        yield* Effect.context<ThreadApi.ThreadApi | EnvironmentServices.EnvironmentServices>(),
-      );
+      const ctx = yield* Effect.context<
+        ThreadApi.ThreadApi | EnvironmentServices.EnvironmentServices
+      >();
+      const runFork = Effect.runForkWith(ctx);
+      const primaryThreadApi = yield* ThreadApi.ThreadApi;
+      const envServices = yield* EnvironmentServices.EnvironmentServices;
+      const primaryId = yield* envServices.primaryId;
+      const syncScheduler = new Scheduler.MixedScheduler("sync");
       let selected = initial.selected;
       const onDown = (event: PointerEvent) => {
         if (event.button !== 0 || !(event.target instanceof Element)) return;
         const key = event.target.closest("[data-sidebar-row]")?.getAttribute("data-sidebar-row");
         const thread = threadOfDomKey(key ?? undefined);
         if (thread === undefined || key === selected) return;
-        runFork(
-          Effect.flatMap(Effect.service(ThreadApi.ThreadApi), (api) =>
-            api.prefetch(thread.threadId),
-          ).pipe(EnvironmentServices.inEnvironment(thread.environmentId)),
-        );
+        const effect =
+          thread.environmentId === primaryId
+            ? primaryThreadApi.prefetch(thread.threadId)
+            : Effect.flatMap(Effect.service(ThreadApi.ThreadApi), (api) =>
+                api.prefetch(thread.threadId),
+              ).pipe(EnvironmentServices.inEnvironment(thread.environmentId));
+        runFork(effect, { scheduler: syncScheduler });
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => node.addEventListener("pointerdown", onDown, { capture: true })),

@@ -206,13 +206,14 @@ export function observeSelectionActions({
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
-        // Ignore collapsed or out-of-container carets (e.g. typing in the composer) when no toolbar shows.
+        // Check containment and anchor/focus before `isCollapsed`, which forces layout in Blink.
         const selection = view.getSelection();
-        const inside =
-          selection !== null &&
-          !selection.isCollapsed &&
-          selection.anchorNode !== null &&
-          element.contains(selection.anchorNode);
+        const anchor = selection?.anchorNode ?? null;
+        const collapsed =
+          selection === null ||
+          anchor === null ||
+          (anchor === selection.focusNode && selection.anchorOffset === selection.focusOffset);
+        const inside = !collapsed && element.contains(anchor) && !selection.isCollapsed;
         if (!inside && !getActionElement?.()) return;
         schedule(0);
       }
