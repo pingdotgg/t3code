@@ -509,6 +509,11 @@ export const SidebarMessage = UiSchema.TaggedEnum({
     height: Schema.Number,
   },
   DroppedOnSection: { section: Schema.String, dragged: ScopedThreadRef },
+  DroppedOnGroupHeading: {
+    groupId: Schema.String,
+    section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
+    dragged: ScopedThreadRef,
+  },
   ResizedSidebar: { width: Schema.Number },
   ReleasedSidebarResize: { width: Schema.Number },
   /** The edge was let go far past the minimum width, which closes the sidebar as in apps/web. */

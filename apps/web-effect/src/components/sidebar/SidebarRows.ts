@@ -1556,6 +1556,13 @@ export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) 
     h.li
       .key(`heading:${heading.id}`)
       .class("group/heading flex h-9 shrink-0 list-none items-center gap-1 pt-1")
+      .dropTarget({ accepts: [THREAD_DRAG_TYPE], dropEffect: "move" })
+      .on("drop", ({ data }) => {
+        const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
+        return dragged
+          ? SidebarMessage.DroppedOnGroupHeading({ groupId: group.id, section, dragged })
+          : undefined;
+      })
       // apps/web: right click opens the heading's menu at the pointer.
       .on(
         "contextmenu",

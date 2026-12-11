@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
@@ -106,6 +107,8 @@ const props: SidebarProps = {
   theme: "dark",
   confirmThreadDelete: true,
 };
+
+const isOperations = Schema.is(Schema.Struct({ operations: Schema.Array(SidebarOperation) }));
 
 const settled = (
   current: SidebarProps["threads"],
@@ -425,6 +428,57 @@ describe("Sidebar", () => {
     assert.isNull(s.model.dragging);
     assert.strictEqual(s.current.pending.length, 0);
     assert.isNull(s.model.undo);
+  });
+
+  it("a row dropped between a group's members joins it, and one dropped outside leaves, as apps/web (#51000)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const third = sidebarThreadOf(thread("thread-3", "Draft docs", "2026-11-26T01:00:00.000Z"));
+    const grouped = threads.map((row) => ({ ...row, group }));
+    const s = story({ ...props, threads: [...grouped, third] }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    const groupOps = () => {
+      const args = s.current.pending[0]?.command.args;
+      return isOperations(args)
+        ? args.operations.filter((operation) => operation._tag === "SetThreadGroup")
+        : [];
+    };
+    // Just above a member, under the heading or the member before it: inside the group.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: third.ref, section: "active" }))
+      .send(
+        SidebarMessage.DroppedOnThread({
+          thread: grouped[0]!.ref,
+          dragged: third.ref,
+          y: 5,
+          height: 40,
+        }),
+      )
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(groupOps(), [
+      SidebarOperation.SetThreadGroup({ thread: third.ref, group, expectedGroup: null }),
+    ]);
+    s.resolve(RunSidebarOperations, Component.noop);
+    // A member dropped below a non-member leaves its group.
+    s.send(SidebarMessage.StartedThreadDrag({ thread: grouped[0]!.ref, section: "active" }))
+      .send(
+        SidebarMessage.DroppedOnThread({
+          thread: third.ref,
+          dragged: grouped[0]!.ref,
+          y: 30,
+          height: 40,
+        }),
+      )
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(groupOps(), [
+      SidebarOperation.SetThreadGroup({
+        thread: grouped[0]!.ref,
+        group: null,
+        expectedGroup: group,
+      }),
+    ]);
+    s.resolve(RunSidebarOperations, Component.noop);
   });
 
   it("settles a row dropped among the settled ones, as apps/web", () => {

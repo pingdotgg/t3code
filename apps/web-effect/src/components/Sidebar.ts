@@ -237,6 +237,7 @@ import {
   toggledThreadGroup,
   submittedGroupDialog,
   openedGroupMenu,
+  droppedOnGroupHeading,
   listedGroups,
   unsentDraftProjectKey,
   messageSearchFailed,
@@ -1004,6 +1005,8 @@ export const SidebarNoDeps = SidebarDef.make({
       }),
     SubmittedGroupDialog: ($, { group }) => $.combine(submittedGroupDialog(group)),
     ClosedGroupDialog: ($) => $.evolve({ groupDialog: null }),
+    DroppedOnGroupHeading: ($, { groupId, section, dragged }) =>
+      $.combine(droppedOnGroupHeading(groupId, section, dragged)),
     ReceivedGroupRequest: ($, { threads }) =>
       $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
     ToggledThreadGroup: ($, { section, groupId }) =>

@@ -1,6 +1,6 @@
 import { nativeSidebarMenu } from "./sidebarNativeMenu.ts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import type { GroupHeading } from "./sidebarGroups.ts";
+import type { GroupHeading, SectionEntry } from "./sidebarGroups.ts";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
@@ -1847,6 +1847,76 @@ function planReorder(
 
 const endDrag = SidebarDef.update(($) => $.evolve({ dragging: null }));
 
+/**
+ * apps/web's resolveSidebarDropTarget group rule: a thread dropped under a group's heading or
+ * between its members joins the group; anywhere else in Pinned or Active it leaves its group,
+ * except right below its own group's last member. Empty when the group stays.
+ */
+function groupDropOperations(
+  ctx: Ctx,
+  section: "pinned" | "active",
+  dragged: SidebarThread,
+  target: SidebarThread,
+  position: "before" | "after",
+): ReadonlyArray<SidebarOperation> {
+  if (!ctx.threadGroupEnvironments.includes(dragged.ref.environmentId)) return [];
+  const own = dragged.group ?? null;
+  const rows = ctx.derived.entries[section].filter(
+    (entry) => entry._tag === "heading" || !sameThreadRef(entry.thread.ref, dragged.ref),
+  );
+  const index = rows.findIndex(
+    (entry) => entry._tag === "thread" && sameThreadRef(entry.thread.ref, target.ref),
+  );
+  const before = rows[position === "before" ? index - 1 : index];
+  const after = rows[position === "before" ? index : index + 1];
+  const groupOf = (entry: SectionEntry | undefined) =>
+    entry === undefined
+      ? null
+      : entry._tag === "heading"
+        ? entry.group
+        : (entry.thread.group ?? null);
+  const above = groupOf(before);
+  const next =
+    before?._tag === "heading"
+      ? before.group
+      : above !== null && (groupOf(after)?.id === above.id || above.id === own?.id)
+        ? above
+        : null;
+  if (next?.id === own?.id) return [];
+  return [
+    SidebarOperation.SetThreadGroup({ thread: dragged.ref, group: next, expectedGroup: own }),
+  ];
+}
+
+/** apps/web: a drop on a group's heading joins the group, whichever member is open. */
+export const droppedOnGroupHeading = (
+  groupId: string,
+  section: SidebarSection,
+  draggedRef: ScopedThreadRef,
+) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const dragged = threadOf(ctx.derived, draggedRef);
+    const heading = headingOf(ctx, groupId, section);
+    if (
+      dragged === undefined ||
+      heading === undefined ||
+      dragged.group?.id === groupId ||
+      !ctx.threadGroupEnvironments.includes(dragged.ref.environmentId)
+    ) {
+      return $.combine(endDrag);
+    }
+    return $.evolve({ dragging: null }).run(
+      ...operationsRun([
+        SidebarOperation.SetThreadGroup({
+          thread: dragged.ref,
+          group: heading.group,
+          expectedGroup: dragged.group ?? null,
+        }),
+      ]),
+    );
+  });
+
 export const droppedOnThread = (input: {
   readonly thread: ScopedThreadRef;
   readonly dragged: ScopedThreadRef;
@@ -1884,12 +1954,14 @@ export const droppedOnThread = (input: {
           SidebarOperation.ReorderPinned({ thread: write.thread, orderKey: write.orderKey }),
         );
       const own = writes.find((write) => write.dragged);
+      const grouping = groupDropOperations(ctx, "pinned", dragged, target, position);
       return $.evolve({ dragging: null }).run(
         ...operationsRun(
           fromSection === "pinned"
-            ? reorders
+            ? [...grouping, ...reorders]
             : [
                 SidebarOperation.PinAt({ thread: dragged.ref, orderKey: own?.orderKey }),
+                ...grouping,
                 ...reorders,
               ],
         ),
@@ -1911,15 +1983,17 @@ export const droppedOnThread = (input: {
         // Leaves space above the first Active row for future returns.
         activeOrderKeyAt(Date.parse(ctx.derived.now)),
       );
+      const grouping = groupDropOperations(ctx, "active", dragged, target, position);
       const reorder = SidebarDef.update(($) =>
         $.evolve({ dragging: null })
           .emit(...unsettle)
           .run(
-            ...operationsRun(
-              writes.map((write) =>
+            ...operationsRun([
+              ...grouping,
+              ...writes.map((write) =>
                 SidebarOperation.ReorderActive({ thread: write.thread, orderKey: write.orderKey }),
               ),
-            ),
+            ]),
           ),
       );
       return fromSection === "pinned"
