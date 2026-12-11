@@ -37,8 +37,8 @@ function formatElapsedSeconds(totalSeconds: number, m: M): string {
   );
 }
 
-/** apps/web AgentElapsed formatCompactElapsedSeconds: `1,5h` in a language whose decimal is `,`. */
-export function formatCompactElapsedSeconds(totalSeconds: number, m: M, locale: string): string {
+/** apps/web AgentElapsed formatCompactElapsedSeconds: under ten hours, hours and minutes. */
+export function formatCompactElapsedSeconds(totalSeconds: number, m: M): string {
   const seconds = Math.max(0, Math.floor(totalSeconds));
   if (seconds < 60) return m(msg({ context: "elapsed time, seconds" })`${{ seconds }}s`);
   const minutes = Math.floor(seconds / 60);
@@ -46,10 +46,7 @@ export function formatCompactElapsedSeconds(totalSeconds: number, m: M, locale: 
   if (minutes >= 600) {
     return m(msg({ context: "elapsed time, hours" })`${{ hours: Math.floor(minutes / 60) }}h`);
   }
-  const hours = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(
-    Math.floor(minutes / 6) / 10,
-  );
-  return m(msg({ context: "elapsed time, hours" })`${{ hours }}h`);
+  return formatElapsedSeconds(seconds, m);
 }
 
 /**
@@ -93,7 +90,7 @@ export const AgentElapsed = Html.component({
       .class("tabular-nums")
       .children(
         h.props.compact === true
-          ? formatCompactElapsedSeconds(elapsed / 1000, messagesFor(locale), locale)
+          ? formatCompactElapsedSeconds(elapsed / 1000, messagesFor(locale))
           : formatElapsedSeconds(elapsed / 1000, messagesFor(locale)),
       );
   },
