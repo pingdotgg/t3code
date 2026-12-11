@@ -135,6 +135,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
+import * as UserMcpProxy from "./mcp/UserMcpProxy.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as ForkExec from "./home/ForkExec.ts";
 import { HomeLayer } from "./home/HomeLayer.ts";
@@ -973,6 +974,12 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerMcpSignInNotices = McpSignInNotices.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+  ),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
@@ -1009,18 +1016,20 @@ const layerMakeRoutes = Layer.mergeAll(
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),
   McpGatewayHttp.layer.pipe(
+    Layer.provide(Layer.mergeAll(ProjectionStoreV2.layer, layerMcpSignInNotices)),
+  ),
+  McpHttpServer.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(
-        ProjectionStoreV2.layer,
-        McpSignInNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
+      UserMcpProxy.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ProjectionStoreV2.layer,
+            RuntimeLayer.layerProjectService,
+            layerMcpSignInNotices,
           ),
         ),
       ),
     ),
-  ),
-  McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),

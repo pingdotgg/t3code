@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2PlanStep,
   type OrchestrationV2RuntimeRequest,
+  type ResolvedMcpServer,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
@@ -72,7 +73,10 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  t3DeferredProxyInstructions,
+  t3OrchestrationSystemPrompt,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -112,6 +116,7 @@ import {
   openCodeCodeModeHtmlRenders,
   openCodeCodeModeSentMessages,
   openCodeCommandFailed,
+  openCodeProxiedTool,
   openCodeToolTurnItem,
   stripOpenCodeReturnedSentMessage,
 } from "../toolItems.ts";
@@ -403,6 +408,7 @@ interface ThreadState {
   mcp:
     | { readonly name: string; readonly directory: string; readonly credential: string }
     | undefined;
+  mcpAvailable: boolean;
   /** The user's MCP servers OpenCode may hold for this thread, kept until a removal succeeds. */
   userMcp: Array<{ readonly name: string; readonly directory: string }>;
   instructions: string | undefined;
@@ -1035,6 +1041,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       strandedSteers: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
+      mcpAvailable: false,
       userMcp: [],
       instructions: undefined,
     });
@@ -1607,6 +1614,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           }
         }
       }
+      const shown = openCodeProxiedTool(tool);
       // Strip only a duplicate returned sentMessage so images and other fields stay on the wrapper
       // while nested send_to_user calls emit in their original call order.
       const turnItem = openCodeToolTurnItem(
@@ -1617,9 +1625,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             : { nativeItemRef: ref(result.nativeTaskId) }),
         },
         {
-          name: tool.name,
-          input: tool.input,
-          output: stripOpenCodeReturnedSentMessage(tool.name, result?.output, seenSentMessages),
+          name: shown.name,
+          input: shown.input,
+          output: stripOpenCodeReturnedSentMessage(shown.name, result?.output, seenSentMessages),
           files: result?.files,
           completedMetadata:
             status === "completed" || result?.nativeTaskId !== undefined
@@ -4267,6 +4275,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       policy: RulesPolicy,
       appThreadId: string | null,
       registered: ReadonlyArray<{ readonly name: string }> = [],
+      directUserMcp: boolean = connection.external,
     ) {
       const plan = policy.interactionMode === "plan";
       const paths =
@@ -4277,7 +4286,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         appThreadId === null
           ? undefined
           : (yield* mcpSessions.read(ThreadId.make(appThreadId)))?.tools;
-      const servers = tools?.servers ?? [];
+      const servers = directUserMcp ? (tools?.servers ?? []) : [];
       const prefix =
         appThreadId === null || servers.length === 0
           ? undefined
@@ -4301,7 +4310,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
 
     const writeRules = Effect.fnUntraced(function* (state: ThreadState, policy: RulesPolicy) {
       const root = rootOf(state);
-      const rules = yield* rulesFor(state, policy, root.providerThread.appThreadId, root.userMcp);
+      const rules = yield* rulesFor(
+        state,
+        policy,
+        root.providerThread.appThreadId,
+        root.userMcp,
+        connection.external || (!root.mcpAvailable && root.userMcp.length > 0),
+      );
       if (!sameRules(state.rules, rules)) {
         yield* client.session.update({
           sessionID: Session.ID.make(state.sessionId),
@@ -4654,16 +4669,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
      * eviction drops them, and removes the ones settings no longer give it.
      * Each server is optional: one OpenCode rejects is logged and the turn still runs.
      */
-    const prepareUserMcp = Effect.fnUntraced(function* (
+    const syncDirectUserMcp = Effect.fnUntraced(function* (
       state: ThreadState,
       threadId: ThreadId,
       directory: string,
-      mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
+      servers: ReadonlyArray<ResolvedMcpServer>,
     ) {
-      // Unlike T3's own endpoint, the user's servers do not depend on reaching
-      // T3, so an external OpenCode server gets them too.
-      const servers = mcpSession?.tools?.servers ?? [];
-      if (servers.length === 0 && state.userMcp.length === 0) return;
+      if (servers.length === 0 && state.userMcp.length === 0) return false;
+      const before = state.userMcp.map((mcp) => `${mcp.directory}\0${mcp.name}`).join("\n");
       const prefix = yield* userMcpPrefixFor(threadId);
       const wanted = new Set(servers.map((server) => `${prefix}-${server.name}`));
       // One whose removal fails stays tracked, so the next turn or Stop retries it.
@@ -4716,6 +4729,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
       if (fresh && compareSemverVersions(connection.version, "2.2.6") < 0) {
         yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
       }
+      const after = state.userMcp.map((mcp) => `${mcp.directory}\0${mcp.name}`).join("\n");
+      return after !== before;
     });
 
     const prepareTurn = Effect.fnUntraced(function* (
@@ -4752,7 +4767,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
             config: new Mcp.RemoteConfig({
               type: "remote",
               url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
+              headers: {
+                Authorization: wanted.credential,
+                [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
+              },
               oauth: false,
             }),
           })
@@ -4771,7 +4789,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           yield* Effect.sleep(MCP_TOOL_RELOAD_SETTLE);
         }
       }
-      yield* prepareUserMcp(state, turnInput.threadId, directory, mcpSession);
+      state.mcpAvailable = mcpAvailable;
+      const hadUserMcp = state.userMcp.length > 0;
+      const directServers = mcpAvailable ? [] : (mcpSession?.tools?.servers ?? []);
+      const userMcpChanged = yield* syncDirectUserMcp(
+        state,
+        turnInput.threadId,
+        directory,
+        directServers,
+      );
+      if (!connection.external && (userMcpChanged || (mcpAvailable && hadUserMcp))) {
+        yield* writeRules(state, turnInput.runtimePolicy);
+      }
       const instructions = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
@@ -4784,6 +4813,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
           mcpSession?.capabilities?.has("device") === true,
           mcpSession?.capabilities?.has("preview") === true,
         ),
+        mcpAvailable
+          ? t3DeferredProxyInstructions(
+              (mcpSession?.tools?.servers ?? []).map((server) => server.name),
+            )
+          : undefined,
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,

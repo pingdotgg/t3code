@@ -80,6 +80,13 @@ T3 Code signed in to through the MCP gateway. OpenCode 1.x gets
 them only when T3 Code starts the OpenCode server, not on one set by URL. Muse Code and Pi aren't
 supported yet.
 
+Antigravity and OpenCode 2 would otherwise send every tool of every server to the model on each
+turn. For those two agents, T3 Code connects to a server lazily on the first `tool_search` or
+`tool_call`, so adding a server costs no context until it is used. Both command and URL servers
+work this way. A URL server that uses OAuth requires the MCP gateway to be enabled for these two
+agents. When the agent first uses that server, T3 Code shows a Sign in card in the thread. An
+OpenCode server configured by URL still receives your servers directly.
+
 ## Skills
 
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's

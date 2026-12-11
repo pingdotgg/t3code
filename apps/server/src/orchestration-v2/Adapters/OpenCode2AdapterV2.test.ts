@@ -3695,7 +3695,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         config: {
           type: "remote",
           url: "http://127.0.0.1:3773/mcp",
-          headers: { Authorization: "Bearer thread-credential" },
+          headers: {
+            Authorization: "Bearer thread-credential",
+            "t3-tool-exposure": "deferred-proxy",
+          },
           oauth: false,
         },
       });
@@ -3859,6 +3862,81 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
         const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
         // Before 2.2.6 a turn that adds a server waits for OpenCode to load its tools.
+        yield* TestClock.adjust("250 millis");
+        yield* Fiber.join(started);
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+      yield* runtime.unloadThread!({ providerThread: thread });
+    }),
+  );
+
+  it.effect("leaves a thread's own MCP servers to T3 while OpenCode has T3's endpoint", () =>
+    Effect.gen(function* () {
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+      yield* setUserTools(["docs"], []);
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      const addT3 = out("mcp.add", {
+        server,
+        "location[directory]": WORK,
+        config: { type: "remote", url: "http://127.0.0.1:3773/mcp" },
+      });
+      const instructions = [
+        out("session.instructions.entry.put", {
+          sessionID: SESSION,
+          key: "t3-code",
+          value: "<any>",
+        }),
+        reply("session.instructions.entry.put", null),
+      ];
+      const turn = [
+        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
+      const runtime = yield* openCode2ReplayRuntime([
+        ...opening,
+        out("session.get", { sessionID: SESSION }),
+        replyData("session.get", sessionInfo()),
+        ...noOpenRequests,
+        addT3,
+        reply("mcp.add", null),
+        ...instructions,
+        ...turn,
+        addT3,
+        reply("mcp.add", { status: 500, body: { message: "MCP unavailable" } }),
+        ...addUserMcp("docs"),
+        userToolRules(["docs"], []),
+        reply("session.update", null),
+        ...instructions,
+        ...turn,
+        addT3,
+        reply("mcp.add", null),
+        removeUserMcp("docs"),
+        reply("mcp.remove", { status: 500, body: { message: "busy" } }),
+        userToolRules([], [], ["docs"]),
+        reply("session.update", null),
+        ...instructions,
+        ...turn,
+        addT3,
+        reply("mcp.add", null),
+        removeUserMcp("docs"),
+        reply("mcp.remove", null),
+        userToolRules([], []),
+        reply("session.update", null),
+        ...turn,
+        out("mcp.remove", { server, "location[directory]": WORK }),
+        reply("mcp.remove", null),
+      ]);
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      for (let index = 0; index < 4; index++) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const started = yield* runtime.startTurn(turnInput(thread)).pipe(Effect.forkScoped);
         yield* TestClock.adjust("250 millis");
         yield* Fiber.join(started);
         assert.equal((yield* Fiber.join(terminal))?.status, "completed");

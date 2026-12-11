@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
@@ -75,6 +76,13 @@ export class McpProviderSessions extends Context.Service<
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
+    /**
+     * Runs `listener` after a thread's session is set or cleared, until the scope closes.
+     * Awaited before `set` or `clear` returns.
+     */
+    readonly onChange: (
+      listener: (threadId: ThreadId) => Effect.Effect<void>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
       input: {
@@ -266,6 +274,9 @@ const make = Effect.gen(function* () {
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const listeners = new Set<(threadId: ThreadId) => Effect.Effect<void>>();
+  const notify = (threadId: ThreadId) =>
+    Effect.forEach([...listeners], (listener) => listener(threadId), { discard: true });
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
@@ -297,6 +308,7 @@ const make = Effect.gen(function* () {
         yield* Ref.update(approvalRequests, (kept) => withoutThread(kept, config.threadId));
       }
       yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
+      yield* notify(config.threadId);
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
@@ -318,6 +330,13 @@ const make = Effect.gen(function* () {
           Ref.update(toolResultState, (state) => clearThreadToolResults(state, threadId)),
         ),
         Effect.andThen(Ref.update(approvalRequests, (kept) => withoutThread(kept, threadId))),
+        Effect.andThen(notify(threadId)),
+      );
+    }),
+    onChange: Effect.fn("McpProviderSessions.onChange")(function (listener) {
+      return Effect.acquireRelease(
+        Effect.sync(() => void listeners.add(listener)),
+        () => Effect.sync(() => void listeners.delete(listener)),
       );
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(

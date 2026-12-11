@@ -596,3 +596,22 @@ export function resolveT3McpToolPresentation(
   const definition = resolveT3McpToolDefinition(toolName, input);
   return definition === null ? null : { displayName: definition.displayName, logo: "t3-code" };
 }
+
+export type McpToolAddress =
+  | { readonly _tag: "builtin"; readonly name: string }
+  | { readonly _tag: "external"; readonly server: string; readonly tool: string };
+
+/**
+ * `<server>/<tool>` names a tool of one of the user's servers. Neither a server name nor one of
+ * T3's own tool names holds a "/", so the first one splits the two without ambiguity.
+ */
+export function parseMcpToolAddress(name: string): McpToolAddress {
+  const slash = name.indexOf("/");
+  return slash <= 0
+    ? { _tag: "builtin", name }
+    : { _tag: "external", server: name.slice(0, slash), tool: name.slice(slash + 1) };
+}
+
+export function formatExternalMcpToolName(server: string, tool: string): string {
+  return `${server}/${tool}`;
+}

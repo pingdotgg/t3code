@@ -61,6 +61,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
+import { parseMcpToolAddress } from "@t3tools/shared/t3McpToolPresentation";
+import * as UserMcpProxy from "./UserMcpProxy.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
@@ -1732,6 +1734,7 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const userServers = yield* UserMcpProxy.UserMcpProxy;
     return McpToolExposure.make(
       () =>
         server.tools.map(({ tool, annotations }) => ({
@@ -1741,6 +1744,7 @@ const layerToolExposure = Layer.effect(
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
+      userServers.discover,
     );
   }),
 );
@@ -1748,11 +1752,13 @@ const layerToolExposure = Layer.effect(
 const isMcpInternalError = Schema.is(McpSchema.InternalError);
 
 /**
- * Runs a deferred T3 MCP tool by name for ACP harnesses that freeze their tool list
- * per turn. Registered directly on `McpServer` so image results pass through intact.
+ * Runs a deferred tool by name for harnesses that freeze their tool list per turn: one of T3's
+ * own, or `<server>/<tool>` on one of the session's MCP servers. Registered directly on
+ * `McpServer` so image results pass through intact.
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
   const server = yield* McpServer.McpServer;
+  const userServers = yield* UserMcpProxy.UserMcpProxy;
   const annotations = Context.make(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
@@ -1761,11 +1767,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
     tool: new McpSchema.Tool({
       name: McpToolExposure.TOOL_CALL,
       description:
-        "Invoke any T3 Code MCP tool by exact name (find schemas with tool_search first).",
+        "Invoke any T3 Code MCP tool by exact name, or a tool of the user's own MCP servers as <server>/<tool> (find names and schemas with tool_search first).",
       inputSchema: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Exact T3 MCP tool name." },
+          name: { type: "string", description: "Exact tool name, as tool_search returned it." },
           arguments: { type: "object", description: "Arguments object for that tool." },
         },
         required: ["name"],
@@ -1809,6 +1815,24 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: "arguments must be a JSON object." }),
+          );
+        }
+        const address = parseMcpToolAddress(name);
+        if (address._tag === "external" && address.tool.length === 0) {
+          return Effect.fail(
+            new McpSchema.InvalidParams({
+              message: "External tool name must be '<server>/<tool>'.",
+            }),
+          );
+        }
+        if (address._tag === "external" && UserMcpProxy.canProxyExternalMcp(invocation)) {
+          return userServers.callTool(
+            { ...invocation, thread: invocation.thread },
+            {
+              server: address.server,
+              tool: address.tool,
+              arguments: (rawArgs as Record<string, unknown> | undefined) ?? {},
+            },
           );
         }
         const requestContext = Context.getOrUndefined(fiber.context, McpSchema.McpRequestContext);

@@ -10,7 +10,7 @@ import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
-import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { parseMcpToolAddress, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1180,11 +1180,18 @@ function unwrapT3ToolCallProxy(
     return identity;
   }
   const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
-  return {
-    server: "t3-code",
-    tool: delegated,
-    input: delegatedInput,
-  };
+  const address = parseMcpToolAddress(delegated);
+  return address._tag === "external" && address.tool.length > 0
+    ? {
+        server: address.server,
+        tool: address.tool,
+        input: delegatedInput,
+      }
+    : {
+        server: "t3-code",
+        tool: delegated,
+        input: delegatedInput,
+      };
 }
 
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */

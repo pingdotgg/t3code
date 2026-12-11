@@ -65,6 +65,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
+import * as UserMcpProxy from "./UserMcpProxy.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1471,6 +1472,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       ).pipe(
         Layer.provide(Layer.succeedContext(settingsContext)),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(Layer.mock(UserMcpProxy.UserMcpProxy)({})),
         Layer.provide(Layer.mock(Feedback.FeedbackService)({})),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
@@ -1925,8 +1927,58 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const scopes = new Map([
         ["deferringToken", scopeFor("deferringToken")],
         ["proxyToken", scopeFor("proxyToken")],
+        ["signedOutToken", scopeFor("signedOutToken")],
         ["otherToken", scopeFor("otherToken")],
       ]);
+      const userCalls: Array<unknown> = [];
+      let userDiscoverCount = 0;
+      const userServers = Layer.succeed(UserMcpProxy.UserMcpProxy)({
+        discover: (scope) =>
+          Effect.sync(() => {
+            userDiscoverCount += 1;
+            return {
+              servers: [
+                {
+                  server: "docs",
+                  instructions: "Look a topic up before answering.",
+                  tools: [
+                    new McpSchema.Tool({
+                      name: "lookup",
+                      description: "Finds the guide for a topic.",
+                      inputSchema: { type: "object", properties: { topic: { type: "string" } } },
+                    }),
+                  ],
+                },
+                {
+                  server: "t3-computer",
+                  instructions: "Inspect desktop targets and zones.",
+                  tools: [
+                    new McpSchema.Tool({
+                      name: "computer_status",
+                      description: "Check t3-computer health and zones.",
+                      inputSchema: { type: "object", properties: {} },
+                    }),
+                  ],
+                },
+              ],
+              notes:
+                scope.thread.providerSessionId === "signedOutToken"
+                  ? ["wiki needs a sign-in. Try again once the user has signed in."]
+                  : [],
+            };
+          }),
+        callTool: (scope, call) =>
+          Effect.sync(() => {
+            userCalls.push({ session: scope.thread.providerSessionId, ...call });
+            return new McpSchema.CallToolResult({
+              content: [
+                { type: "text", text: "found" },
+                { type: "image", data: new TextEncoder().encode("hello"), mimeType: "image/png" },
+              ],
+              structuredContent: { guides: 1 },
+            });
+          }),
+      });
       const tool = (name: string, description: string) =>
         Tool.make(name, {
           description,
@@ -1988,6 +2040,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(userServers),
         Layer.provide(
           Layer.mock(DeviceService.DeviceService)({
             locateSession: () => Effect.succeedNone,
@@ -2088,6 +2141,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
                         readonly content?: ReadonlyArray<{
                           readonly type: string;
                           readonly text?: string;
+                          readonly data?: string;
                           readonly mimeType?: string;
                         }>;
                       };
@@ -2205,6 +2259,74 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
+
+      const docsTool = {
+        name: "docs/lookup",
+        description: "Finds the guide for a topic.",
+        inputSchema: { type: "object", properties: { topic: { type: "string" } } },
+      };
+      const docsServer = {
+        name: "docs",
+        instructions: "Look a topic up before answering.",
+      };
+      for (const query of ["lookup", "docs", "docs/lookup"]) {
+        expect(
+          (yield* proxying.call("tool_search", { query })).result?.structuredContent,
+          query,
+        ).toEqual({ tools: [docsTool], servers: [docsServer] });
+      }
+      expect(
+        (yield* proxying.call("tool_search", { query: "t3-computer" })).result?.structuredContent,
+      ).toEqual({
+        tools: [
+          {
+            name: "t3-computer/computer_status",
+            description: "Check t3-computer health and zones.",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+        servers: [{ name: "t3-computer", instructions: "Inspect desktop targets and zones." }],
+      });
+      const discoversBeforeExact = userDiscoverCount;
+      expect(
+        (yield* proxying.call("tool_search", { query: "preview_open" })).result?.structuredContent,
+      ).toEqual({
+        tools: [expect.objectContaining({ name: "preview_open" })],
+      });
+      expect(userDiscoverCount).toBe(discoversBeforeExact);
+
+      const emptyExternalTool = yield* proxying.call("tool_call", {
+        name: "docs/",
+        arguments: {},
+      });
+      expect(emptyExternalTool.error?.message).toContain("<server>/<tool>");
+      expect(userCalls).toHaveLength(0);
+      expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
+      const signedOut = yield* session("signedOutToken", "deferred-proxy");
+      expect(
+        (yield* signedOut.call("tool_search", { query: "browser" })).result?.structuredContent,
+      ).toEqual({
+        tools: [expect.objectContaining({ name: "preview_open" })],
+        notes: ["wiki needs a sign-in. Try again once the user has signed in."],
+      });
+      const userCall = yield* proxying.call("tool_call", {
+        name: "docs/lookup",
+        arguments: { topic: "sessions" },
+      });
+      expect(userCall.result?.content).toEqual([
+        { type: "text", text: "found" },
+        { type: "image", data: "aGVsbG8=", mimeType: "image/png" },
+      ]);
+      expect(userCall.result?.structuredContent).toEqual({ guides: 1 });
+      expect(userCalls).toEqual([
+        { session: "proxyToken", server: "docs", tool: "lookup", arguments: { topic: "sessions" } },
+      ]);
+      expect(
+        (yield* deferring.call("tool_search", { query: "lookup" })).result?.structuredContent,
+      ).toEqual({ tools: [] });
+      const native = yield* deferring.call("tool_call", { name: "docs/lookup", arguments: {} });
+      expect(native.error?.message).toContain("Tool 'docs/lookup' not found");
+      expect(userCalls).toHaveLength(1);
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",

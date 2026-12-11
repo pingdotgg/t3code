@@ -50,6 +50,47 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("gives a proxy session T3's server alone, however the agent takes it", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        endpoint,
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("desktop"),
+              transport: { type: "stdio", command: "t3-computer", args: ["mcp"], env: [] },
+            },
+            {
+              name: McpServerName.make("notes"),
+              transport: { type: "http", url: `${endpoint}/up/notes`, headers: [] },
+            },
+            {
+              name: McpServerName.make("search"),
+              transport: { type: "http", url: "https://search.example/mcp", headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "",
+        },
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      "proxy",
+      undefined,
+    );
+    expect(context.servers.map((server) => server.name)).toEqual(["t3-code"]);
+    expect(context.acpServers.map((server) => server.name)).toEqual(["t3-code"]);
+    expect(context.httpServers.map((server) => server.name)).toEqual(["t3-code"]);
+    expect(context.processEnvironment?.T3_ACP_MCP_TOOL_EXPOSURE).toBe("deferred-proxy");
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {
