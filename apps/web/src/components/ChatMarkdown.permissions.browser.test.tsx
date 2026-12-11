@@ -307,3 +307,10 @@ it("opens a remote environment's localhost link in the system browser through a 
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:3000/docs?x=1#top");
 });
+
+it("opens a phone link through the desktop shell", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Call 555-0100](tel:+15555550100)");
+  await userEvent.click(screen.anchor());
+  await vi.waitFor(() => expect(state.openExternal).toHaveBeenCalledWith("tel:+15555550100"));
+});

@@ -1232,6 +1232,12 @@ describe("ChatMarkdown editor deep links", () => {
     expect(screen.container.innerHTML).not.toContain("://");
     expect(hrefs(screen.container).filter(Boolean)).toEqual([]);
   });
+
+  it("keeps tel: phone links", async () => {
+    setup();
+    await using screen = await renderText("[Call 555-0100](TEL:+15555550100)");
+    expect(hrefs(screen.container)).toEqual(["tel:+15555550100"]);
+  });
 });
 
 describe("ChatMarkdown Windows file links", () => {

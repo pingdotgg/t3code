@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { beforeEach, vi } from "vite-plus/test";
 
 const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
@@ -37,6 +38,19 @@ describe("ElectronShell", () => {
       assert.deepEqual(openExternalMock.mock.calls, [
         ["vscode://vscode-remote/ssh-remote+user%40example.com/home/user/project"],
       ]);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("opens tel: phone links in the system phone handler", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const result = yield* electronShell.openExternal("tel:+15555550100");
+
+      assert.equal(result, true);
+      assert.deepEqual(openExternalMock.mock.calls, [["tel:+15555550100"]]);
+      assert.isTrue(Option.isNone(ElectronShell.parseWebExternalUrl("tel:+15555550100")));
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 

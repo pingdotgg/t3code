@@ -395,6 +395,21 @@ it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approv
   ]);
 });
 
+it("keeps tel: phone links through the shared Markdown sanitizer", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  type Node = { tagName?: string; properties?: object; children?: Node[] };
+  const links = (node: Node): Node[] => [
+    ...(node.tagName === "a" ? [node] : []),
+    ...(node.children ?? []).flatMap(links),
+  ];
+  const tree = processor.runSync(processor.parse("[Call 555-0100](tel:+15555550100)")) as Node;
+  expect(links(tree).map((node) => node.properties)).toEqual([{ href: "tel:+15555550100" }]);
+});
+
 it("keeps raw and percent-encoded Windows drive file links through the shared Markdown sanitizer", () => {
   const processor = unified()
     .use(remarkParse)

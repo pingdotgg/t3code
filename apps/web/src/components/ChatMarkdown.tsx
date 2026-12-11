@@ -431,8 +431,8 @@ type MarkdownComponents = {
   >;
 };
 
-// react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
-const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;
+// react-markdown's defaultUrlTransform plus tel:: relative URLs, and absolute ones with a safe protocol.
+const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|tel|xmpp)$/i;
 function safeUrl(value: string): string {
   const colon = value.indexOf(":");
   const before = (character: string) => {
@@ -446,6 +446,11 @@ function safeUrl(value: string): string {
     SAFE_PROTOCOL.test(value.slice(0, colon))
     ? value
     : "";
+}
+
+// The desktop popup handler only passes web links, so these open over IPC instead.
+function opensThroughDesktopShell(href: string) {
+  return isLocalEditorFileHref(href) || /^tel:/i.test(href);
 }
 
 function markdownUrlTransform(href: string) {
@@ -1567,10 +1572,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
               }) !== "app"
             ) {
               // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
-              // Editor links also go over IPC: the desktop popup handler only passes web links.
+              // Editor and phone links also go over IPC (opensThroughDesktopShell).
               // Localhost links too, on every client: the environment's loopback may be another machine's.
               if (
-                (isElectron && (event.altKey || isLocalEditorFileHref(href))) ||
+                (isElectron && (event.altKey || opensThroughDesktopShell(href))) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();
@@ -1596,7 +1601,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             if (
               event.button !== 1 ||
               !href ||
-              !((isElectron && isLocalEditorFileHref(href)) || loopbackWebPort(href) !== null)
+              !((isElectron && opensThroughDesktopShell(href)) || loopbackWebPort(href) !== null)
             )
               return;
             event.preventDefault();
