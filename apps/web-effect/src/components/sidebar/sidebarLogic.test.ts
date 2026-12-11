@@ -11,7 +11,7 @@ import { activeOrderKeyAt } from "@t3tools/client-runtime/state/thread-sort";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { assert, describe, it } from "@effect/vitest";
 
-import { makeShellProjector, projectShellSnapshot } from "../../model.ts";
+import { makeShellProjector, projectShellSnapshot, tagFilterShowsLinked } from "../../model.ts";
 import { mergeShells, tagFilterRoute } from "../app/appState.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
@@ -287,6 +287,14 @@ describe("the tag filter, as apps/web (#29053)", () => {
     assert.strictEqual(route("paged", unlisted("paged", "loading", null)), "blocked");
     assert.strictEqual(route("paged", unlisted("paged", "ready", null)), "leave");
     assert.strictEqual(route("side", unlisted("side", "ready", "open")), "open");
+    // An issue's or pull request's linked threads: a thread the shells do not hold stays out too.
+    assert.deepStrictEqual(
+      ["open", "open-agent", "secret", "paged"].filter((id) =>
+        tagFilterShowsLinked(merged.tagFilter, ref(id)),
+      ),
+      ["open", "open-agent"],
+    );
+    assert.isTrue(tagFilterShowsLinked(null, ref("paged")));
     const off = mergeShells(
       new Map([[memoryEnvironmentId, projectShellSnapshot(memoryEnvironmentId, snapshot([]))]]),
       environments,

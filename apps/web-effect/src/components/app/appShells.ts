@@ -19,6 +19,7 @@ import {
   type ProviderModelOption,
   type ServerSummary,
   type ShellState,
+  type TagFilter,
   type ThreadItem,
 } from "../../model.ts";
 import type { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
@@ -26,7 +27,7 @@ import type { LiveShells } from "../../queries/LiveShells.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
 import type { AppModel } from "./appSchema.ts";
-import { mergeShells, type TagFilter } from "./appState.ts";
+import { mergeShells } from "./appState.ts";
 
 /** Every environment's shell as one value; see `mergeShells`. */
 export interface Shells {

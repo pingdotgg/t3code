@@ -6,7 +6,12 @@ import {
 } from "../threadShortcutContext.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedProjectRef,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import {
   pendingCommentsOf,
@@ -31,6 +36,8 @@ import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { ThreadTagFilter } from "../../lib/ThreadTagFilter.ts";
+import { type TagFilter, tagFilterShowsLinked } from "../../model.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, pullRequestCopyTarget } from "../../lib/copyReference.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -218,7 +225,11 @@ const readOf = (queries: DetailResults) => {
  * The reads joined, once each has answered, as apps/web paints them together. A failed stack,
  * linked-threads or guide-setting read shows as none, as apps/web's does.
  */
-function loadedOf(queries: DetailResults): PullRequestLoaded | null {
+function loadedOf(
+  queries: DetailResults,
+  environmentId: EnvironmentId,
+  filter: TagFilter | null,
+): PullRequestLoaded | null {
   const read = readOf(queries);
   if (read === null) return null;
   const { stack, linked, guides } = queries;
@@ -234,7 +245,10 @@ function loadedOf(queries: DetailResults): PullRequestLoaded | null {
     stack: AsyncResult.getOrElse(stack, () => null),
     stackStale: AsyncResult.isWaiting(stack),
     stackFailed: AsyncResult.isFailure(stack),
-    linkedThreads: AsyncResult.getOrElse(linked, () => []),
+    // apps/web's visibleLinkedThreads: rows the tag filter hides stay out.
+    linkedThreads: AsyncResult.getOrElse(linked, () => []).filter((thread) =>
+      tagFilterShowsLinked(filter, { environmentId, threadId: thread.id }),
+    ),
     guidesEnabled: AsyncResult.getOrElse(guides, () => false),
   };
 }
@@ -274,7 +288,7 @@ export const PullRequestDetailPanel = Html.component({
   model: PullRequestDetailPanelModel,
   message: PullRequestDetailPanelMessage,
   events: PullRequestDetailPanelEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
   queries: {
     detail: {
       query: GetPullRequestDetail,
@@ -835,7 +849,11 @@ export const PullRequestDetailPanel = Html.component({
       CancelledStackAction: ($) => $.evolve({ stackConfirm: null }),
       ConfirmedStackAction: ($) => {
         const m = messagesFor($.reads.i18n.locale);
-        const loaded = loadedOf($.queries);
+        const loaded = loadedOf(
+          $.queries,
+          $.props.reference.environmentId,
+          $.reads.tagFilter?.filter ?? null,
+        );
         const action = $.model.stackConfirm;
         if (loaded === null || loaded.stack === null || action === null || $.model.pending !== null)
           return $.evolve({ stackConfirm: null });
@@ -880,7 +898,11 @@ export const PullRequestDetailPanel = Html.component({
           );
       },
       PressedCancelStackAutoMerge: ($) => {
-        const loaded = loadedOf($.queries);
+        const loaded = loadedOf(
+          $.queries,
+          $.props.reference.environmentId,
+          $.reads.tagFilter?.filter ?? null,
+        );
         if (loaded === null || loaded.stack === null || $.model.pending !== null) return $;
         return $.evolve({
           pending: "stack:disable-auto-merge",
@@ -1313,7 +1335,11 @@ export const PullRequestDetailPanel = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const loaded = loadedOf(h.queries);
+      const loaded = loadedOf(
+        h.queries,
+        h.props.reference.environmentId,
+        h.reads.tagFilter?.filter ?? null,
+      );
       const error = loadError(h.queries);
       if (loaded === null) {
         return error === null

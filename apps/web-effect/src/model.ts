@@ -446,6 +446,24 @@ export const ShellState = Schema.Struct({
 });
 export type ShellState = typeof ShellState.Type;
 
+/**
+ * apps/web's hiddenThreadKeysAtom across every shell, with the live thread keys an unlisted or
+ * linked thread is judged by, by client-runtime's `threadKey`; absent while no environment hides
+ * tags.
+ */
+export const TagFilter = Schema.Struct({
+  hidden: Schema.ReadonlySet(Schema.String),
+  live: Schema.ReadonlySet(Schema.String),
+});
+export type TagFilter = typeof TagFilter.Type;
+
+/**
+ * client-runtime's visibleLinkedThreads for one row: a loaded thread shows unless hidden; while
+ * any environment hides tags, one the shells do not hold stays out.
+ */
+export const tagFilterShowsLinked = (filter: TagFilter | null, ref: ScopedThreadRef) =>
+  filter === null || (filter.live.has(threadKey(ref)) && !filter.hidden.has(threadKey(ref)));
+
 export const ThreadDetail = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,

@@ -16,6 +16,7 @@ import type {
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
+import type { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
 import {
   DEV_REPLAY_PROVIDER,
   LINK_HERE,
@@ -23,6 +24,8 @@ import {
   projectRefOf,
   sameProjectRef,
   sameThreadRef,
+  type TagFilter,
+  tagFilterShowsLinked,
   threadRefOf,
 } from "../../model.ts";
 
@@ -220,6 +223,25 @@ const T3ConnectGlobalDialogs = Component.lazy("T3ConnectGlobalDialogs", () =>
 const ConnectDeviceNotices = Component.lazy("ConnectDeviceNotices", () =>
   import("./ConnectDeviceNotices.ts").then((module) => module.ConnectDeviceNotices),
 );
+
+type LinkedRows = typeof PaletteLinkedThreads.Type;
+const visibleLinked = new WeakMap<TagFilter, WeakMap<LinkedRows, LinkedRows>>();
+
+/**
+ * apps/web's palette drops linked threads hidden since it opened (visibleLinkedThreads); the
+ * same list while the filter and rows are unchanged, so the palette's groups hold.
+ */
+function visibleLinkedRows(rows: LinkedRows, filter: TagFilter | null): LinkedRows {
+  if (filter === null) return rows;
+  let byRows = visibleLinked.get(filter);
+  if (byRows === undefined) visibleLinked.set(filter, (byRows = new WeakMap()));
+  let shown = byRows.get(rows);
+  if (shown === undefined) {
+    shown = rows.filter((row) => tagFilterShowsLinked(filter, row.thread));
+    byRows.set(rows, shown);
+  }
+  return shown;
+}
 
 export function AppView(
   h: Html.H<AppMessage>,
@@ -935,7 +957,12 @@ export function AppView(
                 ? {
                     initialQuery: model.commandPaletteQuery.query,
                     ...(model.commandPaletteQuery.linkedThreads
-                      ? { linkedThreads: model.commandPaletteQuery.linkedThreads }
+                      ? {
+                          linkedThreads: visibleLinkedRows(
+                            model.commandPaletteQuery.linkedThreads,
+                            model.tagFilter,
+                          ),
+                        }
                       : {}),
                   }
                 : {}),

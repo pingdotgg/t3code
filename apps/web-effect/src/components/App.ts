@@ -22,6 +22,7 @@ import { readPairingAppLink } from "@t3tools/shared/remote";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 
 import { I18n } from "../i18n/I18n.ts";
+import { ThreadTagFilter } from "../lib/ThreadTagFilter.ts";
 import * as Layers from "../services/layers.ts";
 import { ListIssues } from "./issue/issueList.ts";
 import {
@@ -2142,118 +2143,126 @@ export const AppNoDeps = Html.component({
         props: { locale: model.locale },
         // One element root keeps the view's service requirements a single inferred union.
         view: () =>
-          Toast.Provider(h, {
-            resolve: messagesFor(model.locale),
-            leadingIcon: (toast) => {
-              if (toast.id === GITHUB_STAR_TOAST_ID) return starToastIcon(h, toast.type);
-              const ref = parseThreadToastId(toast.id);
-              return ref === null ? null : threadToastIcon(h, ref.kind);
-            },
-            onDismissed: (id) => {
-              if (id === GITHUB_STAR_TOAST_ID) {
-                return AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" });
-              }
-              const cloneProject = parseProjectCloneToastId(id);
-              if (cloneProject !== null) {
-                return AppMessage.PressedProjectCloneToast({
-                  project: cloneProject,
-                  choice: "closed",
-                });
-              }
-              const permissionEnvironment = parsePermissionNoticeToastId(id);
-              return permissionEnvironment === null
-                ? undefined
-                : AppMessage.PressedPermissionNotice({
-                    environmentId: permissionEnvironment,
-                    choice: "dismiss",
-                  });
-            },
-            action: (toast) => {
-              if (toast.id === GITHUB_STAR_TOAST_ID) {
-                return starToastActions(messagesFor(model.locale), toast.type, (choice) =>
-                  AppMessage.PressedGitHubStarPrompt({ choice }),
-                );
-              }
-              const cloneProject = parseProjectCloneToastId(toast.id);
-              if (cloneProject !== null) {
-                return projectCloneToastActions(messagesFor(model.locale), toast.type, (choice) =>
-                  AppMessage.PressedProjectCloneToast({ project: cloneProject, choice }),
-                );
-              }
-              const permissionEnvironment = parsePermissionNoticeToastId(toast.id);
-              if (permissionEnvironment !== null) {
-                return permissionNoticeActions(messagesFor(model.locale), (choice) =>
-                  AppMessage.PressedPermissionNotice({
-                    environmentId: permissionEnvironment,
-                    choice,
+          ThreadTagFilter(h, {
+            key: "thread-tag-filter",
+            props: { filter: model.tagFilter },
+            view: () =>
+              Toast.Provider(h, {
+                resolve: messagesFor(model.locale),
+                leadingIcon: (toast) => {
+                  if (toast.id === GITHUB_STAR_TOAST_ID) return starToastIcon(h, toast.type);
+                  const ref = parseThreadToastId(toast.id);
+                  return ref === null ? null : threadToastIcon(h, ref.kind);
+                },
+                onDismissed: (id) => {
+                  if (id === GITHUB_STAR_TOAST_ID) {
+                    return AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" });
+                  }
+                  const cloneProject = parseProjectCloneToastId(id);
+                  if (cloneProject !== null) {
+                    return AppMessage.PressedProjectCloneToast({
+                      project: cloneProject,
+                      choice: "closed",
+                    });
+                  }
+                  const permissionEnvironment = parsePermissionNoticeToastId(id);
+                  return permissionEnvironment === null
+                    ? undefined
+                    : AppMessage.PressedPermissionNotice({
+                        environmentId: permissionEnvironment,
+                        choice: "dismiss",
+                      });
+                },
+                action: (toast) => {
+                  if (toast.id === GITHUB_STAR_TOAST_ID) {
+                    return starToastActions(messagesFor(model.locale), toast.type, (choice) =>
+                      AppMessage.PressedGitHubStarPrompt({ choice }),
+                    );
+                  }
+                  const cloneProject = parseProjectCloneToastId(toast.id);
+                  if (cloneProject !== null) {
+                    return projectCloneToastActions(
+                      messagesFor(model.locale),
+                      toast.type,
+                      (choice) =>
+                        AppMessage.PressedProjectCloneToast({ project: cloneProject, choice }),
+                    );
+                  }
+                  const permissionEnvironment = parsePermissionNoticeToastId(toast.id);
+                  if (permissionEnvironment !== null) {
+                    return permissionNoticeActions(messagesFor(model.locale), (choice) =>
+                      AppMessage.PressedPermissionNotice({
+                        environmentId: permissionEnvironment,
+                        choice,
+                      }),
+                    );
+                  }
+                  // apps/web's device-approval toasts open Sharing & access to review the device.
+                  if (toast.id.startsWith(CONNECT_DEVICE_TOAST_PREFIX)) {
+                    const m = messagesFor(model.locale);
+                    const review = {
+                      label: m(msg({ context: "verb, opens the device in settings" })`Review`),
+                      onPress: AppMessage.RequestedSettingsSection({ section: "access" }),
+                    };
+                    const linkId = toast.id.slice(CONNECT_DEVICE_TOAST_PREFIX.length);
+                    // A waiting device offers Review, Deny and Approve; a new device only Review.
+                    return linkId === "new"
+                      ? review
+                      : [
+                          review,
+                          {
+                            label: m(msg("Deny")),
+                            onPress: AppMessage.PressedConnectDeviceDecision({
+                              decision: "deny",
+                              linkId,
+                            }),
+                          },
+                          {
+                            label: m(msg("Approve")),
+                            onPress: AppMessage.PressedConnectDeviceDecision({
+                              decision: "approve",
+                              linkId,
+                            }),
+                          },
+                        ];
+                  }
+                  // apps/web's linkedPrompt toast offers to replace the thread's draft.
+                  const linkedThreadKey = parseLinkedPromptReadyToastId(toast.id);
+                  if (linkedThreadKey !== null) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Replace draft")),
+                      onPress: AppMessage.PressedReplaceLinkedDraft({ threadKey: linkedThreadKey }),
+                    };
+                  }
+                  if (parseOpenLinkToastId(toast.id) !== null) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Open link")),
+                      onPress: AppMessage.PressedToastLink({ toastId: toast.id }),
+                    };
+                  }
+                  const ref = parseThreadToastId(toast.id);
+                  return ref === null
+                    ? null
+                    : {
+                        label: messagesFor(model.locale)(msg("Open thread")),
+                        onPress: AppMessage.SelectedThread({ thread: ref.thread }),
+                      };
+                },
+                children: (toasts, expanded) => [
+                  Toast.ScopedOwner(h, {
+                    props: { scope: activeThreadScope, toasts, expanded },
+                    view: () =>
+                      h.div
+                        .class("contents")
+                        // apps/web AppSidebarLayout's panel animation switch and duration; the
+                        // classes that animate also check reduced motion.
+                        .attr("data-panel-animations", panelAnimations > 0 ? "true" : "false")
+                        .style({ "--panel-animation-duration": `${panelAnimations}ms` })
+                        .children(AppView(h, model)),
                   }),
-                );
-              }
-              // apps/web's device-approval toasts open Sharing & access to review the device.
-              if (toast.id.startsWith(CONNECT_DEVICE_TOAST_PREFIX)) {
-                const m = messagesFor(model.locale);
-                const review = {
-                  label: m(msg({ context: "verb, opens the device in settings" })`Review`),
-                  onPress: AppMessage.RequestedSettingsSection({ section: "access" }),
-                };
-                const linkId = toast.id.slice(CONNECT_DEVICE_TOAST_PREFIX.length);
-                // A waiting device offers Review, Deny and Approve; a new device only Review.
-                return linkId === "new"
-                  ? review
-                  : [
-                      review,
-                      {
-                        label: m(msg("Deny")),
-                        onPress: AppMessage.PressedConnectDeviceDecision({
-                          decision: "deny",
-                          linkId,
-                        }),
-                      },
-                      {
-                        label: m(msg("Approve")),
-                        onPress: AppMessage.PressedConnectDeviceDecision({
-                          decision: "approve",
-                          linkId,
-                        }),
-                      },
-                    ];
-              }
-              // apps/web's linkedPrompt toast offers to replace the thread's draft.
-              const linkedThreadKey = parseLinkedPromptReadyToastId(toast.id);
-              if (linkedThreadKey !== null) {
-                return {
-                  label: messagesFor(model.locale)(msg("Replace draft")),
-                  onPress: AppMessage.PressedReplaceLinkedDraft({ threadKey: linkedThreadKey }),
-                };
-              }
-              if (parseOpenLinkToastId(toast.id) !== null) {
-                return {
-                  label: messagesFor(model.locale)(msg("Open link")),
-                  onPress: AppMessage.PressedToastLink({ toastId: toast.id }),
-                };
-              }
-              const ref = parseThreadToastId(toast.id);
-              return ref === null
-                ? null
-                : {
-                    label: messagesFor(model.locale)(msg("Open thread")),
-                    onPress: AppMessage.SelectedThread({ thread: ref.thread }),
-                  };
-            },
-            children: (toasts, expanded) => [
-              Toast.ScopedOwner(h, {
-                props: { scope: activeThreadScope, toasts, expanded },
-                view: () =>
-                  h.div
-                    .class("contents")
-                    // apps/web AppSidebarLayout's panel animation switch and duration; the
-                    // classes that animate also check reduced motion.
-                    .attr("data-panel-animations", panelAnimations > 0 ? "true" : "false")
-                    .style({ "--panel-animation-duration": `${panelAnimations}ms` })
-                    .children(AppView(h, model)),
+                  ToasterRelay(h, {}),
+                ],
               }),
-              ToasterRelay(h, {}),
-            ],
           }),
       });
     },

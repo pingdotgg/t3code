@@ -5,7 +5,14 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
-import { ProjectItem, sameThreadRef, ShellState, ThreadItem, threadRefOf } from "../../model.ts";
+import {
+  ProjectItem,
+  sameThreadRef,
+  ShellState,
+  type TagFilter,
+  ThreadItem,
+  threadRefOf,
+} from "../../model.ts";
 import { AppRoute, threadRoute } from "../../routes.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { projectRefKey } from "../../services/SourceControlApi.ts";
@@ -88,15 +95,6 @@ export const linkedRedirect = (
   if (own === undefined) return null;
   return threadRoute({ environmentId: own.environmentId, threadId: route.params.linkedThreadId });
 };
-
-/**
- * apps/web's hiddenThreadKeysAtom with the live thread keys it judges an unlisted thread by,
- * by client-runtime's `threadKey`; null while no environment hides tags.
- */
-export interface TagFilter {
-  readonly hidden: ReadonlySet<string>;
-  readonly live: ReadonlySet<string>;
-}
 
 /**
  * apps/web ThreadRouteView's hiddenByTagFilter and offShellBlocked for the thread `ref`: a hidden

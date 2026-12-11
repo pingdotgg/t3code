@@ -27,6 +27,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { ThreadTagFilter } from "../../lib/ThreadTagFilter.ts";
+import { type TagFilter, tagFilterShowsLinked } from "../../model.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, issueCopyTarget } from "../../lib/copyReference.ts";
 import { WordsMarkdown } from "../../lib/wordsMarkdown.ts";
@@ -363,9 +365,18 @@ const failureOf = (result: IssueResult): string | null =>
     : null;
 
 /** A failed linked-threads read shows no links, as apps/web's. */
+/** The issue's linked threads the tag filter leaves visible, as apps/web's visibleLinkedThreads. */
 const linkedOf = (
   result: AsyncResult.AsyncResult<typeof LinkedThreads.Type, SourceControlApi.SourceControlError>,
-) => (AsyncResult.isSuccess(result) ? result.value : []);
+  filter: TagFilter | null,
+) => {
+  if (!AsyncResult.isSuccess(result)) return [];
+  return filter === null
+    ? result.value
+    : result.value.filter((thread) =>
+        tagFilterShowsLinked(filter, { environmentId: thread.environmentId, threadId: thread.id }),
+      );
+};
 
 /** The older comments read for this page of the issue; a newer page starts over. */
 const olderOf = (older: OlderComments | null, detail: IssueDetail): OlderComments =>
@@ -600,7 +611,7 @@ export const IssueDetailPanel = Html.component({
   model: IssueDetailPanelModel,
   message: IssueDetailPanelMessage,
   events: IssueDetailPanelEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
   queries: {
     issue: {
       query: GetIssue,
@@ -885,7 +896,10 @@ export const IssueDetailPanel = Html.component({
           : $.emit(
               IssueDetailPanelEvents.RequestedOpenCommandPalette({
                 query: detail.url,
-                linkedThreads: linkedOf($.queries.linkedThreads).map((thread) => ({
+                linkedThreads: linkedOf(
+                  $.queries.linkedThreads,
+                  $.reads.tagFilter?.filter ?? null,
+                ).map((thread) => ({
                   thread: { environmentId: thread.environmentId, threadId: thread.id },
                   title: thread.title,
                   archived: thread.archivedAt !== null,
@@ -963,7 +977,7 @@ export const IssueDetailPanel = Html.component({
       const stateChoices = access.states.length > 0 ? detail.states : [];
       const pending = model.pending;
       const older = olderOf(model.older, detail);
-      const linkedThreads = linkedOf(h.queries.linkedThreads);
+      const linkedThreads = linkedOf(h.queries.linkedThreads, h.reads.tagFilter?.filter ?? null);
       const nowMs = Date.now();
       const issueKey = {
         tracker: h.props.reference.tracker,
