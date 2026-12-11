@@ -41,8 +41,8 @@ import { forkParked } from "../serverActivation.ts";
 
 // A snapshot result may carry a screenshot; nothing else a browser sends comes close.
 const MAX_INBOUND_FRAME_BYTES = 6 * 1024 * 1024;
-// Every state frame is passed on to each subscribed client, so it stays small: this still
-// fits a few hundred agent tabs with ordinary URLs.
+// Every state frame is passed on to each subscribed client, so it stays small. The extension
+// bounds what it sends to fit: its pending approvals, then as many agent tabs as there is room for.
 const MAX_STATE_FRAME_BYTES = 64 * 1024;
 // A page that rewrites its title many times a second costs each client a few snapshots a second.
 const SNAPSHOT_INTERVAL = "250 millis";
@@ -131,10 +131,11 @@ export class ExternalBrowserGateway extends Context.Service<
     /** Forgets the browser of a thread that is gone. */
     readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
     /**
-     * Unbinds every thread from the browsers of a session that has ended. Their ids came from
-     * that session, so they can never connect again; a browser that is only offline stays bound.
+     * Unbinds every thread from the browsers of sessions other than these, the ones still
+     * alive. Their ids came from their session, so they can never connect again; a browser
+     * that is only offline stays bound.
      */
-    readonly forgetSession: (sessionId: string) => Effect.Effect<void>;
+    readonly keepSessions: (sessionIds: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly resolveOriginApproval: (
       input: ExternalBrowserResolveOriginApprovalInput,
     ) => Effect.Effect<void, ExternalBrowserHostNotConnectedError>;
@@ -173,12 +174,19 @@ const make = Effect.gen(function* () {
     return `ext-${hash.slice(0, 16)}-`;
   });
 
-  const forgetSession: ExternalBrowserGateway["Service"]["forgetSession"] = Effect.fn(
-    "ExternalBrowserGateway.forgetSession",
+  const keepSessions: ExternalBrowserGateway["Service"]["keepSessions"] = Effect.fn(
+    "ExternalBrowserGateway.keepSessions",
   )(
-    function* (sessionId) {
-      const prefix = yield* sessionHostPrefix(sessionId);
-      yield* broker.unbindHosts((clientId) => clientId.startsWith(prefix));
+    function* (sessionIds) {
+      const prefixes = yield* Effect.forEach(sessionIds, sessionHostPrefix);
+      // A browser that paired and connected after the sessions were listed is connected here.
+      const connected = yield* SubscriptionRef.get(hosts);
+      yield* broker.unbindHosts(
+        (clientId) =>
+          clientId !== BUILTIN_BROWSER_HOST_ID &&
+          !connected.has(clientId) &&
+          !prefixes.some((prefix) => clientId.startsWith(prefix)),
+      );
     },
     Effect.catchCause((cause) =>
       Effect.logWarning("external browser bindings of an ended session were kept", { cause }),
@@ -258,7 +266,6 @@ const make = Effect.gen(function* () {
           browserName: hello.browserName,
           os: hello.os,
           loopbackShared: hello.loopbackShared === true,
-          paused: false,
         };
         // One step, so a browser that reconnects replaces exactly the socket it had.
         const previous = yield* SubscriptionRef.modifyEffect(
@@ -354,7 +361,6 @@ const make = Effect.gen(function* () {
         lastState = frame;
         const next: ConnectedHost = {
           ...current,
-          paused: message.paused,
           tabs: message.tabs,
           pendingApprovals: message.pendingApprovals.map((approval) => ({
             ...approval,
@@ -367,7 +373,6 @@ const make = Effect.gen(function* () {
             ? new Map(connected).set(next.clientId, next)
             : connected,
         );
-        yield* broker.setExternalHostPaused(next, next.paused);
       });
 
       const receiveLoop = reader.pull.pipe(
@@ -431,7 +436,7 @@ const make = Effect.gen(function* () {
     ),
     bindThread,
     clearThread,
-    forgetSession,
+    keepSessions,
     resolveOriginApproval,
     serveSocket,
   });
@@ -476,15 +481,22 @@ export const routeLayer = HttpRouter.use((router) =>
           Effect.andThen(Effect.sleep(REVOKED_CLOSE_GRACE)),
           Effect.scoped,
         );
-        yield* Effect.raceFirst(
-          gateway.serveSocket({
-            sessionId: session.sessionId,
-            socket,
-            destroyTransport: () => transport.destroy(),
-            writableLength: () => transport.writableLength,
-          }),
-          revoked,
-        ).pipe(Effect.ensuring(Effect.sync(() => transport.destroy())));
+        // Counted as one of the session's sockets, as the main one is: a session that expires
+        // while its browser is connected stays listed, and is reported gone when this closes.
+        yield* Effect.acquireUseRelease(
+          sessions.markConnected(session.sessionId),
+          () =>
+            Effect.raceFirst(
+              gateway.serveSocket({
+                sessionId: session.sessionId,
+                socket,
+                destroyTransport: () => transport.destroy(),
+                writableLength: () => transport.writableLength,
+              }),
+              revoked,
+            ).pipe(Effect.ensuring(Effect.sync(() => transport.destroy()))),
+          () => sessions.markDisconnected(session.sessionId),
+        );
         return HttpServerResponse.empty();
       }),
     );
@@ -497,10 +509,20 @@ export const layerCleanup = Layer.effectDiscard(
     const gateway = yield* ExternalBrowserGateway;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sessions = yield* SessionStore.SessionStore;
+    // No event marks a session that runs out while its browser is away, or while the server
+    // was down, so every removal and every start checks all of them.
+    const forgetEndedSessions = sessions.listActive().pipe(
+      Effect.flatMap((active) => gateway.keepSessions(active.map((session) => session.sessionId))),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("external browser bindings were not checked against sessions", {
+          cause,
+        }),
+      ),
+    );
     yield* forkParked(
       Stream.runForEach(sessions.streamChanges, (change) =>
-        change.type === "clientRemoved" ? gateway.forgetSession(change.sessionId) : Effect.void,
-      ),
+        change.type === "clientRemoved" ? forgetEndedSessions : Effect.void,
+      ).pipe(Effect.zip(forgetEndedSessions, { concurrent: true })),
     );
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>

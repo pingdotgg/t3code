@@ -150,7 +150,6 @@ export const PreviewAutomationStatus = Schema.Struct({
         browserName: Schema.String,
         os: Schema.String,
         loopbackShared: Schema.Boolean,
-        paused: Schema.Boolean,
       }),
     ),
   ),

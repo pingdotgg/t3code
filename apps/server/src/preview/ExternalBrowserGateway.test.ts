@@ -274,9 +274,9 @@ it.effect("a thread stays bound to its browser across restarts until its session
     const restarted = yield* startGateway(yield* Effect.scope);
     expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
     // Another session ending changes nothing; the browser's own takes its bindings with it.
-    yield* restarted.gateway.forgetSession("session-other");
+    yield* restarted.gateway.keepSessions(["session-1"]);
     expect(yield* restarted.broker.getThreadBinding(threadId)).toBe(clientId);
-    yield* restarted.gateway.forgetSession("session-1");
+    yield* restarted.gateway.keepSessions(["session-other"]);
     expect(yield* restarted.broker.getThreadBinding(threadId)).toBeNull();
 
     yield* restarted.gateway.bindThread({ threadId, clientId: null });
@@ -299,7 +299,7 @@ it.effect("the user's decision on a new origin reaches the browser that asked", 
       url: "https://github.com/login",
       requestedAt: "2026-12-08T00:00:00.000Z",
     };
-    yield* extension.send({ type: "state", paused: false, tabs: [], pendingApprovals: [approval] });
+    yield* extension.send({ type: "state", tabs: [], pendingApprovals: [approval] });
     yield* extension.settle;
 
     expect((yield* gateway.snapshot).hosts[0]?.pendingApprovals).toEqual([

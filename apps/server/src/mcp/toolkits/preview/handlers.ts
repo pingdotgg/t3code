@@ -254,6 +254,8 @@ const handlers = {
       );
       const page: Parameters<typeof isLoopbackNavigation>[0] =
         target === undefined ? { url } : { target };
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const bound = yield* broker.getThreadBinding(scope.thread.threadId);
       const host = yield* resolvePreviewHost(scope, {
         tabId: input.tabId,
         browserHostId,
@@ -268,7 +270,7 @@ const handlers = {
         host,
       );
       // Being sent to the user's browser, or naming the built-in preview in a turn that could
-      // have used it, is the thread's choice from here on.
+      // have used it, is the thread's choice from here on, unless the user chose while it opened.
       const choice =
         host.kind === "external"
           ? host.clientId
@@ -276,8 +278,7 @@ const handlers = {
             ? BUILTIN_BROWSER_HOST_ID
             : undefined;
       if (choice !== undefined) {
-        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-        yield* broker.bindThread(scope.thread.threadId, choice);
+        yield* broker.bindThread(scope.thread.threadId, choice, { ifStill: bound });
       }
       if (first.target === undefined || opened.tabId === null) return opened;
       return yield* invokeTargeted<PreviewAutomationStatus>(
