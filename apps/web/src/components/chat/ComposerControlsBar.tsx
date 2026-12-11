@@ -153,7 +153,7 @@ export function ComposerControlsBar(props: {
   const gt = useGT();
   const m = useMessages();
   const account = providerInstanceEntries.find((entry) => entry.instanceId === selectedInstanceId);
-  const quotas = pickerQuotaDetails(account?.snapshot.usageLimits, m, selectedModel);
+  const quotas = pickerQuotaDetails(account?.snapshot, m, selectedModel);
   const limitingQuota = multipleModelSelections?.length ? undefined : quotas.limiting;
   const quotaDetail = [account?.displayName, quotas.summary].filter(Boolean).join(" · ");
   const applyThreadModelPick = useApplyThreadModelPick();

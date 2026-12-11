@@ -717,7 +717,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   ) : null;
 
   const { limiting: limitingQuota, summary: quotaSummary } = pickerQuotaDetails(
-    selectedProviderStatus?.usageLimits,
+    selectedProviderStatus ?? undefined,
     messages,
     currentModelSelection.model,
   );

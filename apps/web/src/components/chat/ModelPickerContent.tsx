@@ -817,10 +817,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
-  const { windows: accountQuotas } = pickerQuotaDetails(
-    selectedEntry?.snapshot.usageLimits,
-    messages,
-  );
+  const { windows: accountQuotas } = pickerQuotaDetails(selectedEntry?.snapshot, messages);
   const chromeUnits = LIST_CHROME_UNITS + (hasAccountQuotas ? QUOTA_CHROME_UNITS : 0);
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup

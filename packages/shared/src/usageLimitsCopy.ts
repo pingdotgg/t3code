@@ -1,5 +1,6 @@
 import type {
   ProviderConsumeResetCreditInput,
+  ServerProvider,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -9,6 +10,8 @@ import type { M } from "gt-i18n";
 
 import {
   accountUsageWindows,
+  antigravityWindowFamily,
+  antigravityWindowMeters,
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
@@ -19,6 +22,9 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+
+const FIVE_HOUR_LABEL = msg({ context: "five-hour usage window" })`5h`;
+const WEEKLY_LABEL = msg("Weekly");
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -43,21 +49,36 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
 
 /** @public */
 export function pickerQuotaDetails(
-  limits: ServerProviderUsageLimits | undefined,
+  provider: Pick<ServerProvider, "driver" | "models" | "usageLimits"> | undefined,
   resolve: M = mFallback,
   model?: string,
 ) {
-  const windows = accountUsageWindows(limits, model).map((window) => {
+  const antigravity = provider?.driver === "antigravity";
+  const meters =
+    provider?.driver === "antigravity" && model !== undefined
+      ? antigravityWindowMeters(provider, model)
+      : undefined;
+  const accountWindows = accountUsageWindows(provider?.usageLimits, model).filter(
+    (window) => meters?.(window) ?? true,
+  );
+  const families = new Set(
+    antigravity ? accountWindows.map((window) => antigravityWindowFamily(window)) : [],
+  );
+  const windows = accountWindows.map((window) => {
+    const family = antigravity ? antigravityWindowFamily(window) : undefined;
+    const windowLabel =
+      family === undefined
+        ? pickerWindowLabel(window, resolve)
+        : familyWindowLabel(window, resolve);
+    // One family needs no name; several share window names, so each says its family.
     const label =
-      window.label === "Session" && window.windowDurationMins === 300
-        ? resolve(msg({ context: "five-hour usage window" })`5h`)
-        : window.label === "Weekly"
-          ? resolve(msg("Weekly"))
-          : window.label;
+      family === undefined || families.size < 2 ? windowLabel : `${family} ${windowLabel}`;
     const remaining = remainingPercent(window);
     return {
       window,
       label,
+      family,
+      windowLabel,
       remaining,
       description: resolve(msg`${{ label }}: ${{ remaining }}% left`),
     };
@@ -74,11 +95,44 @@ export function pickerQuotaDetails(
   };
 }
 
+type PickerQuota = ReturnType<typeof pickerQuotaDetails>["windows"][number];
+
+/** Antigravity meters Gemini and Claude/GPT models apart; the picker shows each family on its own. */
+export function pickerQuotaFamilies(quotas: readonly PickerQuota[]) {
+  const families = new Map<string, PickerQuota[]>();
+  for (const quota of quotas) {
+    if (quota.family === undefined) return undefined;
+    const entry = { ...quota, label: quota.windowLabel };
+    const members = families.get(quota.family);
+    if (members) members.push(entry);
+    else families.set(quota.family, [entry]);
+  }
+  return families.size > 0
+    ? [...families].map(([family, members]) => ({ family, quotas: members }))
+    : undefined;
+}
+
+function pickerWindowLabel(window: ServerProviderUsageWindow, resolve: M): string {
+  if (window.label === "Session" && window.windowDurationMins === 300) {
+    return resolve(FIVE_HOUR_LABEL);
+  }
+  return window.label === "Weekly" ? resolve(WEEKLY_LABEL) : window.label;
+}
+
+function familyWindowLabel(window: ServerProviderUsageWindow, resolve: M): string {
+  if (window.kind === "session" && window.windowDurationMins === 300) {
+    return resolve(FIVE_HOUR_LABEL);
+  }
+  if (window.kind === "weekly") return resolve(WEEKLY_LABEL);
+  const separator = window.label.indexOf(" · ");
+  return separator > 0 ? window.label.slice(separator + 3) : window.label;
+}
+
 export function pickerQuotaSummary(
-  limits: ServerProviderUsageLimits | undefined,
+  provider: Pick<ServerProvider, "driver" | "models" | "usageLimits"> | undefined,
   resolve: M = mFallback,
 ) {
-  return pickerQuotaDetails(limits, resolve).summary;
+  return pickerQuotaDetails(provider, resolve).summary;
 }
 
 /** @public */

@@ -1,4 +1,4 @@
-import { pickerQuotaDetails } from "@t3tools/shared/usageLimitsCopy";
+import { pickerQuotaDetails, pickerQuotaFamilies } from "@t3tools/shared/usageLimitsCopy";
 import { accountUsageWindows } from "@t3tools/shared/usageLimits";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
@@ -47,6 +47,15 @@ function describeUnavailableInstance(
   );
 }
 
+function lowestQuotas<T extends { readonly remaining: number }>(
+  quotas: readonly T[],
+  count: number,
+): readonly T[] {
+  return quotas.length > count
+    ? quotas.toSorted((a, b) => a.remaining - b.remaining).slice(0, count)
+    : quotas;
+}
+
 const PICKER_TOOLTIP_SIDE = "left" as const;
 const PICKER_TOOLTIP_SIDE_OFFSET = 8;
 const RAIL_BUTTON_CLASS_NAME =
@@ -79,15 +88,13 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
       ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
       : props.entry.displayName;
 
-  const { windows, summary } = pickerQuotaDetails(
-    props.entry.snapshot.usageLimits,
-    props.messageResolver,
-  );
+  const { windows, summary } = pickerQuotaDetails(props.entry.snapshot, props.messageResolver);
   const description = summary ? `${tooltip} · ${summary}` : tooltip;
-  const previewQuotas =
-    windows.length > 2
-      ? windows.toSorted((a, b) => a.remaining - b.remaining).slice(0, 2)
-      : windows;
+  const families = pickerQuotaFamilies(windows)?.map(({ family, quotas }) => ({
+    ...quotas.reduce((lowest, quota) => (quota.remaining < lowest.remaining ? quota : lowest)),
+    label: family,
+  }));
+  const previewQuotas = lowestQuotas(families ?? windows, 2);
 
   const button = (
     <Toolbar.Button

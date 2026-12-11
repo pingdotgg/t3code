@@ -24,6 +24,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { pickerQuotaDetails, pickerQuotaFamilies } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1231,5 +1232,61 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("Antigravity picker quotas", () => {
+  const provider = {
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [],
+    usageLimits: {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [
+        {
+          id: "gemini-5h",
+          kind: "session" as const,
+          label: "Gemini Models · 5-hour",
+          usedPercent: 0,
+          windowDurationMins: 300,
+        },
+        {
+          id: "gemini-weekly",
+          kind: "weekly" as const,
+          label: "Gemini Models · Weekly",
+          usedPercent: 14,
+          windowDurationMins: 10_080,
+        },
+        {
+          id: "3p-5h",
+          kind: "session" as const,
+          label: "Claude and GPT models · 5-hour",
+          usedPercent: 60,
+          windowDurationMins: 300,
+        },
+      ],
+    },
+  };
+
+  it("names each model family once so the picker labels fit", () => {
+    const { windows, summary } = pickerQuotaDetails(provider);
+    expect(summary).toBe("Gemini 5h: 100% left · Gemini Weekly: 86% left · Claude 5h: 40% left");
+    expect(
+      pickerQuotaFamilies(windows)?.map(({ family, quotas }) => [
+        family,
+        quotas.map(({ label }) => label),
+      ]),
+    ).toEqual([
+      ["Gemini", ["5h", "Weekly"]],
+      ["Claude", ["5h"]],
+    ]);
+  });
+
+  it("limits the composer to the selected model's family", () => {
+    expect(pickerQuotaDetails(provider, undefined, "gemini-4-neon").limiting?.description).toBe(
+      "Weekly: 86% left",
+    );
+    expect(pickerQuotaDetails(provider, undefined, "claude-opus-5-5").limiting?.description).toBe(
+      "5h: 40% left",
+    );
   });
 });

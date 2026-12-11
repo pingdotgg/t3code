@@ -1,4 +1,8 @@
-import { formatResetsIn, type pickerQuotaDetails } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatResetsIn,
+  pickerQuotaFamilies,
+  type pickerQuotaDetails,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, useLocale, useMessages } from "gt-react";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
@@ -41,7 +45,7 @@ export function ModelPickerQuotaMeters({
                   : "flex-col items-start",
               )}
             >
-              <span className="truncate text-muted-foreground">{label}</span>
+              <span className="max-w-full truncate text-muted-foreground">{label}</span>
               <span
                 className={cn(
                   "shrink-0 font-medium tabular-nums",
@@ -82,15 +86,30 @@ export function ModelPickerAccountUsage({
 }) {
   const m = useMessages();
   const now = Date.parse(`${useNowMinute()}Z`);
+  const families = pickerQuotaFamilies(quotas);
 
   return (
     <div
       role="group"
       aria-label={m(msg("Usage limits"))}
-      className="@container mx-2 mt-2 max-h-27 shrink-0 overflow-y-auto overscroll-contain rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5"
+      className={cn(
+        "@container mx-2 mt-2 max-h-27 shrink-0 overflow-y-auto overscroll-contain rounded-md border border-border/70 bg-muted/40 px-2.5 py-1.5",
+        families && "max-h-36",
+      )}
     >
       <div className="mb-1 truncate text-xs font-medium">{account}</div>
-      <ModelPickerQuotaMeters quotas={quotas} now={now} />
+      {families ? (
+        <div className="flex flex-col gap-1.5">
+          {families.map(({ family, quotas: familyQuotas }) => (
+            <div key={family} role="group" aria-label={family}>
+              <div className="mb-0.5 truncate text-2xs font-medium leading-tight">{family}</div>
+              <ModelPickerQuotaMeters quotas={familyQuotas} now={now} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <ModelPickerQuotaMeters quotas={quotas} now={now} />
+      )}
     </div>
   );
 }

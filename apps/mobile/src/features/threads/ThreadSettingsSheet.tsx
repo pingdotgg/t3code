@@ -685,8 +685,7 @@ function ThreadSettingsSessionProvider(
     providerGroups,
     quotaByInstance: new Map(
       config?.providers.map(
-        (provider) =>
-          [provider.instanceId, pickerQuotaSummary(provider.usageLimits, messages)] as const,
+        (provider) => [provider.instanceId, pickerQuotaSummary(provider, messages)] as const,
       ),
     ),
     manageHidden,
