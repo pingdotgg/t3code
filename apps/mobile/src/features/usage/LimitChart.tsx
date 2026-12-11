@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { formatDateTimeShort } from "@t3tools/shared/usageFormat";
-import { weeklyLimitPlot, type weeklyLimitMembers } from "@t3tools/shared/usageLimits";
+import { limitChartPlot, type limitChartMembers } from "@t3tools/shared/usageLimits";
 import { useGT, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { View, Pressable } from "react-native";
@@ -24,14 +24,14 @@ const WIDTH = 320;
 const HEIGHT = 144;
 const INSET = 5;
 
-export function WeeklyLimitChart({
+export function LimitChart({
   members,
   color,
   openDetails,
 }: {
-  readonly members: ReturnType<typeof weeklyLimitMembers>;
+  readonly members: ReturnType<typeof limitChartMembers>;
   readonly color: string;
-  readonly openDetails: (member: ReturnType<typeof weeklyLimitMembers>[number]) => void;
+  readonly openDetails: (member: ReturnType<typeof limitChartMembers>[number]) => void;
 }) {
   const gt = useGT();
   const [account, setAccount] = useState<string | null>(null);
@@ -61,7 +61,7 @@ export function WeeklyLimitChart({
           </Pressable>
         </Menu>
       )}
-      <WeeklyLimitPlot member={selected} color={color} />
+      <LimitPlot member={selected} color={color} />
       <Pressable
         accessibilityRole="button"
         onPress={() => openDetails(selected)}
@@ -73,11 +73,11 @@ export function WeeklyLimitChart({
   );
 }
 
-function WeeklyLimitPlot({
+function LimitPlot({
   member,
   color,
 }: {
-  readonly member: ReturnType<typeof weeklyLimitMembers>[number];
+  readonly member: ReturnType<typeof limitChartMembers>[number];
   readonly color: string;
 }) {
   const gt = useGT();
@@ -100,7 +100,7 @@ function WeeklyLimitPlot({
         })
       : null,
   );
-  const plot = weeklyLimitPlot(member, reads.data ?? []);
+  const plot = limitChartPlot(member, reads.data ?? []);
   const x = (share: number) => INSET + share * (WIDTH - 2 * INSET);
   const y = (share: number) => INSET + (1 - share) * (HEIGHT - 2 * INSET);
   const linePoints = plot.points.map((point) => `${x(point.x)},${y(point.y)}`).join(" ");

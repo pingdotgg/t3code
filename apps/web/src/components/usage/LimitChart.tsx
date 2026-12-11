@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { formatDateTimeShort } from "@t3tools/shared/usageFormat";
-import { weeklyLimitPlot, type weeklyLimitMembers } from "@t3tools/shared/usageLimits";
+import { limitChartPlot, type limitChartMembers } from "@t3tools/shared/usageLimits";
 import { useGT, useLocale } from "gt-react";
 import { useState } from "react";
 
@@ -18,11 +18,11 @@ const WIDTH = 640;
 const HEIGHT = 144;
 const INSET = 5;
 
-export function WeeklyLimitChart({
+export function LimitChart({
   members,
   color,
 }: {
-  readonly members: ReturnType<typeof weeklyLimitMembers>;
+  readonly members: ReturnType<typeof limitChartMembers>;
   readonly color: string;
 }) {
   const gt = useGT();
@@ -53,16 +53,16 @@ export function WeeklyLimitChart({
           </SelectPopup>
         </Select>
       )}
-      <WeeklyLimitPlot member={selected} color={color} />
+      <LimitPlot member={selected} color={color} />
     </div>
   );
 }
 
-function WeeklyLimitPlot({
+function LimitPlot({
   member,
   color,
 }: {
-  readonly member: ReturnType<typeof weeklyLimitMembers>[number];
+  readonly member: ReturnType<typeof limitChartMembers>[number];
   readonly color: string;
 }) {
   const gt = useGT();
@@ -86,7 +86,7 @@ function WeeklyLimitPlot({
         })
       : null,
   );
-  const plot = weeklyLimitPlot(member, reads.data ?? []);
+  const plot = limitChartPlot(member, reads.data ?? []);
   const x = (share: number) => INSET + share * (WIDTH - 2 * INSET);
   const y = (share: number) => INSET + (1 - share) * (HEIGHT - 2 * INSET);
   const linePoints = plot.points.map((point) => `${x(point.x)},${y(point.y)}`).join(" ");

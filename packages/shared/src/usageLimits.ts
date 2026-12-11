@@ -891,8 +891,8 @@ export function elapsedShare(window: ServerProviderUsageWindow, now: number): nu
   return Math.max(0, Math.min(1, (length - (resetsAt - now)) / length));
 }
 
-export function weeklyLimitCycle(window: ServerProviderUsageWindow, checkedAt: string) {
-  if (window.kind !== "weekly" || !window.resetsAt || !window.windowDurationMins) return null;
+export function limitCycle(window: ServerProviderUsageWindow, checkedAt: string) {
+  if (!window.resetsAt || !window.windowDurationMins) return null;
   const end = Date.parse(window.resetsAt);
   const start = end - window.windowDurationMins * MINUTE;
   const observedAt = window.observedAt ?? checkedAt;
@@ -901,15 +901,15 @@ export function weeklyLimitCycle(window: ServerProviderUsageWindow, checkedAt: s
   return { start, end, resetsAt: window.resetsAt, observedAt, at };
 }
 
-export function weeklyLimitMembers(pool: LimitPoolWindow) {
+export function limitChartMembers(pool: LimitPoolWindow) {
   return pool.members.flatMap((member) => {
-    const cycle = weeklyLimitCycle(member.window, member.account.limits.checkedAt);
+    const cycle = limitCycle(member.window, member.account.limits.checkedAt);
     return cycle ? [{ ...member, cycle }] : [];
   });
 }
 
-export function weeklyLimitPlot(
-  member: ReturnType<typeof weeklyLimitMembers>[number],
+export function limitChartPlot(
+  member: ReturnType<typeof limitChartMembers>[number],
   samples: readonly UsageLimitHistorySample[],
 ) {
   const { cycle, window } = member;

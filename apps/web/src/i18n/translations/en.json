@@ -21855,9 +21855,10 @@
   "6bbf019322d4310a": "$0 cap",
   "a36511c78c420633": "Account details",
   "bd7bf50ade9be535": "Plan limits",
-  "418619d131e30fcb": "Limits display",
-  "7b5a489634ce6a3c": "Bars",
-  "779956848dac2b78": "Weekly chart",
+  "ffb6dcbe685da92d": ["Limits display: ", ["view"]],
+  "b4008172ac047c0b": "Show limits as",
+  "f05ee16a8f501563": "Bars",
+  "418a9041682d44bf": "Chart",
   "809a44f7d19a7a67": "Manage usage",
   "a00e74aaa421c524": "left",
   "79dc57b3b1a40f91": [

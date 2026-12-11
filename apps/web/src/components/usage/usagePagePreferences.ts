@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 
 const STORAGE_KEY = "t3code:usage-page-preferences:v1";
+const UsageLimitsViewSchema = Schema.Literals(["bars", "chart"]);
+export type UsageLimitsView = typeof UsageLimitsViewSchema.Type;
 const UsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 36525 })),
@@ -11,6 +13,7 @@ const UsagePagePreferencesSchema = Schema.Struct({
   period: Schema.optional(Schema.Literals(["year", "all", "custom"])),
   dateRange: Schema.optional(Schema.Struct({ sinceDay: UsageDay, untilDay: UsageDay })),
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+  limitsView: Schema.optional(UsageLimitsViewSchema),
 });
 export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
 

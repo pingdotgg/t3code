@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  limitChartMembers,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -11,7 +12,6 @@ import {
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
-  weeklyLimitMembers,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
@@ -38,12 +38,12 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { WeeklyLimitChart } from "./WeeklyLimitChart";
+import { LimitChart } from "./LimitChart";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import type { UsageLimitsView } from "./usagePagePreferences";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -660,7 +660,7 @@ function PoolWindowCard({
   const gt = useGT();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const m = useMessages();
-  const members = graph ? weeklyLimitMembers(pool) : [];
+  const members = graph ? limitChartMembers(pool) : [];
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
@@ -696,7 +696,7 @@ function PoolWindowCard({
       </div>
       {members.length > 0 ? (
         <div className="min-w-0 space-y-2">
-          <WeeklyLimitChart members={members} color={color} />
+          <LimitChart members={members} color={color} />
           <Collapsible>
             <CollapsibleTrigger render={<Button variant="ghost" size="compact" />}>
               {gt`Account details`}
@@ -828,14 +828,15 @@ function PoolSection({
 export function UsageLimitsPooled({
   presentations,
   now,
+  view,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
+  readonly view: UsageLimitsView;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
-  const [mode, setMode] = useState<"bars" | "weekly">("bars");
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -847,19 +848,7 @@ export function UsageLimitsPooled({
   );
   return (
     <div className="flex flex-col gap-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-medium">{gt`Plan limits`}</h2>
-        <ToggleGroup
-          aria-label={gt`Limits display`}
-          value={[mode]}
-          onValueChange={([value]) => {
-            if (value === "bars" || value === "weekly") setMode(value);
-          }}
-        >
-          <Toggle value="bars">{gt`Bars`}</Toggle>
-          <Toggle value="weekly">{gt`Weekly chart`}</Toggle>
-        </ToggleGroup>
-      </div>
+      <h2 className="text-sm font-medium">{gt`Plan limits`}</h2>
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -874,7 +863,7 @@ export function UsageLimitsPooled({
             <PoolSection
               pool={pool}
               now={now}
-              graph={mode === "weekly"}
+              graph={view === "chart"}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />
           </Fragment>

@@ -9,10 +9,10 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  limitChartMembers,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
-  weeklyLimitMembers,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -33,7 +33,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { WeeklyLimitChart } from "./WeeklyLimitChart";
+import { LimitChart } from "./LimitChart";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -259,12 +259,12 @@ function PoolWindowCard({
       ) : null}
     </>
   );
-  const members = graph ? weeklyLimitMembers(pool) : [];
+  const members = graph ? limitChartMembers(pool) : [];
   if (members.length > 0) {
     return (
       <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
         {summary}
-        <WeeklyLimitChart
+        <LimitChart
           members={members}
           color={color}
           openDetails={(member) => openAccount(member.account)}
@@ -535,7 +535,7 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
-  const [mode, setMode] = useState<"bars" | "weekly">("bars");
+  const [mode, setMode] = useState<"bars" | "chart">("bars");
   return (
     <View className="gap-6">
       <View className="gap-2">
@@ -544,8 +544,8 @@ export function UsageLimitsSection({
           selected={mode}
           onSelect={setMode}
           options={[
-            { value: "bars", label: gt`Bars` },
-            { value: "weekly", label: gt`Weekly chart` },
+            { value: "bars", label: gt({ context: "usage limits display" })`Bars` },
+            { value: "chart", label: gt({ context: "usage limits display" })`Chart` },
           ]}
         />
       </View>
@@ -613,7 +613,7 @@ export function UsageLimitsSection({
                     label={details?.label}
                     description={details?.description}
                     wide={wide}
-                    graph={mode === "weekly"}
+                    graph={mode === "chart"}
                   />
                 );
               })}

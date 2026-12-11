@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { UsageProviderChart, type UsageChartMetric } from "./UsageProviderChart";
-import { UsageShareBar } from "./UsageShareBar";
+import { UsageShareDonut } from "./UsageShareDonut";
 import {
   cacheHitRate,
   costPerMillionTokens,
@@ -120,19 +120,19 @@ export function UsageModelDialog({
 
             <div className="grid gap-x-10 gap-y-8 sm:grid-cols-2">
               {costUnknown ? null : (
-                <UsageShareBar
+                <UsageShareDonut
                   label={gt`Cost by type`}
                   segments={costTypeSegments(usage.categoryCost)}
                   format={(value: number) => formatUsd(value, locale)}
                 />
               )}
-              <UsageShareBar
+              <UsageShareDonut
                 label={gt`Tokens by type`}
                 segments={tokenTypeSegments(model.tokens)}
                 format={(value) => formatTokens(value, locale)}
               />
               {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
-                <UsageShareBar
+                <UsageShareDonut
                   label={gt`Cost by speed`}
                   segments={speedCostSegments(usage.speedCost)}
                   format={(value: number) => formatUsd(value, locale)}

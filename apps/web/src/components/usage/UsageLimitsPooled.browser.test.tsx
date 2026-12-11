@@ -54,7 +54,7 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
       ],
     ]);
     await using screen = await render(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+      <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} view="bars" />,
     );
 
     await expect
@@ -92,19 +92,27 @@ describe("UsageLimitsPooled next refill", () => {
       ],
     ]);
     await using screen = await render(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T17:30:00Z")} />,
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={Date.parse("2026-10-25T17:30:00Z")}
+        view="bars"
+      />,
     );
     await expect.element(screen.getByText("↻ +30%", { exact: true })).toBeVisible();
     await expect.element(screen.getByText("↻ +30% in 30m")).toBeVisible();
 
     await screen.rerender(
-      <UsageLimitsPooled presentations={presentations} now={Date.parse("2026-10-25T18:00:00Z")} />,
+      <UsageLimitsPooled
+        presentations={presentations}
+        now={Date.parse("2026-10-25T18:00:00Z")}
+        view="bars"
+      />,
     );
     await expect.element(screen.getByText(/^↻ \+\d+%$/)).not.toBeInTheDocument();
   });
 });
 
-it("shows a weekly observation and pace in chart mode, then returns to bars", async () => {
+it("charts every window with a known length in chart mode, then returns to bars", async () => {
   const codex = {
     ...managedChatGpt("codex", "Codex"),
     usageLimits: {
@@ -138,14 +146,15 @@ it("shows a weekly observation and pace in chart mode, then returns to bars", as
       },
     ],
   ]);
-  await using screen = await render(
-    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} />,
+  const pooled = (view: "bars" | "chart") => (
+    <UsageLimitsPooled presentations={presentations} now={Date.parse(checkedAt)} view={view} />
   );
-  const chart = screen.getByRole("img", { name: "42% used · 57% expected" });
-  await expect.element(chart).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Weekly chart" }).click();
-  await expect.element(chart).toBeVisible();
-  await expect.element(screen.getByText("Session", { exact: true })).toBeVisible();
-  await screen.getByRole("button", { name: "Bars" }).click();
-  await expect.element(chart).not.toBeInTheDocument();
+  await using screen = await render(pooled("chart"));
+  const weekly = screen.getByRole("img", { name: "42% used · 57% expected" });
+  const session = screen.getByRole("img", { name: "24% used · 20% expected" });
+  await expect.element(weekly).toBeVisible();
+  await expect.element(session).toBeVisible();
+  await screen.rerender(pooled("bars"));
+  await expect.element(weekly).not.toBeInTheDocument();
+  await expect.element(session).not.toBeInTheDocument();
 });

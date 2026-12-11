@@ -75,8 +75,12 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   Menu,
   MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
@@ -97,7 +101,7 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
-import { UsageShareBar } from "./UsageShareBar";
+import { UsageShareDonut } from "./UsageShareDonut";
 import {
   breakdownHourLabel,
   costTypeSegments,
@@ -122,6 +126,7 @@ import {
 import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
+  type UsageLimitsView,
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 
@@ -215,6 +220,7 @@ export function UsagePage() {
   const section =
     preferences.section ?? (preferences.metric === "limits" ? "limits" : "calculation");
   const showingLimits = section === "limits";
+  const limitsView = preferences.limitsView ?? "bars";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
@@ -450,12 +456,23 @@ export function UsagePage() {
           />
         </WorkspaceBreadcrumbItem>
         <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
+        <WorkspaceBreadcrumbItem current={!showingLimits} className="min-w-10">
           <UsageProviderFilter
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
         </WorkspaceBreadcrumbItem>
+        {showingLimits ? (
+          <>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem current className="min-w-10">
+              <UsageLimitsViewMenu
+                view={limitsView}
+                onChange={(next) => updatePreferences({ limitsView: next })}
+              />
+            </WorkspaceBreadcrumbItem>
+          </>
+        ) : null}
       </WorkspaceBreadcrumb>
       <Button
         className="ms-auto"
@@ -538,6 +555,7 @@ export function UsagePage() {
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
                 now={limitsNow}
+                view={limitsView}
               />
             ) : shown === null ? (
               <UsageSkeleton />
@@ -617,7 +635,7 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useState<"model" | "provider" | "time">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -849,20 +867,20 @@ function UsageOverview({
           className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
         >
           {metric === "tokens" ? (
-            <UsageShareBar
+            <UsageShareDonut
               label={gt`Tokens by type`}
               segments={tokenTypeSegments(merged)}
               format={(value) => formatTokens(value, locale)}
             />
           ) : (
             <>
-              <UsageShareBar
+              <UsageShareDonut
                 label={gt`Cost by type`}
                 segments={costTypeSegments(merged.categoryCost)}
                 format={(value: number) => formatUsd(value, locale)}
               />
               {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
-                <UsageShareBar
+                <UsageShareDonut
                   label={gt`Cost by speed`}
                   segments={speedCostSegments(merged.speedCost)}
                   format={(value: number) => formatUsd(value, locale)}
@@ -885,12 +903,15 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "provider" || value === "time") {
+                setBreakdown(value);
+              }
             }}
           >
             {(
               [
                 { value: "model", label: gt`Model` },
+                { value: "provider", label: gt`Provider` },
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
               ] as const
             ).map((option) => (
@@ -901,9 +922,10 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown !== "time" ? (
           <UsageModelBreakdown
             models={merged.models}
+            groupByProvider={breakdown === "provider"}
             metric={metric}
             loadingProviders={loadingProviders}
             onSelectModel={onSelectModel}
@@ -1003,11 +1025,13 @@ function UsageOverview({
 
 function UsageModelBreakdown({
   models,
+  groupByProvider,
   metric,
   loadingProviders,
   onSelectModel,
 }: {
   readonly models: MergedUsage["models"];
+  readonly groupByProvider: boolean;
   readonly metric: "tokens" | "cost";
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly onSelectModel: (key: string) => void;
@@ -1015,19 +1039,27 @@ function UsageModelBreakdown({
   const locale = useLocale();
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const ordered = metric === "tokens" ? sortModelsByTokens(models) : models;
-  const sorted = ordered.map((model) => ({
+  const ranked = ordered.map((model) => ({
     model,
     key: `${model.provider}:${model.model}`,
     value: metric === "tokens" ? model.totalTokens : model.costUsd,
   }));
   const groups = usageModelShares<ModelShareRow>(
-    sorted.map(({ model, key, value }) => ({
+    ranked.map(({ model, key, value }) => ({
       key,
       provider: model.provider,
       model: model.model,
       value,
     })),
   );
+  const providerRank = new Map(groups.map((group, index) => [group.provider, index]));
+  const sorted = groupByProvider
+    ? ranked.toSorted(
+        (left, right) =>
+          (providerRank.get(left.model.provider) ?? groups.length) -
+          (providerRank.get(right.model.provider) ?? groups.length),
+      )
+    : ranked;
   const colors = new Map(
     groups.flatMap((group) =>
       group.models.map((model) => [
@@ -1048,6 +1080,7 @@ function UsageModelBreakdown({
     <>
       <UsageModelShareBar
         groups={groups}
+        groupByProvider={groupByProvider}
         format={format}
         activeKey={activeKey}
         onActiveKeyChange={setActiveKey}
@@ -1471,6 +1504,55 @@ function UsageProviderFilter({
             </span>
           </MenuCheckboxItem>
         ))}
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function UsageLimitsViewMenu({
+  view,
+  onChange,
+}: {
+  readonly view: UsageLimitsView;
+  readonly onChange: (view: UsageLimitsView) => void;
+}) {
+  const gt = useGT();
+  const labels: Record<UsageLimitsView, string> = {
+    bars: gt({ context: "usage limits display" })`Bars`,
+    chart: gt({ context: "usage limits display" })`Chart`,
+  };
+  return (
+    <Menu>
+      <MenuTrigger
+        render={<InlineButton />}
+        aria-label={gt`Limits display: ${{ view: labels[view] }}`}
+        className="group/usage-limits-view min-w-0 max-w-full"
+      >
+        <span className="min-w-0 truncate">{labels[view]}</span>
+        <ChevronDownIcon
+          className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-limits-view:opacity-100 group-focus-visible/usage-limits-view:opacity-100 group-data-popup-open/usage-limits-view:opacity-100"
+          aria-hidden
+        />
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <MenuGroup>
+          <MenuGroupLabel>
+            <T>Show limits as</T>
+          </MenuGroupLabel>
+          <MenuRadioGroup
+            value={view}
+            onValueChange={(value) => {
+              if (value === "bars" || value === "chart") onChange(value);
+            }}
+          >
+            <MenuRadioItem value="bars" closeOnClick>
+              {labels.bars}
+            </MenuRadioItem>
+            <MenuRadioItem value="chart" closeOnClick>
+              {labels.chart}
+            </MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuGroup>
       </MenuPopup>
     </Menu>
   );

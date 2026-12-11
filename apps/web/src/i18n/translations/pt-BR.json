@@ -22152,9 +22152,10 @@
   "6bbf019322d4310a": "Limite de $0",
   "a36511c78c420633": "Detalhes da conta",
   "bd7bf50ade9be535": "Limites do plano",
-  "418619d131e30fcb": "Exibição de limites",
-  "7b5a489634ce6a3c": "Barras",
-  "779956848dac2b78": "Gráfico semanal",
+  "ffb6dcbe685da92d": ["Exibição de limites: ", ["view"]],
+  "b4008172ac047c0b": "Mostrar limites como",
+  "f05ee16a8f501563": "Barras",
+  "418a9041682d44bf": "Gráfico",
   "809a44f7d19a7a67": "Gerenciar uso",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [

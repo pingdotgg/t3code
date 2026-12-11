@@ -7,7 +7,7 @@ import {
   type UsageLimitSourceSnapshot,
   UsageReadError,
 } from "@t3tools/contracts";
-import { providersWithLimits, weeklyLimitCycle } from "@t3tools/shared/usageLimits";
+import { limitCycle, providersWithLimits } from "@t3tools/shared/usageLimits";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
-const HALF_HOUR = 30 * 60_000;
+const MINUTE = 60_000;
 const RETENTION = 14 * 24 * 60 * 60_000;
 const CLAUDE_RESET_JITTER = 1_000;
 const encoder = new TextEncoder();
@@ -33,6 +33,15 @@ type LiveAccount = {
   readonly identity: string;
   readonly limits: ServerProviderUsageLimits;
 };
+
+// A week keeps its original half-hour buckets; other lengths scale to the same point count.
+function historyBucket(cycle: {
+  readonly start: number;
+  readonly end: number;
+  readonly at: number;
+}) {
+  return Math.floor(cycle.at / Math.max(5 * MINUTE, Math.round((cycle.end - cycle.start) / 336)));
+}
 
 function historyCycleEnd(driver: LiveAccount["driver"], reset: number) {
   // Claude's reported resets can drift to either side of the same minute across probes.
@@ -132,7 +141,7 @@ const make = Effect.gen(function* () {
           historyCycleEnd(account.driver, Date.parse(window.resetsAt)).end === requested.end,
       );
       if (!window) return [];
-      const cycle = weeklyLimitCycle(window, account.limits.checkedAt);
+      const cycle = limitCycle(window, account.limits.checkedAt);
       if (!cycle) return [];
       const { end, jitter } = requested;
       const key = yield* accountKey(account.identity);
@@ -168,7 +177,7 @@ const make = Effect.gen(function* () {
           function* (accounts) {
             const fresh = accounts.flatMap((account) =>
               account.limits.windows.flatMap((window) => {
-                const cycle = weeklyLimitCycle(window, account.limits.checkedAt);
+                const cycle = limitCycle(window, account.limits.checkedAt);
                 if (!cycle) return [];
                 const { end } = historyCycleEnd(account.driver, cycle.end);
                 return [
@@ -202,7 +211,7 @@ const make = Effect.gen(function* () {
                     const key = yield* accountKey(identity);
                     yield* sql`
                 INSERT INTO usage_limit_history (account_key, window_id, cycle_end, bucket, observed_at, used_percent)
-                VALUES (${key}, ${window.id}, ${end}, ${Math.floor(cycle.at / HALF_HOUR)}, ${cycle.at}, ${window.usedPercent})
+                VALUES (${key}, ${window.id}, ${end}, ${historyBucket(cycle)}, ${cycle.at}, ${window.usedPercent})
                 ON CONFLICT (account_key, window_id, cycle_end, bucket) DO UPDATE
                 SET observed_at = excluded.observed_at, used_percent = excluded.used_percent
                 WHERE excluded.observed_at > usage_limit_history.observed_at

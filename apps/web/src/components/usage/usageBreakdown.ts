@@ -9,7 +9,7 @@ import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageForma
 
 import { msg } from "gt-react";
 
-import type { ShareSegment } from "./UsageShareBar";
+import type { ShareSegment } from "./UsageShareDonut";
 
 // A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
 export function breakdownHourLabel(

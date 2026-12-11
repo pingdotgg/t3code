@@ -17,8 +17,8 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  weeklyLimitCycle,
-  weeklyLimitPlot,
+  limitCycle,
+  limitChartPlot,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -1498,7 +1498,7 @@ it("uses the window observation time for the weekly comparison and joins reading
     windowDurationMins: 10080,
     observedAt: "2026-09-03T12:00:00.000Z",
   };
-  const cycle = weeklyLimitCycle(weekly, "2026-09-03T13:00:00.000Z")!;
+  const cycle = limitCycle(weekly, "2026-09-03T13:00:00.000Z")!;
   const account: LimitAccount = {
     key: "account",
     driver: ProviderDriverKind.make("codex"),
@@ -1511,7 +1511,7 @@ it("uses the window observation time for the weekly comparison and joins reading
     redeem: null,
     limits: { checkedAt: "2026-09-03T13:00:00.000Z", windows: [weekly] },
   };
-  const plot = weeklyLimitPlot({ account, window: weekly, cycle, refillPercent: 0 }, [
+  const plot = limitChartPlot({ account, window: weekly, cycle, refillPercent: 0 }, [
     { observedAt: "2026-08-01T12:00:00.000Z", usedPercent: 11 },
     { observedAt: "2026-09-03T04:00:00.000Z", usedPercent: 15 },
     { observedAt: "2026-09-03T12:30:00.000Z", usedPercent: 80 },
@@ -1526,14 +1526,19 @@ it("uses the window observation time for the weekly comparison and joins reading
     [cycle.at, 0.4],
   ]);
   const member = { account, window: weekly, cycle, refillPercent: 0 };
-  expect(weeklyLimitPlot(member, [])).toMatchObject({
+  expect(limitChartPlot(member, [])).toMatchObject({
     points: [{ x: 0, y: 0, at: cycle.start }, plot.points.at(-1)],
     readings: [plot.points.at(-1)],
   });
-  const measuredStart = weeklyLimitPlot(member, [
+  const measuredStart = limitChartPlot(member, [
     { observedAt: "2026-08-27T14:00:00.000Z", usedPercent: 3 },
   ]);
   expect(measuredStart.points).toEqual([{ x: 0, y: 0.03, at: cycle.start }, plot.points.at(-1)]);
   expect(measuredStart.readings).toEqual(measuredStart.points);
-  expect(weeklyLimitCycle({ ...weekly, kind: "monthly" }, weekly.observedAt)).toBeNull();
+  expect(limitCycle({ ...window, observedAt: weekly.observedAt }, weekly.observedAt)).toMatchObject(
+    {
+      start: Date.parse("2026-09-03T09:00:00.000Z"),
+    },
+  );
+  expect(limitCycle({ ...weekly, windowDurationMins: undefined }, weekly.observedAt)).toBeNull();
 });

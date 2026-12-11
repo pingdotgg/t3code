@@ -23767,9 +23767,10 @@
   "6bbf019322d4310a": "Limit $0",
   "a36511c78c420633": "Szczegóły konta",
   "bd7bf50ade9be535": "Limity planu",
-  "418619d131e30fcb": "Widok limitów",
-  "7b5a489634ce6a3c": "Paski",
-  "779956848dac2b78": "Wykres tygodniowy",
+  "ffb6dcbe685da92d": ["Widok limitów: ", ["view"]],
+  "b4008172ac047c0b": "Pokaż limity jako",
+  "f05ee16a8f501563": "Paski",
+  "418a9041682d44bf": "Wykres",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
   "79dc57b3b1a40f91": [

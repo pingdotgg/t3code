@@ -22216,9 +22216,10 @@
   "6bbf019322d4310a": "0-$-Limit",
   "a36511c78c420633": "Kontodetails",
   "bd7bf50ade9be535": "Tariflimits",
-  "418619d131e30fcb": "Limitansicht",
-  "7b5a489634ce6a3c": "Balken",
-  "779956848dac2b78": "Wochendiagramm",
+  "ffb6dcbe685da92d": ["Limitansicht: ", ["view"]],
+  "b4008172ac047c0b": "Limits anzeigen als",
+  "f05ee16a8f501563": "Balken",
+  "418a9041682d44bf": "Diagramm",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "a00e74aaa421c524": "übrig",
   "79dc57b3b1a40f91": [
