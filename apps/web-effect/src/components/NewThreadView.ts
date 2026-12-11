@@ -2513,15 +2513,18 @@ export const NewThreadViewNoDeps = Html.component({
             }),
       ),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
-    // A branch picked by hand keeps the draft on this machine (apps/web's "manual").
+    // A branch picked by hand keeps the draft on this machine (apps/web's "manual"). A remote
+    // base for a New worktree resolves on any machine, so it keeps Auto balance.
     PickedBranch: ($, { branch }) => {
+      const ref = $.model.refs.find((candidate) => candidate.name === branch);
+      const remoteBase =
+        ref?.isRemote === true && $.model.envMode === "worktree" && $.model.worktreePath === null;
       const picked = $.evolve({
         selectedBranch: branch,
         picker: "none",
         branchQuery: "",
-        environmentSelection: "manual",
+        environmentSelection: remoteBase ? $.model.environmentSelection : "manual",
       });
-      const ref = $.model.refs.find((candidate) => candidate.name === branch);
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       // A New worktree's base stays a base; only a checkout follows the branch to its worktree.
       if (ref === undefined || project === undefined || $.model.envMode !== "local") return picked;

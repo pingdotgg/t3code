@@ -799,6 +799,20 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect("a remote base keeps Auto balance, a local branch pins the machine", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.loaded("status", onMain)
+        .send(appRefs)
+        .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .given((model) => ({ ...model, environmentSelection: "auto" }))
+        .send(NewThreadMessage.PickedBranch({ branch: "origin/main" }));
+      assert.strictEqual(s.model.environmentSelection, "auto");
+      s.send(NewThreadMessage.PickedBranch({ branch: "main" }));
+      assert.strictEqual(s.model.environmentSelection, "manual");
+    }),
+  );
+
   it.effect("a branch checked out in another worktree moves the draft into it", () =>
     Effect.gen(function* () {
       const s = yield* worktreeStory();
