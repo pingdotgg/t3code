@@ -135,6 +135,7 @@ import {
   Settings,
   Toast,
 } from "../../ui/index.ts";
+import { Shortcut as CommandShortcut } from "../../ui/Command.ts";
 import { agentsResult } from "./agentsResult.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
@@ -956,14 +957,7 @@ const AddEnvironmentDialog = (
                           : h.span
                               .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
                               .children(address),
-                        shortcut === null
-                          ? null
-                          : h.kbd
-                              .attr("data-slot", "command-shortcut")
-                              .class(
-                                "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
-                              )
-                              .children(shortcut),
+                        shortcut === null ? null : CommandShortcut(h, shortcut),
                       );
                   }),
                 ),

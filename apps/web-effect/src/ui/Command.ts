@@ -4,6 +4,7 @@ import { Autocomplete as KitAutocomplete, AutocompleteEvents } from "effect/ui/k
 
 import { Icons } from "../components/Icons.ts";
 import { mergeClasses } from "./internal.ts";
+import { Kbd, KbdGroup } from "./Kbd.ts";
 
 // apps/web's command.tsx `Command` (no dialog): ui-kit's `Autocomplete` drawn inline and always
 // open, the first item highlighted, Enter or a press picking. Rows draw their own content, so an
@@ -107,3 +108,17 @@ export const Item = <M>(
       ),
     value: options.value,
   });
+
+/** apps/web's CommandShortcut: "Ctrl+Shift+N" and "⌘⇧N" draw one key cap each. */
+export const Shortcut = <M>(h: Html.H<M>, label: string) =>
+  KbdGroup(h)
+    .attr("data-slot", "command-shortcut")
+    .class("ms-auto shrink-0")
+    .children(
+      // A trailing "+" is the plus key itself.
+      label.split(/\+(?!$)|(?<=[⌃⌥⇧⌘])/).map((key, index, keys) =>
+        Kbd(h)
+          .key(index === keys.length - 1 ? "key" : `${index}:${key}`)
+          .children(key),
+      ),
+    );

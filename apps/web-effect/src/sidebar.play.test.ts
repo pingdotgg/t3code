@@ -231,6 +231,23 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("palette shortcuts draw one key cap per key, as apps/web (#53134)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+    yield* play.press("k", mod);
+    // thread.settle is Mod+Shift+S: three caps, "Ctrl" "Shift" "S" or "⇧" "⌘" "S".
+    yield* play
+      .expect(
+        Locator.inside(
+          HtmlLocator.role("option", { name: "Settle thread" }),
+          Locator.attr("data-slot", "kbd"),
+        ),
+      )
+      .toHaveCount(3);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("snoozes for a custom duration through the dialog the thread menu shares", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

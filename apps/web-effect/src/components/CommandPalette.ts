@@ -118,6 +118,7 @@ import {
   Toast,
   Button,
 } from "../ui/index.ts";
+import { Shortcut as CommandShortcut } from "../ui/Command.ts";
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import {
   CONTENT_SEARCH_WINDOW,
@@ -2141,13 +2142,7 @@ function PaletteRow(
           .children(
             Badge(h, { variant: "warning", size: "sm" }).children(options.m(msg("Setup Required"))),
           ),
-      item.shortcut !== undefined &&
-        h.kbd
-          .attr("data-slot", "command-shortcut")
-          .class(
-            "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
-          )
-          .children(item.shortcut),
+      item.shortcut !== undefined && CommandShortcut(h, item.shortcut),
       item.action._tag === "Submenu" &&
         LucideIcon(h, ChevronRight, { size: 16 }).attr(
           "class",
