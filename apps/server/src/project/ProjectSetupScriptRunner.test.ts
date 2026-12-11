@@ -202,6 +202,16 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
+  it.effect("pastes a one-line command so line-editor plugins cannot edit it", () =>
+    Effect.gen(function* () {
+      const { writes, emit } = yield* setup({ command: "skillshare sync -p" });
+      yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+      const submitted = yield* Queue.take(writes);
+      expect(submitted).toContain("skillshare sync -p");
+      expect(submitted.startsWith("\x1b[200~")).toBe(true);
+    }),
+  );
+
   it.effect("skips the setup command if permission changes while the shell starts", () =>
     Effect.gen(function* () {
       let permitted = true;
