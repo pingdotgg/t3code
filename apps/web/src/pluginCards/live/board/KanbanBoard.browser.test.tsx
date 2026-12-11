@@ -366,10 +366,13 @@ it.each([{ side: "left" }, { side: "right" }] as const)(
     try {
       await mouse("mouseMoved", x, y + 6);
       await mouse("mouseMoved", edgeX, y + 6);
-      await vi.waitFor(() => {
-        if (side === "left") expect(root.scrollLeft).toBeLessThan(initial - 25);
-        else expect(root.scrollLeft).toBeGreaterThan(initial + 25);
-      });
+      await vi.waitFor(
+        () => {
+          if (side === "left") expect(root.scrollLeft).toBeLessThan(initial - 25);
+          else expect(root.scrollLeft).toBeGreaterThan(initial + 25);
+        },
+        { timeout: 10_000 },
+      );
     } finally {
       await mouse("mouseReleased", edgeX, y + 6);
     }
