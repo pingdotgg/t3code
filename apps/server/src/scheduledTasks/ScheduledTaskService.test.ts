@@ -1107,7 +1107,7 @@ it.effect("checks a task's destination thread only when the destination changes"
 
 it.effect("a task paused while the scheduler checks for a queued run does not start", () =>
   Effect.gen(function* () {
-    const dueWork = yield* Ref.make<Effect.Effect<void, unknown> | null>(null);
+    const dueWork = yield* Ref.make<Effect.Effect<void> | null>(null);
     const lookupStarted = yield* Deferred.make<void>();
     const releaseLookup = yield* Deferred.make<void>();
     const sends = yield* Ref.make(0);
@@ -1133,9 +1133,13 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
           }),
           NodeCrypto.layer,
           Layer.succeed(Scheduler.Scheduler, {
-            register: (name, work) =>
+            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
               name === "scheduled-tasks"
-                ? Ref.set(dueWork, work as Effect.Effect<void, unknown>)
+                ? Effect.context<R>().pipe(
+                    Effect.flatMap((context) =>
+                      Ref.set(dueWork, work.pipe(Effect.orDie, Effect.provideContext(context))),
+                    ),
+                  )
                 : Effect.void,
           }),
         ),
