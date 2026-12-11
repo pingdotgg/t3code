@@ -16,13 +16,14 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentServerConfigsAtom } from "../../state/threadList.ts";
+import { environmentServerConfigsAtom, useHostDeadlinePassed } from "../../state/threadList.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { useStopGuestSharing } from "./ThreadGuestShareBar.tsx";
 
 const PENDING_MESSAGES_NOTICE = msg(
   "Send or dismiss pending guest messages in the thread before creating a new link.",
@@ -72,7 +73,8 @@ export function ThreadGuestShareScreen() {
   );
   const threadLoadError = useAtomValue(environmentThreadDetails.errorAtom(threadRef));
   const guestShare = thread?.projection.thread.guestShare ?? null;
-  const shareExpired = useDeadlinePassed(
+  const shareExpired = useHostDeadlinePassed(
+    environmentId,
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
@@ -80,6 +82,12 @@ export function ThreadGuestShareScreen() {
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  // The thread may not have the new link yet, so a stop clears the shown link itself.
+  const {
+    stopSharing,
+    disabled: stopSharingDisabled,
+    stopping,
+  } = useStopGuestSharing(threadRef, () => setState({ status: "idle" }));
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
   const copied = copiedAt !== null && !copyEnded;
@@ -87,6 +95,8 @@ export function ThreadGuestShareScreen() {
   const threadLoaded = thread !== null;
 
   const create = async () => {
+    // A stop still on its way would end the new link.
+    if (stopping) return;
     if (hasPendingMessages) {
       void showAlert(m(msg("Guest messages are waiting")), m(PENDING_MESSAGES_NOTICE));
       return;
@@ -113,7 +123,8 @@ export function ThreadGuestShareScreen() {
     });
   };
 
-  const createdExpired = useDeadlinePassed(
+  const createdExpired = useHostDeadlinePassed(
+    environmentId,
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
   // A link stays shown until the thread moves on past it, or a guest redeems it.
@@ -238,11 +249,21 @@ export function ThreadGuestShareScreen() {
               }
               tone="primary"
               fullWidth
-              disabled={creating || !canCreate || !threadLoaded || hasPendingMessages}
+              disabled={creating || !canCreate || !threadLoaded || hasPendingMessages || stopping}
               onPress={() => void create()}
             />
           </>
         )}
+        {guestShare !== null || createdLink !== null ? (
+          <Button
+            key="stop"
+            label={m(msg("Stop sharing"))}
+            tone="danger"
+            fullWidth
+            disabled={creating || stopSharingDisabled}
+            onPress={() => void stopSharing()}
+          />
+        ) : null}
       </ScrollPage>
     </View>
   );

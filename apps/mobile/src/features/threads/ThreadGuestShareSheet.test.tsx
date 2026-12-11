@@ -46,6 +46,7 @@ vi.mock("../../state/threads", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => created.command }));
 vi.mock("./ThreadGuestShareBar", () => ({
+  useStopGuestSharing: () => ({ stopSharing: () => {}, disabled: false, stopping: false }),
   useThreadGuestShare: () =>
     created.share !== undefined
       ? created.share
@@ -117,6 +118,7 @@ it.each(["expired", "stopped", "redeemed"] as const)(
       await act(renderSheet);
       await act(async () => container.querySelector("button")!.click());
       expect(container.textContent).toContain(url);
+      expect(container.textContent).toContain("Stop sharing");
       created.share = share;
       created.updatedAt = share.createdAt;
       await act(renderSheet);

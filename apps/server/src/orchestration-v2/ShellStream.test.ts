@@ -179,7 +179,8 @@ describe("omitIdleSubagentShells", () => {
       ...overrides,
     });
 
-  it("drops idle children and dormant chains but keeps live ones and the chains above them", () => {
+  it("drops idle children and dormant chains but keeps live or shared ones and the chains above them", () => {
+    const now = DateTime.makeUnsafe("2027-01-01T00:00:00.000Z");
     const threads = [
       row("root", null),
       row("idle", "root"),
@@ -201,8 +202,18 @@ describe("omitIdleSubagentShells", () => {
       // Nothing below it is live, so the whole chain waits for a wake to send it.
       row("dormant", "root"),
       row("dormant-child", "dormant"),
+      // Idle, but Settings lists a shared thread so its owner can stop sharing.
+      row("shared-parent", "root"),
+      row("shared", "shared-parent", {
+        guestLink: { expiresAt: "2027-01-01T00:00:00.001Z", guestName: null },
+      }),
+      // A link is expired at its expiry time, and an expired link keeps no chain.
+      row("expired-parent", "root"),
+      row("expired", "expired-parent", {
+        guestLink: { expiresAt: DateTime.formatIso(now), guestName: "Sam" },
+      }),
     ];
-    expect(omitIdleSubagentShells(threads).map((thread) => thread.id)).toEqual([
+    expect(omitIdleSubagentShells(threads, now).map((thread) => thread.id)).toEqual([
       "root",
       "running",
       "queued",
@@ -210,6 +221,8 @@ describe("omitIdleSubagentShells", () => {
       "background",
       "middle",
       "grandchild",
+      "shared-parent",
+      "shared",
     ]);
   });
 });
@@ -393,9 +406,17 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
-  it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
+  it("keeps older rows that are shared, snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,
+      row("shared", 30, {
+        guestLink: {
+          expiresAt: DateTime.formatIso(DateTime.add(now, { milliseconds: 1 })),
+          guestName: null,
+        },
+      }),
+      // A link is expired at its expiry time. The thread still has it, but it keeps no row.
+      row("expired", 30, { guestLink: { expiresAt: DateTime.formatIso(now), guestName: "Sam" } }),
       row("snoozed", 30, { snoozedUntil: DateTime.makeUnsafe(101 * DAY) }),
       row("woke", 30, { snoozedUntil: DateTime.makeUnsafe(99 * DAY) }),
       row("running", 30, { activityRunStatus: "running" }),
@@ -423,6 +444,7 @@ describe("omitOlderSettledShells", () => {
     ];
     const result = omit(threads);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
+      "shared",
       "snoozed",
       "running",
       "parent",
@@ -430,7 +452,7 @@ describe("omitOlderSettledShells", () => {
       "side-chat-parent",
       "side-chat",
     ]);
-    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 7 }]);
   });
 });
 

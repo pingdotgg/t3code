@@ -28,6 +28,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import { SHELL_CACHE_ROWS_REVISION } from "../platform/orchestrationCache.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -637,6 +638,7 @@ describe("environment shell cold start", () => {
     databaseMigration: null,
     omitIdleSubagents: false,
     omitOlderSettled: false,
+    rowsRevision: SHELL_CACHE_ROWS_REVISION,
   };
   const RECENT_ORIGIN = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
 
@@ -828,6 +830,12 @@ describe("environment shell cold start", () => {
   it.effect.each([
     { label: "a recent matching origin", origin: RECENT_ORIGIN, resumes: true },
     { label: "no origin", origin: undefined, resumes: false },
+    {
+      // Saved by a client that dropped row fields this one reads, such as `guestLink`.
+      label: "a recent origin from an older client",
+      origin: (({ rowsRevision: _older, ...older }) => older)(RECENT_ORIGIN),
+      resumes: false,
+    },
     {
       label: "another migration",
       origin: { ...RECENT_ORIGIN, databaseMigration: 70 },

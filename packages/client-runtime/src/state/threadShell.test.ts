@@ -10,8 +10,9 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import { recordServerClock } from "../clock.ts";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -151,6 +152,68 @@ describe("v2 thread shell lists", () => {
     dispose();
     registry.dispose();
   });
+
+  // The host sets the expiry on its own clock, which this device may run ahead of or behind.
+  it.each([
+    { device: "agrees with", hostAheadMs: 0 },
+    { device: "runs a minute ahead of", hostAheadMs: -60_000 },
+    { device: "runs a minute behind", hostAheadMs: 60_000 },
+  ])(
+    "lists a shared thread in Settings until its guest link expires on a host this device $device",
+    ({ hostAheadMs }) => {
+      const nowMs = Date.parse("2026-06-20T00:00:00.000Z");
+      const deviceNowMs = nowMs - hostAheadMs;
+      vi.useFakeTimers({ now: deviceNowMs });
+      try {
+        const { registry, threads, snapshotAtom } = makeHarness();
+        const shared = (id: string, expiresInMs: number) => ({
+          ...v2ThreadShell,
+          id: ThreadId.make(id),
+          guestLink: {
+            expiresAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + expiresInMs)),
+            guestName: null,
+          },
+        });
+        registry.set(snapshotAtom(environmentId), {
+          ...v2ShellSnapshot,
+          // A cached or loaded row keeps its expired link, which the thread still shows.
+          threads: [
+            v2ThreadShell,
+            shared("expired", 0),
+            shared("soon", 1_000),
+            shared("later", 5_000),
+          ],
+        });
+        const atom = threads.guestSharedThreadShellsAtom(environmentId);
+        const listed = () => registry.get(atom).map((thread) => thread.id);
+        const dispose = registry.mount(atom);
+        // Cached rows show before the connection measures the host's clock.
+        recordServerClock(environmentId, {
+          serverTimeMs: nowMs,
+          requestedAtMs: deviceNowMs,
+          receivedAtMs: deviceNowMs,
+        });
+        expect(listed()).toEqual(["soon", "later"]);
+        vi.advanceTimersByTime(999);
+        expect(listed()).toEqual(["soon", "later"]);
+        vi.advanceTimersByTime(1);
+        expect(listed()).toEqual(["later"]);
+        dispose();
+        // The registry releases an unobserved list on its next tick, and the later link's timer
+        // goes with it.
+        vi.advanceTimersByTime(1);
+        expect(vi.getTimerCount()).toBe(0);
+        registry.dispose();
+      } finally {
+        recordServerClock(environmentId, {
+          serverTimeMs: undefined,
+          requestedAtMs: 0,
+          receivedAtMs: 0,
+        });
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("preserves ordered reference arrays when a middle thread changes", () => {
     const { registry, threads, snapshotAtom } = makeHarness();

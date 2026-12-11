@@ -3,6 +3,7 @@ import {
   isIntermediateCheckpointBaseline,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
+  guestShareSummary,
   pendingGuestMessageCount,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -627,6 +628,8 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly mayBeLive: boolean;
   /** Whether it delegated a task to a linked environment, whose clients nest that task under it. */
   readonly hasRemoteTasks: boolean;
+  /** Whether it has an unexpired guest link, which Settings lists so the owner can stop sharing. */
+  readonly hasGuestShare: boolean;
 }
 
 /** What thread listings filter and order an active thread by, without building its shell. */
@@ -2222,6 +2225,7 @@ export function threadShellFromProjection(
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
+    guestLink: guestShareSummary(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -2549,6 +2553,7 @@ function shellFromState(input: {
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
+    guestLink: guestShareSummary(input.state.thread.guestShare),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
@@ -11900,6 +11905,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     }, Effect.mapError(shellSnapshotReadError));
 
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -11917,6 +11923,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly snoozed_until: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
+        readonly has_guest_share: number;
       }>`
         SELECT
           t.thread_id,
@@ -11944,7 +11951,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE subagent.origin = 'app_owned'
               AND subagent.child_thread_id IS NULL
               AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
-          ) AS has_remote_tasks
+          ) AS has_remote_tasks,
+          -- One list for the whole read: a range of migration 135's partial index, which is
+          -- ordered by expiry, so expired links cost nothing. GuestShareService writes expiresAt
+          -- with DateTime.formatIso, so the strings order like the times.
+          t.thread_id IN (
+            SELECT shared.thread_id FROM orchestration_v2_projection_threads shared
+            WHERE CASE WHEN json_valid(shared.payload_json) THEN json_extract(shared.payload_json, '$.guestShare.expiresAt') END > ${now}
+          ) AS has_guest_share
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
@@ -11973,6 +11987,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
+        hasGuestShare: row.has_guest_share === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

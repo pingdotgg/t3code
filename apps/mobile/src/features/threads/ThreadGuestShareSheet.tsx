@@ -19,13 +19,13 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useHostDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useThreadGuestShare } from "./ThreadGuestShareBar";
+import { useStopGuestSharing, useThreadGuestShare } from "./ThreadGuestShareBar";
 
 const TITLE = msg("Share with guest");
 const COPY_FEEDBACK_DURATION_MS = 1200;
@@ -52,7 +52,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     [environmentId, threadId],
   );
   const guestShare = useThreadGuestShare(threadRef);
-  const shareExpired = useDeadlinePassed(
+  const shareExpired = useHostDeadlinePassed(
+    environmentId,
     guestShare === null ? null : Date.parse(guestShare.expiresAt),
   );
   const activeShare = shareExpired ? null : guestShare;
@@ -72,6 +73,12 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     reportFailure: false,
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  // The thread may not have the new link yet, so a stop clears the shown link itself.
+  const {
+    stopSharing,
+    disabled: stopSharingDisabled,
+    stopping,
+  } = useStopGuestSharing(threadRef, () => setState({ status: "idle" }));
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
@@ -83,6 +90,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   usePreventRemove(creating, () => {});
 
   const create = async () => {
+    // A stop still on its way would end the new link.
+    if (stopping) return;
     if (hasPendingMessages) {
       Dialog.alert(gt`Guest messages are waiting`, m(PENDING_MESSAGES_NOTICE));
       return;
@@ -120,7 +129,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     });
   };
 
-  const createdShareExpired = useDeadlinePassed(
+  const createdShareExpired = useHostDeadlinePassed(
+    environmentId,
     state.status === "created" ? Date.parse(state.share.expiresAt) : null,
   );
   const createdLink =
@@ -231,11 +241,20 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             tone="primary"
             fullWidth
             loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
+            disabled={!canCreate || !threadLoaded || hasPendingMessages || stopping}
             onPress={() => void create()}
           />
         </>
       )}
+      {guestShare !== null || createdLink !== null ? (
+        <Button
+          label={gt`Stop sharing`}
+          tone="danger"
+          fullWidth
+          disabled={creating || stopSharingDisabled}
+          onPress={stopSharing}
+        />
+      ) : null}
     </ScrollView>
   );
 
