@@ -144,6 +144,7 @@ const eligibleWith = (
   memo: Map<string, Trace>,
 ): boolean => {
   if (property.deletedAtMs !== null || !TYPES.has(property.type)) return false;
+  if (property.type === "agent_button") return false;
   if (property.type === "relation") {
     const target = relationTarget(property);
     return target !== undefined && inTree(target);

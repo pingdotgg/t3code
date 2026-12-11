@@ -94,6 +94,7 @@ describe("eligible", () => {
     prop("title", "title"),
     prop("text", "text"),
     prop("gone", "text", { deletedAtMs: 1 }),
+    prop("button", "agent_button"),
     prop("near", "relation", { target: "near" }),
     prop("far", "relation", { target: "far" }),
     prop("roll", "rollup", { computed: computed("rollup", { related: ["far"], own: ["far"] }) }),
@@ -115,9 +116,10 @@ describe("eligible", () => {
   it("accepts stored types and computed values that read only shared sources", () => {
     for (const id of ["title", "text", "near", "okRoll", "plain"]) assert.isTrue(check(id), id);
   });
-  it("refuses deleted properties, outside relations and untrusted computed values", () => {
+  it("refuses deleted properties, Run agent buttons, outside relations and untrusted computed values", () => {
     for (const id of [
       "gone",
+      "button",
       "far",
       "roll",
       "clock",

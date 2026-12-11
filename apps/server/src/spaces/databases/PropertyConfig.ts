@@ -11,6 +11,7 @@ const relation = strictOption(C.SpaceKnownPropertyConfig.relation);
 const rollup = strictOption(C.SpaceKnownPropertyConfig.rollup);
 const formula = strictOption(C.SpaceKnownPropertyConfig.formula);
 const uniqueId = strictOption(C.SpaceKnownPropertyConfig.unique_id);
+const agentButton = strictOption(C.SpaceKnownPropertyConfig.agent_button);
 
 const plain = new Set<C.SpacePropertyType>([
   "title",
@@ -59,7 +60,9 @@ export const normalizeConfig = Effect.fn("SpacesDatabases.normalizeConfig")(func
         actual: byteLength(decoded.expression),
         maximum: databaseLimits.maxFormulaBytes,
       });
-  } else decoded = uniqueId(value);
+  } else if (type === "agent_button")
+    decoded = agentButton(Object.keys(value).length ? value : { prompt: "" });
+  else decoded = uniqueId(value);
   if (decoded === undefined) return yield* bad();
   return decoded;
 });

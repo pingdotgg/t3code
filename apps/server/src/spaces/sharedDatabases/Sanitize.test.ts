@@ -4,7 +4,7 @@ import * as C from "@t2code/contracts/spaces";
 import type { Json } from "../databases/Json.ts";
 import type { Property, Snapshot } from "../databases/SchemaStore.ts";
 import type { DataSourceRecord } from "../databases/Types.ts";
-import { type OptionLedger, sanitizeRow } from "./Sanitize.ts";
+import { type OptionLedger, sanitizeProperty, sanitizeRow } from "./Sanitize.ts";
 
 const source: DataSourceRecord = {
   data_source_id: C.SpaceDataSourceId.make("here"),
@@ -88,4 +88,14 @@ it("keeps only http(s) files with a name and drops every other key", () => {
 it("answers an empty list for a files cell that is not a list", () => {
   assert.isUndefined(filesOf({ name: "ok", url: "https://ok.example" }));
   assert.deepEqual(filesOf([]), []);
+});
+
+it("never carries a Run agent button prompt in a property", () => {
+  const button: Property = {
+    ...files,
+    id: "run0001",
+    type: "agent_button",
+    config: { prompt: "PRIVATE-PROMPT", label: "Go" },
+  };
+  assert.deepEqual(sanitizeProperty(button).config, {});
 });

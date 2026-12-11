@@ -134,6 +134,33 @@ it.effect("keeps hidden and deleted properties out of every answer", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("never shows a Run agent button or its prompt on a link", () =>
+  Effect.gen(function* () {
+    const f = yield* sharedDatabase();
+    const button = C.SpacePropertyId.make("runbtn01");
+    yield* f.kit.schema(f.dataSourceId, [
+      {
+        op: "addProperty",
+        property: {
+          id: button,
+          name: "Run button",
+          type: "agent_button",
+          config: { prompt: "PRIVATE-PROMPT" },
+        },
+      },
+    ]);
+    yield* f.updateView(f.viewId, { properties: { set: { [button]: { visible: true } } } });
+    const answers = [
+      yield* f.shares.database(f.token, undefined, f.blockId),
+      yield* f.shares.databaseQuery(f.token, f.request()),
+      yield* f.shares.databaseRow(f.token, f.request({ rowId: f.rowIds[0]! })),
+    ];
+    for (const answer of answers)
+      for (const hidden of ["PRIVATE-PROMPT", "runbtn01", "Run button", "agent_button"])
+        assert.notInclude(json(answer), hidden);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("never serves trashed rows or template rows", () =>
   Effect.gen(function* () {
     const f = yield* sharedDatabase();
