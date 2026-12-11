@@ -17,7 +17,6 @@ import {
 
 const MAX_HIGHLIGHTS_PER_LINE = 20;
 const MAX_HIGHLIGHTED_LINE_CHARS = 1_000;
-const MAX_CASE_DETECT_SAMPLE_LINES = 100;
 const PROGRESSIVE_RESULTS_THRESHOLD = 150;
 const INITIAL_VISIBLE_ROWS = 150;
 const ROWS_PER_REVEAL = 100;
@@ -56,19 +55,15 @@ function patternMatcher(
   try {
     const caseSensitive = compilePattern(pattern, "g");
     const ignoreCase = compilePattern(pattern, "gi");
-    let sampled = 0;
     for (const group of visibleGroups) {
       for (const result of group.lines) {
         const text = result.preview?.trim() ?? "";
-        if (text.length === 0 || text.length > MAX_HIGHLIGHTED_LINE_CHARS) continue;
         if (
           matchRanges(text, caseSensitive).length === 0 &&
           matchRanges(text, ignoreCase).length > 0
         ) {
           return ignoreCase;
         }
-        sampled += 1;
-        if (sampled >= MAX_CASE_DETECT_SAMPLE_LINES) return caseSensitive;
       }
     }
     return caseSensitive;
