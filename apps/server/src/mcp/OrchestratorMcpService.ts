@@ -355,6 +355,51 @@ const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent
 const LISTED_MODEL_LIMIT = 8;
 
 /**
+ * A thread created with no model starts like one the user starts: on the new-thread default,
+ * when it runs on that default's instance and the instance still lists the model.
+ */
+function withNewThreadDefault(
+  target: OrchestratorMcpTarget | undefined,
+  selection: ModelSelection | null,
+  providers: ReadonlyArray<ServerProvider>,
+): OrchestratorMcpTarget | undefined {
+  if (
+    selection === null ||
+    target?.model !== undefined ||
+    target?.driverKind !== undefined ||
+    target?.environmentId !== undefined ||
+    (target?.providerInstanceId !== undefined &&
+      target.providerInstanceId !== selection.instanceId) ||
+    !providers.some(
+      (provider) =>
+        provider.instanceId === selection.instanceId &&
+        provider.models.some((model) => model.slug === selection.model),
+    )
+  ) {
+    return target;
+  }
+  const requested = target?.options;
+  const options =
+    requested !== undefined && requested.length === 0
+      ? []
+      : [
+          ...new Map(
+            [...(selection.options ?? []), ...(requested ?? [])].map((option) => [
+              option.id,
+              option,
+            ]),
+          ).values(),
+        ];
+  return {
+    ...target,
+    providerInstanceId: selection.instanceId,
+    model: selection.model,
+    // An empty list clears inherited options, so pass one only when it carries values or the caller cleared them.
+    ...(options.length > 0 || requested?.length === 0 ? { options } : {}),
+  };
+}
+
+/**
  * Lists visible models, keeping pinned models and limiting large catalogs by default.
  * Whole provider words select the provider; partial words filter models when any match.
  */
@@ -1533,6 +1578,19 @@ const make = Effect.gen(function* () {
       );
     return selection;
   });
+  /** The model a thread the user starts in this project gets: the project default, else the global one. */
+  const newThreadDefaultSelection = Effect.fn("OrchestratorMcpService.newThreadDefaultSelection")(
+    function* (projectId: ProjectId) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const project = yield* projects.getById(projectId).pipe(
+        Effect.map(Option.getOrNull),
+        Effect.orElseSucceed(() => null),
+      );
+      return resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection;
+    },
+  );
   const secretRequests = yield* SecretRequests.SecretRequests;
 
   const requireCapability = (scope: McpInvocationScope) =>
@@ -3581,6 +3639,7 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        const projectDefault = yield* newThreadDefaultSelection(parent.thread.projectId);
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3602,15 +3661,16 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              const requestTarget =
+                committedThread === null
+                  ? request.target
+                  : {
+                      ...request.target,
+                      providerInstanceId: committedThread.modelSelection.instanceId,
+                    };
               const target = yield* resolveTargetRechecking({
                 parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
+                target: withNewThreadDefault(requestTarget, projectDefault, providers),
                 providers,
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,

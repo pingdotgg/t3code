@@ -2888,6 +2888,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             assert.equal(projection.thread.title, titleCase.expected);
           }
 
+          // A thread created with no model starts on the new-thread default, not the caller's model.
+          yield* settings.updateSettings({
+            defaultModelSelection: { instanceId: altInstanceId, model: "gpt-5.5" },
+          });
+          const defaulted = yield* service.createThreads(scope, {
+            threads: [{ prompt: "Start on the default." }],
+            clientRequestId: "new-thread-default",
+          });
+          assert.equal(defaulted.threads[0]?.providerInstanceId, altInstanceId);
+          assert.equal(defaulted.threads[0]?.model, "gpt-5.5");
+
           yield* settings.updateSettings({
             projectSettingsOverrides: {
               [projectId]: {
