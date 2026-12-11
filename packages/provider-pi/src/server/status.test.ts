@@ -186,6 +186,21 @@ const BROKEN_ADVISORY = {
 } as const;
 
 describe("PiProvider", () => {
+  it.effect("shows why `pi --version` failed", () =>
+    Effect.gen(function* () {
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          processHandle({ stderr: "The system cannot find the path specified.\r\n", exitCode: 1 }),
+        ),
+      );
+      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.equal(snapshot.status, "error");
+      assert.include(snapshot.message ?? "", "The system cannot find the path specified.");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("reports a version the policy rates broken as an error", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkPiProviderStatus(settings, undefined, undefined, () =>
