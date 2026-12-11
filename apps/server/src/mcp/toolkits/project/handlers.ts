@@ -229,6 +229,7 @@ const withSavedProjectSettings = Effect.gen(function* () {
           ? resolved.settings.defaultModelSelection
           : null,
       scripts: resolveProjectScripts(settings, project),
+      autoPull: resolved.settings.defaultAutoPull,
     };
   };
 });
