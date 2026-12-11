@@ -2597,6 +2597,86 @@ it.effect("SQL projection keeps background thread updates out of updatedAt", () 
   backgroundThreadUpdatesKeepTimestamp.pipe(Effect.provide(layerTest)),
 );
 
+it.effect("stopping a settled thread's idle provider session keeps its updatedAt", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const createdAt = DateTime.makeUnsafe("2026-10-11T00:00:00.000Z");
+    const settledAt = DateTime.add(createdAt, { minutes: 30 });
+    const restartedAt = DateTime.add(createdAt, { days: 60 });
+    const threadId = ThreadId.make("thread:settled-session-stop");
+    const thread = {
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      id: threadId,
+      projectId: ProjectId.make("project:settled-session-stop"),
+      title: "Settled",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt,
+      updatedAt: createdAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:created"),
+      type: "thread.created",
+      threadId,
+      occurredAt: createdAt,
+      payload: thread,
+    });
+    const session = {
+      id: ProviderSessionId.make("session:settled-session-stop"),
+      driver,
+      providerInstanceId,
+      status: "ready" as const,
+      cwd: "/workspace",
+      model: modelSelection.model,
+      capabilities: CodexProviderCapabilitiesV2,
+      createdAt,
+      updatedAt: createdAt,
+      lastError: null,
+    };
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:attached"),
+      type: "provider-session.attached",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: createdAt,
+      payload: session,
+    });
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:settled"),
+      type: "thread.settled",
+      threadId,
+      occurredAt: settledAt,
+      payload: { ...thread, updatedAt: settledAt, settledAt },
+    });
+    // Runtime recovery on server restart stops every session left open.
+    yield* store.apply({
+      id: EventId.make("event:settled-session-stop:stopped"),
+      type: "provider-session.updated",
+      threadId,
+      occurredAt: restartedAt,
+      payload: { ...session, status: "stopped", updatedAt: restartedAt },
+    });
+    const projection = yield* store.getThreadProjection(threadId);
+    const listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
+    assert.deepEqual(projection.thread.updatedAt, settledAt);
+    assert.deepEqual(listed?.updatedAt, settledAt);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const runlessNativeSubagentNeedsRecovery = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = yield* addRolledBackRecoveryCandidate("runless-native-recovery");
@@ -3042,6 +3122,8 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     });
     yield* createThread({ name: "cased", worktreePath: worktreePath.toUpperCase() });
     yield* createThread({ name: "windows", worktreePath: "C:\\Répo\\WT" });
+    yield* createThread({ name: "nested", worktreePath: `${worktreePath}/nested` });
+    yield* createThread({ name: "sibling", worktreePath: `${worktreePath}-2` });
 
     const family = (threadId: ThreadId) =>
       store
@@ -3063,6 +3145,13 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       onWorktree.threads.map((thread) => thread.id),
       [id("root"), id("child"), id("other-child"), id("aliased-child")],
     );
+    const insideWorktree = yield* store
+      .getShellSnapshot({ location: "active", worktreePath, insideWorktreePath: true })
+      .pipe(Effect.withTracer(tracer));
+    assert.sameMembers(
+      insideWorktree.threads.map((thread) => thread.id),
+      [id("root"), id("child"), id("other-child"), id("aliased-child"), id("nested")],
+    );
     const onWindowsWorktree = yield* store
       .getShellSnapshot({ location: "active", worktreePath: "c:/Répo/wt/" })
       .pipe(Effect.withTracer(tracer));
@@ -3075,7 +3164,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     const threadQueries = statements.filter((statement) =>
       statement.includes("AS latest_run_stop_requested"),
     );
-    assert.lengthOf(threadQueries, 2);
+    assert.lengthOf(threadQueries, 3);
     for (const threadQuery of threadQueries) {
       const threadPlan = (yield* sql.unsafe<{ readonly detail: string }>(
         `EXPLAIN QUERY PLAN ${threadQuery}`,
@@ -5255,6 +5344,75 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId}
       `;
       yield* setNewestTurnType("user_message");
+      // Turn-fold candidate discovery must seek ordinal >= workStart, not walk the whole thread.
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'user_message',
+          payload_json = json_set(
+            payload_json,
+            '$.type', 'user_message',
+            '$.createdBy', 'user',
+            '$.creationSource', 'web',
+            '$.inputIntent', 'turn_start',
+            '$.messageId', turn_item_id,
+            '$.text', 'Turn ' || ordinal,
+            '$.attachments', json('[]')
+          )
+        WHERE thread_id = ${threadId} AND ordinal IN (800, 900)
+      `;
+      const turnFoldStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      yield* projectionStore
+        .getThreadSnapshotWindow(threadId, {
+          rowLimit: sqlPageLimit,
+          userTurnLimit: 1,
+          deferWork: "turn",
+        })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            turnFoldStatements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
+      {
+        const candidateQuery = turnFoldStatements.find(([query]) =>
+          query.includes("candidate_runs AS"),
+        );
+        assert.isDefined(candidateQuery);
+        const turnFoldPath = "file:/thread-window-turn-fold-steps?vfs=memdb";
+        using copy = new NodeSqlite.DatabaseSync(turnFoldPath);
+        yield* sql`VACUUM INTO ${turnFoldPath}`;
+        const [query, params] = candidateQuery!;
+        // No ANALYZE: startup deletes sqlite_stat1, and only the stat-less plan walked every row.
+        const plan = copy
+          .prepare(`EXPLAIN QUERY PLAN ${query}`)
+          .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
+          .map((row) => String(row.detail));
+        assert.isTrue(
+          plan.some((detail) => detail.includes("turn_items_thread_ordinal_idx")),
+          plan.join("\n"),
+        );
+        const candidateSteps = () => {
+          const statement = copy.prepare(query);
+          statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          return statement.stat("vmStep");
+        };
+        const fullSteps = candidateSteps();
+        assert.isAbove(fullSteps, 0);
+        copy.exec(
+          "DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal BETWEEN 2 AND 799",
+        );
+        assert.isAtMost(fullSteps, candidateSteps() * 1.1);
+      }
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items
+        SET type = 'command_execution',
+          payload_json = json_remove(
+            json_set(payload_json, '$.type', 'command_execution'),
+            '$.inputIntent',
+            '$.createdBy'
+          )
+        WHERE thread_id = ${threadId} AND ordinal IN (800, 900)
+      `;
 
       const tiedIds = [
         TurnItemId.make("turn-item:bounded-sql-history:tie:b"),

@@ -88,6 +88,14 @@ describe("splitMarkdown", () => {
     ]);
   });
 
+  it("keeps raw HTML after quoted display math in one chunk when math HTML blocks are on", () => {
+    const text = ["Intro", "> $$", "> x", "> $$", "<span>", "# literal", "</span>"].join("\n");
+    const split = (mathHtmlBlocks: boolean) =>
+      splitMarkdown(text, 1, { mathHtmlBlocks }).chunks.map((chunk) => chunk.text);
+    expect(split(true)).toEqual([text]);
+    expect(split(false)).toEqual(["Intro\n> $$\n> x\n> $$\n<span>", "# literal\n</span>"]);
+  });
+
   it("keeps HTML blocks and display math open across blank lines", () => {
     const text = [
       "<!--",
@@ -99,6 +107,13 @@ describe("splitMarkdown", () => {
       "",
       "Inside math",
       "$$",
+      "",
+      "\\[",
+      "",
+      "\\] stays open",
+      "",
+      "Inside bracket math",
+      "y = 2 \\]",
       "",
       "<pre>",
       "",
@@ -396,9 +411,11 @@ describe("chunked Markdown footnotes", () => {
     );
     const text = [
       "A footnote reference.[^1] Escaped \\[^1], code `[^1]`, [link](https://example.com/[^1]), HTML <?x [^1] ?><![CDATA[ [^1] ]]><!X [^1]>.",
+      `[a](/u "See [^1]") [b](/u 'See [^1]') [c](/u (See [^1])) [d](<a b> "[^1]") [e]( /u#[^1] )`,
+      "[f](https://en.wikipedia.org/wiki/Markdown_(markup)#[^1])",
       "",
       ...paragraphs.slice(0, 35).flatMap((p) => [p, ""]),
-      "Second ref[^note] and repeat[^1].",
+      'Second [ref[^note]](/u "[^1]") and repeat[^1].',
       "",
       ...paragraphs.slice(35).flatMap((p) => [p, ""]),
       "```md",
@@ -555,6 +572,16 @@ describe("chunked Markdown footnotes", () => {
       "math pipes inside link destination",
       "| [a](https://example.com/$|$) | b |\n| --- | --- |\n| y | z | [^1] |",
       ["1"],
+    ],
+    [
+      "footnote after an unclosed angle link destination",
+      "| a | b |\n| --- | --- |\n| [a](<x[^1]) | y |",
+      ["1"],
+    ],
+    [
+      "footnote after an empty angle destination with trailing characters",
+      '| a | b |\n| --- | --- |\n| [a](<>[^1]) [b](<>x "[^1]") [c](<> "[^1]") | y |',
+      ["1", "1"],
     ],
     [
       "math pipes inside autolink",
