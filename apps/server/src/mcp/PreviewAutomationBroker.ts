@@ -1,4 +1,5 @@
 import {
+  BUILTIN_BROWSER_HOST_ID,
   ExternalBrowserThreadBinding,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
@@ -97,16 +98,31 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly focusHost: (host: PreviewAutomationHostFocus) => Effect.Effect<void>;
     readonly listExternalHosts: (
       environmentId: PreviewAutomationHost["environmentId"],
-    ) => Effect.Effect<ReadonlyArray<ExternalBrowserHost & { readonly clientId: string }>>;
+    ) => Effect.Effect<
+      ReadonlyArray<
+        ExternalBrowserHost & {
+          readonly clientId: string;
+          /** False for a browser that takes no agent work, such as one that cannot open a tab. */
+          readonly canOpen: boolean;
+        }
+      >
+    >;
     readonly setExternalHostPaused: (
       host: Pick<ClientConnection, "clientId" | "connectionId">,
       paused: boolean,
     ) => Effect.Effect<void>;
-    /** The browser a thread's preview calls go to; kept across restarts. `null` unbinds. */
+    /**
+     * Where a thread's preview calls go, kept across restarts: a browser's id, or
+     * `BUILTIN_BROWSER_HOST_ID` for a thread told to stay in T3's own preview. `null` forgets
+     * the choice, which leaves the thread to the user's default.
+     */
     readonly bindThread: (threadId: ThreadId, clientId: string | null) => Effect.Effect<void>;
+    /** Forgets every thread's choice of these browsers, which can never connect again. */
+    readonly unbindHosts: (isGone: (clientId: string) => boolean) => Effect.Effect<void>;
     readonly getThreadBinding: (threadId: ThreadId) => Effect.Effect<string | null>;
+    /** Threads bound to a browser; a thread that chose the built-in preview is not listed. */
     readonly listThreadBindings: Effect.Effect<ReadonlyArray<ExternalBrowserThreadBinding>>;
-    /** The current bindings, then every change. */
+    /** The current browser bindings, then every change to them. */
     readonly threadBindingChanges: Stream.Stream<ReadonlyArray<ExternalBrowserThreadBinding>>;
     readonly respond: (
       response: PreviewAutomationResponse,
@@ -471,6 +487,21 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
   );
   const toBindingList = (current: ReadonlyMap<ThreadId, string>) =>
     Array.from(current, ([threadId, clientId]) => ({ threadId, clientId }));
+  const toBrowserBindingList = (current: ReadonlyMap<ThreadId, string>) =>
+    toBindingList(current).filter((binding) => binding.clientId !== BUILTIN_BROWSER_HOST_ID);
+  // A binding that could not be saved still holds until the server restarts.
+  const saveBindings = (next: ReadonlyMap<ThreadId, string>) =>
+    writeFileStringAtomically({
+      filePath: bindingsPath,
+      contents: `${encodeThreadBindings(toBindingList(next))}\n`,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("external browser bindings could not be saved", { cause }),
+      ),
+      Effect.as(next),
+    );
   const state = yield* SynchronizedRef.make<BrokerState>({
     clients: new Map(),
     assignments: new Map(),
@@ -602,7 +633,13 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     const { clients } = yield* SynchronizedRef.get(state);
     return Array.from(clients.values()).flatMap((host) =>
       host.external !== undefined && host.environmentId === environmentId
-        ? [{ clientId: host.clientId, ...host.external }]
+        ? [
+            {
+              clientId: host.clientId,
+              canOpen: supportsOperation(host, "open"),
+              ...host.external,
+            },
+          ]
         : [],
     );
   });
@@ -635,18 +672,16 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       const next = new Map(current);
       if (clientId === null) next.delete(threadId);
       else next.set(threadId, clientId);
-      // A binding that could not be saved still holds until the server restarts.
-      return writeFileStringAtomically({
-        filePath: bindingsPath,
-        contents: `${encodeThreadBindings(toBindingList(next))}\n`,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("external browser bindings could not be saved", { cause }),
-        ),
-        Effect.as(next),
-      );
+      return saveBindings(next);
+    });
+  });
+
+  const unbindHosts: PreviewAutomationBroker["Service"]["unbindHosts"] = Effect.fn(
+    "PreviewAutomationBroker.unbindHosts",
+  )(function* (isGone) {
+    yield* SubscriptionRef.updateEffect(bindings, (current) => {
+      const next = new Map(Array.from(current).filter(([, clientId]) => !isGone(clientId)));
+      return next.size === current.size ? Effect.succeed(current) : saveBindings(next);
     });
   });
 
@@ -887,11 +922,12 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     listExternalHosts,
     setExternalHostPaused,
     bindThread,
+    unbindHosts,
     getThreadBinding,
-    listThreadBindings: SubscriptionRef.get(bindings).pipe(Effect.map(toBindingList)),
+    listThreadBindings: SubscriptionRef.get(bindings).pipe(Effect.map(toBrowserBindingList)),
     threadBindingChanges: SubscriptionRef.changes(bindings).pipe(
       Stream.changes,
-      Stream.map(toBindingList),
+      Stream.map(toBrowserBindingList),
     ),
     respond,
     invoke,
