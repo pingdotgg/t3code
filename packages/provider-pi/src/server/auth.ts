@@ -33,6 +33,8 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
   readonly environment: NodeJS.ProcessEnv;
   readonly launchArgs: string;
   readonly home: string;
+  /** The version the status probe last read, which keys the cached `pi auth` capability. */
+  readonly version: Effect.Effect<string | null>;
   readonly onChanged: Effect.Effect<void>;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -56,6 +58,17 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
     CliLogin.runCliCommand(command, args, environment).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+  // `pi auth login` and `pi auth logout` arrived in Pi 1.5.1; `pi auth check` in 0.84.1.
+  let shellLoginProbe: { readonly version: string; readonly supported: boolean } | undefined;
+  const hasShellLogin = Effect.gen(function* () {
+    const version = yield* options.version;
+    if (version !== null && shellLoginProbe?.version === version) return shellLoginProbe.supported;
+    const help = yield* run(["auth", "--help"]);
+    if (Option.isNone(help)) return false;
+    const supported = /\bauth login\b/.test(help.value.stdout);
+    if (version !== null) shellLoginProbe = { version, supported };
+    return supported;
+  });
   const check = (provider: string) =>
     run(["auth", "check", "--provider", provider, "--json", "--no-refresh"]).pipe(
       Effect.map((result) =>
@@ -67,12 +80,26 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
     credentialBinding: { owner: "provider", key: `pi:${agentDir}` },
     runtime: Effect.succeed({ binaryPath: command, environment }),
     cwd: options.cwd,
-    methods: PI_ACCOUNT_LOGINS.map((login) => ({
-      id: login.id,
-      name: login.name,
-      description: null,
-      args: ["auth", "login", login.id],
-    })),
+    methods: hasShellLogin.pipe(
+      Effect.map((supported) =>
+        PI_ACCOUNT_LOGINS.map((login) =>
+          supported
+            ? {
+                id: login.id,
+                name: login.name,
+                description: null,
+                args: ["auth", "login", login.id],
+              }
+            : {
+                id: login.id,
+                name: login.name,
+                description: `Type /login ${login.id} in Pi, finish signing in, then type /quit.`,
+                args: ["--no-session"],
+                detectSignIn: false,
+              },
+        ),
+      ),
+    ),
     verify: (provider) =>
       check(provider).pipe(
         Effect.flatMap((result) =>
@@ -103,7 +130,17 @@ export const makePiAuth = Effect.fn("makePiAuth")(function* (options: {
                   }),
                 )
               : result.value.authType === "oauth"
-                ? run(["auth", "logout", login.id]).pipe(
+                ? Effect.filterOrFail(
+                    hasShellLogin,
+                    (supported) => supported,
+                    () =>
+                      new ProviderSetupError({
+                        instanceId: options.instanceId,
+                        operation: "logout",
+                        detail: `This Pi version cannot sign out from T3 Code. Run /logout ${login.id} in Pi, or update Pi.`,
+                      }),
+                  ).pipe(
+                    Effect.andThen(run(["auth", "logout", login.id])),
                     Effect.flatMap((output) =>
                       Option.exists(output, (output) => output.code === 0)
                         ? Effect.void

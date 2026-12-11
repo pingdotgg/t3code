@@ -279,6 +279,8 @@ export interface CliLoginMethod {
   readonly description: string | null;
   /** Arguments after the provider's binary, such as `["login"]`. */
   readonly args: ReadonlyArray<string>;
+  /** False keeps the whole sign-in in the terminal, for a CLI that stays open after it. */
+  readonly detectSignIn?: boolean;
 }
 
 /**
@@ -295,23 +297,31 @@ export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options
     Scope.Scope
   >;
   readonly cwd: string;
-  readonly methods: ReadonlyArray<CliLoginMethod>;
+  /** An effect when the methods depend on what the installed CLI supports. */
+  readonly methods: ReadonlyArray<CliLoginMethod> | Effect.Effect<ReadonlyArray<CliLoginMethod>>;
   /** Fails when the provider still reports no sign-in for the method after its command exited. */
   readonly verify: (methodId: string) => Effect.Effect<void, ProviderSetupError>;
   readonly logout: Effect.Effect<void | string, ProviderSetupError>;
 }) {
   const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
-  const methods: ReadonlyArray<ProviderAuthMethod> = options.methods.map((method) => ({
-    id: method.id,
-    name: method.name,
-    description: method.description,
-    type: "terminal",
-  }));
+  const loginMethods = Effect.isEffect(options.methods)
+    ? options.methods
+    : Effect.succeed(options.methods);
+  const methods = loginMethods.pipe(
+    Effect.map((methods) =>
+      methods.map((method): ProviderAuthMethod => ({
+        id: method.id,
+        name: method.name,
+        description: method.description,
+        type: "terminal",
+      })),
+    ),
+  );
   return yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: options.credentialBinding,
     methods: Option.isSome(pty)
-      ? Effect.succeed(methods)
+      ? methods
       : Effect.fail(
           new ProviderSetupError({
             instanceId: options.instanceId,
@@ -320,7 +330,7 @@ export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options
           }),
         ),
     authenticate: Effect.fnUntraced(function* (methodId, context) {
-      const method = options.methods.find((candidate) => candidate.id === methodId);
+      const method = (yield* loginMethods).find((candidate) => candidate.id === methodId);
       if (!method || Option.isNone(pty))
         return yield* new ProviderSetupError({
           instanceId: options.instanceId,
@@ -338,7 +348,7 @@ export const makeCliLoginAuth = Effect.fn("makeCliLoginAuth")(function* (options
           env: runtime.environment,
         },
         context,
-        detectSignIn: true,
+        detectSignIn: method.detectSignIn ?? true,
       }).pipe(Effect.scoped);
       yield* context.verifying;
       yield* options.verify(methodId);

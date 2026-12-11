@@ -48,11 +48,17 @@ const personalSkill = {
   sourceInfo: { scope: "user", path: "/home/.pi/agent/skills/personal/SKILL.md" },
 };
 
+const SHELL_LOGIN_HELP = "Usage:\n  pi auth login <provider>\n  pi auth logout <provider>\n";
+// Pi before 1.5.1 has only these auth commands.
+const CHECK_ONLY_HELP =
+  "Usage:\n  pi auth print-api-key\n  pi auth print-bearer-token\n  pi auth check\n";
+
 const makePiSpawner = Effect.fnUntraced(function* (
   discovery: {
     readonly state?: unknown;
     readonly models?: ReadonlyArray<unknown>;
     readonly authCheck?: string;
+    readonly authHelp?: string;
   } = {},
 ) {
   const pendingCommand = yield* Deferred.make<void>();
@@ -115,7 +121,13 @@ const makePiSpawner = Effect.fnUntraced(function* (
           ).pipe(Effect.asVoid);
         }),
         stdout: auth
-          ? Stream.succeed(encoder.encode(discovery.authCheck ?? ""))
+          ? Stream.succeed(
+              encoder.encode(
+                command.args[1] === "--help"
+                  ? (discovery.authHelp ?? SHELL_LOGIN_HELP)
+                  : (discovery.authCheck ?? ""),
+              ),
+            )
           : version
             ? Stream.succeed(encoder.encode("pi 1.0.2\n"))
             : Stream.fromQueue(stdout),
@@ -263,31 +275,41 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     }),
   );
 
+  const fakePty = Effect.fnUntraced(function* () {
+    const printer = yield* Deferred.make<(data: string) => void>();
+    const spawned: Array<ReadonlyArray<string>> = [];
+    const pty: PtyAdapter.PtyAdapter["Service"] = {
+      spawn: (input) =>
+        Effect.sync(() => {
+          spawned.push(input.args ?? []);
+          return {
+            pid: 123,
+            write: () => {},
+            resize: () => {},
+            kill: () => {},
+            onData: (callback) => {
+              Deferred.doneUnsafe(printer, Effect.succeed(callback));
+              return () => {};
+            },
+            onExit: () => () => {},
+          };
+        }),
+    };
+    return { pty, spawned, print: Deferred.await(printer) };
+  });
+
   it.effect("opens the authorization page, not the terms link Pi prints after it", () =>
     Effect.gen(function* () {
       const { spawner } = yield* makePiSpawner();
-      const printer = yield* Deferred.make<(data: string) => void>();
+      const { pty, spawned, print } = yield* fakePty();
       const instance = yield* create().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(PtyAdapter.PtyAdapter, {
-          spawn: () =>
-            Effect.succeed({
-              pid: 123,
-              write: () => {},
-              resize: () => {},
-              kill: () => {},
-              onData: (callback) => {
-                Deferred.doneUnsafe(printer, Effect.succeed(callback));
-                return () => {};
-              },
-              onExit: () => () => {},
-            }),
-        }),
+        Effect.provideService(PtyAdapter.PtyAdapter, pty),
       );
       const authorize =
         "https://accounts.google.com/o/oauth2/v2/auth?client_id=pi&response_type=code&code_challenge=x";
       yield* instance.auth!.start("owner", Effect.void, "google-ai-ultra");
-      (yield* Deferred.await(printer))(
+      (yield* print)(
         `Open ${authorize}\r\nUnpaid Services terms: https://ai.google.dev/gemini-api/terms#unpaid-services\r\n`,
       );
       const waiting = yield* instance.auth!.subscribe("owner").pipe(
@@ -296,6 +318,51 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
         Effect.map(Option.getOrThrow),
       );
       assert.equal(waiting.interaction?.type === "browser" && waiting.interaction.url, authorize);
+      assert.deepEqual(spawned, [["auth", "login", "google-ai-ultra"]]);
+    }),
+  );
+
+  it.effect("signs in through Pi's own /login terminal when Pi has no auth login", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner({ authHelp: CHECK_ONLY_HELP });
+      const { pty, spawned, print } = yield* fakePty();
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(PtyAdapter.PtyAdapter, pty),
+      );
+      yield* instance.auth!.start("owner", Effect.void, "openai-codex");
+      // Pi stays open after /login, so its sign-in link must not replace the terminal.
+      (yield* print)("Open https://auth.openai.com/oauth/authorize?client_id=pi\r\n");
+      const waiting = yield* instance.auth!.subscribe("owner").pipe(
+        Stream.filter(
+          (state) =>
+            state.interaction?.type === "terminal" &&
+            state.interaction.output.includes("auth.openai.com"),
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.include(
+        waiting.methods?.find((method) => method.id === "openai-codex")?.description ?? "",
+        "/login openai-codex",
+      );
+      assert.deepEqual(spawned, [["--no-session"]]);
+    }),
+  );
+
+  it.effect("does not report a sign-out that Pi without auth logout cannot do", () =>
+    Effect.gen(function* () {
+      const { spawner, launches } = yield* makePiSpawner({
+        authHelp: CHECK_ONLY_HELP,
+        authCheck: JSON.stringify({ status: "ready", authType: "oauth" }),
+      });
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const exit = yield* Effect.exit(instance.auth!.logout(Effect.void));
+      assert.isTrue(exit._tag === "Failure");
+      assert.include(JSON.stringify(exit), "/logout");
+      assert.isFalse(launches.some((launch) => launch.args[1] === "logout"));
     }),
   );
 });
