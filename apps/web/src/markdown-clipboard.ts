@@ -259,6 +259,7 @@ function serializeDetails(details: Element): string {
 // `\[…\]` would read as display math.
 const INLINE_MARKDOWN =
   /\\(?=[!-/:-@[-`{-~\n]|$)|[`[]|<(?=[A-Za-z/!?])|&(?=#?[A-Za-z0-9]+;)|\*+|_+|~{2,}/g;
+const PROSE_MARKERS = new RegExp(`${INLINE_MARKDOWN.source}|\\$`, "g");
 const ESCAPED_PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
 export const DRIVE_COLON = /(^|\W)([A-Za-z]):(?=[\\/])/g;
 const ODD_BACKSLASH = /(?:^|[^\\])(?:\\\\)*\\$/;
@@ -272,12 +273,17 @@ function driveStartOf(word: string): number {
 
 /** Escapes rendered prose so it parses back to the same text, leaving runs that cannot open or close. */
 function escapeProse(text: string): string {
+  const formulas = markdownMathRanges(text);
+  const inFormula = (index: number) =>
+    formulas.some(({ start, end }) => index >= start && index < end);
   return text.replace(/\S+/g, (word, wordOffset: number) => {
     const driveStart = driveStartOf(word);
     let bypassDrive = false;
     let prefix = "";
     let prefixCursor = 0;
-    const escaped = word.replace(INLINE_MARKDOWN, (match: string, offset: number) => {
+    const escaped = word.replace(PROSE_MARKERS, (match: string, offset: number) => {
+      // Only dollars that pair into a formula need escaping; a lone `$` stays bare.
+      if (match === "$" && !inFormula(wordOffset + offset)) return match;
       const before = text[wordOffset + offset - 1];
       const after = text[wordOffset + offset + match.length];
       if (match === "\\" && after !== undefined && /[^\S\n]/.test(after)) return match;
@@ -301,21 +307,6 @@ function escapeProse(text: string): string {
     if (driveStart === Infinity || bypassDrive) return escaped.replace(DRIVE_COLON, "$1$2\\:");
     prefix += word.slice(prefixCursor, driveStart);
     return prefix.replace(DRIVE_COLON, "$1$2\\:") + word.slice(driveStart);
-  });
-}
-
-/** Escapes the dollar signs of literal text that would read back as math with math rendering on. */
-function escapeMathDollars(text: string): string {
-  const ranges = markdownMathRanges(text);
-  if (ranges.length === 0) return text;
-  const inMath = (index: number) => ranges.some(({ start, end }) => index >= start && index < end);
-  // A drive path reads its backslashes literally, so its dollars stay bare; the formula's
-  // other delimiter, outside the path, is enough to keep it from reading as math.
-  return text.replace(/\S+/g, (word, wordOffset: number) => {
-    const driveStart = driveStartOf(word);
-    return word.replace(/\$/g, (dollar, offset: number) =>
-      offset < driveStart && inMath(wordOffset + offset) ? "\\$" : dollar,
-    );
   });
 }
 
@@ -492,7 +483,7 @@ function serializeNode(node: Node, inTableCell = false): string {
     // A <br> already wrote the line ending that follows it.
     if (node.previousSibling?.nodeName === "BR") text = text.replace(/^\n/, "");
     if (text.includes("\n") && text.trim().length === 0) return "\n";
-    return escapeTablePipes(escapeMathDollars(escapeProse(text)), inTableCell);
+    return escapeTablePipes(escapeProse(text), inTableCell);
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;

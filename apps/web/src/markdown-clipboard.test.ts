@@ -177,6 +177,7 @@ describe("serializeRenderedMarkdownFragment", () => {
     "Wrap formulas in $...$ to render them",
     "Expand $HOME/$USER first",
     "Café 🙂 costs $a$ or $b$",
+    "C:\\work\\file$a$.txt",
     "$x C:\\a\\b$ and $y$",
   ])("copies literal dollar signs that do not read back as math: %s", (value) => {
     const container = new FakeElement("DIV").append(new FakeText(value));
