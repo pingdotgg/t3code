@@ -46,3 +46,20 @@ it("a right-panel tab copies its page, path, folder or side chat, and a loading 
   assert.strictEqual(panelSurfaceCopy(tab("pull-request"), context, mFallback), "wait");
   assert.isNull(panelSurfaceCopy(tab("terminal"), context, mFallback));
 });
+
+it("the Diff tab copies a file picked inside a turn's diff, else a commit's SHA, as apps/web", () => {
+  const diff = { id: "diff", kind: "diff", path: "", revealLine: 0 } satisfies PanelSurface;
+  const picked = (scope: string) => ({
+    ...context,
+    diffSelection: { scope, file: "src/clamp.ts" },
+  });
+  assert.deepInclude(panelSurfaceCopy(diff, picked("turn:2"), mFallback), {
+    kind: "file",
+    value: "src/clamp.ts",
+  });
+  assert.deepInclude(panelSurfaceCopy(diff, picked("commit:abc1234"), mFallback), {
+    kind: "commit",
+    value: "abc1234",
+  });
+  assert.isNull(panelSurfaceCopy(diff, picked("branch"), mFallback));
+});

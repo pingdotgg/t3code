@@ -133,6 +133,10 @@ export const AppModel = Schema.Struct({
   commandPaletteWorkspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
   /** The group of the draft whose project picker opened Add project; its new thread keeps it. */
   commandPaletteAddProjectGroup: Schema.NullOr(ThreadGroup),
+  /** The link the Pull Requests or Issues page's right panel copies, once it has loaded. */
+  pageCopy: Schema.NullOr(
+    Schema.Struct({ page: Schema.Literals(["PullRequests", "Issues"]), url: Schema.String }),
+  ),
   /** apps/web's ThreadWorkspaceDialog: Move to project… or Continue without project. */
   threadWorkspaceDialog: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, mode: Schema.Literals(["project", "scratch"]) }),
@@ -327,6 +331,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedCopyReference: { target: CopyReferenceTarget },
   /** The palette's copy row for the open thread's right-panel tab in front. */
   RequestedCopyPanelReference: {},
+  /** The Pull Requests or Issues page's right panel can copy `url`, or nothing (null). */
+  ChangedPageCopy: {
+    page: Schema.Literals(["PullRequests", "Issues"]),
+    url: Schema.NullOr(Schema.String),
+  },
   RequestedShowSubagents: { thread: ScopedThreadRef },
   /** A sidebar row's running-terminal badge: the thread opens with that terminal showing. */
   RequestedRevealThreadTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },

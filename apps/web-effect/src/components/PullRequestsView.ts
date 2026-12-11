@@ -283,6 +283,8 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   PressedClearFilters: {},
   UpdatedQuery: { query: Schema.String },
   ReceivedFindRequest: { seq: Schema.Number },
+  /** The link the right panel copies changed, keyed into a subscription that reports it. */
+  ResolvedPanelCopy: { url: Schema.NullOr(Schema.String) },
   CompletedWaitBeforeSearch: { query: Schema.String },
   PressedRefresh: {},
   PressedRetryList: {},
@@ -369,6 +371,8 @@ export const PullRequestsEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { thread: ScopedThreadRef },
   /** The page focused its search for `findRequest`. */
   HandledFindRequest: { seq: Schema.Number },
+  /** The right panel's pull request link, which the palette's copy row copies; null while none. */
+  ChangedPanelCopy: { url: Schema.NullOr(Schema.String) },
   /** The pull request is checked out; open a thread on that branch, in that worktree. */
   RequestedCheckoutThread: {
     project: ScopedProjectRef,
@@ -719,6 +723,31 @@ const heldPages = (
       ),
     ),
   );
+
+/** What the right panel's pull request copies: its link, once a held row has it. */
+function panelCopyUrl(
+  $: Current,
+  queries: {
+    readonly list: AsyncResult.AsyncResult<HeldList, SourceControlApi.SourceControlError>;
+    readonly partitions: Parameters<typeof heldPartitions>[1];
+    readonly restored: AsyncResult.AsyncResult<RestoredList | null, never>;
+  },
+) {
+  const search = routeOf($).search;
+  const selected = selectedOf(search);
+  if (selected === null || !$.model.panelOpen) return null;
+  const key = pullRequestRefKey(selected);
+  const partitions = heldPartitions(search, queries.partitions, queries.restored);
+  const rows = [
+    ...Option.match(heldPages(queries.list, queries.restored), {
+      onNone: () => [],
+      onSome: ({ items }) => items,
+    }),
+    ...(partitions?.authored ?? []),
+    ...(partitions?.reviewing ?? []),
+  ];
+  return rows.find((entry) => pullRequestRefKey(entry) === key)?.url ?? null;
+}
 
 /** The machines the held list's reads waited on, in the connection state they waited in. */
 const waitedMachines = (
@@ -1371,81 +1400,91 @@ export const PullRequestsView = Html.component({
       },
       RequestedCheckoutFromDetail: ($, input) =>
         $.emit(PullRequestsEvents.RequestedCheckoutThread(input)),
+      ResolvedPanelCopy: ($, { url }) => $.emit(PullRequestsEvents.ChangedPanelCopy({ url })),
     },
-    subscriptions: ({ props, model, queries }) => [
-      // apps/web's read of a connecting machine runs again once its connection moves on.
-      waitedMachines(queries.list).length > 0 &&
+    subscriptions: ({ props, model, queries }) => {
+      const copyUrl = panelCopyUrl({ props, model }, queries);
+      return [
         Subscription.make(
-          "pr-list-waiting",
-          waitedMachines(queries.list).map(
-            ({ environmentId, phase, attempt }) => `${environmentId} ${phase} ${attempt}`,
-          ),
-          () =>
-            Stream.unwrap(
-              Effect.map(Environments.Environments, (environments) =>
-                environments.entries.pipe(
-                  Stream.filter((entries) =>
-                    waitedMachinesMoved(waitedMachines(queries.list), entries),
+          `panel-copy:${copyUrl}`,
+          Stream.succeed(PullRequestsMessage.ResolvedPanelCopy({ url: copyUrl })),
+        ),
+        // apps/web's read of a connecting machine runs again once its connection moves on.
+        waitedMachines(queries.list).length > 0 &&
+          Subscription.make(
+            "pr-list-waiting",
+            waitedMachines(queries.list).map(
+              ({ environmentId, phase, attempt }) => `${environmentId} ${phase} ${attempt}`,
+            ),
+            () =>
+              Stream.unwrap(
+                Effect.map(Environments.Environments, (environments) =>
+                  environments.entries.pipe(
+                    Stream.filter((entries) =>
+                      waitedMachinesMoved(waitedMachines(queries.list), entries),
+                    ),
+                    Stream.take(1),
+                    Stream.as(PullRequestsMessage.PressedRetryList()),
                   ),
-                  Stream.take(1),
-                  Stream.as(PullRequestsMessage.PressedRetryList()),
                 ),
               ),
+          ),
+        // apps/web re-reads each environment's list when its server refreshed pull request data.
+        ...(props.environments ?? []).map(({ environmentId }) =>
+          Subscription.make(
+            `pr-list-refreshes:${environmentId}`,
+            EnvironmentServices.streamInEnvironment(environmentId)(
+              Stream.unwrap(
+                Effect.map(SourceControlApi.SourceControlApi, (api) => api.pullRequestRefreshes),
+              ),
+            ).pipe(
+              Stream.map(() => PullRequestsMessage.ReceivedRefreshSignal()),
+              Stream.catch(() => Stream.empty),
             ),
-        ),
-      // apps/web re-reads each environment's list when its server refreshed pull request data.
-      ...(props.environments ?? []).map(({ environmentId }) =>
-        Subscription.make(
-          `pr-list-refreshes:${environmentId}`,
-          EnvironmentServices.streamInEnvironment(environmentId)(
-            Stream.unwrap(
-              Effect.map(SourceControlApi.SourceControlApi, (api) => api.pullRequestRefreshes),
-            ),
-          ).pipe(
-            Stream.map(() => PullRequestsMessage.ReceivedRefreshSignal()),
-            Stream.catch(() => Stream.empty),
           ),
         ),
-      ),
-      listPanelShortcuts({
-        keybindings: props.keybindings,
-        picked: selectedOf(routeOf({ props, model }).search) !== null,
-        panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
-        toggled: PullRequestsMessage.ToggledRightPanel(),
-        closed: PullRequestsMessage.ClosedPanelTab(),
-      }),
-      props.findRequest != null &&
-        Subscription.make(
-          `find:${props.findRequest}`,
-          Stream.succeed(PullRequestsMessage.ReceivedFindRequest({ seq: props.findRequest })),
+        listPanelShortcuts({
+          keybindings: props.keybindings,
+          picked: selectedOf(routeOf({ props, model }).search) !== null,
+          panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+          toggled: PullRequestsMessage.ToggledRightPanel(),
+          closed: PullRequestsMessage.ClosedPanelTab(),
+        }),
+        props.findRequest != null &&
+          Subscription.make(
+            `find:${props.findRequest}`,
+            Stream.succeed(PullRequestsMessage.ReceivedFindRequest({ seq: props.findRequest })),
+          ),
+        // apps/web's speed mode follows Shift held alone; a running sweep ends on Escape first.
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (model.sweep !== null && press.key === "Escape")
+              return PullRequestsMessage.CancelledCloseSweep();
+            // As apps/web's editable-ignoring modifier state: Shift typed into a field is text.
+            const on = !press.editable && press.shift && !press.meta && !press.ctrl && !press.alt;
+            return on === model.speedMode
+              ? undefined
+              : PullRequestsMessage.ChangedSpeedMode({ on });
+          },
+          { capture: true, preventDefault: true },
         ),
-      // apps/web's speed mode follows Shift held alone; a running sweep ends on Escape first.
-      HtmlSubscription.onDocument(
-        "keydown",
-        (press) => {
-          if (model.sweep !== null && press.key === "Escape")
-            return PullRequestsMessage.CancelledCloseSweep();
-          // As apps/web's editable-ignoring modifier state: Shift typed into a field is text.
-          const on = !press.editable && press.shift && !press.meta && !press.ctrl && !press.alt;
-          return on === model.speedMode ? undefined : PullRequestsMessage.ChangedSpeedMode({ on });
-        },
-        { capture: true, preventDefault: true },
-      ),
-      model.speedMode &&
-        HtmlSubscription.onDocument("keyup", (press) =>
-          press.shift ? undefined : PullRequestsMessage.ChangedSpeedMode({ on: false }),
-        ),
-      model.speedMode &&
-        HtmlSubscription.onWindow("blur", () =>
-          PullRequestsMessage.ChangedSpeedMode({ on: false }),
-        ),
-      model.sweep !== null &&
-        HtmlSubscription.onDocument("pointerup", () => PullRequestsMessage.ReleasedCloseSweep()),
-      model.sweep !== null &&
-        HtmlSubscription.onDocument("pointercancel", () =>
-          PullRequestsMessage.CancelledCloseSweep(),
-        ),
-    ],
+        model.speedMode &&
+          HtmlSubscription.onDocument("keyup", (press) =>
+            press.shift ? undefined : PullRequestsMessage.ChangedSpeedMode({ on: false }),
+          ),
+        model.speedMode &&
+          HtmlSubscription.onWindow("blur", () =>
+            PullRequestsMessage.ChangedSpeedMode({ on: false }),
+          ),
+        model.sweep !== null &&
+          HtmlSubscription.onDocument("pointerup", () => PullRequestsMessage.ReleasedCloseSweep()),
+        model.sweep !== null &&
+          HtmlSubscription.onDocument("pointercancel", () =>
+            PullRequestsMessage.CancelledCloseSweep(),
+          ),
+      ];
+    },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const nowMs = Date.now();

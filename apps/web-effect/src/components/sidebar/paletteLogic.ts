@@ -907,12 +907,13 @@ export interface PanelCopyRow {
 
 /**
  * apps/web's copy-reference row: the right panel's tab in front when it has its own link, path,
- * commit or thread; else the open thread's PR link when it has one, else the thread.
+ * commit or thread; else the open thread's PR link when it has one, else the thread. With no
+ * thread (the Pull Requests and Issues pages) only the panel's own link has a row.
  */
 export function copyReferenceItem(
-  thread: SidebarThread,
+  thread: SidebarThread | undefined,
   input: Pick<PaletteContext, "m" | "keyed" | "panelCopy">,
-): PaletteItem {
+): PaletteItem | null {
   const { m } = input;
   const panel = input.panelCopy ?? null;
   if (panel !== null) {
@@ -925,6 +926,7 @@ export function copyReferenceItem(
       action: { _tag: "CopyPanelReference" },
     };
   }
+  if (thread === undefined) return null;
   const url = currentPullRequestUrl(thread);
   const target =
     url === null
@@ -943,7 +945,10 @@ export function copyReferenceItem(
 /** apps/web's rows about the open thread that come before its context-menu actions. */
 function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   const thread = findThread(input, input.activeThread);
-  if (!thread) return [];
+  if (!thread) {
+    const pageCopy = copyReferenceItem(undefined, input);
+    return pageCopy === null ? [] : [pageCopy];
+  }
   const project = findProject(input, thread.groupProject);
   const links = input.promptLinks ?? null;
   return [
@@ -959,7 +964,7 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
       keywords: ["copy", "share", "prompt", "link", "repository", "model"],
       action: { _tag: "CopyPromptLink", link: links.withContext },
     },
-    copyReferenceItem(thread, input),
+    copyReferenceItem(thread, input) ?? false,
     input.linkPullRequestAvailable === true && {
       id: "action:link-pull-request",
       label: input.m(msg("Link pull request to thread")),

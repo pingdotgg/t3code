@@ -11,7 +11,8 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { CopyReferenceTarget } from "../lib/copyReference.ts";
+import { CopyReferenceTarget, panelCopyTarget } from "../lib/copyReference.ts";
+import { LivePreviewTabUrl } from "../queries/LivePreviewTabUrl.ts";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationForPickedFolder,
@@ -258,6 +259,12 @@ export const CommandPaletteProps = Schema.Struct({
         description: Schema.String,
         keywords: Schema.Array(Schema.String),
       }),
+    ),
+  ),
+  /** The open thread's browser tab in front, whose live page the copy row names. */
+  panelPreview: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, tabId: Schema.String }),
     ),
   ),
   activeThread: Schema.optional(Schema.NullOr(ScopedThreadRef)),
@@ -1167,6 +1174,26 @@ interface PaletteResults {
     Query.Query.Success<typeof LivePreviewServers>,
     Query.Query.Error<typeof LivePreviewServers>
   >;
+  readonly previewUrl: AsyncResult.AsyncResult<
+    Query.Query.Success<typeof LivePreviewTabUrl>,
+    Query.Query.Error<typeof LivePreviewTabUrl>
+  >;
+}
+
+/**
+ * The copy row for the right panel's tab in front: App's, or for a browser tab the page it shows
+ * now, as apps/web's palette reads the tab's live address. A tab showing no page has no row.
+ */
+function panelCopyRowOf(props: CommandPaletteProps, results: PaletteResults, m: M) {
+  if (props.panelPreview == null) return props.panelCopy ?? null;
+  const url = Option.getOrNull(AsyncResult.value(results.previewUrl));
+  const target =
+    url === null
+      ? null
+      : panelCopyTarget({ surface: { kind: "preview", url }, workspaceRoot: "" }, m);
+  return target === null || target === "wait"
+    ? null
+    : { title: target.paletteTitle, description: target.description, keywords: target.keywords };
 }
 
 const NO_MATCHES = { matches: [], threads: [], pending: false, error: null } as const;
@@ -1553,7 +1580,8 @@ function groupsFor(
     built.results.draft === results.draft &&
     built.results.browse === results.browse &&
     built.results.discovery === results.discovery &&
-    built.results.servers === results.servers
+    built.results.servers === results.servers &&
+    built.results.previewUrl === results.previewUrl
   ) {
     return built.groups;
   }
@@ -1603,7 +1631,7 @@ function buildGroups(
       capabilities: capabilitiesOf(props, results.configs),
       settingsAvailability: settingsAvailabilityOf(results.configs),
       promptLinks: promptLinksFor(props, results),
-      panelCopy: props.panelCopy ?? null,
+      panelCopy: panelCopyRowOf(props, results, m),
       now: model.now,
       ...featuresOnScreen(props, model),
       activeThreadHasSubagents: Option.match(AsyncResult.value(results.subagents), {
@@ -2460,6 +2488,10 @@ const CommandPaletteDef = Html.component({
       },
       restore: false,
     },
+    previewUrl: {
+      query: LivePreviewTabUrl,
+      args: ({ props }) => (props.open ? (props.panelPreview ?? undefined) : undefined),
+    },
     // The open thread's servers, offered to forward while its environment is a forward source.
     servers: {
       query: LivePreviewServers,
@@ -2733,18 +2765,13 @@ const pressedShortcut = (command: string) =>
       return pin === undefined ? $.model : $.combine(togglePin(pin));
     }
     if (command === "thread.copyReference") {
-      const thread = threadIn($.props, $.props.activeThread ?? null);
-      if (thread === undefined) return $.model;
       const m = messagesFor($.reads.i18n.locale);
-      return $.combine(
-        choose(
-          copyReferenceItem(thread, {
-            m,
-            keyed: (key) => ({ command: key, shortcut: undefined }),
-            panelCopy: $.props.panelCopy ?? null,
-          }),
-        ),
-      );
+      const item = copyReferenceItem(threadIn($.props, $.props.activeThread ?? null), {
+        m,
+        keyed: (key) => ({ command: key, shortcut: undefined }),
+        panelCopy: panelCopyRowOf($.props, $.queries, m),
+      });
+      return item === null ? $.model : $.combine(choose(item));
     }
     if (command === "chat.find") {
       if ($.props.activeThread == null) return $.model;
@@ -3911,7 +3938,7 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(GetSourceControlDiscovery.layer),
   Component.provide(RestartAgentSession.layer),
   Component.provide(RunPortForward.layer),
-  Component.provide(LivePreviewServers.layer),
+  Component.provide([LivePreviewServers.layer, LivePreviewTabUrl.layer]),
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LiveTheme.layer),
   Component.provide(LiveServerConfig.layer),

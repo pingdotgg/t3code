@@ -1768,7 +1768,7 @@ export const pressedShortcut = (command: string) =>
           m: messagesFor($.reads.i18n.locale),
           keyed: (command) => ({ command, shortcut: undefined }),
         });
-        return item.action._tag === "CopyReference"
+        return item?.action._tag === "CopyReference"
           ? $.run(CopyReference.make({ target: item.action.target }))
           : $.model;
       }

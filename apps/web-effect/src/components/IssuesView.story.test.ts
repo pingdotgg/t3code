@@ -12,15 +12,16 @@ import { IssuesEvents, IssuesMessage, IssuesView } from "./IssuesView.ts";
 
 it("find focuses the search once per ask and answers it", () => {
   const s = Story.start(IssuesView, { theme: "dark", findRequest: 7 });
+  const finds = () => s.subscriptions.filter((key) => key.startsWith("find:"));
   s.keepPending("list");
-  assert.deepStrictEqual(s.subscriptions, ["find::7"]);
+  assert.deepStrictEqual(finds(), ["find::7"]);
   s.subscription("find::7", IssuesMessage.ReceivedFindRequest({ seq: 7 }))
     .emitted(IssuesEvents.HandledFindRequest({ seq: 7 }))
     .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
     .resolve(HtmlCommand.Focus, { found: true })
     .resolve(HtmlCommand.Select, { found: true })
     .props((props) => ({ ...props, findRequest: null }));
-  assert.deepStrictEqual(s.subscriptions, []);
+  assert.deepStrictEqual(finds(), []);
 });
 
 it.effect("each arrow-key move asks the list to scroll to the new pick", () =>

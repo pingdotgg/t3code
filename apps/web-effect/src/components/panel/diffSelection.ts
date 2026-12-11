@@ -13,6 +13,8 @@ const DiffSelection = Schema.Struct({
   repository: Schema.optional(Schema.String),
   /** The repository the Git scopes read, by its tracked path; null is the thread's folder. */
   gitRepository: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The file picked inside a turn's diff, as apps/web's turn selection keeps its `filePath`. */
+  file: Schema.optional(Schema.String),
 });
 export type DiffSelection = typeof DiffSelection.Type;
 
@@ -28,6 +30,10 @@ const APPS_WEB_DIFF_PANEL_KEY = "t3code:diff-panel-state:v1";
 
 /** A turn kept by its run, as apps/web keeps it, until the thread's turns load: `run:<id>`. */
 export const RUN_SCOPE_PREFIX = "run:";
+
+/** A turn's scope, by its number or, until the turns load, by its run. */
+export const isTurnScope = (scope: string) =>
+  scope.startsWith("turn:") || scope.startsWith(RUN_SCOPE_PREFIX);
 
 const AppsWebSelection = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("branch"), baseRef: Schema.NullOr(Schema.String) }),

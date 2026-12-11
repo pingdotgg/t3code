@@ -50,6 +50,41 @@ it("the list reads again when an environment's server refreshed its pull request
     .resolve(ReloadPullRequestList, Component.noop);
 });
 
+it.effect("the open pull request's link goes up for the palette's copy row, none once hidden", () =>
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    const answer = yield* api.listPullRequests({ state: "open" });
+    const s = Story.start(PullRequestsView, { theme: "dark" });
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .loaded("restored", { page: null, partitions: null })
+      .loaded("list", [
+        {
+          query: "",
+          entries: answer.entries,
+          viewers: answer.viewers,
+          providers: answer.providers,
+          errors: [],
+          nextCursors: {},
+          truncated: false,
+        },
+      ])
+      .loaded("partitions", { authored: [], reviewing: [] });
+    const copies = () => s.subscriptions.filter((key) => key.startsWith("panel-copy:"));
+    assert.deepStrictEqual(copies(), ["panel-copy::null"]);
+    const [entry] = answer.entries;
+    assert.isDefined(entry);
+    s.send(PullRequestsMessage.SelectedPullRequest({ reference: entryRef(entry) }));
+    // Story keys escape a colon in the subscription's name as two.
+    const key = `panel-copy::${entry.url.replaceAll(":", "::")}`;
+    assert.deepStrictEqual(copies(), [key]);
+    s.subscription(key, PullRequestsMessage.ResolvedPanelCopy({ url: entry.url })).emitted(
+      PullRequestsEvents.ChangedPanelCopy({ url: entry.url }),
+    );
+    s.send(PullRequestsMessage.ToggledRightPanel());
+    assert.deepStrictEqual(copies(), ["panel-copy::null"]);
+  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);
+
 it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
   Effect.gen(function* () {
     const api = yield* SourceControlApi.SourceControlApi;

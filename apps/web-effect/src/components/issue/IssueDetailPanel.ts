@@ -288,6 +288,7 @@ export const IssueDetailPanelEvents = UiSchema.TaggedEnum({
     stateCategory: Schema.Literals(["open", "closed"]),
     title: Schema.String,
     commentCount: Schema.Number,
+    url: Schema.NullOr(Schema.String),
   },
 });
 export type IssueDetailPanelEvents = typeof IssueDetailPanelEvents.Type;
@@ -705,6 +706,7 @@ export const IssueDetailPanel = Html.component({
             stateCategory: detail.state.category,
             title: detail.title,
             commentCount: detail.commentCount,
+            url: detail.url,
           }),
         ),
       SucceededLoadOlderComments: ($, { comments, nextCursor }) => {

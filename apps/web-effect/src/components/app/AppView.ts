@@ -54,7 +54,7 @@ import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
 import { ProjectCloneToasts } from "./ProjectCloneToasts.ts";
 import { draftSessionProject } from "../sidebar/draftSessions.ts";
 import { issueCopyTarget, pullRequestCopyTarget } from "../../lib/copyReference.ts";
-import { panelSurfaceCopy, rightPanelFrontSurface } from "../panel/panelCopy.ts";
+import { keptDiffSelection, panelSurfaceCopy, rightPanelFrontSurface } from "../panel/panelCopy.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import {
@@ -92,17 +92,31 @@ const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 /** A linked-thread route's environment, `LINK_HERE` being the primary until App resolves it. */
 /**
  * apps/web's palette copy row for the open thread's right-panel tab in front, from the panel
- * DiffView saved. A preview's page is the panel's own, so a preview tab leaves the thread's row.
+ * DiffView saved, or on the Pull Requests and Issues pages their panel's link. A browser tab's
+ * row is the palette's own (`panelPreviewOf`), which reads its live page.
  */
 const panelCopyOf = (
   model: AppState & { readonly panels: PanelStores },
   thread: ScopedThreadRef | null,
   m: ReturnType<typeof messagesFor>,
 ) => {
+  const pageCopy = model.pageCopy;
+  if (pageCopy !== null && pageCopy.page === model.route._tag) {
+    const target =
+      pageCopy.page === "Issues"
+        ? issueCopyTarget(pageCopy.url, m)
+        : pullRequestCopyTarget(pageCopy.url, m);
+    return {
+      title: target.paletteTitle,
+      description: target.description,
+      keywords: target.keywords,
+    };
+  }
   if (thread === null || !rightPanelOpenIn(model.panels, scopedThreadKey(thread))) return null;
   const surface = rightPanelFrontSurface(thread.threadId);
-  if (surface === null) return null;
+  if (surface === null || surface.kind === "preview") return null;
   const context = threadContextOf(model, thread);
+  const cwd = context.item?.worktreePath ?? context.project?.workspaceRoot ?? "";
   const copy = panelSurfaceCopy(
     surface,
     {
@@ -113,7 +127,8 @@ const panelCopyOf = (
           : "",
       environmentId: thread.environmentId,
       threadId: thread.threadId,
-      cwd: context.item?.worktreePath ?? context.project?.workspaceRoot ?? "",
+      cwd,
+      diffSelection: surface.kind === "diff" ? keptDiffSelection(thread.threadId || cwd) : null,
     },
     m,
   );
@@ -125,6 +140,18 @@ const panelCopyOf = (
         ? issueCopyTarget("", m)
         : pullRequestCopyTarget("", m);
   return { title: target.paletteTitle, description: target.description, keywords: target.keywords };
+};
+
+/** The open thread's browser tab in front of its right panel, whose page the palette reads. */
+const panelPreviewOf = (
+  model: AppState & { readonly panels: PanelStores },
+  thread: ScopedThreadRef | null,
+) => {
+  if (thread === null || !rightPanelOpenIn(model.panels, scopedThreadKey(thread))) return null;
+  const surface = rightPanelFrontSurface(thread.threadId);
+  return surface?.kind === "preview"
+    ? { environmentId: thread.environmentId, threadId: thread.threadId, tabId: surface.path }
+    : null;
 };
 
 /** The project whose new-thread draft is open, as apps/web's isViewingProjectDraft. */
@@ -1037,6 +1064,7 @@ export function AppView(
             props: {
               open: model.commandPaletteOpen,
               panelCopy: model.commandPaletteOpen ? panelCopyOf(model, activeThread, m) : null,
+              panelPreview: model.commandPaletteOpen ? panelPreviewOf(model, activeThread) : null,
               mode: model.commandPaletteMode,
               ...(model.commandPaletteMode === "workspace-folder"
                 ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
@@ -1417,6 +1445,8 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           switch (event._tag) {
             case "HandledFindRequest":
               return AppMessage.HandledRequest({ seq: event.seq });
+            case "ChangedPanelCopy":
+              return AppMessage.ChangedPageCopy({ page: "PullRequests", url: event.url });
             case "RequestedOpenThread":
               return AppMessage.SelectedThread({ thread: event.thread });
             case "RequestedCheckoutThread":
@@ -1447,6 +1477,8 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           switch (event._tag) {
             case "HandledFindRequest":
               return AppMessage.HandledRequest({ seq: event.seq });
+            case "ChangedPanelCopy":
+              return AppMessage.ChangedPageCopy({ page: "Issues", url: event.url });
             case "RequestedOpenThread":
               return AppMessage.SelectedThread({ thread: event.thread });
             case "RequestedOpenCommandPalette":

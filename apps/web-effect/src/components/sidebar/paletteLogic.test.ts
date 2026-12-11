@@ -98,6 +98,24 @@ describe("command palette rows", () => {
     ]);
   });
 
+  it("offer the right panel's link to copy on the Pull Requests and Issues pages, as apps/web", () => {
+    assert.notInclude(ids(input()), "action:copy-thread-reference");
+    const row = buildPaletteGroups(
+      input({
+        panelCopy: {
+          title: "Copy issue link",
+          description: "https://github.com/pingdotgg/t3code/issues/7",
+          keywords: ["copy", "issue", "link", "url", "reference"],
+        },
+      }),
+    )
+      .flatMap((group) => group.items)
+      .find((item) => item.id === "action:copy-thread-reference");
+    assert.strictEqual(row?.label, "Copy issue link");
+    assert.strictEqual(row?.description, "https://github.com/pingdotgg/t3code/issues/7");
+    assert.deepStrictEqual(row?.action, { _tag: "CopyPanelReference" });
+  });
+
   it("offer Open WSL folder for the desktop's WSL backend, browsing a path on it", () => {
     assert.notInclude(ids(input()), "action:add-project:wsl-folder");
     const wslId = EnvironmentId.make("wsl-ubuntu");

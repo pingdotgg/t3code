@@ -169,7 +169,7 @@ import {
   permissionNoticeActions,
 } from "./app/PermissionUpdateNotices.ts";
 import * as PromptsSent from "../services/PromptsSent.ts";
-import { CopyReference } from "../lib/copyReference.ts";
+import { CopyReference, issueCopyTarget, pullRequestCopyTarget } from "../lib/copyReference.ts";
 import * as ProjectCloneToastsService from "../services/ProjectCloneToasts.ts";
 import {
   ChooseProjectCloneAction,
@@ -671,6 +671,7 @@ export const AppNoDeps = Html.component({
         commandPaletteMode: "command",
         commandPaletteWorkspaceFolder: null,
         commandPaletteAddProjectGroup: null,
+        pageCopy: null,
         threadWorkspaceDialog: null,
         threadHandoffDialog: null,
         commandPaletteQuery: null,
@@ -1327,7 +1328,21 @@ export const AppNoDeps = Html.component({
           commandPaletteAddProjectGroup: group ?? null,
         }),
       RequestedCopyReference: ($, { target }) => $.run(CopyReference.make({ target })),
+      ChangedPageCopy: ($, { page, url }) =>
+        $.evolve({ pageCopy: url === null ? null : { page, url } }),
       RequestedCopyPanelReference: ($) => {
+        const pageCopy = $.model.pageCopy;
+        if (pageCopy !== null && pageCopy.page === $.model.route._tag) {
+          const m = messagesFor($.model.locale);
+          return $.run(
+            CopyReference.make({
+              target:
+                pageCopy.page === "Issues"
+                  ? issueCopyTarget(pageCopy.url, m)
+                  : pullRequestCopyTarget(pageCopy.url, m),
+            }),
+          );
+        }
         const key = rightPanelKey($.model);
         return key === null
           ? $

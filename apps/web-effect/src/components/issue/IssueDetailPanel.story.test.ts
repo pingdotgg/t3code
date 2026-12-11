@@ -47,6 +47,7 @@ it.effect("unassigning removes the person by login, whatever id the tracker give
           stateCategory: detail.state.category,
           title: detail.title,
           commentCount: detail.commentCount,
+          url: detail.url,
         }),
       );
 
@@ -75,6 +76,7 @@ it.effect(
             stateCategory: detail.state.category,
             title: detail.title,
             commentCount: detail.commentCount,
+            url: detail.url,
           }),
         );
       assert.strictEqual(s.model.commentDraft, "Fixed in 2.0.1");

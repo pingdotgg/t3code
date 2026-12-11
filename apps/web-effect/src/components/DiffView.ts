@@ -34,7 +34,7 @@ import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { CopyReference, type PanelCopy } from "../lib/copyReference.ts";
-import { panelSurfaceCopy } from "./panel/panelCopy.ts";
+import { keptDiffSelection, panelSurfaceCopy } from "./panel/panelCopy.ts";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -627,6 +627,8 @@ const surfaceCopyTarget = (
       environmentId: props.environmentId,
       threadId: props.threadId,
       cwd: props.cwd,
+      diffSelection:
+        surface.kind === "diff" ? keptDiffSelection(props.threadId || props.cwd) : null,
     },
     m,
   );

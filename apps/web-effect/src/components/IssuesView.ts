@@ -143,6 +143,7 @@ const DetailOverride = Schema.Struct({
   stateCategory: Schema.Literals(["open", "closed"]),
   title: Schema.String,
   commentCount: Schema.Number,
+  url: Schema.NullOr(Schema.String),
 });
 
 export const IssuesModel = Schema.Struct({
@@ -220,8 +221,11 @@ export const IssuesMessage = UiSchema.TaggedEnum({
     stateCategory: Schema.Literals(["open", "closed"]),
     title: Schema.String,
     commentCount: Schema.Number,
+    url: Schema.NullOr(Schema.String),
   },
   RequestedOpenThreadFromDetail: { thread: ScopedThreadRef },
+  /** The link the right panel copies changed, keyed into a subscription that reports it. */
+  ResolvedPanelCopy: { url: Schema.NullOr(Schema.String) },
 });
 export type IssuesMessage = typeof IssuesMessage.Type;
 
@@ -234,6 +238,8 @@ export const IssuesEvents = UiSchema.TaggedEnum({
   /** The page focused its search for `findRequest`. */
   HandledFindRequest: { seq: Schema.Number },
   RequestedOpenCommandPalette: { query: Schema.String, linkedThreads: PaletteLinkedThreads },
+  /** The right panel's issue link, which the palette's copy row copies; null while none. */
+  ChangedPanelCopy: { url: Schema.NullOr(Schema.String) },
 });
 export type IssuesEvents = typeof IssuesEvents.Type;
 
@@ -382,6 +388,18 @@ function listState($: Current, held: Option.Option<HeldList>) {
       ),
   });
   return { search, data, ...visibleIssues(data, search.q ?? "", answers(held, search)) };
+}
+
+/** What the right panel's issue copies: its link once the list or its read has one. */
+function panelCopyUrl($: Current, held: Option.Option<HeldList>) {
+  const selected = selectedOf(routeOf($).search);
+  if (selected === null || !$.model.panelOpen) return null;
+  const key = issueRefKey(selected);
+  const listed = Option.match(held, {
+    onNone: () => undefined,
+    onSome: ({ items }) => items.find((entry) => issueRefKey(entry) === key),
+  });
+  return $.model.overrides[key]?.url ?? listed?.url ?? null;
 }
 
 function copy(text: string, label: string) {
@@ -732,22 +750,30 @@ export const IssuesView = Html.component({
         }),
       RequestedOpenThreadFromDetail: ($, { thread }) =>
         $.emit(IssuesEvents.RequestedOpenThread({ thread })),
+      ResolvedPanelCopy: ($, { url }) => $.emit(IssuesEvents.ChangedPanelCopy({ url })),
     },
-    subscriptions: ({ props, model }) => [
-      listPanelShortcuts({
-        keybindings: props.keybindings,
-        picked: selectedOf(routeOf({ props, model }).search) !== null,
-        panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
-        toggled: IssuesMessage.ToggledRightPanel(),
-        closed: IssuesMessage.ClosedPanelTab(),
-        copied: IssuesMessage.PressedCopyReference(),
-      }),
-      props.findRequest != null &&
+    subscriptions: ({ props, model, queries }) => {
+      const copyUrl = panelCopyUrl({ props, model }, AsyncResult.value(queries.list));
+      return [
         Subscription.make(
-          `find:${props.findRequest}`,
-          Stream.succeed(IssuesMessage.ReceivedFindRequest({ seq: props.findRequest })),
+          `panel-copy:${copyUrl}`,
+          Stream.succeed(IssuesMessage.ResolvedPanelCopy({ url: copyUrl })),
         ),
-    ],
+        listPanelShortcuts({
+          keybindings: props.keybindings,
+          picked: selectedOf(routeOf({ props, model }).search) !== null,
+          panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+          toggled: IssuesMessage.ToggledRightPanel(),
+          closed: IssuesMessage.ClosedPanelTab(),
+          copied: IssuesMessage.PressedCopyReference(),
+        }),
+        props.findRequest != null &&
+          Subscription.make(
+            `find:${props.findRequest}`,
+            Stream.succeed(IssuesMessage.ReceivedFindRequest({ seq: props.findRequest })),
+          ),
+      ];
+    },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const views = viewSelection({ props: h.props, model });
