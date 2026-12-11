@@ -145,9 +145,8 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   if (server.command !== undefined && server.oauth !== undefined) {
     return yield* invalid("`oauth` goes with `url`.");
   }
-  const badHeader = Object.keys(server.headers ?? {}).find((name) => !HTTP_TOKEN.test(name));
-  if (badHeader !== undefined) {
-    return yield* invalid(`\`${badHeader}\` is not a valid HTTP header name.`);
+  if (Object.keys(server.headers ?? {}).some((name) => !HTTP_TOKEN.test(name))) {
+    return yield* invalid("A header name is not a valid HTTP header name.");
   }
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
