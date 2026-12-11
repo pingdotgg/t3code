@@ -18,6 +18,7 @@ final class TimelineToolController: OutputReaderController {
 
     private var task: Task<Void, Never>?
     private var refresh: UIBarButtonItem?
+    private var groupedControls: Bool?
     private let status = UILabel()
     private var images: [JSON] = []
     private weak var covered: UIView?
@@ -56,21 +57,48 @@ final class TimelineToolController: OutputReaderController {
             if visible { self?.pause() }
         }
         if (needsFetch && load != nil) || canFollow {
-            refresh = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in
-                guard let self else { return }
-                if mode == .following { pause() }
-                else {
-                    if mode == .paused { find.close() }
-                    show(fetch: true)
-                }
+            refresh = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in self?.refreshOutput() })
+        }
+        if !(navigationController is ThreadTools) { installToolbar() }
+        show(fetch: needsFetch)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        guard let tools = navigationController as? ThreadTools, let window = view.window else { return }
+        // The Duo cover shares the navigation bar with the system status area.
+        let cover = tools.source?.workspace?.hasHinge == true && window.bounds.width < 600
+        let group = cover || view.bounds.width < 390 || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        guard groupedControls != group else { return }
+        groupedControls = group
+        if group {
+            navigationItem.titleMenuProvider = { [weak self] _ in self?.outputMenu() }
+            navigationItem.rightBarButtonItems = [searchButton]
+        } else {
+            navigationItem.titleMenuProvider = nil
+            navigationItem.rightBarButtonItems = [searchButton, copyOutput, refresh].compactMap { $0 }
+        }
+    }
+
+    private func outputMenu() -> UIMenu {
+        var actions = [UIAction(title: String(localized: "Copy"), image: copyOutput.image,
+                                attributes: copyOutput.isEnabled ? [] : .disabled) { [weak self] _ in self?.copyText() }]
+        if let refresh, let title = refresh.accessibilityLabel {
+            actions.append(UIAction(title: title, image: refresh.image, attributes: mode == .loading ? .disabled : []) {
+                [weak self, mode] _ in
+                if self?.mode == mode { self?.refreshOutput() }
             })
         }
-        if navigationController is ThreadTools {
-            navigationItem.rightBarButtonItems = [searchButton, copyOutput, refresh].compactMap { $0 }
-        } else {
-            installToolbar()
+        let machine = (navigationController as? ThreadTools)?.source?.machineName
+        return UIMenu(title: [machine, statusText].compactMap { $0 }.joined(separator: " · "), children: actions)
+    }
+
+    private func refreshOutput() {
+        if mode == .following { pause() }
+        else {
+            if mode == .paused { find.close() }
+            show(fetch: true)
         }
-        show(fetch: needsFetch)
     }
 
     private func installToolbar() {

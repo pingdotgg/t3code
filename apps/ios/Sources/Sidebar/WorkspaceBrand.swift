@@ -44,9 +44,10 @@ import UIKit
     }
 
     static func compose(_ action: @escaping () -> Void) -> UIBarButtonItem {
-        let item = UIBarButtonItem(image: UIImage(named: "t3-square-pen"), primaryAction: UIAction { _ in action() })
+        let compose = UIAction(title: String(localized: "New thread"), image: UIImage(named: "t3-square-pen")) { _ in action() }
+        let item = UIBarButtonItem(primaryAction: compose)
         item.accessibilityIdentifier = "sidebar.compose"
-        item.accessibilityLabel = String(localized: "New thread")
+        item.accessibilityLabel = compose.title
         return item
     }
 }

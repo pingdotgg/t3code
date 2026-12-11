@@ -213,7 +213,8 @@ final class MachinesViewController: ThreadListViewController {
         }
         searchHeader.onChange = { [weak self] text, typing in self?.searchChanged(text, typing: typing) }
         tableView.tableHeaderView = searchHeader
-        filterButton.accessibilityLabel = String(localized: "Filter")
+        filterButton.title = String(localized: "Filter")
+        filterButton.accessibilityLabel = filterButton.title
         filterButton.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
             complete(self?.filters() ?? [])
         }])

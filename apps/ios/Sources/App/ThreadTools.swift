@@ -374,7 +374,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         let location = detail.map { "\(machine) · \($0)" } ?? machine
         if #available(iOS 26, *) {
             page.navigationItem.setMachineSubtitle(machine, in: location)
-        } else if page is TerminalViewController || (detail != nil && !(page is SourceFileViewController) && !(page is TimelineToolController)) {
+        } else if page is TerminalViewController || page is TimelineToolController || (detail != nil && !(page is SourceFileViewController)) {
             page.navigationItem.prompt = location
         }
     }

@@ -127,6 +127,8 @@ final class SidebarCell: UITableViewCell {
             contentConfiguration = ThreadRowConfiguration(base: content, lines: lines, date: date)
             fields = lines.joined().compactMap { part in
                 if part.item == .projectIcon || part.text.isEmpty { return nil }
+                if part.item == .machine && part.iconOnly,
+                   label.detail == part.text || label.detail.hasPrefix(part.text + " · ") { return nil }
                 return part.item == .agents ? part.item.name + " " + part.text : part.text
             }.joined(separator: ", ")
         } else {

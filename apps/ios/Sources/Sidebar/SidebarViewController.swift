@@ -538,7 +538,8 @@ final class SidebarViewController: ThreadListViewController {
                 complete(self?.filterMenu() ?? [])
             }])
         )
-        options.accessibilityLabel = String(localized: "Filter and organize threads")
+        options.title = String(localized: "Filter and organize threads")
+        options.accessibilityLabel = options.title
         guard canDraft else {
             navigationItem.rightBarButtonItems = [options]
             return
