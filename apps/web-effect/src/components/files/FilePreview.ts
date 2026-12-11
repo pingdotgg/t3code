@@ -41,6 +41,7 @@ import {
   Eye,
   FolderTree,
   MessageCircle,
+  SquareArrowOutUpRight,
   Table2,
   TextWrap,
   Trash2,
@@ -1198,7 +1199,9 @@ export const FilePreviewNoDeps = Html.component({
                   .attr("aria-label", openFileLabel)
                   .class("rounded-e-none border-e-0 before:rounded-e-none")
                   .children(
-                    editor === null ? null : EditorIcon(h, editor, "size-3.5"),
+                    editor === null
+                      ? icon(SquareArrowOutUpRight)
+                      : EditorIcon(h, editor, "size-3.5"),
                     h.span.class("sr-only").children(
                       m(
                         msg({

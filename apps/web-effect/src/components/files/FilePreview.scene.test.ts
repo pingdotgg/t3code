@@ -108,6 +108,24 @@ it.effect("a remote environment with no SSH route says so instead of listing edi
   }),
 );
 
+it.effect("the Open button keeps an icon when no editor is installed", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, props);
+    s.shared(DraftReviewComments, [])
+      .loaded("config", ServerConfigFixtures.serverConfig({ availableEditors: [] }))
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .keepPending("file")
+      .keepPending("writeAccess")
+      .expect(
+        Locator.tag("svg").pipe(
+          Locator.inside(HtmlLocator.role("button", { name: "Open file in preferred editor" })),
+        ),
+      )
+      .toExist();
+  }),
+);
+
 it.effect("file comments sit under their lines, follow edits above them, and each deletes", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread-files");
