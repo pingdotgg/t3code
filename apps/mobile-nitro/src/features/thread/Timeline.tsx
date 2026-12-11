@@ -82,6 +82,7 @@ import { environmentThreadDetails, environmentThreadShells } from "../../state/t
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
@@ -100,6 +101,7 @@ import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
+  ContextDividerLabel,
   ThreadHandoffRow,
   ThreadModelSwitchDivider,
   ThreadMovedDivider,
@@ -745,8 +747,61 @@ const RunFold = memo(function RunFold(props: {
   );
 });
 
-function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
+const SHIMMER_SLOT = { flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0 } as const;
+const SHIMMER_CONTENT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  flexShrink: 1,
+  minWidth: 0,
+} as const;
+const SHRINK = { flexShrink: 1 } as const;
+
+/** apps/mobile's ShimmeringWorkContent: a live row's icon and label, muted with a foreground sweep. */
+function ShimmerWorkContent(props: {
+  readonly active: boolean;
+  readonly label: string;
+  readonly icon: string;
+  /** Sits in the work log's fixed-width icon column. */
+  readonly iconSlot?: boolean;
+}) {
   const theme = useTheme();
+  const copy = (highlighted: boolean) => (
+    <View layout={SHIMMER_CONTENT}>
+      {props.iconSlot ? (
+        <View layout={ICON_SLOT}>
+          <Icon
+            name={props.icon}
+            size={14}
+            color={highlighted ? theme.foreground : theme.iconSubtle}
+          />
+        </View>
+      ) : (
+        <Icon
+          name={props.icon}
+          size={14}
+          color={highlighted ? theme.foreground : theme.iconSubtle}
+        />
+      )}
+      <Text
+        fontSize={14}
+        color={highlighted ? theme.foreground : theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={SHRINK}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+  return (
+    <View layout={SHIMMER_SLOT}>
+      <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
+    </View>
+  );
+}
+
+function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
   const m = useMessages();
   const label = props.entry.providerStartingLabel ?? props.entry.label ?? m(msg("Thinking"));
   return (
@@ -760,10 +815,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
         paddingRight: 16,
       }}
     >
-      <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.muted} numberOfLines={1} iosRenderer="label">
-        {label}
-      </Text>
+      <ShimmerWorkContent active label={label} icon="brain" />
     </View>
   );
 }
@@ -791,22 +843,12 @@ const WorkToggle = memo(function WorkToggle(props: {
         </Pressable>
       ) : null}
       <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_ROW}>
-        <View layout={ICON_SLOT}>
-          <Icon
-            name={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
-            size={14}
-            color={theme.iconSubtle}
-          />
-        </View>
-        <Text
-          fontSize={14}
-          color={theme.muted}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={FLEX_ONE}
-        >
-          {entry.summary}
-        </Text>
+        <ShimmerWorkContent
+          active={entry.shimmer}
+          label={entry.summary}
+          icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
+          iconSlot
+        />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
     </View>
@@ -1140,21 +1182,27 @@ const WorkRow = memo(function WorkRow(props: {
       }}
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
-      <View layout={ICON_SLOT}>
-        <Icon
-          name={icon}
-          size={14}
-          color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
-        />
-      </View>
-      <Text
-        fontSize={14}
-        color={tone ?? theme.muted}
-        numberOfLines={expanded ? 0 : 1}
-        layout={FLEX_ONE}
-      >
-        {label}
-      </Text>
+      {row.live && !expanded ? (
+        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+      ) : (
+        <>
+          <View layout={ICON_SLOT}>
+            <Icon
+              name={icon}
+              size={14}
+              color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+            />
+          </View>
+          <Text
+            fontSize={14}
+            color={tone ?? theme.muted}
+            numberOfLines={expanded ? 0 : 1}
+            layout={FLEX_ONE}
+          >
+            {label}
+          </Text>
+        </>
+      )}
       {copied ? (
         <Text fontSize={10} fontWeight="medium" color={theme.online}>
           {m(msg("Copied"))}
@@ -1456,9 +1504,7 @@ function ContextDivider(props: {
         size={12}
         color={theme.iconSubtle}
       />
-      <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
-        {props.label}
-      </Text>
+      <ContextDividerLabel label={props.label} color={color} active={props.active} />
       <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
     </View>
   );
