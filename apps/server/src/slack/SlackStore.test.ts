@@ -351,6 +351,67 @@ test("deletes older messages except those a list entry's sortTs points at", () =
     assert.strictEqual(yield* store.pruneMessagesOlderThan("1700000010.000000"), 0);
   }));
 
+test("keeps the parent of a listed thread, whose entry sorts by its latest reply", () =>
+  Effect.gen(function* () {
+    const store = yield* SlackStore;
+    const parent = "1700000001.000001";
+    yield* store.upsertMessages([
+      message({ ts: parent, threadTs: parent, text: "parent", replyCount: 1 }),
+      message({ ts: "1700000002.000001", threadTs: parent, text: "old reply" }),
+      message({ ts: "1700000004.000001", text: "unrelated" }),
+      message({ channelId: "C2", ts: parent, threadTs: parent, text: "same ts, unlisted channel" }),
+    ]);
+    yield* store.upsertListEntries([
+      entry({ tab: "threads", threadTs: parent, sortTs: "1700000020.000001" }),
+    ]);
+
+    assert.strictEqual(yield* store.pruneMessagesOlderThan("1700000010.000000"), 3);
+    assert.deepEqual(
+      tsOf(yield* store.messages({ channelId: "C1", threadTs: parent, limit: 10 })),
+      [parent],
+    );
+  }));
+
+test("raises a pruned conversation's history sync to the cutoff", () =>
+  Effect.gen(function* () {
+    const store = yield* SlackStore;
+    const cutoff = "1700000010.000000";
+    const parent = "1700000001.000001";
+    const sync = (oldestTs: string | null) => ({
+      syncedAt: 1,
+      oldestTs,
+      complete: true,
+      newestSyncedTs: null,
+    });
+    const top = { channelId: "C1", threadTs: null };
+    const thread = { channelId: "C1", threadTs: parent };
+    const untouched = { channelId: "C2", threadTs: null };
+    const recent = { channelId: "C3", threadTs: null };
+    const inProgress = { channelId: "C4", threadTs: null };
+    yield* store.upsertMessages([
+      message({ ts: "1700000002.000001" }),
+      message({ ts: parent, threadTs: parent, replyCount: 1 }),
+      message({ ts: "1700000003.000001", threadTs: parent }),
+      message({ channelId: "C3", ts: "1700000011.000001" }),
+      message({ channelId: "C4", ts: "1700000002.000001" }),
+    ]);
+    yield* store.setHistorySync(top, sync("0.000000"));
+    yield* store.setHistorySync(thread, sync("0.000000"));
+    yield* store.setHistorySync(untouched, sync("0.000000"));
+    yield* store.setHistorySync(recent, sync("0.000000"));
+    yield* store.setHistorySync(inProgress, sync(null));
+
+    yield* store.pruneMessagesOlderThan(cutoff);
+
+    const oldestOf = (ref: { channelId: string; threadTs: string | null }) =>
+      store.historySync(ref).pipe(Effect.map(Option.map((value) => value.oldestTs)));
+    assert.deepEqual(yield* oldestOf(top), Option.some(cutoff));
+    assert.deepEqual(yield* oldestOf(thread), Option.some(cutoff));
+    assert.deepEqual(yield* oldestOf(untouched), Option.some("0.000000"));
+    assert.deepEqual(yield* oldestOf(recent), Option.some("0.000000"));
+    assert.deepEqual(yield* oldestOf(inProgress), Option.some(null));
+  }));
+
 test("replaces one tab's entries, records its fetch time and publishes that tab", () =>
   Effect.gen(function* () {
     const { store, next, nothingBeforeMarker } = yield* watch;
@@ -576,21 +637,41 @@ test("keeps a history sync per channel and per thread", () =>
       syncedAt: 1,
       oldestTs: "1700000001.000001",
       complete: false,
+      newestSyncedTs: "1700000005.000001",
     });
-    yield* store.setHistorySync(thread, { syncedAt: 2, oldestTs: null, complete: true });
+    yield* store.setHistorySync(thread, {
+      syncedAt: 2,
+      oldestTs: null,
+      complete: true,
+      newestSyncedTs: null,
+    });
     assert.deepEqual(
       yield* store.historySync(channel),
-      Option.some({ syncedAt: 1, oldestTs: "1700000001.000001", complete: false }),
+      Option.some({
+        syncedAt: 1,
+        oldestTs: "1700000001.000001",
+        complete: false,
+        newestSyncedTs: "1700000005.000001",
+      }),
     );
     assert.deepEqual(
       yield* store.historySync(thread),
-      Option.some({ syncedAt: 2, oldestTs: null, complete: true }),
+      Option.some({ syncedAt: 2, oldestTs: null, complete: true, newestSyncedTs: null }),
     );
     assert.deepEqual(yield* store.historySync({ channelId: "C2", threadTs: null }), Option.none());
 
-    yield* store.setHistorySync(channel, { syncedAt: 3, oldestTs: null, complete: true });
+    yield* store.setHistorySync(channel, {
+      syncedAt: 3,
+      oldestTs: null,
+      complete: true,
+      newestSyncedTs: null,
+    });
     assert.deepEqual(
       yield* store.historySync(channel),
-      Option.some({ syncedAt: 3, oldestTs: null, complete: true }),
+      Option.some({ syncedAt: 3, oldestTs: null, complete: true, newestSyncedTs: null }),
     );
+
+    yield* store.clearHistorySync(channel);
+    assert.deepEqual(yield* store.historySync(channel), Option.none());
+    assert.isTrue(Option.isSome(yield* store.historySync(thread)));
   }));

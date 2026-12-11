@@ -63,7 +63,6 @@ export const make: Effect.Effect<
   const activity = yield* SlackActivity.SlackActivity;
   const sender = yield* SlackSender.SlackSender;
 
-  yield* activity.invalidations.pipe(Stream.runForEach(reads.invalidate), Effect.forkScoped);
   yield* activity.identity.pipe(Stream.runForEach(reads.setIdentity), Effect.forkScoped);
 
   return SlackService.of({

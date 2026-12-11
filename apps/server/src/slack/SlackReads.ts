@@ -203,11 +203,6 @@ export class SlackReads extends Context.Service<
     readonly readThread: (
       input: SlackReadThreadInput,
     ) => Effect.Effect<SlackConversation, SlackError>;
-    /**
-     * Does nothing: live events write into the local copy, which lists read directly. Refetching
-     * here would loop, since each refresh publishes the `Lists` change that invalidates the tab.
-     */
-    readonly invalidate: (tabs: ReadonlyArray<SlackListTab>) => Effect.Effect<void>;
     readonly setIdentity: (identity: Identity | undefined) => Effect.Effect<void>;
   }
 >()("t3/slack/SlackReads") {}
@@ -874,6 +869,7 @@ export const make = Effect.gen(function* () {
   const backfillThread = Effect.fnUntraced(function* (ref: ConversationRef, startCursor: string) {
     let cursor: string | undefined = startCursor;
     let dropped = false;
+    let newest: string | undefined;
     for (let page = 0; page < MAX_BACKFILL_PAGES && cursor !== undefined; page++) {
       const now = yield* Clock.currentTimeMillis;
       const response: HistoryResponse = yield* fetchHistory(ref, {
@@ -884,6 +880,7 @@ export const make = Effect.gen(function* () {
       const kept = messages.filter(isWithin(historyCutoffTs(now)));
       yield* local(store.upsertMessages(kept));
       dropped ||= kept.length < messages.length;
+      newest = messages.at(-1)?.ts ?? newest;
       cursor = response.has_more ? response.response_metadata?.next_cursor || undefined : undefined;
     }
     const finished = cursor === undefined;
@@ -892,34 +889,46 @@ export const make = Effect.gen(function* () {
       ...sync,
       oldestTs: dropped ? historyCutoffTs(now) : HISTORY_START,
       complete: finished,
+      newestSyncedTs: finished ? (newest ?? sync.newestSyncedTs) : sync.newestSyncedTs,
     }));
   });
 
+  // Fetches everything after the synced range's top. The range only grows when the fetch runs to
+  // its end: a capped fetch leaves a gap, so the sync is dropped and the next read starts over.
   const syncNewer = Effect.fnUntraced(function* (
     ref: ConversationRef,
-    newestTs: string | undefined,
+    newestSyncedTs: string | null,
   ) {
     let cursor: string | undefined;
+    let newest = newestSyncedTs;
     for (let page = 0; page < MAX_NEWER_PAGES; page++) {
       const now = yield* Clock.currentTimeMillis;
       const response = yield* fetchHistory(ref, {
         limit: HISTORY_PAGE_LIMIT,
-        oldest: newestTs,
+        oldest: newestSyncedTs ?? undefined,
         cursor,
       });
       if (ref.threadTs !== undefined) {
         yield* storeParentLastRead(ref.channelId, ref.threadTs, response);
       }
-      yield* local(
-        store.upsertMessages(
-          decodeHistory(ref.channelId, response, now).filter(isWithin(historyCutoffTs(now))),
-        ),
-      );
+      const fetched = decodeHistory(ref.channelId, response, now);
+      yield* local(store.upsertMessages(fetched.filter(isWithin(historyCutoffTs(now)))));
+      const top = fetched.at(-1)?.ts;
+      if (
+        top !== undefined &&
+        (newest === null || compareSlackTs(SlackTs.make(top), SlackTs.make(newest)) > 0)
+      ) {
+        newest = top;
+      }
       cursor = response.has_more ? response.response_metadata?.next_cursor || undefined : undefined;
       if (cursor === undefined) break;
     }
+    if (cursor !== undefined) {
+      yield* local(store.clearHistorySync(storeRefOf(ref)));
+      return;
+    }
     const now = yield* Clock.currentTimeMillis;
-    yield* updateHistorySync(ref, (sync) => ({ ...sync, syncedAt: now }));
+    yield* updateHistorySync(ref, (sync) => ({ ...sync, syncedAt: now, newestSyncedTs: newest }));
     yield* ensureConversations([ref.channelId], now);
   });
 
@@ -981,16 +990,19 @@ export const make = Effect.gen(function* () {
     const nextSlackCursor = response.response_metadata?.next_cursor || undefined;
     const oldestFetched = messages[0]?.ts;
     const isThread = ref.threadTs !== undefined;
+    const newestFetched = messages.at(-1)?.ts ?? null;
     const sync: SlackHistorySync = isThread
       ? {
           syncedAt: now,
           oldestTs: hasMore ? null : dropped ? cutoff : HISTORY_START,
           complete: !hasMore || nextSlackCursor === undefined,
+          newestSyncedTs: hasMore ? null : newestFetched,
         }
       : {
           syncedAt: now,
           oldestTs: dropped ? cutoff : hasMore ? (oldestFetched ?? null) : HISTORY_START,
           complete: dropped || !hasMore || oldestFetched === undefined,
+          newestSyncedTs: newestFetched,
         };
     yield* local(store.setHistorySync(storeRefOf(ref), sync));
     if (!sync.complete) {
@@ -1016,15 +1028,19 @@ export const make = Effect.gen(function* () {
     limit: number,
     now: number,
   ) {
-    const stored =
-      beforeTs === undefined
+    const sync = yield* local(store.historySync(storeRefOf(ref)));
+    // Stored rows below the sync's oldest mark may have gaps above them, so only the range at or
+    // above it is served without asking Slack.
+    const floor = Option.isSome(sync) ? sync.value.oldestTs : undefined;
+    const read =
+      beforeTs === undefined || floor === undefined
         ? []
         : yield* local(store.messages({ ...storeRefOf(ref), beforeTs, limit }));
+    const stored = floor === null || floor === undefined ? read : read.filter(isWithin(floor));
     const oldestStored = stored[0]?.ts;
     if (stored.length === limit && oldestStored !== undefined) {
       return { messages: stored, nextCursor: localCursor(oldestStored) };
     }
-    const sync = yield* local(store.historySync(storeRefOf(ref)));
     if (Option.isSome(sync) && reachedStart(sync.value)) {
       return { messages: stored, nextCursor: undefined };
     }
@@ -1080,7 +1096,7 @@ export const make = Effect.gen(function* () {
 
     const messages = yield* local(store.messages({ ...storeRefOf(ref), limit }));
     if (now - sync.value.syncedAt >= READER_FRESH_MS) {
-      yield* startConversationSync(ref, syncNewer(ref, messages.at(-1)?.ts));
+      yield* startConversationSync(ref, syncNewer(ref, sync.value.newestSyncedTs));
     }
     const oldest = messages[0]?.ts;
     if (oldest === undefined) {
@@ -1160,10 +1176,6 @@ export const make = Effect.gen(function* () {
     return yield* readConversation(input);
   });
 
-  const invalidate = Effect.fn("SlackReads.invalidate")(function* (
-    _tabs: ReadonlyArray<SlackListTab>,
-  ) {});
-
   const setIdentity = Effect.fn("SlackReads.setIdentity")(function* (next: Identity | undefined) {
     yield* Ref.update(state, ({ confirmed, tabs, epoch }) => {
       const changed =
@@ -1182,7 +1194,6 @@ export const make = Effect.gen(function* () {
     search,
     readConversation,
     readThread,
-    invalidate,
     setIdentity,
   });
 });

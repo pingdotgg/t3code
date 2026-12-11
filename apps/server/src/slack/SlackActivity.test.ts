@@ -4,7 +4,6 @@ import {
   type SlackActivityState,
   SlackChannelId,
   SlackError,
-  type SlackListTab,
   type SlackStreamEvent,
   slackConversationKey,
   SlackTs,
@@ -225,15 +224,11 @@ const start = Effect.fnUntraced(function* (options: {
     return { queue, received, next, until, settle, quiet, drain: drainReady };
   });
 
-  const invalidations = yield* Queue.unbounded<ReadonlyArray<SlackListTab>, Cause.Done>();
-  yield* activity.invalidations.pipe(Stream.runIntoQueue(invalidations), Effect.forkScoped);
-
   return {
     activity,
     store,
     localCopy,
     subscribe,
-    invalidations,
     callsTo: (tool: SlackReadTool) => calls.filter((call) => call.tool === tool).map((c) => c.args),
     nextConnection: Queue.take(connections),
     play: (
@@ -305,7 +300,6 @@ describe("SlackActivity live triggers", () => {
           .map((args) => (args as { readonly user_id: string }).user_id)
           .sort(),
       ).toEqual([BEN, STRANGER]);
-      expect(yield* Queue.size(slack.invalidations)).toBe(0);
     }),
   );
 
@@ -338,7 +332,6 @@ describe("SlackActivity live triggers", () => {
         [INCIDENTS]: "mention",
       });
       expect((yield* slack.localCopy.listEntries("channels")).entries).toEqual([]);
-      expect(yield* Queue.size(slack.invalidations)).toBe(0);
     }),
   );
 
@@ -393,7 +386,6 @@ describe("SlackActivity live triggers", () => {
       expect((yield* slack.localCopy.listEntries("threads")).entries).toEqual([
         { tab: "threads", channelId: DEPLOYS, threadTs: TS_A, sortTs: replyRead, reason: "thread" },
       ]);
-      expect(yield* Queue.size(slack.invalidations)).toBe(0);
     }),
   );
 

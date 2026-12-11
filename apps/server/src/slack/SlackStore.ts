@@ -72,8 +72,11 @@ export interface SlackStoredListEntry {
 
 export interface SlackHistorySync {
   syncedAt: number;
+  /** Bottom of the stored range known to be contiguous; messages below it may have gaps. */
   oldestTs: string | null;
   complete: boolean;
+  /** Top of the contiguous range; a message stored above it on its own leaves a gap below. */
+  newestSyncedTs: string | null;
 }
 
 export type SlackStoreChange =
@@ -129,6 +132,7 @@ export interface SlackStoreShape {
     ref: ConversationRef,
     sync: SlackHistorySync,
   ) => Effect.Effect<void, SlackStoreError>;
+  readonly clearHistorySync: (ref: ConversationRef) => Effect.Effect<void, SlackStoreError>;
   /** The thread parent's `last_read` as Slack last reported it, keyed `${channelId}:${threadTs}`. */
   readonly threadLastReads: (
     refs: ReadonlyArray<{ channelId: string; threadTs: string }>,
@@ -154,7 +158,11 @@ export interface SlackStoreShape {
   readonly upsertListEntries: (
     entries: ReadonlyArray<SlackStoredListEntry>,
   ) => Effect.Effect<void, SlackStoreError>;
-  /** Returns how many messages it deleted. */
+  /**
+   * Keeps list-entry messages and the parents of listed threads. A conversation that loses
+   * messages has its sync's `oldestTs` raised to the cutoff, so older history reads through to
+   * Slack. Returns how many messages it deleted.
+   */
   readonly pruneMessagesOlderThan: (cutoffTs: string) => Effect.Effect<number, SlackStoreError>;
   /** Published after the write commits; a subscriber sees only changes made after it starts. */
   readonly changes: Stream.Stream<SlackStoreChange>;
@@ -285,6 +293,7 @@ const HistorySyncRow = Schema.Struct({
   syncedAt: Schema.Number,
   oldestTs: OptionalString,
   complete: Schema.Number,
+  newestSyncedTs: OptionalString,
 });
 
 const make = Effect.gen(function* () {
@@ -394,7 +403,8 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ channelId: Schema.String, threadTs: Schema.String }),
     Result: HistorySyncRow,
     execute: ({ channelId, threadTs }) => sql`
-      SELECT synced_at AS "syncedAt", oldest_ts AS "oldestTs", complete AS "complete"
+      SELECT synced_at AS "syncedAt", oldest_ts AS "oldestTs", complete AS "complete",
+        newest_synced_ts AS "newestSyncedTs"
       FROM slack_history_sync WHERE channel_id = ${channelId} AND thread_ts = ${threadTs}
     `,
   });
@@ -628,17 +638,29 @@ const make = Effect.gen(function* () {
     setHistorySync: Effect.fn("SlackStore.setHistorySync")(
       function* (ref, sync) {
         yield* sql`
-          INSERT INTO slack_history_sync (channel_id, thread_ts, synced_at, oldest_ts, complete)
+          INSERT INTO slack_history_sync (
+            channel_id, thread_ts, synced_at, oldest_ts, complete, newest_synced_ts
+          )
           VALUES (
             ${ref.channelId}, ${ref.threadTs ?? ""}, ${sync.syncedAt}, ${sync.oldestTs},
-            ${sync.complete ? 1 : 0}
+            ${sync.complete ? 1 : 0}, ${sync.newestSyncedTs}
           )
           ON CONFLICT (channel_id, thread_ts) DO UPDATE SET
             synced_at = excluded.synced_at, oldest_ts = excluded.oldest_ts,
-            complete = excluded.complete
+            complete = excluded.complete, newest_synced_ts = excluded.newest_synced_ts
         `;
       },
       Effect.mapError(sqlOrDecodeError("setSlackHistorySync")),
+    ),
+
+    clearHistorySync: Effect.fn("SlackStore.clearHistorySync")(
+      function* (ref) {
+        yield* sql`
+          DELETE FROM slack_history_sync
+          WHERE channel_id = ${ref.channelId} AND thread_ts = ${ref.threadTs ?? ""}
+        `;
+      },
+      Effect.mapError(sqlOrDecodeError("clearSlackHistorySync")),
     ),
 
     threadLastReads: Effect.fn("SlackStore.threadLastReads")(
@@ -715,17 +737,55 @@ const make = Effect.gen(function* () {
 
     pruneMessagesOlderThan: Effect.fn("SlackStore.pruneMessagesOlderThan")(
       function* (cutoffTs) {
-        const deleted = yield* sql`
-          DELETE FROM slack_messages
-          WHERE ts_key < ${tsKey(cutoffTs)}
-            AND NOT EXISTS (
-              SELECT 1 FROM slack_list_entries entry
-              WHERE entry.channel_id = slack_messages.channel_id
-                AND entry.sort_key = slack_messages.ts_key
-            )
-          RETURNING 1 AS "deleted"
-        `;
-        return deleted.length;
+        const cutoffKey = tsKey(cutoffTs);
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const deleted = yield* sql<{
+              channelId: string;
+              ts: string;
+              threadTs: string | null;
+            }>`
+              DELETE FROM slack_messages
+              WHERE ts_key < ${cutoffKey}
+                AND NOT EXISTS (
+                  SELECT 1 FROM slack_list_entries entry
+                  WHERE entry.channel_id = slack_messages.channel_id
+                    AND (entry.sort_key = slack_messages.ts_key
+                      OR entry.thread_ts = slack_messages.ts)
+                )
+              RETURNING channel_id AS "channelId", ts AS "ts", thread_ts AS "threadTs"
+            `;
+            const affected = new Map<string, ConversationRef>();
+            for (const message of deleted) {
+              const isReply = message.threadTs !== null && message.threadTs !== message.ts;
+              const refs: ReadonlyArray<ConversationRef> = isReply
+                ? [{ channelId: message.channelId, threadTs: message.threadTs }]
+                : [
+                    { channelId: message.channelId, threadTs: null },
+                    { channelId: message.channelId, threadTs: message.ts },
+                  ];
+              for (const ref of refs) affected.set(refKey(ref), ref);
+            }
+            yield* Effect.forEach(
+              affected.values(),
+              (ref) =>
+                historySyncRow({ channelId: ref.channelId, threadTs: ref.threadTs ?? "" }).pipe(
+                  Effect.flatMap((row) =>
+                    Option.isSome(row) &&
+                    row.value.oldestTs !== null &&
+                    tsKey(row.value.oldestTs) < cutoffKey
+                      ? sql`
+                          UPDATE slack_history_sync SET oldest_ts = ${cutoffTs}
+                          WHERE channel_id = ${ref.channelId} AND thread_ts = ${ref.threadTs ?? ""}
+                        `
+                      : Effect.void,
+                  ),
+                ),
+              { discard: true },
+            );
+            return deleted.length;
+          }),
+        );
       },
       Effect.mapError(sqlOrDecodeError("pruneSlackMessages")),
     ),

@@ -469,18 +469,6 @@ describe("SlackReads.listConversations from the local copy", () => {
       expect(argsOf("slack_search")).toHaveLength(1);
     }));
 
-  test("ignores list invalidations, since live events write into the local copy", () =>
-    Effect.gen(function* () {
-      const { reads, argsOf } = yield* setup({
-        ...directoryHandlers,
-        slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
-      });
-      yield* reads.listConversations({ tab: "dms" });
-      yield* reads.invalidate(["dms", "threads", "channels"]);
-      expect((yield* reads.listConversations({ tab: "dms" })).stale).toBe(false);
-      expect(argsOf("slack_search")).toHaveLength(1);
-    }));
-
   it.effect.each([
     { name: "another user", steps: [{ userId: otherUser, teamId: team }], cleared: true },
     { name: "another team", steps: [{ userId: me, teamId: otherTeam }], cleared: true },
@@ -1054,7 +1042,7 @@ describe("SlackReads.readConversation from the local copy", () => {
       ]);
       yield* store.setHistorySync(
         { channelId: "CDEPLOYS", threadTs: null },
-        { syncedAt: now, oldestTs: "0.000000", complete: true },
+        { syncedAt: now, oldestTs: "0.000000", complete: true, newestSyncedTs: "60.000000" },
       );
       yield* reads.setIdentity(ident);
       const callsBefore = calls.length;
@@ -1174,6 +1162,80 @@ describe("SlackReads.readConversation from the local copy", () => {
         latest: recent,
       });
       expect(yield* storedTs).toStrictEqual([withinWindow, recent]);
+    }));
+
+  test("fetches the messages between two syncs when another path stored a newer message alone", () =>
+    Effect.gen(function* () {
+      const { reads, store, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_get_channel_history: ({ oldest }) =>
+          Effect.succeed({
+            messages:
+              oldest === "60.000000"
+                ? [65, 64, 63, 62, 61].map((seconds) => ({
+                    ts: secondsTs(seconds),
+                    user: "UADA",
+                    text: `new ${seconds}`,
+                  }))
+                : [],
+          }),
+      });
+      const now = yield* Clock.currentTimeMillis;
+      yield* store.upsertConversations([deploysConversation(now)]);
+      yield* store.upsertMessages(
+        Array.from({ length: 60 }, (_, index) => storedMessage(secondsTs(index + 1))),
+      );
+      yield* store.setHistorySync(
+        { channelId: "CDEPLOYS", threadTs: null },
+        { syncedAt: now, oldestTs: "0.000000", complete: true, newestSyncedTs: "60.000000" },
+      );
+      yield* store.upsertMessages([storedMessage("65.000000")]);
+
+      yield* TestClock.adjust("30 seconds");
+      const changes = yield* watchChanges;
+      yield* reads.readConversation({ channelId: deploys });
+      yield* changes.next("Messages", (change) => change.latestTs === "65.000000");
+
+      expect(argsOf("slack_get_channel_history")).toStrictEqual([
+        { channel_id: "CDEPLOYS", limit: 100, resolve_names: true, oldest: "60.000000" },
+      ]);
+      expect(tsList(yield* reads.readConversation({ channelId: deploys })).slice(-6)).toStrictEqual(
+        [60, 61, 62, 63, 64, 65].map(secondsTs),
+      );
+    }));
+
+  test("reads older history from Slack once the thirty-day prune removed what a full sync stored", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("40 days");
+      const older = secondsTs(3_300_000);
+      const newer = secondsTs(3_400_000);
+      const { reads, store, argsOf } = yield* setup({
+        ...directoryHandlers,
+        slack_get_channel_history: ({ oldest }) =>
+          Effect.succeed({
+            messages:
+              oldest === undefined
+                ? [
+                    { ts: newer, user: "UADA", text: "newer" },
+                    { ts: older, user: "UADA", text: "older" },
+                  ]
+                : [],
+            has_more: false,
+          }),
+      });
+      yield* store.upsertConversations([deploysConversation(yield* Clock.currentTimeMillis)]);
+      expect(tsList(yield* reads.readConversation({ channelId: deploys }))).toStrictEqual([
+        older,
+        newer,
+      ]);
+
+      yield* TestClock.adjust("31 days");
+      expect(yield* store.pruneMessagesOlderThan(secondsTs(41 * 86_400))).toBe(2);
+      const afterPrune = yield* reads.readConversation({ channelId: deploys });
+      expect(tsList(afterPrune)).toStrictEqual([older, newer]);
+      expect(
+        argsOf("slack_get_channel_history").filter((args) => !("oldest" in (args as object))),
+      ).toHaveLength(2);
     }));
 
   test("stores a first read and backfills older history behind it", () =>

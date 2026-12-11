@@ -83,7 +83,6 @@ export class SlackActivity extends Context.Service<
     readonly status: Effect.Effect<SlackConnectionStatus>;
     /** Every subscription starts with a snapshot. */
     readonly events: Stream.Stream<SlackStreamEvent>;
-    readonly invalidations: Stream.Stream<ReadonlyArray<SlackListTab>>;
     /** Emits the current identity first, then each change. */
     readonly identity: Stream.Stream<SlackIdentity | undefined>;
     /** Replaces the live-event loop and returns the status once the new attempt settles. */
@@ -339,7 +338,6 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   }>(EVENT_BACKLOG);
   const sequencing = yield* Semaphore.make(1);
   let published = 0;
-  const invalidations = yield* PubSub.unbounded<ReadonlyArray<SlackListTab>>();
   const identity = yield* SubscriptionRef.make<SlackIdentity | undefined>(undefined);
   const status = yield* Ref.make<SlackConnectionStatus>({ _tag: "reconnecting" });
   const settled = yield* Ref.make(yield* Deferred.make<void>());
@@ -458,7 +456,6 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   });
 
   const invalidateLists = Effect.fnUntraced(function* (tabs: ReadonlyArray<SlackListTab>) {
-    yield* PubSub.publish(invalidations, tabs);
     yield* publish({ _tag: "lists-invalidated", tabs });
   });
 
@@ -1235,7 +1232,6 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
   return SlackActivity.of({
     status: Ref.get(status),
     events: eventStream,
-    invalidations: Stream.fromPubSub(invalidations),
     identity: SubscriptionRef.changes(identity),
     restart,
     markSeen,
