@@ -50,10 +50,18 @@ index 4f57d30..5b74eca 100644
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16..6758337 100644
+index c226d16..95238d6 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-@@ -57,6 +57,23 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   // The first screen is shown in place of a detail and the second is the inspector. The rest are the routes, starting with the sidebar.
+   private var screens: [HybridNavigationScreen] = []
+   private var popListeners: [UUID: any Callback<Double, Void>] = [:]
++  private var popStartListeners: [UUID: any Callback<Double, Void>] = [:]
+   private var collapsedListeners: [UUID: any Callback<Bool, Void>] = [:]
+   private var displayModeListeners: [UUID: any Callback<SplitDisplayMode, Void>] = [:]
+   private var inspectorHiddenListeners: [UUID: any Callback<(), Void>] = [:]
+@@ -57,6 +58,23 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private var updatesInspectorSoon = false
    // UIKit tells of no change for a split's first layout as it appears, and the window can have another width than the split last had.
    private var checksCollapsedOnLayout = true
@@ -77,7 +85,7 @@ index c226d16..6758337 100644
  
    private(set) var isCollapsed: Bool
  
-@@ -79,7 +96,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -79,7 +97,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var showsSidebarToggle = true {
@@ -89,7 +97,7 @@ index c226d16..6758337 100644
    }
  
    var preferredSidebarWidth: Double? {
-@@ -95,24 +115,22 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -95,24 +116,22 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var inspectorVisible = false {
@@ -121,7 +129,7 @@ index c226d16..6758337 100644
      }
    }
  
-@@ -120,6 +138,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -120,6 +139,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
      try super.init()
      splitController.delegate = delegate
@@ -141,7 +149,7 @@ index c226d16..6758337 100644
      splitController.setViewController(primary.navigation, for: .primary)
      splitController.setViewController(secondary.navigation, for: .secondary)
      splitController.setViewController(compact.navigation, for: .compact)
-@@ -129,7 +160,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -129,7 +161,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
        splitController.hide(.inspector)
      }
      delegate.onCollapsedChanged = { [weak self] collapsed in self?.setCollapsed(collapsed) }
@@ -156,13 +164,14 @@ index c226d16..6758337 100644
      splitController.onDidLayout = { [weak self] in self?.didLayout() }
      delegate.onDidHideInspector = { [weak self] in self?.didHideInspector() }
      inspectorSheetDelegate.onDidDismiss = { [weak self] _ in self?.didCloseInspector() }
-@@ -140,10 +177,16 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -140,10 +178,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
          guard let screen = screens.first(where: { $0.viewController.viewController === controller }) else { return }
          column.navigation.setNavigationBarHidden(!screen.headerShown, animated: animated)
          updateBarTint(for: controller, in: column.navigation)
 +        if column === secondary {
 +          syncSidebarToggle()
 +        }
++        willShow(in: column)
        }
        column.delegate.onDidShow = { [weak self, weak column] in
          guard let self, let column else { return }
@@ -173,7 +182,23 @@ index c226d16..6758337 100644
        }
      }
    }
-@@ -245,11 +288,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -221,6 +266,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+     return ListenerSubscription(remove: remove)
+   }
+ 
++  func addOnPopStartListener(listener: any Callback<Double, Void>) throws -> ListenerSubscription {
++    let id = UUID()
++    popStartListeners[id] = listener
++    let remove: any Callback<(), Void> = .native { [weak self] in
++      self?.popStartListeners.removeValue(forKey: id)
++    }
++    return ListenerSubscription(remove: remove)
++  }
++
+   func restoreScreens() throws {
+     updateControllersSoon()
+   }
+@@ -245,11 +299,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
  
    func showSidebar() throws {
      if isCollapsed { return }
@@ -192,7 +217,7 @@ index c226d16..6758337 100644
      splitController.hide(.primary)
    }
  
-@@ -313,8 +363,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -313,8 +374,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private func setCollapsed(_ collapsed: Bool) {
      guard isCollapsed != collapsed else { return }
      isCollapsed = collapsed
@@ -206,7 +231,7 @@ index c226d16..6758337 100644
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
-@@ -374,6 +429,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -374,6 +440,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -214,7 +239,38 @@ index c226d16..6758337 100644
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -413,15 +469,56 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -384,6 +451,30 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+     column.navigation.setViewControllers(controllers, animated: animated)
+   }
+ 
++  // A back action has started when the stack already holds fewer screens than it last showed.
++  private func willShow(in column: SplitColumn) {
++    let removedCount = column.expectedCount - column.navigation.viewControllers.count
++    guard removedCount > 0, !popStartListeners.isEmpty else { return }
++    let notify = { [weak self] in
++      guard let self else { return }
++      for listener in Array(popStartListeners.values) {
++        do {
++          try listener.callSync(Double(removedCount))
++        } catch {
++          UIErrorHandler.report(error)
++        }
++      }
++    }
++    // A back swipe can still be cancelled until the finger lifts.
++    if let coordinator = column.navigation.transitionCoordinator, coordinator.isInteractive {
++      coordinator.notifyWhenInteractionChanges { context in
++        if !context.isCancelled { notify() }
++      }
++    } else {
++      notify()
++    }
++  }
++
+   private func didShow(in column: SplitColumn) {
+     let count = column.navigation.viewControllers.count
+     let removedCount = column.expectedCount - count
+@@ -413,15 +504,56 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -273,7 +329,7 @@ index c226d16..6758337 100644
        }
        return
      }
-@@ -437,12 +534,110 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +569,110 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -387,7 +443,7 @@ index c226d16..6758337 100644
    // The user closed the inspector. React hears of it here and hides it as well.
    private func didCloseInspector() {
      showsInspectorColumn = false
-@@ -457,14 +652,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +687,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -591,7 +647,7 @@ index c226d16..6758337 100644
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +861,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +896,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
@@ -1031,7 +1087,7 @@ index 0000000..5834de5
 +  }
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
-index 966099e..fde5834 100644
+index 966099e..23f3e42 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 @@ -24,10 +24,13 @@ private const val COLUMNS_MIN_HEIGHT = 480
@@ -1050,7 +1106,15 @@ index 966099e..fde5834 100644
  
  /** One of the split's stacks, with the screens the split has put in it. */
  private class SplitColumn(val stack: HybridNavigationStack) {
-@@ -61,6 +64,10 @@ private constructor(
+@@ -50,6 +53,7 @@ private constructor(
+   // The first screen is shown in place of a detail and the second is the inspector. The rest are the routes, starting with the sidebar.
+   private val screens = mutableListOf<HybridNavigationScreen>()
+   private val popListeners = mutableSetOf<Callback<(Double) -> Unit>>()
++  private val popStartListeners = mutableSetOf<Callback<(Double) -> Unit>>()
+   private val collapsedListeners = mutableSetOf<Callback<(Boolean) -> Unit>>()
+   private val displayModeListeners = mutableSetOf<Callback<(SplitDisplayMode) -> Unit>>()
+   private val inspectorHiddenListeners = mutableSetOf<Callback<() -> Unit>>()
+@@ -61,6 +65,10 @@ private constructor(
    private var sidebarFits = false
    // What showSidebar and hideSidebar last asked for, until the navigator next sets the mode it prefers.
    private var sidebarShown: Boolean? = null
@@ -1061,7 +1125,7 @@ index 966099e..fde5834 100644
  
    override var isCollapsed: Boolean = true
      private set
-@@ -137,6 +144,26 @@ private constructor(
+@@ -137,6 +145,26 @@ private constructor(
        val resized = right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop
        if (resized) scheduleUpdate()
      }
@@ -1088,7 +1152,16 @@ index 966099e..fde5834 100644
      update()
    }
  
-@@ -275,13 +302,20 @@ private constructor(
+@@ -205,6 +233,8 @@ private constructor(
+     // React can have removed a screen that the stack keeps until the split next changes. Then there is nothing left to tell it.
+     val known = detail.screens.takeLast(count).count { it in screens }
+     if (known == 0) return
++    // The stack pops at once here, so the start and the pop arrive together.
++    for (listener in popStartListeners.toList()) listener.callOnUI(known.toDouble())
+     val current = popListeners.toList()
+     for (listener in current) listener.callOnUI(known.toDouble())
+   }
+@@ -275,13 +305,20 @@ private constructor(
      val minimum = minimumSidebarWidth ?: 0.0
      val maximum = minOf(maximumSidebarWidth ?: Double.MAX_VALUE, width.toDouble())
      val preferred = preferredSidebarWidth ?: DEFAULT_SIDEBAR_WIDTH
@@ -1112,7 +1185,7 @@ index 966099e..fde5834 100644
      sidebarFits = width - inspectorWidth - sidebarWidth >= detailWidth
      // A new arrangement shows at once.
      updateScreens(!changed)
-@@ -293,14 +327,46 @@ private constructor(
+@@ -293,14 +330,46 @@ private constructor(
      val showsSidebar = if (collapsed) !hasDetails else !hidesSidebar
      // In one column, going between the sidebar and its details fades like a push.
      val fades = collapsed && !changed && container.isAttachedToWindow
@@ -1160,7 +1233,24 @@ index 966099e..fde5834 100644
      if (changed) {
        val current = collapsedListeners.toList()
        for (listener in current) listener.callOnUI(collapsed)
-@@ -421,10 +487,9 @@ private constructor(
+@@ -402,6 +471,16 @@ private constructor(
+     return ListenerSubscription(remove)
+   }
+ 
++  override fun addOnPopStartListener(listener: Callback<(Double) -> Unit>): ListenerSubscription {
++    popStartListeners.add(listener)
++    val remove: Callback<() -> Unit> =
++      Callback.native {
++        popStartListeners.remove(listener)
++        Unit
++      }
++    return ListenerSubscription(remove)
++  }
++
+   override fun addOnInspectorHiddenListener(listener: Callback<() -> Unit>): ListenerSubscription {
+     inspectorHiddenListeners.add(listener)
+     val remove: Callback<() -> Unit> =
+@@ -421,10 +500,9 @@ private constructor(
        val sidebar = SplitColumn(HybridNavigationStack.constructor())
        val detail = SplitColumn(HybridNavigationStack.constructor())
        val inspector = SplitColumn(HybridNavigationStack.constructor())
@@ -2423,6 +2513,135 @@ index effd689..1429f07 100644
    }
  
    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+diff --git a/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp b/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp
+index bbd7205..86ca720 100644
+--- a/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp
++++ b/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp
+@@ -51,6 +51,7 @@ namespace margelo::nitro::navigation {
+       clazz.registerHybridMethod("removeFromParent", &JHybridNavigationSplitSpec::removeFromParent);
+       clazz.registerHybridMethod("addOnCollapsedChangedListener", &JHybridNavigationSplitSpec::addOnCollapsedChangedListener);
+       clazz.registerHybridMethod("addOnPopListener", &JHybridNavigationSplitSpec::addOnPopListener);
++      clazz.registerHybridMethod("addOnPopStartListener", &JHybridNavigationSplitSpec::addOnPopStartListener);
+       clazz.registerHybridMethod("restoreScreens", &JHybridNavigationSplitSpec::restoreScreens);
+       clazz.registerHybridMethod("addOnDisplayModeChangedListener", &JHybridNavigationSplitSpec::addOnDisplayModeChangedListener);
+       clazz.registerHybridMethod("showSidebar", &JHybridNavigationSplitSpec::showSidebar);
+@@ -215,6 +216,11 @@ namespace margelo::nitro::navigation {
+     auto __result = __method(_javaPart, CxxPart::getClass(), listener);
+     return __result;
+   }
++  jni::local_ref<JListenerSubscription> JHybridNavigationSplitSpec::addOnPopStartListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>>& listener) {
++    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jni::local_ref<JListenerSubscription>(jni::alias_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>> /* listener */)>("addOnPopStartListener");
++    auto __result = __method(_javaPart, CxxPart::getClass(), listener);
++    return __result;
++  }
+   void JHybridNavigationSplitSpec::restoreScreens() {
+     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void()>("restoreScreens");
+     __method(_javaPart, CxxPart::getClass());
+diff --git a/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp b/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp
+index 78ff9ed..7e8dc62 100644
+--- a/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp
++++ b/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp
+@@ -106,6 +106,7 @@ namespace margelo::nitro::navigation {
+     void removeFromParent();
+     jni::local_ref<JListenerSubscription> addOnCollapsedChangedListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_bool::JavaPart>>& listener);
+     jni::local_ref<JListenerSubscription> addOnPopListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>>& listener);
++    jni::local_ref<JListenerSubscription> addOnPopStartListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>>& listener);
+     void restoreScreens();
+     jni::local_ref<JListenerSubscription> addOnDisplayModeChangedListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_SplitDisplayMode::JavaPart>>& listener);
+     void showSidebar();
+diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt
+index 1188df5..e9d03bc 100644
+--- a/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt
++++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt
+@@ -115,6 +115,10 @@ abstract class HybridNavigationSplitSpec: com.margelo.nitro.renderer.HybridViewS
+   @Keep
+   abstract fun addOnPopListener(listener: Callback<(count: Double) -> Unit>): ListenerSubscription
+ 
++  @DoNotStrip
++  @Keep
++  abstract fun addOnPopStartListener(listener: Callback<(count: Double) -> Unit>): ListenerSubscription
++
+   @DoNotStrip
+   @Keep
+   abstract fun restoreScreens(): Unit
+diff --git a/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp b/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp
+index 23639f2..d51da6b 100644
+--- a/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp
++++ b/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp
+@@ -146,6 +146,18 @@ namespace margelo::nitro::navigation {
+     return std::move(__result.value());
+   }
+ 
++  ::NitroUINavigation::ListenerSubscription HybridNavigationSplitSpecSwift::addOnPopStartListener(const Callback<void(double)>& listener) {
++    auto __result = ([&](const void* listener) {
++      return receiveSwiftResult<::NitroUINavigation::ListenerSubscription>([&](const void* __onResult) {
++        return _swiftPart.addOnPopStartListener(listener, __onResult);
++      });
++    })(std::addressof(listener));
++    if (__result.hasError()) [[unlikely]] {
++      std::rethrow_exception(__result.error());
++    }
++    return std::move(__result.value());
++  }
++
+   void HybridNavigationSplitSpecSwift::restoreScreens() {
+     auto __result = _swiftPart.restoreScreens();
+     if (__result.hasError()) [[unlikely]] {
+@@ -219,6 +231,7 @@ namespace margelo::nitro::navigation {
+       clazz.registerHybridMethod("removeFromParent", &HybridNavigationSplitSpecSwift::removeFromParent);
+       clazz.registerHybridMethod("addOnCollapsedChangedListener", &HybridNavigationSplitSpecSwift::addOnCollapsedChangedListener);
+       clazz.registerHybridMethod("addOnPopListener", &HybridNavigationSplitSpecSwift::addOnPopListener);
++      clazz.registerHybridMethod("addOnPopStartListener", &HybridNavigationSplitSpecSwift::addOnPopStartListener);
+       clazz.registerHybridMethod("restoreScreens", &HybridNavigationSplitSpecSwift::restoreScreens);
+       clazz.registerHybridMethod("addOnDisplayModeChangedListener", &HybridNavigationSplitSpecSwift::addOnDisplayModeChangedListener);
+       clazz.registerHybridMethod("showSidebar", &HybridNavigationSplitSpecSwift::showSidebar);
+diff --git a/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp
+index 5080761..955cf05 100644
+--- a/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp
++++ b/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp
+@@ -83,6 +83,7 @@ namespace margelo::nitro::navigation {
+     void removeFromParent();
+     ::NitroUINavigation::ListenerSubscription addOnCollapsedChangedListener(const Callback<void(bool)>& listener);
+     ::NitroUINavigation::ListenerSubscription addOnPopListener(const Callback<void(double)>& listener);
++    ::NitroUINavigation::ListenerSubscription addOnPopStartListener(const Callback<void(double)>& listener);
+     void restoreScreens();
+     ::NitroUINavigation::ListenerSubscription addOnDisplayModeChangedListener(const Callback<void(::NitroUINavigation::SplitDisplayMode)>& listener);
+     void showSidebar();
+diff --git a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift
+index 0656006..fe3599d 100644
+--- a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift
++++ b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift
+@@ -32,6 +32,7 @@ public protocol HybridNavigationSplitSpec_protocol: HybridNavigationSplitSpec_ba
+   func removeFromParent() throws -> Void
+   func addOnCollapsedChangedListener(listener: any Callback<(/* isCollapsed */ Bool), Void>) throws -> ListenerSubscription
+   func addOnPopListener(listener: any Callback<(/* count */ Double), Void>) throws -> ListenerSubscription
++  func addOnPopStartListener(listener: any Callback<(/* count */ Double), Void>) throws -> ListenerSubscription
+   func restoreScreens() throws -> Void
+   func addOnDisplayModeChangedListener(listener: any Callback<(/* displayMode */ SplitDisplayMode), Void>) throws -> ListenerSubscription
+   func showSidebar() throws -> Void
+diff --git a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift
+index 1fe60a2..447e2f6 100644
+--- a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift
++++ b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift
+@@ -279,6 +279,18 @@ public final class HybridNavigationSplitSpec_cxx: HybridViewSpec_cxx {
+     }
+   }
+ 
++  public final func addOnPopStartListener(listener: UnsafeRawPointer, __onResult: UnsafeRawPointer) -> bridge.Result_void {
++    do {
++      let value = try __implementation.addOnPopStartListener(listener: listener.load(as: margelo.nitro.navigation.swift_bridge.Callback_void_double.self))
++      withUnsafePointer(to: value) { pointer in
++        margelo.nitro.SwiftResultConsumer.consume(__onResult, UnsafeRawPointer(pointer))
++      }
++      return bridge.Result_void.withValue()
++    } catch {
++      return bridge.Result_void.withError(error.toCpp())
++    }
++  }
++
+   public final func restoreScreens() -> bridge.Result_void {
+     do {
+       try __implementation.restoreScreens()
 diff --git a/src/index.ts b/src/index.ts
 index 7172c64..63ed835 100644
 --- a/src/index.ts
@@ -2441,3 +2660,16 @@ index 7172c64..63ed835 100644
 +export { NavigationSplit } from './specs/NavigationSplit.nitro'
 +export { SplitRouter, type SplitActionHelpers } from './SplitRouter'
 +export { shownDisplayMode, SplitViewContext, useSplitLayout } from './useSplitView'
+diff --git a/src/specs/NavigationSplit.nitro.ts b/src/specs/NavigationSplit.nitro.ts
+index 4799ec6..aadba4d 100644
+--- a/src/specs/NavigationSplit.nitro.ts
++++ b/src/specs/NavigationSplit.nitro.ts
+@@ -47,6 +47,8 @@ export declare class NavigationSplit extends View {
+   addOnCollapsedChangedListener(listener: (isCollapsed: boolean) => void): ListenerSubscription
+   /** Observes the number of screens a native back action pops. iOS has removed them by then, and Android removes them once React does. */
+   addOnPopListener(listener: (count: number) => void): ListenerSubscription
++  /** Observes the number of screens a native back action starts to pop, before {@linkcode addOnPopListener}. A back swipe reports once it commits. */
++  addOnPopStartListener(listener: (count: number) => void): ListenerSubscription
+   /** Shows the screens a native back action removed again, for when React keeps them. */
+   restoreScreens(): void
+   /** Keeps every route on one stack even when the columns fit. */
