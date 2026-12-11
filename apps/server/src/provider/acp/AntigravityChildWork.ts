@@ -14,6 +14,7 @@ import type {
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -1750,6 +1751,25 @@ async function readLastTranscriptLine(
   }
 }
 
+/** Whether a wake waits unread for the child or was dequeued during the check; unsure is yes. */
+async function wakePending(
+  profileRoot: string,
+  childId: string,
+  lastStep: Schema.Schema.Type<typeof TranscriptLine> | undefined,
+): Promise<boolean> {
+  const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
+    () => undefined,
+  );
+  if (unreadWake !== false) return true;
+  // A wake dequeued between the two reads leaves no unread message but appends a step.
+  const stepAfterInbox = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  return (
+    stepAfterInbox?.step_index !== lastStep?.step_index ||
+    stepAfterInbox?.type !== lastStep?.type ||
+    stepAfterInbox?.status !== lastStep?.status
+  );
+}
+
 /**
  * agy keeps a stopped child ALIVE and resumes it only on a waking message, whatever its last step.
  * So a child is stopped when its newest step predates the stop notice and nothing woke it since.
@@ -1774,17 +1794,7 @@ async function stoppedByNotice(
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
   if (lastStep === undefined || stepAt === undefined) return false;
   if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
-  const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
-    () => undefined,
-  );
-  if (unreadWake !== false) return false;
-  // A wake dequeued between the two reads leaves no unread message but appends a step.
-  const stepAfterInbox = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
-  return (
-    stepAfterInbox?.step_index === lastStep.step_index &&
-    stepAfterInbox.type === lastStep.type &&
-    stepAfterInbox.status === lastStep.status
-  );
+  return !(await wakePending(profileRoot, childId, lastStep));
 }
 
 /**
@@ -1867,19 +1877,24 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
   },
 );
 
+// A new agy process can resume a child its predecessor was interrupted in, and the child shows
+// nothing until the tool call it was in ends. The process gets this long to show such a child.
+const RESUME_GRACE_MS = 120_000;
+
 /**
  * A child that stopped with its agy process keeps an ALIVE record and leaves no report, so the
- * records alone still read as at work. One from before the current process is at work only once
- * that process shows it: a message that wakes it (undated counts), or a transcript step dated
- * after its start (a missing or undated step does not count).
+ * records alone still read as at work. One from before the current process is stopped once that
+ * process has had `RESUME_GRACE_MS` and shows nothing for it: no waking message since its start
+ * (undated counts) or still unread, and no transcript step dated after its start.
  */
 async function stoppedWithEarlierProcess(
   profileRoot: string,
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
   runtimeStartedAt: number | undefined,
+  now: number,
 ): Promise<boolean> {
-  if (runtimeStartedAt === undefined) return false;
+  if (runtimeStartedAt === undefined || now - runtimeStartedAt < RESUME_GRACE_MS) return false;
   // A low-priority message, such as agy's report of a killed background task, wakes no child.
   const woken = childInbox.some(
     (message) =>
@@ -1890,7 +1905,8 @@ async function stoppedWithEarlierProcess(
   const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
   const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
   // `created_at` has whole seconds, so a step in the start's own second counts as the old one's.
-  return stepAt === undefined || DateTime.toEpochMillis(stepAt) <= runtimeStartedAt;
+  if (stepAt !== undefined && DateTime.toEpochMillis(stepAt) > runtimeStartedAt) return false;
+  return !(await wakePending(profileRoot, childId, lastStep));
 }
 
 /**
@@ -1909,6 +1925,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
     readonly runtimeStartedAt?: number;
   }) {
     if (!NATIVE_ID.test(input.rootSessionId) || input.toolCallIds.length === 0) return [];
+    const now = yield* Clock.currentTimeMillis;
     const read = async (): Promise<ReadonlyArray<string>> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return [];
@@ -1990,7 +2007,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           }
         }
         if (swarmMember === undefined && input.runtimeStartedAt !== undefined) {
-          // An inbox that cannot be read shows no wake, which leaves the transcript to decide.
+          // An inbox that cannot be read shows no wake, which leaves the rest of the check to decide.
           childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
           if (
             await stoppedWithEarlierProcess(
@@ -1998,6 +2015,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               childId,
               childMessages ?? [],
               input.runtimeStartedAt,
+              now,
             )
           ) {
             continue;
@@ -2052,6 +2070,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
   readonly runtimeStartedAt?: number;
 }) {
   if (!NATIVE_ID.test(input.rootSessionId)) return [];
+  const now = yield* Clock.currentTimeMillis;
   const read = async () => {
     const children: Array<{
       readonly nativeTaskId: string;
@@ -2080,7 +2099,13 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       const call = launchMessage?.sourceMetadata?.tool?.toolCall;
       if (launchMessage === undefined || call === undefined) continue;
       if (
-        await stoppedWithEarlierProcess(profileRoot, childId, childInbox, input.runtimeStartedAt)
+        await stoppedWithEarlierProcess(
+          profileRoot,
+          childId,
+          childInbox,
+          input.runtimeStartedAt,
+          now,
+        )
       ) {
         continue;
       }

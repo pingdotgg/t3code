@@ -3708,7 +3708,8 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   );
 
   // A child stops when its agy process ends. agy leaves its record ALIVE and reports nothing for
-  // it, so the records alone would hold every later run open.
+  // it, so the records alone would hold every later run open. The new process first gets two
+  // minutes in which agy could still resume the child by itself.
   it.effect("lets go of a detached subagent once its agent process has ended", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3728,12 +3729,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         conversationId: "child-1",
         state: "SUBAGENT_STATE_ALIVE",
       });
-      // Dated on the test clock, which starts at the epoch.
+      // Dated on the test clock, which starts at the epoch. The child has read its launch.
       yield* write(records("child-1", "messages"), "launch.json", {
         sender: "mock-session-1",
+        priority: "MESSAGE_PRIORITY_HIGH",
         timestamp: "1970-01-01T00:00:01.000Z",
         sourceMetadata: { tool: { toolCall: { id: "call_research", name: "invoke_subagent" } } },
       });
+      yield* write(records("child-1", "messages"), "read.json", { launch: true });
       const opened = yield* openSessionWithRunningCommand({}, profile, undefined, {
         // The prompt of the second run, answered by the new process.
         onSteerPrompt: ({ send }) =>
@@ -3745,11 +3748,13 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             Effect.as({ stopReason: "end_turn" as const }),
           ),
       });
-      const childRuns = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-        event.type === "subagent.updated" && event.subagent.status === "running";
+      const statuses = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        events.flatMap((event) =>
+          event.type === "subagent.updated" ? [event.subagent.status] : [],
+        );
 
       yield* opened.startTurn(1, false);
-      assert.isTrue((yield* opened.throughPromptSettled).some(childRuns));
+      assert.equal(statuses(yield* opened.throughPromptSettled).at(-1), "running");
       yield* TestClock.adjust("10 minutes");
       yield* opened.runtimeDies;
       const died = (yield* opened.throughTerminal).at(-1);
@@ -3757,11 +3762,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
 
       yield* opened.startTurn(2, false);
       const reply = yield* opened.throughPromptSettled;
-      assert.isFalse(reply.some(childRuns), "the old process took the child with it");
-      const ending = (yield* opened.until(
-        (event) => event.type === "turn.terminal" || childRuns(event),
-      )).at(-1);
+      assert.equal(statuses(reply).at(-1), "running", "agy could still be resuming the child");
+      yield* TestClock.adjust("3 minutes");
+      // An update from the agent re-reads the records, as the poll of the child's transcript does.
+      yield* opened.send(opened.usage);
+      const holdsRun = yield* opened.session.hasPendingBackgroundWork!;
+      assert.isFalse(holdsRun, "the old process took the child with it");
+      yield* TestClock.adjust("3 seconds");
+      const rest = yield* opened.throughTerminal;
+      const ending = rest.at(-1);
       assert.equal(ending?.type === "turn.terminal" && ending.status, "completed");
+      assert.equal(statuses([...reply, ...rest]).at(-1), "idle");
     }).pipe(Effect.provide(layerSession)),
   );
 

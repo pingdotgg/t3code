@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   antigravitySubagentLaunches,
@@ -594,8 +595,10 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           readonly name: string;
           readonly atWork: boolean;
           readonly launchedAt?: string;
+          readonly launchUnread?: true;
           readonly lastStep?: Readonly<Record<string, unknown>>;
           readonly toChild?: Readonly<Record<string, unknown>>;
+          readonly checkedAfterMs?: number;
         }> = [
           { name: "a response the old process cut off", atWork: false, lastStep: cutOff },
           {
@@ -608,13 +611,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               timestamp: after,
             },
           },
-          { name: "a launch the old process never started on", atWork: false },
           { name: "a launch in the current process", atWork: true, launchedAt: after },
           {
             name: "a step written since, with no message",
             atWork: true,
             lastStep: { ...cutOff, status: "DONE", created_at: "2026-12-07T22:44:53Z" },
           },
+          {
+            // agy can resume a child by itself, which shows only once the call it was in ends.
+            name: "a tool call the new process may still be resuming",
+            atWork: true,
+            lastStep: { ...cutOff, type: "GENERIC", status: "RUNNING" },
+            checkedAfterMs: 60_000,
+          },
+          { name: "a launch still waiting unread", atWork: true, launchUnread: true },
         ];
         for (const child of cases) {
           const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-earlier-process-" });
@@ -647,6 +657,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               },
             },
           });
+          if (child.launchUnread !== true) {
+            yield* write(CHILD, "messages/read.json", { launch: true });
+          }
           if (child.toChild !== undefined) {
             yield* write(CHILD, "messages/later.json", child.toChild);
           }
@@ -671,6 +684,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
               }).pipe(Effect.map((children) => children.map((found) => found.nativeTaskId))),
             ]);
           };
+          yield* TestClock.setTime(startedAt + (child.checkedAfterMs ?? 600_000));
           // The records alone read as a child at work.
           expect(yield* atWork(), child.name).toEqual([["call_child"], ["call_child"]]);
           expect(yield* atWork(startedAt), child.name).toEqual(
