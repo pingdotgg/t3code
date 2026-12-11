@@ -442,7 +442,8 @@ export function UsagePriceOverrides({
                     ) : (
                       rows.map((row) => {
                         const aliasCell = usageAliasCell(selected, row.model, messages);
-                        const alias = (row.alias ?? aliasCell.value).trim();
+                        const aliasValue = row.alias ?? (row.isNew ? "" : aliasCell.value);
+                        const alias = aliasValue.trim();
                         const error = awaitingPrice.has(row.id) ? undefined : errors.get(row.id);
                         return (
                           <TableRow key={row.id} data-row-id={row.id}>
@@ -494,7 +495,7 @@ export function UsagePriceOverrides({
                               <TableCell>
                                 <Input
                                   size="compact"
-                                  value={row.alias ?? aliasCell.value}
+                                  value={aliasValue}
                                   aria-label={gt`Map ${{ model: row.model || gt`new model` }} to model`}
                                   list="usage-alias-models"
                                   placeholder={row.isNew ? gt`Optional` : aliasCell.placeholder}
