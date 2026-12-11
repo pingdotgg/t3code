@@ -18,7 +18,7 @@ import {
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -261,8 +261,7 @@ function LimitRow({
   const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
-  const details = [
-    accountLabel || null,
+  const timing = [
     pace && timeLeft !== null
       ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
       : null,
@@ -270,6 +269,8 @@ function LimitRow({
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
       : null,
   ].filter((detail) => detail !== null);
+  const account = accountLabel ? [accountLabel] : [];
+  const details = [...account, ...timing];
   return (
     <UsageRow
       label={window.label}
@@ -278,7 +279,7 @@ function LimitRow({
       tick={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
       value={`${displayed}%`}
       ariaValue={showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`}
-      description={details}
+      description={[...timing, ...account]}
       opensUsage
       tooltip={
         <>
@@ -383,17 +384,16 @@ export function UsageRow({
   readonly tick?: number | null;
   readonly value: string;
   readonly ariaValue?: string;
-  /** Tooltip details a screen reader announces after the row's name. */
+  /** Tooltip details a screen reader reads after the value, as part of the row's name. */
   readonly description?: readonly string[];
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
   readonly opensUsage?: boolean;
 }) {
   const gt = useGT();
-  const descriptionId = useId();
+  // A description is only read on focus, so NVDA browse mode would skip these details.
   const rowProps = {
-    "aria-label": gt`${{ label }}: ${{ value: ariaValue }}`,
-    "aria-describedby": description.length > 0 ? descriptionId : undefined,
+    "aria-label": [gt`${{ label }}: ${{ value: ariaValue }}`, ...description].join(". "),
     className: cn(
       "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:data-popup-open:bg-white/[0.08]",
       opensUsage
@@ -454,11 +454,6 @@ export function UsageRow({
         >
           {value}
         </span>
-        {description.length > 0 ? (
-          <span id={descriptionId} hidden>
-            {description.join(". ")}
-          </span>
-        ) : null}
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
       <TooltipPopup side="left" sideOffset={16}>
