@@ -426,8 +426,13 @@ export function boundCheckLogsWireBytes(
       totalFootprint -= footprints.pop()! + 1;
     }
   }
-  while (kept.length > 1 && skeletonBytes(kept) > maxWireBytes) {
+  // Skeleton bytes are additive per entry (plus one comma), so trimming stays linear.
+  const emptySkeletonBytes = skeletonBytes([]);
+  const entrySkeletonBytes = kept.map((item) => skeletonBytes([item]) - emptySkeletonBytes);
+  let keptSkeletonBytes = skeletonBytes(kept);
+  while (kept.length > 1 && keptSkeletonBytes > maxWireBytes) {
     kept.pop();
+    keptSkeletonBytes -= entrySkeletonBytes.pop()! + 1;
   }
   if (kept.length === 1 && skeletonBytes(kept) > maxWireBytes) {
     kept[0] = { ...kept[0]!, url: null };

@@ -107,6 +107,13 @@ export function PullRequestCheckLogsSheet({
     scrolledLogRef.current = scrollKey;
     element.scrollTop = element.scrollHeight;
   }, [scrollKey]);
+  // The dialog portal mounts a commit after opening, after the effect above ran for cached logs.
+  const attachLog = (element: HTMLPreElement | null) => {
+    logRef.current = element;
+    if (!element || scrollKey === null || scrolledLogRef.current === scrollKey) return;
+    scrolledLogRef.current = scrollKey;
+    element.scrollTop = element.scrollHeight;
+  };
 
   const handleRefresh = () => {
     logsQuery.refresh();
@@ -287,7 +294,7 @@ export function PullRequestCheckLogsSheet({
                 </p>
               ) : null}
               <pre
-                ref={logRef}
+                ref={attachLog}
                 className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/60 bg-muted/30 p-3 font-mono text-xs leading-relaxed whitespace-pre text-foreground"
               >
                 {spans.length === 0 ? (
