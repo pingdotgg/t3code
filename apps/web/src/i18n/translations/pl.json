@@ -4308,7 +4308,6 @@
   "2623428ac6566efa": [["count"], " godz."],
   "0494da6b334ce1dc": [["count"], " dni"],
   "99176868269d7231": "Więcej",
-  "d45dc451f6f567a2": "Uporządkuj",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
   "a0e3354bdf2fe7d5": "Przypnij",
@@ -24637,6 +24636,21 @@
     ["host"],
     " nie zaakceptował logowania tego urządzenia. Spróbuj ponownie albo wyloguj się z T3 Connect i zaloguj się ponownie."
   ],
+  "8342e3be5bb4c806": "Dokończ logowanie w terminalu.",
+  "d7a1456937180eea": "Wpisz swoje poświadczenia, aby kontynuować.",
+  "bee84fa7c1f543ec": ["Połącz ", ["provider"]],
+  "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
+  "879a3c0a70f2aa5e": "Metoda logowania",
+  "22942b9942375098": "Kontynuuj logowanie",
+  "ba58f96850068f18": "Anuluj logowanie",
+  "5e2cb91cb9c14d53": "Schowek jest niedostępny podczas kopiowania kodu logowania.",
+  "322a341dda9b9155": "Nie udało się skopiować kodu logowania do schowka.",
+  "e98ebd11ebec2476": "Nie udało się skopiować kodu logowania.",
+  "6c86e26724a99441": ["Połączono na ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Dokończ logowanie w terminalu poniżej.",
+  "7e4fdc0b903457a6": "Zatwierdź dostęp w przeglądarce, a następnie wróć tutaj, aby kontynuować.",
+  "6116ff8c803b19a0": "Wpisz swoje poświadczenia poniżej.",
+  "13726afc309fe46b": "Wpisz ten kod w przeglądarce, aby dokończyć logowanie.",
   "57b997ea239b01eb": "Środowisko nie otrzymało poświadczeń dla tego żądania.",
   "4e35f20768655e8d": "Sesja środowiska wygasła.",
   "3db2fe8775c0c11c": "Sesja środowiska została odwołana.",
@@ -24966,21 +24980,6 @@
   "1d0c0c1419decff5": "Przypnij",
   "aefb74928bd5de6a": "Dokończ",
   "4412f47232ce48f8": "Przekaż",
-  "8342e3be5bb4c806": "Dokończ logowanie w terminalu.",
-  "d7a1456937180eea": "Wpisz swoje poświadczenia, aby kontynuować.",
-  "bee84fa7c1f543ec": ["Połącz ", ["provider"]],
-  "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
-  "879a3c0a70f2aa5e": "Metoda logowania",
-  "22942b9942375098": "Kontynuuj logowanie",
-  "ba58f96850068f18": "Anuluj logowanie",
-  "5e2cb91cb9c14d53": "Schowek jest niedostępny podczas kopiowania kodu logowania.",
-  "322a341dda9b9155": "Nie udało się skopiować kodu logowania do schowka.",
-  "e98ebd11ebec2476": "Nie udało się skopiować kodu logowania.",
-  "6c86e26724a99441": ["Połączono na ", ["environment"], "."],
-  "c0f63af3ae9fdbd3": "Dokończ logowanie w terminalu poniżej.",
-  "7e4fdc0b903457a6": "Zatwierdź dostęp w przeglądarce, a następnie wróć tutaj, aby kontynuować.",
-  "6116ff8c803b19a0": "Wpisz swoje poświadczenia poniżej.",
-  "13726afc309fe46b": "Wpisz ten kod w przeglądarce, aby dokończyć logowanie.",
   "079c938b15263152": [
     [
       "count",
@@ -24992,5 +24991,7 @@
         "other": [["shown"], " wątku z pull requestem"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organizuj",
+  "cdba86ce40c29852": "Przekaż"
 }

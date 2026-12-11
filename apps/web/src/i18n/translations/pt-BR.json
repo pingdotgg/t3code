@@ -3634,7 +3634,6 @@
   "2623428ac6566efa": [["count"], "h"],
   "0494da6b334ce1dc": [["count"], "d"],
   "99176868269d7231": "Mais",
-  "d45dc451f6f567a2": "Organizar",
   "768276567a03861e": "Concluir",
   "9d8419ae066f8832": "Reordenar",
   "a0e3354bdf2fe7d5": "Fixar",
@@ -23006,6 +23005,21 @@
     ["host"],
     " não aceitou o login deste dispositivo. Tente novamente ou saia do T3 Connect e faça login novamente."
   ],
+  "8342e3be5bb4c806": "Conclua o login no terminal.",
+  "d7a1456937180eea": "Informe suas credenciais para continuar.",
+  "bee84fa7c1f543ec": ["Conectar ", ["provider"]],
+  "0f76020eb2fe072e": ["Entrar no ", ["provider"]],
+  "879a3c0a70f2aa5e": "Método de login",
+  "22942b9942375098": "Continuar login",
+  "ba58f96850068f18": "Cancelar login",
+  "5e2cb91cb9c14d53": "A API da área de transferência não está disponível ao copiar o código de login.",
+  "322a341dda9b9155": "Falha ao copiar o código de login para a área de transferência.",
+  "e98ebd11ebec2476": "Não foi possível copiar o código de login.",
+  "6c86e26724a99441": ["Conectado em ", ["environment"], "."],
+  "c0f63af3ae9fdbd3": "Conclua o login no terminal abaixo.",
+  "7e4fdc0b903457a6": "Aprove o acesso no navegador e volte aqui para continuar.",
+  "6116ff8c803b19a0": "Informe suas credenciais abaixo.",
+  "13726afc309fe46b": "Digite este código no navegador para concluir o login.",
   "57b997ea239b01eb": "O ambiente não recebeu credenciais para esta solicitação.",
   "4e35f20768655e8d": "A sessão do ambiente expirou.",
   "3db2fe8775c0c11c": "A sessão do ambiente foi revogada.",
@@ -23334,21 +23348,6 @@
   "1d0c0c1419decff5": "Fixar",
   "aefb74928bd5de6a": "Concluir",
   "4412f47232ce48f8": "Transferir",
-  "8342e3be5bb4c806": "Conclua o login no terminal.",
-  "d7a1456937180eea": "Informe suas credenciais para continuar.",
-  "bee84fa7c1f543ec": ["Conectar ", ["provider"]],
-  "0f76020eb2fe072e": ["Entrar no ", ["provider"]],
-  "879a3c0a70f2aa5e": "Método de login",
-  "22942b9942375098": "Continuar login",
-  "ba58f96850068f18": "Cancelar login",
-  "5e2cb91cb9c14d53": "A API da área de transferência não está disponível ao copiar o código de login.",
-  "322a341dda9b9155": "Falha ao copiar o código de login para a área de transferência.",
-  "e98ebd11ebec2476": "Não foi possível copiar o código de login.",
-  "6c86e26724a99441": ["Conectado em ", ["environment"], "."],
-  "c0f63af3ae9fdbd3": "Conclua o login no terminal abaixo.",
-  "7e4fdc0b903457a6": "Aprove o acesso no navegador e volte aqui para continuar.",
-  "6116ff8c803b19a0": "Informe suas credenciais abaixo.",
-  "13726afc309fe46b": "Digite este código no navegador para concluir o login.",
   "079c938b15263152": [
     [
       "count",
@@ -23358,5 +23357,7 @@
         "other": [["shown"], " threads com pull request"]
       }
     ]
-  ]
+  ],
+  "41c31c6ea26aba37": "Organizar",
+  "cdba86ce40c29852": "Transferir"
 }
