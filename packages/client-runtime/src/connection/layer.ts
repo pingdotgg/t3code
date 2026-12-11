@@ -94,13 +94,7 @@ export const wakeBackedOffDiscoveredEnvironments = Effect.fn(
         for (const entry of current.environments.values()) {
           const environmentId = entry.environment.environmentId;
           const status = Option.getOrNull(entry.status);
-          if (entry.availability === "offline") {
-            seenOnlineChecks.delete(environmentId);
-            continue;
-          }
-          if (entry.availability !== "online" || status === null || status.status !== "online") {
-            continue;
-          }
+          if (entry.availability !== "online" || status === null) continue;
           if (seenOnlineChecks.get(environmentId) === status.checkedAt) continue;
           seenOnlineChecks.set(environmentId, status.checkedAt);
           const saved = registered.get(environmentId);

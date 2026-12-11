@@ -811,9 +811,6 @@ describe("EnvironmentRegistry", () => {
           const publish = (
             availability: RelayEnvironmentDiscovery.RelayEnvironmentAvailability,
             checkedAt: string,
-            extra?: ReadonlyArray<
-              readonly [string, RelayEnvironmentDiscovery.RelayDiscoveredEnvironment]
-            >,
           ) => {
             const status: RelayEnvironmentStatusResponse = {
               environmentId,
@@ -842,7 +839,6 @@ describe("EnvironmentRegistry", () => {
                   error: Option.none(),
                 },
               ],
-              ...(extra ?? []),
             ]);
             return SubscriptionRef.set(discoveryState, {
               ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
@@ -871,7 +867,7 @@ describe("EnvironmentRegistry", () => {
           yield* publish("online", "2026-09-15T00:00:00Z");
           yield* Effect.yieldNow;
 
-          // Drop the live session twice so the supervisor sits in backoff waiting on TestClock.
+          // Drop the live session so the supervisor sits in backoff waiting on TestClock.
           const first = (yield* Ref.get(harness.sessions)).at(-1)!;
           yield* Deferred.fail(
             first.closed,
@@ -884,23 +880,8 @@ describe("EnvironmentRegistry", () => {
           );
           expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
 
-          // Replaying the same online checkedAt (e.g. another host updating) must not wake backoff.
-          yield* publish("online", "2026-09-15T00:00:00Z", [
-            [
-              SECOND_RELAY_TARGET.environmentId,
-              {
-                environment: {
-                  environmentId: SECOND_RELAY_TARGET.environmentId,
-                  label: SECOND_RELAY_TARGET.label,
-                  endpoint,
-                  linkedAt: "2026-09-15T00:01:00Z",
-                },
-                availability: "offline",
-                status: Option.none(),
-                error: Option.none(),
-              },
-            ],
-          ]);
+          // Replaying the same online check must not wake backoff.
+          yield* publish("online", "2026-09-15T00:00:00Z");
           yield* Effect.yieldNow;
           expect((yield* registry.state(environmentId)).phase).toBe("backoff");
           expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
