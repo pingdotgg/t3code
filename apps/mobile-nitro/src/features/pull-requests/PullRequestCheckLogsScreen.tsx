@@ -1,17 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   isFailingPullRequestCheck,
+  pullRequestCheckLogText,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
   selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES } from "@t3tools/contracts";
-import {
-  normalizeTerminalOutput,
-  TERMINAL_PALETTES,
-  terminalOutputSpans,
-} from "@t3tools/shared/terminalOutput";
+import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -107,7 +104,7 @@ export function PullRequestCheckLogsScreen() {
   const externalUrl = entry?.url ?? currentCheck.url ?? null;
   const plainLog =
     entry?.log && entry.log.length > 0
-      ? terminalOutputSpans(normalizeTerminalOutput(entry.log).text, TERMINAL_PALETTES.light)
+      ? terminalOutputSpans(pullRequestCheckLogText(entry.log), TERMINAL_PALETTES.light)
           .map((span) => span.text)
           .join("")
       : "";
@@ -118,11 +115,9 @@ export function PullRequestCheckLogsScreen() {
 
   const handleRefresh = () => {
     appAtomRegistry.refresh(pullRequests.checkLogs(logsTarget));
-    if (liveChecksSupported) {
-      appAtomRegistry.refresh(pullRequests.checks(target));
-    } else {
-      appAtomRegistry.refresh(pullRequests.detail(target));
-    }
+    if (liveChecksSupported) appAtomRegistry.refresh(pullRequests.checks(target));
+    // Providers without a checks read answer null; their status comes from the detail.
+    if (checks === null) appAtomRegistry.refresh(pullRequests.detail(target));
   };
 
   const handleRerun = async () => {
@@ -315,10 +310,7 @@ export function PullRequestCheckLogsScreen() {
           <View key="log" layout={{ gap: 8 }}>
             {entry.truncated || entry.detail ? (
               <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
-                {entry.detail ??
-                  m(
-                    msg`Showing the last ${{ count: PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES }} lines of output.`,
-                  )}
+                {entry.detail ?? m(msg("Showing the end of the output."))}
               </Text>
             ) : null}
             <View

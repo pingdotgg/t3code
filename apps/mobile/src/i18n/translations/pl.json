@@ -15214,7 +15214,8 @@
   "a726b19548075a71": "Brak dostępnych dzienników kontroli",
   "6215c6166709ee10": "Dla tej kontroli nie zwrócono żadnych dzienników.",
   "5395fbfc106c6cb3": "Dzienniki nie są jeszcze dostępne, ponieważ to zadanie wciąż trwa. Otwórz kontrolę u dostawcy, aby śledzić bieżące wyjście.",
-  "2453b1584a244f08": ["Wyświetlanie ostatnich ", ["count"], " wierszy wyjścia."],
+  "5ad97301f05b7d8e": "Wyświetlanie końca wyjścia.",
+  "01cb498ba98e1db6": "Wyświetlanie końca wyjścia.",
   "4f4c99a4f40d5593": "Ponowne uruchamianie…",
   "43ffde1fd4cee801": "Uruchom ponownie",
   "8b3c91233ff7a1ca": "Otwórz u dostawcy",
@@ -15226,13 +15227,5 @@
   "7bb2d7db4438d234": "Nie udało się odświeżyć dzienników kontroli",
   "b4e0c42e13dfb5d7": "Ładowanie dzienników kontroli…",
   "3e7f1d824fa02dc3": "Dzienniki nie są jeszcze dostępne, ponieważ to zadanie wciąż trwa. Otwórz kontrolę u dostawcy, aby śledzić bieżące wyjście.",
-  "924c1a4f08bfcde0": "Dla tej kontroli nie zwrócono żadnych dzienników.",
-  "7be82595c2715cd4": [
-    "Wyświetlanie ostatnich ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " wierszy wyjścia."
-  ]
+  "924c1a4f08bfcde0": "Dla tej kontroli nie zwrócono żadnych dzienników."
 }

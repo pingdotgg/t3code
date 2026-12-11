@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isFailingPullRequestCheck,
   pullRequestCheckCapabilities,
+  pullRequestCheckLogText,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
   selectPullRequestCheckLogEntry,
@@ -215,6 +216,17 @@ describe("selectPullRequestCheckLogEntry", () => {
       selectPullRequestCheckLogEntry([lintLog, buildLog], { name: "Build", url: sharedUrl }),
     ).toBe(buildLog);
     expect(selectPullRequestCheckLogEntry([lintLog], { name: "Build", url: sharedUrl })).toBeNull();
+  });
+});
+
+describe("pullRequestCheckLogText", () => {
+  it("keeps lines recorded before a screen clear", () => {
+    expect(pullRequestCheckLogText("FAIL: test\n\u001b[2Jcleanup complete\n")).toBe(
+      "FAIL: test\ncleanup complete\n",
+    );
+    expect(pullRequestCheckLogText("FAIL: test\n\u001b[H\u001b[2J\u001b[3Jdone")).toBe(
+      "FAIL: test\ndone",
+    );
   });
 });
 

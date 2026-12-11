@@ -13899,7 +13899,8 @@
   "a726b19548075a71": "No check logs available",
   "6215c6166709ee10": "No log output was returned for this check.",
   "5395fbfc106c6cb3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
-  "2453b1584a244f08": ["Showing the last ", ["count"], " lines of output."],
+  "5ad97301f05b7d8e": "Showing the end of the output.",
+  "01cb498ba98e1db6": "Showing the end of the output.",
   "4f4c99a4f40d5593": "Re-running…",
   "43ffde1fd4cee801": "Re-run",
   "8b3c91233ff7a1ca": "Open on provider",
@@ -13911,13 +13912,5 @@
   "7bb2d7db4438d234": "Couldn't refresh check logs",
   "b4e0c42e13dfb5d7": "Loading check logs…",
   "3e7f1d824fa02dc3": "Logs are not available yet while this job is still running. Open the check on the provider to follow live output.",
-  "924c1a4f08bfcde0": "No log output was returned for this check.",
-  "7be82595c2715cd4": [
-    "Showing the last ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " lines of output."
-  ]
+  "924c1a4f08bfcde0": "No log output was returned for this check."
 }

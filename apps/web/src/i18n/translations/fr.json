@@ -23377,14 +23377,7 @@
   "b4e0c42e13dfb5d7": "Chargement des journaux de vérification…",
   "924c1a4f08bfcde0": "Aucune sortie de journal n'a été renvoyée pour cette vérification.",
   "3e7f1d824fa02dc3": "Les journaux ne sont pas encore disponibles tant que cette tâche est en cours d'exécution. Ouvrez la vérification chez le fournisseur pour suivre la sortie en direct.",
-  "7be82595c2715cd4": [
-    "Affichage des ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " dernières lignes de sortie."
-  ],
+  "01cb498ba98e1db6": "Affichage de la fin de la sortie.",
   "f94f44bd26367c5a": "Journaux",
   "2d70a2a0004e8d5b": "Relancer les échecs",
   "e010ab0f3c66ad7d": "Détails",

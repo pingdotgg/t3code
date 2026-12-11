@@ -14106,7 +14106,8 @@
   "a726b19548075a71": "Nenhum registro de verificação disponível",
   "6215c6166709ee10": "Nenhuma saída de registro foi retornada para esta verificação.",
   "5395fbfc106c6cb3": "Os registros ainda não estão disponíveis enquanto este trabalho ainda estiver em execução. Abra a verificação no provedor para acompanhar a saída ao vivo.",
-  "2453b1584a244f08": ["Mostrando as últimas ", ["count"], " linhas de saída."],
+  "5ad97301f05b7d8e": "Mostrando o final da saída.",
+  "01cb498ba98e1db6": "Mostrando o final da saída.",
   "4f4c99a4f40d5593": "Executando novamente…",
   "43ffde1fd4cee801": "Executar novamente",
   "8b3c91233ff7a1ca": "Abrir no provedor",
@@ -14118,13 +14119,5 @@
   "7bb2d7db4438d234": "Não foi possível atualizar os registros da verificação",
   "b4e0c42e13dfb5d7": "Carregando registros da verificação…",
   "3e7f1d824fa02dc3": "Os registros ainda não estão disponíveis enquanto este trabalho ainda estiver em execução. Abra a verificação no provedor para acompanhar a saída ao vivo.",
-  "924c1a4f08bfcde0": "Nenhuma saída de registro foi retornada para esta verificação.",
-  "7be82595c2715cd4": [
-    "Mostrando as últimas ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " linhas de saída."
-  ]
+  "924c1a4f08bfcde0": "Nenhuma saída de registro foi retornada para esta verificação."
 }

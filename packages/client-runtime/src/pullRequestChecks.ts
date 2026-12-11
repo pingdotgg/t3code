@@ -5,6 +5,7 @@ import type {
   PullRequestChecks,
   PullRequestDetail,
 } from "@t3tools/contracts";
+import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
 
 export function isFailingPullRequestCheck(
   check: Pick<PullRequestCheck, "status" | "placeholder">,
@@ -108,6 +109,14 @@ export function selectPullRequestCheckLogEntry(
       (item) => item.name === check.name && normalizePullRequestCheckUrl(item.url) === targetUrl,
     ) ?? null
   );
+}
+
+// A recorded log keeps every line, so screen clears and cursor homes are not replayed.
+const SCREEN_RESET = /(?:\u001b\[|\u009b)(?:[123]J|1?(?:;1?)?H)/gu;
+
+/** Check log text for display: terminal controls applied, earlier output kept. */
+export function pullRequestCheckLogText(log: string): string {
+  return normalizeTerminalOutput(log.replace(SCREEN_RESET, "")).text;
 }
 
 export function resolvePullRequestDetailChecks(

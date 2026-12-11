@@ -14156,7 +14156,8 @@
   "a726b19548075a71": "Keine Check-Protokolle verfügbar",
   "6215c6166709ee10": "Für diesen Check wurde keine Protokollausgabe zurückgegeben.",
   "5395fbfc106c6cb3": "Protokolle sind noch nicht verfügbar, solange dieser Job noch läuft. Öffne den Check beim Anbieter, um die Live-Ausgabe zu verfolgen.",
-  "2453b1584a244f08": ["Es werden die letzten ", ["count"], " Zeilen der Ausgabe angezeigt."],
+  "5ad97301f05b7d8e": "Das Ende der Ausgabe wird angezeigt.",
+  "01cb498ba98e1db6": "Das Ende der Ausgabe wird angezeigt.",
   "4f4c99a4f40d5593": "Wird erneut ausgeführt…",
   "43ffde1fd4cee801": "Erneut ausführen",
   "8b3c91233ff7a1ca": "Beim Anbieter öffnen",
@@ -14168,13 +14169,5 @@
   "7bb2d7db4438d234": "Check-Protokolle konnten nicht aktualisiert werden",
   "b4e0c42e13dfb5d7": "Check-Protokolle werden geladen…",
   "3e7f1d824fa02dc3": "Protokolle sind noch nicht verfügbar, solange dieser Job noch läuft. Öffne den Check beim Anbieter, um die Live-Ausgabe zu verfolgen.",
-  "924c1a4f08bfcde0": "Für diesen Check wurde keine Protokollausgabe zurückgegeben.",
-  "7be82595c2715cd4": [
-    "Es werden die letzten ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " Zeilen der Ausgabe angezeigt."
-  ]
+  "924c1a4f08bfcde0": "Für diesen Check wurde keine Protokollausgabe zurückgegeben."
 }

@@ -14163,7 +14163,8 @@
   "a726b19548075a71": "Aucun journal de vérification disponible",
   "6215c6166709ee10": "Aucune sortie de journal n'a été renvoyée pour cette vérification.",
   "5395fbfc106c6cb3": "Les journaux ne sont pas encore disponibles tant que cette tâche est en cours d'exécution. Ouvrez la vérification chez le fournisseur pour suivre la sortie en direct.",
-  "2453b1584a244f08": ["Affichage des ", ["count"], " dernières lignes de sortie."],
+  "5ad97301f05b7d8e": "Affichage de la fin de la sortie.",
+  "01cb498ba98e1db6": "Affichage de la fin de la sortie.",
   "4f4c99a4f40d5593": "Relance…",
   "43ffde1fd4cee801": "Relancer",
   "8b3c91233ff7a1ca": "Ouvrir chez le fournisseur",
@@ -14175,13 +14176,5 @@
   "7bb2d7db4438d234": "Impossible d'actualiser les journaux de vérification",
   "b4e0c42e13dfb5d7": "Chargement des journaux de vérification…",
   "3e7f1d824fa02dc3": "Les journaux ne sont pas encore disponibles tant que cette tâche est en cours d'exécution. Ouvrez la vérification chez le fournisseur pour suivre la sortie en direct.",
-  "924c1a4f08bfcde0": "Aucune sortie de journal n'a été renvoyée pour cette vérification.",
-  "7be82595c2715cd4": [
-    "Affichage des ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " dernières lignes de sortie."
-  ]
+  "924c1a4f08bfcde0": "Aucune sortie de journal n'a été renvoyée pour cette vérification."
 }

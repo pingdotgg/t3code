@@ -13964,7 +13964,8 @@
   "a726b19548075a71": "Inga kontrolloggar tillgängliga",
   "6215c6166709ee10": "Ingen loggutdata returnerades för den här kontrollen.",
   "5395fbfc106c6cb3": "Loggar är inte tillgängliga ännu medan det här jobbet fortfarande körs. Öppna kontrollen hos leverantören för att följa utdata i realtid.",
-  "2453b1584a244f08": ["Visar de senaste ", ["count"], " raderna av utdata."],
+  "5ad97301f05b7d8e": "Visar slutet av utdata.",
+  "01cb498ba98e1db6": "Visar slutet av utdata.",
   "4f4c99a4f40d5593": "Kör om…",
   "43ffde1fd4cee801": "Kör om",
   "8b3c91233ff7a1ca": "Öppna hos leverantören",
@@ -13976,13 +13977,5 @@
   "7bb2d7db4438d234": "Kunde inte uppdatera kontrolloggar",
   "b4e0c42e13dfb5d7": "Läser in kontrolloggar…",
   "3e7f1d824fa02dc3": "Loggar är inte tillgängliga ännu medan det här jobbet fortfarande körs. Öppna kontrollen hos leverantören för att följa utdata i realtid.",
-  "924c1a4f08bfcde0": "Ingen loggutdata returnerades för den här kontrollen.",
-  "7be82595c2715cd4": [
-    "Visar de senaste ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " raderna av utdata."
-  ]
+  "924c1a4f08bfcde0": "Ingen loggutdata returnerades för den här kontrollen."
 }

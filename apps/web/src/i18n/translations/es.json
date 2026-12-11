@@ -23270,14 +23270,7 @@
   "b4e0c42e13dfb5d7": "Cargando registros de la comprobación…",
   "924c1a4f08bfcde0": "No se devolvió ninguna salida de registro para esta comprobación.",
   "3e7f1d824fa02dc3": "Los registros aún no están disponibles mientras este trabajo siga en ejecución. Abre la comprobación en el proveedor para seguir la salida en directo.",
-  "7be82595c2715cd4": [
-    "Mostrando las últimas ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " líneas de salida."
-  ],
+  "01cb498ba98e1db6": "Mostrando el final de la salida.",
   "f94f44bd26367c5a": "Registros",
   "2d70a2a0004e8d5b": "Volver a ejecutar fallidas",
   "e010ab0f3c66ad7d": "Detalles",

@@ -14126,7 +14126,8 @@
   "a726b19548075a71": "No hay registros de comprobación disponibles",
   "6215c6166709ee10": "No se devolvió ninguna salida de registro para esta comprobación.",
   "5395fbfc106c6cb3": "Los registros aún no están disponibles mientras este trabajo siga en ejecución. Abre la comprobación en el proveedor para seguir la salida en directo.",
-  "2453b1584a244f08": ["Mostrando las últimas ", ["count"], " líneas de salida."],
+  "5ad97301f05b7d8e": "Mostrando el final de la salida.",
+  "01cb498ba98e1db6": "Mostrando el final de la salida.",
   "4f4c99a4f40d5593": "Volviendo a ejecutar…",
   "43ffde1fd4cee801": "Volver a ejecutar",
   "8b3c91233ff7a1ca": "Abrir en el proveedor",
@@ -14138,13 +14139,5 @@
   "7bb2d7db4438d234": "No se pudieron actualizar los registros de la comprobación",
   "b4e0c42e13dfb5d7": "Cargando registros de la comprobación…",
   "3e7f1d824fa02dc3": "Los registros aún no están disponibles mientras este trabajo siga en ejecución. Abre la comprobación en el proveedor para seguir la salida en directo.",
-  "924c1a4f08bfcde0": "No se devolvió ninguna salida de registro para esta comprobación.",
-  "7be82595c2715cd4": [
-    "Mostrando las últimas ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " líneas de salida."
-  ]
+  "924c1a4f08bfcde0": "No se devolvió ninguna salida de registro para esta comprobación."
 }

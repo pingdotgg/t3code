@@ -4,6 +4,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isFailingPullRequestCheck,
   pullRequestCheckCapabilities,
+  pullRequestCheckLogText,
   resolveLivePullRequestCheck,
   resolvePullRequestDetailChecks,
   selectPullRequestCheckLogEntry,
@@ -13,13 +14,9 @@ import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
   type PullRequestCheckStatus,
 } from "@t3tools/contracts";
-import {
-  normalizeTerminalOutput,
-  TERMINAL_PALETTES,
-  terminalOutputSpans,
-} from "@t3tools/shared/terminalOutput";
+import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 
@@ -116,21 +113,16 @@ export function PullRequestCheckLogsScreen({
   const spans = useMemo(
     () =>
       logText.length > 0
-        ? terminalOutputSpans(
-            normalizeTerminalOutput(logText).text,
-            TERMINAL_PALETTES[themeAppearance],
-          )
+        ? terminalOutputSpans(pullRequestCheckLogText(logText), TERMINAL_PALETTES[themeAppearance])
         : [],
     [logText, themeAppearance],
   );
 
   const handleRefresh = () => {
     logsQuery.refresh();
-    if (supportsChecks && detailQuery.data !== null) {
-      checksQuery.refresh();
-    } else {
-      detailQuery.refresh();
-    }
+    if (supportsChecks && detailQuery.data !== null) checksQuery.refresh();
+    // Providers without a checks read answer null; their status comes from the detail.
+    if (checksQuery.data === null) detailQuery.refresh();
   };
 
   const handleRerun = async () => {
@@ -322,14 +314,7 @@ export function PullRequestCheckLogsScreen({
         <View className="gap-2">
           {entry.truncated || entry.detail ? (
             <Text className="text-xs text-foreground-muted">
-              {entry.detail ? (
-                entry.detail
-              ) : (
-                <T>
-                  Showing the last <Var>{PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES}</Var> lines of
-                  output.
-                </T>
-              )}
+              {entry.detail ? entry.detail : <T>Showing the end of the output.</T>}
             </Text>
           ) : null}
           <View className="rounded-xl bg-grouped-card p-3">

@@ -1,5 +1,6 @@
 import {
   isFailingPullRequestCheck,
+  pullRequestCheckLogText,
   selectPullRequestCheckLogEntry,
 } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -11,14 +12,10 @@ import {
   type ScopedThreadRef,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
-import {
-  normalizeTerminalOutput,
-  TERMINAL_PALETTES,
-  terminalOutputSpans,
-} from "@t3tools/shared/terminalOutput";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, RefreshCwIcon, RotateCwIcon } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -65,7 +62,9 @@ export function PullRequestCheckLogsSheet({
   const resolve = useMessages();
   const { resolvedTheme } = useTheme();
   const openLink = useOpenLink(threadRef);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
+    onCopy: setCopiedText,
     onError: () => {
       toastManager.add({ type: "error", title: m(msg("Could not copy check logs")) });
     },
@@ -91,6 +90,7 @@ export function PullRequestCheckLogsSheet({
   const entry = selectPullRequestCheckLogEntry(logsQuery.data?.checks, check);
   const logText = entry?.log ?? "";
   const copyableText = entry?.log ?? entry?.detail ?? "";
+  const showCopied = isCopied && copiedText === copyableText;
   const externalUrl = entry?.url ?? check?.url ?? null;
   const openOnHostText = openOnHostLabel(sourceControlClients.get(provider), resolve);
   const logRef = useRef<HTMLPreElement>(null);
@@ -135,7 +135,7 @@ export function PullRequestCheckLogsSheet({
   // Parse after all hooks to preserve the text/theme compiler cache.
   const spans =
     logText.length > 0
-      ? terminalOutputSpans(normalizeTerminalOutput(logText).text, TERMINAL_PALETTES[resolvedTheme])
+      ? terminalOutputSpans(pullRequestCheckLogText(logText), TERMINAL_PALETTES[resolvedTheme])
       : [];
   const showRerun =
     !superseded &&
@@ -174,13 +174,17 @@ export function PullRequestCheckLogsSheet({
                 <T context="verb, button">Refresh</T>
               </Button>
               {copyableText.length > 0 ? (
-                <Button size="xs" variant="outline" onClick={() => copyToClipboard(copyableText)}>
-                  {isCopied ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => copyToClipboard(copyableText, copyableText)}
+                >
+                  {showCopied ? (
                     <CheckIcon aria-hidden className="size-3" />
                   ) : (
                     <CopyIcon aria-hidden className="size-3" />
                   )}
-                  {isCopied ? gt`Copied` : gt({ context: "verb, copy text" })`Copy`}
+                  {showCopied ? gt`Copied` : gt({ context: "verb, copy text" })`Copy`}
                 </Button>
               ) : null}
               {showRerun ? (
@@ -289,14 +293,7 @@ export function PullRequestCheckLogsSheet({
             <>
               {entry.truncated || entry.detail ? (
                 <p className="text-xs text-muted-foreground italic">
-                  {entry.detail ? (
-                    entry.detail
-                  ) : (
-                    <T>
-                      Showing the last <Var>{PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES}</Var> lines
-                      of output.
-                    </T>
-                  )}
+                  {entry.detail ? entry.detail : <T>Showing the end of the output.</T>}
                 </p>
               ) : null}
               <pre
