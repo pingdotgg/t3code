@@ -22,6 +22,7 @@ import {
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { mergeBranchRefPages, type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
 import type {
   EnvironmentId,
@@ -108,6 +109,22 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
+function normalizeThreadSearchQuery(query: string): string {
+  const trimmed = query.trim();
+  if (trimmed.length <= THREAD_SEARCH_QUERY_MAX_LENGTH) return trimmed;
+  const characters: string[] = [];
+  let units = 0;
+  let end = 0;
+  for (const character of trimmed) {
+    characters.push(character);
+    if (units + character.length > THREAD_SEARCH_QUERY_MAX_LENGTH) break;
+    units += character.length;
+    end += 1;
+  }
+  end = graphemeCutIndex(characters, end);
+  return trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
+}
+
 /**
  * Server matches for a thread search: message hits, and on environments that leave older settled
  * threads out of the shell, the rows of the best older matches, mounted into the thread list while
@@ -127,7 +144,7 @@ export function useThreadSearch(
   readonly failed: boolean;
 } {
   // A pasted wall of text searches by its start rather than failing the request.
-  const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+  const normalizedQuery = normalizeThreadSearchQuery(query);
   const scopedEnvironmentIds =
     scope.projectIdsByEnvironment === undefined
       ? environmentIds
