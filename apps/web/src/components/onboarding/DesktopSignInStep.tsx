@@ -1,0 +1,215 @@
+import { useAuth, useClerk } from "@clerk/react";
+import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import * as Schema from "effect/Schema";
+import { T, useGT } from "gt-react";
+import { FingerprintPatternIcon, MailIcon } from "lucide-react";
+import { useRef, type ReactNode } from "react";
+
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { isElectron } from "../../env";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks/useSettings";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { GitHubIcon, GoogleIcon } from "../Icons";
+import { Button } from "../ui/button";
+import { SidebarInset } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+
+type SignInMethod = "github" | "google" | "email" | "passkey";
+
+const SKIPPED_STORAGE_KEY = "t3code:desktop-welcome-sign-in-skipped:v1";
+
+// A person who backs out is not shown an error.
+const CANCELLED_CODES = new Set([
+  "oauth_access_denied",
+  "passkey_operation_aborted",
+  "passkey_retrieval_cancelled",
+]);
+
+function isCancelled(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    CANCELLED_CODES.has(String(error.code))
+  );
+}
+
+/**
+ * The first step of desktop setup: an optional T3 Connect sign-in before agent setup. It shows
+ * only while a fresh desktop install is signed out of a configured, allowed Connect. In every
+ * other case, and after Skip or a sign-in, it renders `children` (agent setup).
+ */
+export function DesktopSignInStep({
+  enabled,
+  children,
+}: {
+  // False for routes that ask for a specific part of setup, such as importing projects.
+  readonly enabled: boolean;
+  readonly children: ReactNode;
+}) {
+  const hydrated = useClientSettingsHydrationStatus() === "ready";
+  const onboardingDone = useClientSettings((settings) => settings.onboardingCompletedAt) !== null;
+  const connectDenied = managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") !== undefined;
+  const [skipped, setSkipped] = useLocalStorage(SKIPPED_STORAGE_KEY, false, Schema.Boolean);
+  if (
+    !enabled ||
+    !isElectron ||
+    !hasCloudPublicConfig() ||
+    !hydrated ||
+    onboardingDone ||
+    connectDenied ||
+    skipped
+  ) {
+    return children;
+  }
+  return <SignedOutGate onSkip={() => setSkipped(true)}>{children}</SignedOutGate>;
+}
+
+// Clerk hooks need the provider, which exists only when Connect is configured.
+function SignedOutGate({
+  onSkip,
+  children,
+}: {
+  readonly onSkip: () => void;
+  readonly children: ReactNode;
+}) {
+  const clerk = useClerk();
+  // Pending sessions count as signed in, as in Connect setup, so they never see this again.
+  const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  // A failed Clerk load leaves nothing to sign in with; local setup goes on.
+  if (clerk.status === "error" || (isLoaded && isSignedIn)) return children;
+  return <SignInPage ready={isLoaded} onSkip={onSkip} />;
+}
+
+function SignInPage({ ready, onSkip }: { readonly ready: boolean; readonly onSkip: () => void }) {
+  const clerk = useClerk();
+  const gt = useGT();
+  // Only the latest attempt may report a failure. Skip retires all of them.
+  const attemptRef = useRef(0);
+
+  // Electron routes through the hash, so this keeps the Welcome page.
+  const signInModalProps = () => resolveClerkSignInProps(window.location.href, true);
+
+  const attempt = async (signIn: () => Promise<unknown>) => {
+    const current = ++attemptRef.current;
+    try {
+      await signIn();
+    } catch (error) {
+      if (current !== attemptRef.current || isCancelled(error)) return;
+      toastManager.add({
+        type: "error",
+        title: gt`Could not sign in`,
+        description: gt`Try again, or skip for now.`,
+      });
+    }
+  };
+
+  const signInWithProvider = async (strategy: "oauth_github" | "oauth_google") => {
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+    const signIn = clerk.client?.signIn;
+    // Without the desktop transport Clerk would send this window away; its modal handles that.
+    if (!signIn || clerk.__internal_oauthTransport === null) {
+      clerk.openSignIn(signInModalProps());
+      return;
+    }
+    // The transport opens the system browser and replaces both URLs with its own callback.
+    await signIn.authenticateWithRedirect({
+      strategy,
+      redirectUrl: window.location.href,
+      redirectUrlComplete: window.location.href,
+      __internal_callbackParams: {
+        // Stay here once signed in: Connect setup opens over agent setup.
+        __internal_navigateOnSetActive: async () => {},
+        // A second factor or missing sign-up fields need Clerk's own screens.
+        __internal_navigate: async () => clerk.openSignIn(signInModalProps()),
+      },
+    });
+  };
+
+  const signInWithPasskey = async () => {
+    // oxlint-disable-next-line t3code/no-rpc-permission-bypass -- Clerk's client, not an environment RPC client
+    const signIn = clerk.client?.signIn;
+    if (!signIn) return;
+    const result = await signIn.authenticateWithPasskey({ flow: "discoverable" });
+    if (result.status === "complete") {
+      await clerk.setActive({ session: result.createdSessionId });
+    } else {
+      clerk.openSignIn(signInModalProps());
+    }
+  };
+
+  const signInWith = (method: SignInMethod) => {
+    if (method === "email") {
+      // Clerk's own email flow covers codes, passwords and new accounts; hide the providers.
+      clerk.openSignIn({
+        ...signInModalProps(),
+        appearance: { elements: { socialButtonsRoot: "hidden", dividerRow: "hidden" } },
+      });
+      return;
+    }
+    void attempt(() =>
+      method === "passkey"
+        ? signInWithPasskey()
+        : signInWithProvider(method === "github" ? "oauth_github" : "oauth_google"),
+    );
+  };
+
+  const methods = [
+    { method: "github", label: gt`Sign in with GitHub`, icon: GitHubIcon },
+    { method: "google", label: gt`Sign in with Google`, icon: GoogleIcon },
+    { method: "email", label: gt`Sign in with email`, icon: MailIcon },
+    { method: "passkey", label: gt`Sign in with a passkey`, icon: FingerprintPatternIcon },
+  ] as const;
+
+  return (
+    <SidebarInset
+      {...workspaceAreaProps("home", 1, gt`Welcome`)}
+      role="main"
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+        {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
+        <WorkspacePageHeader electron />
+        <div className="flex min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-5 pt-3 pb-10">
+          <div className="m-auto w-full max-w-98">
+            <h1 className="text-3xl font-semibold tracking-tight text-foreground">
+              <T>Welcome to T3 Code</T>
+            </h1>
+            <p className="mt-2.5 text-sm text-muted-foreground">
+              <T>Sign in below for the best experience</T>
+            </p>
+            <div className="mt-6 grid gap-2">
+              {methods.map(({ method, label, icon: Icon }) => (
+                <Button
+                  key={method}
+                  variant="outline"
+                  size="lg"
+                  className="w-full justify-start"
+                  disabled={!ready}
+                  onClick={() => signInWith(method)}
+                >
+                  <Icon aria-hidden className="mr-1" />
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="mx-auto mt-2 flex min-h-11 cursor-pointer items-center px-3 text-sm text-muted-foreground underline decoration-current/50 underline-offset-3 outline-none hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              onClick={() => {
+                attemptRef.current += 1;
+                onSkip();
+              }}
+            >
+              {gt`Skip for now`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </SidebarInset>
+  );
+}
