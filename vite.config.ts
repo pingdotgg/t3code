@@ -1,6 +1,5 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
-import type { OxlintOverride } from "vite-plus/lint";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
@@ -138,14 +137,14 @@ const EFFECT_RULES = {
   "effecttsgo/crypto-random-uuid": "error",
   "effecttsgo/crypto-random-uuid-in-effect": "error",
   "effecttsgo/deterministic-keys": "error",
-  "effecttsgo/duplicate-package": "warn",
+  "effecttsgo/duplicate-package": "error",
   "effecttsgo/effect-do-notation": "off",
-  "effecttsgo/effect-fn-iife": "warn",
+  "effecttsgo/effect-fn-iife": "error",
   "effecttsgo/effect-fn-implicit-any": "error",
   "effecttsgo/effect-fn-opportunity": "error",
-  "effecttsgo/effect-gen-uses-adapter": "warn",
-  "effecttsgo/effect-in-failure": "warn",
-  "effecttsgo/effect-in-void-success": "warn",
+  "effecttsgo/effect-gen-uses-adapter": "error",
+  "effecttsgo/effect-in-failure": "error",
+  "effecttsgo/effect-in-void-success": "error",
   "effecttsgo/effect-map-flatten": "error",
   "effecttsgo/effect-map-void": "error",
   "effecttsgo/effect-sleep-zero-to-yield-now": "error",
@@ -166,7 +165,7 @@ const EFFECT_RULES = {
   "effecttsgo/floating-effect": "error",
   "effecttsgo/floating-effect-in-vitest": "error",
   "effecttsgo/for-loop-push-to-for-each": "error",
-  "effecttsgo/generic-effect-services": "warn",
+  "effecttsgo/generic-effect-services": "error",
   "effecttsgo/global-console": "error",
   "effecttsgo/global-console-in-effect": "error",
   "effecttsgo/global-date": "error",
@@ -182,9 +181,9 @@ const EFFECT_RULES = {
   "effecttsgo/global-timers": "error",
   "effecttsgo/global-timers-in-effect": "error",
   "effecttsgo/instance-of-schema": "error",
-  "effecttsgo/layer-merge-all-with-dependencies": "warn",
+  "effecttsgo/layer-merge-all-with-dependencies": "error",
   "effecttsgo/lazy-effect": "off",
-  "effecttsgo/lazy-promise-in-effect-sync": "warn",
+  "effecttsgo/lazy-promise-in-effect-sync": "error",
   "effecttsgo/leaking-requirements": "error",
   "effecttsgo/manual-metric-tap-to-track": "error",
   "effecttsgo/map-const-to-as": "error",
@@ -205,17 +204,17 @@ const EFFECT_RULES = {
   "effecttsgo/missing-return-yield-star": "error",
   "effecttsgo/missing-star-in-yield-effect-gen": "error",
   "effecttsgo/multiple-catch-tag": "error",
-  "effecttsgo/multiple-effect-provide": "warn",
+  "effecttsgo/multiple-effect-provide": "error",
   "effecttsgo/nested-effect-gen-yield": "error",
   "effecttsgo/new-promise": "off",
   "effecttsgo/new-schema-class": "off",
   "effecttsgo/node-builtin-import": "error",
   "effecttsgo/non-object-effect-service-type": "error",
-  "effecttsgo/obsolete-match-import": "warn",
-  "effecttsgo/obsolete-schema-import": "warn",
+  "effecttsgo/obsolete-match-import": "error",
+  "effecttsgo/obsolete-schema-import": "error",
   "effecttsgo/on-exit-failure-to-on-error": "error",
   "effecttsgo/option-match-to-from-option": "error",
-  "effecttsgo/outdated-api": "warn",
+  "effecttsgo/outdated-api": "error",
   "effecttsgo/overridden-schema-constructor": "error",
   "effecttsgo/prefer-barrel-import": "off",
   "effecttsgo/prefer-effect-array": "off",
@@ -232,7 +231,7 @@ const EFFECT_RULES = {
   "effecttsgo/process-env": "off",
   "effecttsgo/process-env-in-effect": "error",
   "effecttsgo/promise-all-in-effect": "error",
-  "effecttsgo/promise-in-effect-success": "warn",
+  "effecttsgo/promise-in-effect-success": "error",
   "effecttsgo/promise-race-in-effect": "error",
   "effecttsgo/provide-layer-succeed-to-provide-service": "error",
   "effecttsgo/provide-merge-all-to-array": "off",
@@ -245,7 +244,7 @@ const EFFECT_RULES = {
   "effecttsgo/run-effect-inside-effect": "error",
   "effecttsgo/run-of-exit-to-run-exit": "error",
   "effecttsgo/schema-class-missing-brand": "off",
-  "effecttsgo/schema-class-object-literal": "warn",
+  "effecttsgo/schema-class-object-literal": "error",
   "effecttsgo/schema-literal-non-finite": "error",
   "effecttsgo/schema-number": "off",
   "effecttsgo/schema-opaque-instance-member": "error",
@@ -253,7 +252,7 @@ const EFFECT_RULES = {
   "effecttsgo/schema-sync": "off",
   "effecttsgo/schema-sync-in-effect": "error",
   "effecttsgo/schema-union-of-literals": "off",
-  "effecttsgo/scope-in-layer-effect": "warn",
+  "effecttsgo/scope-in-layer-effect": "error",
   "effecttsgo/service-not-as-class": "off",
   "effecttsgo/sql-tagged-row-type-to-sql-schema": "off",
   "effecttsgo/strict-boolean-expressions": "off",
@@ -274,56 +273,6 @@ const EFFECT_RULES = {
   "effecttsgo/unstable-api-usage": "off",
   "effecttsgo/yield-in-call-argument": "off",
 } as const;
-
-// `effect-tsgo vp` preloads the Effect build of Oxlint, the only one that knows the effecttsgo
-// plugin. Plain `vp lint` (the pre-commit hook, check:changed's lint step) runs without these.
-const EFFECT_LINT = process.env.NODE_OPTIONS?.includes("oxlint-bridge")
-  ? {
-      plugins: ["effecttsgo" as never],
-      rules: EFFECT_RULES,
-      overrides: [
-        {
-          files: [
-            "**/*.{test,spec,testkit}.{ts,tsx}",
-            "**/{test,tests,testkit,testing,fixtures,integration}/**",
-            "packages/provider-testing/**",
-          ],
-          rules: { "effecttsgo/effect-fn-opportunity": "off" },
-        },
-        {
-          files: ["**/*.test.{ts,tsx}"],
-          rules: { "effecttsgo/global-json-in-effect": "off" },
-        },
-        {
-          // Plain JavaScript and the two Astro/docs apps are outside the Effect tsconfig.
-          files: ["**/*.{js,cjs,mjs,jsx}", "apps/marketing/**", "apps/docs/**"],
-          rules: Object.fromEntries(
-            Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const]),
-          ),
-        },
-        {
-          // The clients have no Effect platform layer to supply these.
-          files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
-          rules: {
-            "effecttsgo/global-console": "off",
-            "effecttsgo/global-date": "off",
-            "effecttsgo/global-fetch": "off",
-            "effecttsgo/global-random": "off",
-            "effecttsgo/global-timers": "off",
-          },
-        },
-        {
-          files: [
-            "apps/mobile/scripts/*.{ts,mts}",
-            "apps/mobile/fingerprint.config.js",
-            "apps/mobile/**/*.test.{ts,tsx}",
-            "apps/mobile/**/*.test-support.ts",
-          ],
-          rules: { "effecttsgo/node-builtin-import": "off" },
-        },
-      ] satisfies Array<OxlintOverride>,
-    }
-  : { plugins: [], rules: {}, overrides: [] };
 
 export default defineConfig({
   run: {
@@ -398,7 +347,7 @@ export default defineConfig({
   },
   staged: {
     // In order, so lint reads the formatted file. CI lint failures cost a full round trip.
-    "*": ["vp fmt --no-error-on-unmatched-pattern", "vp lint --no-error-on-unmatched-pattern"],
+    "*": ["vp fmt --no-error-on-unmatched-pattern", "node scripts/lint-staged.ts"],
   },
   fmt: {
     ignorePatterns: [
@@ -457,18 +406,34 @@ export default defineConfig({
       // These re-export nitrogen output, which exists only after a native prepare.
       "apps/mobile-nitro/Modules/**/*.nitro.ts",
     ],
-    plugins: ["eslint", "oxc", "react", "unicorn", "typescript", ...EFFECT_LINT.plugins],
+    plugins: [
+      "eslint",
+      "oxc",
+      "react",
+      "unicorn",
+      "typescript",
+      // Only the Effect build of Oxlint knows this plugin, so lint runs through `effect-tsgo vp`.
+      "effecttsgo" as never,
+    ],
     jsPlugins: ["./oxlint-plugin-t3code/index.ts", "@shadcn/lint"],
     settings: {
       shadcn: { ui: "~/components/ui" },
     },
+    // A rule is an error or it is off: warnings fail nothing, so nobody fixes them.
     categories: {
-      correctness: "warn",
-      suspicious: "warn",
-      perf: "warn",
+      correctness: "error",
+      suspicious: "error",
+      perf: "error",
     },
     rules: {
       "oxc/no-accumulating-spread": "error",
+      // Off: every report in this repo was deliberate code, not a mistake.
+      "eslint/no-extend-native": "off",
+      "eslint/no-misleading-character-class": "off",
+      "eslint/no-unmodified-loop-condition": "off",
+      "oxc/no-this-in-exported-function": "off",
+      "react/preserve-manual-memoization": "off",
+      "typescript/no-generated-empty-object-type": "off",
       "eslint/no-control-regex": "off",
       "typescript/no-this-alias": "off",
       "unicorn/prefer-add-event-listener": "off",
@@ -532,7 +497,7 @@ export default defineConfig({
         "error",
         { paths: [...RESTRICTED_IMPORT_PATHS, RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS] },
       ],
-      ...EFFECT_LINT.rules,
+      ...EFFECT_RULES,
       "t3code/no-global-process-runtime": "error",
       "t3code/no-inline-schema-compile": "error",
       "t3code/no-low-value-comments": "error",
@@ -566,7 +531,43 @@ export default defineConfig({
         ],
         rules: { "t3code/prefer-effect-fn": "off" },
       },
-      ...EFFECT_LINT.overrides,
+      {
+        files: [
+          "**/*.{test,spec,testkit}.{ts,tsx}",
+          "**/{test,tests,testkit,testing,fixtures,integration}/**",
+          "packages/provider-testing/**",
+        ],
+        rules: { "effecttsgo/effect-fn-opportunity": "off" },
+      },
+      {
+        files: ["**/*.test.{ts,tsx}"],
+        rules: { "effecttsgo/global-json-in-effect": "off" },
+      },
+      {
+        // Plain JavaScript and the two Astro/docs apps are outside the Effect tsconfig.
+        files: ["**/*.{js,cjs,mjs,jsx}", "apps/marketing/**", "apps/docs/**"],
+        rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
+      },
+      {
+        // The clients have no Effect platform layer to supply these.
+        files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
+        rules: {
+          "effecttsgo/global-console": "off",
+          "effecttsgo/global-date": "off",
+          "effecttsgo/global-fetch": "off",
+          "effecttsgo/global-random": "off",
+          "effecttsgo/global-timers": "off",
+        },
+      },
+      {
+        files: [
+          "apps/mobile/scripts/*.{ts,mts}",
+          "apps/mobile/fingerprint.config.js",
+          "apps/mobile/**/*.test.{ts,tsx}",
+          "apps/mobile/**/*.test-support.ts",
+        ],
+        rules: { "effecttsgo/node-builtin-import": "off" },
+      },
       {
         // Ban vi.mock / vi.doMock / Layer.mock in all new tests and story helpers; ratchet down the legacy allowlist as suites migrate to Story / scenarios.
         files: [

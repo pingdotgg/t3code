@@ -354,6 +354,7 @@ it("highlights the spoken word by its markdown range, across chunks, while highl
       words: (listener) => {
         emit[index] = listener;
         return () => {
+          // oxlint-disable-next-line typescript/no-array-delete -- unsubscribing must leave a hole at this index so later chunks keep theirs and the final filter(Boolean) counts live listeners
           delete emit[index];
         };
       },
