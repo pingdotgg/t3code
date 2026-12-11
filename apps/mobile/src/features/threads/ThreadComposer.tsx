@@ -483,10 +483,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const firstLineHeight = Math.ceil(bodyText.lineHeight);
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
-  const editorAccessibilityLabel =
-    editorPlaceholderHint !== undefined
-      ? `${editorPlaceholder}, ${editorPlaceholderHint}`
-      : editorPlaceholder;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
@@ -918,7 +914,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
               <Animated.View
                 accessible={dictationCoversDraft || undefined}
-                accessibilityLabel={dictationCoversDraft ? editorAccessibilityLabel : undefined}
+                // The editor is locked here, so the label names the dictation state, not a typing hint.
+                accessibilityLabel={
+                  dictationCoversDraft
+                    ? (voicePresentation.statusLabel ?? editorPlaceholder)
+                    : undefined
+                }
                 style={compactEditor.editorStyle}
               >
                 {/* Keep the editor mounted at opacity 0 under the bars so its draft, height, and focus stay intact. */}
