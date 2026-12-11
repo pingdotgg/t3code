@@ -2572,7 +2572,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           ? [event.turnItem.status]
           : [],
       );
-    return { started, terminal, reply, commandStatuses, send: opened.send };
+    return {
+      started,
+      terminal,
+      reply,
+      commandStatuses,
+      send: opened.send,
+      inactivityChecks: opened.inactivityChecks,
+    };
   });
 
   // A daemon never holds a settled turn, but every running tool held an open prompt.
@@ -2638,14 +2645,15 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       };
       // USER_INPUT before the prompt, then the finished PLANNER_RESPONSE after the reply.
       appendStep(14, 3);
-      const { started, terminal, reply, commandStatuses } = yield* steerPastSilentCommand(
-        { WaitMsBeforeAsync: 10000 },
-        profile,
-      );
+      const { started, terminal, reply, commandStatuses, inactivityChecks } =
+        yield* steerPastSilentCommand({ WaitMsBeforeAsync: 10000 }, profile);
       yield* reply;
       appendStep(15, 3);
+      // Each check reads the profile first, so let the first one re-arm before the clock moves on.
+      yield* TestClock.adjust("15 minutes");
+      assert.equal(yield* Queue.take(inactivityChecks), "rearm");
       // Exactly the deadline: a longer jump would also fire the outcome check's own timeout.
-      yield* TestClock.adjust("30 minutes");
+      yield* TestClock.adjust("15 minutes");
       const run = [...started, ...(yield* Fiber.join(terminal))];
       const ended = run.at(-1);
       assert.equal(ended?.type === "turn.terminal" && ended.status, "completed");
