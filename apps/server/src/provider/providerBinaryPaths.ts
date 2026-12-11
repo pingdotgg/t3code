@@ -1,4 +1,8 @@
-import type { ProviderInstanceConfigMap } from "@t3tools/contracts";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  type ProviderInstanceConfigMap,
+} from "@t3tools/contracts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -13,6 +17,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Schema from "effect/Schema";
 
 export const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
+const codex = ProviderDriverKind.make("codex");
 const managedCodex = Schema.is(Schema.Struct({ setupMode: Schema.Literal("managed") }));
 
 export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
@@ -23,7 +28,7 @@ export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
   const windows = (yield* HostProcess.Platform) === "win32";
   for (const entry of Object.values(entries)) {
     const configured = hasBinaryPath(entry.config) ? entry.config.binaryPath.trim() : "";
-    const existingCodex = entry.driver === "codex" && !managedCodex(entry.config);
+    const existingCodex = entry.driver === codex && !managedCodex(entry.config);
     if (!configured && !existingCodex) continue;
     const binary = expandHomePath(configured || "codex", home);
     if (
@@ -55,7 +60,11 @@ export const makeProtectedReleases = Effect.gen(function* () {
   const path = yield* Path.Path;
   return Effect.fn("providerBinaryPaths.protectedReleases")(function* (directory: string) {
     const { providerInstances } = yield* settings.getSettings;
-    const paths = yield* providerBinaryPaths(providerInstances).pipe(
+    // Registry hydration supplies a PATH-based Codex instance even before settings are saved.
+    const paths = yield* providerBinaryPaths({
+      [defaultInstanceIdForDriver(codex)]: { driver: codex },
+      ...providerInstances,
+    }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
