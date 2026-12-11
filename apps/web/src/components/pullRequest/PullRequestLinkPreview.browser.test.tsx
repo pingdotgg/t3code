@@ -90,3 +90,48 @@ it("keeps a refreshing preview's state and title over an older known summary", a
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(page.getByText("Known title").query()).toBeNull();
 });
+
+it("lays a right-to-left linked commit headline out right to left, so its words keep their order", async () => {
+  const oid = "a".repeat(40);
+  const headline = "تحديث مكتبة React إلى الإصدار 19";
+  setup({
+    activity: {
+      comments: [],
+      reviewThreads: [],
+      commits: [
+        {
+          oid,
+          messageHeadline: headline,
+          committedDate: "2026-08-01T00:00:00Z",
+          authors: [],
+          url: `${known.url}/commits/${oid}`,
+        },
+      ],
+    },
+  });
+  await using screen = await render(
+    <PullRequestLinkPreview
+      link={<a href={`${known.url}/commits/${oid}`}>commit</a>}
+      originalUrl={`${known.url}/commits/${oid}`}
+      target={{
+        environmentId: EnvironmentId.make("environment"),
+        input: { projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 },
+      }}
+    />,
+  );
+
+  await userEvent.hover(screen.getByRole("link"));
+
+  const label = page.getByText(headline, { exact: true });
+  await expect.element(label).toBeVisible();
+  const text = (label.element() as HTMLElement).firstChild!;
+  const measure = (word: string) => {
+    const range = document.createRange();
+    const start = headline.indexOf(word);
+    range.setStart(text, start);
+    range.setEnd(text, start + word.length);
+    return range.getBoundingClientRect();
+  };
+  // Read right to left, the opening word sits right of the closing number.
+  expect(measure("تحديث").left).toBeGreaterThan(measure("19").right);
+});
