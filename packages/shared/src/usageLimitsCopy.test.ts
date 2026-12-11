@@ -7,5 +7,6 @@ describe("formatDuration", () => {
     expect(formatDuration(30_000)).toBe("1m");
     expect(formatDuration(90_000)).toBe("1m");
     expect(formatDuration(3_600_000 + 30_000)).toBe("1h 0m");
+    expect(formatDuration(-30_000)).toBe("0m");
   });
 });

@@ -139,8 +139,8 @@ export function formatDuration(ms: number, resolve: M = mFallback): string {
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
   if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
   if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
-  // Under a minute still counts as a minute, so a countdown never reads "0m".
-  return resolve(msg`${{ minutes: Math.max(1, minutes) }}m`);
+  // Time still left under a minute counts as a minute, so a countdown never reads "0m" early.
+  return resolve(msg`${{ minutes: remaining > 0 ? Math.max(1, minutes) : 0 }}m`);
 }
 
 /** @public */
