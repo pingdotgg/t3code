@@ -129,6 +129,7 @@ export type ProviderUsageReader<Config, R> =
       readonly resolveServiceTiers?: (
         records: readonly UsageRecord[],
       ) => Effect.Effect<ReadonlyMap<UsageRecord, UsageSpeed>, never, R>;
+      readonly isAvailable?: (instance: ProviderUsageInstance<Config>) => boolean;
       /** A `refreshing` entry is not scanned; it reports its source as still being located. */
       readonly directories: (
         instance: ProviderUsageInstance<Config>,
@@ -146,6 +147,7 @@ export type ProviderUsageReader<Config, R> =
   | (ProviderUsageRateModel & {
       readonly kind: "scan";
       readonly provider: UsageProviderKind;
+      readonly isAvailable?: (instance: ProviderUsageInstance<Config>) => boolean;
       /** Fails only when the whole usage read cannot go on; an unreadable source is a status. */
       readonly scan: (
         input: ProviderUsageScanInput<Config>,

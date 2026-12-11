@@ -727,6 +727,7 @@ export const make = Effect.gen(function* () {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
+        if (reader.isAvailable && !reader.isAvailable(instance)) continue;
         const paths =
           reader.kind === "transcripts"
             ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
@@ -754,9 +755,11 @@ export const make = Effect.gen(function* () {
     const seen = new Set<string>();
     const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
       Effect.gen(function* () {
-        const directories = yield* Effect.forEach(
-          yield* usageInstances(driver, settings),
-          (instance) => reader.directories(instance, { awaitRefresh }),
+        const instances = (yield* usageInstances(driver, settings)).filter(
+          (instance) => reader.isAvailable === undefined || reader.isAvailable(instance),
+        );
+        const directories = yield* Effect.forEach(instances, (instance) =>
+          reader.directories(instance, { awaitRefresh }),
         );
         return {
           provider: reader.provider,
@@ -914,6 +917,7 @@ export const make = Effect.gen(function* () {
     "GROK_HOME",
     "OPENCODE_DATA_DIR",
     "XDG_DATA_HOME",
+    "APPDATA",
     "ANTIGRAVITY_DATA_DIR",
     "MUSE_HOME",
   ]);
@@ -1483,6 +1487,11 @@ export const make = Effect.gen(function* () {
       scanReaders,
       ({ driver, reader }) =>
         usageInstances(driver, settings).pipe(
+          Effect.map((instances) =>
+            instances.filter(
+              (instance) => reader.isAvailable === undefined || reader.isAvailable(instance),
+            ),
+          ),
           Effect.flatMap((instances) =>
             reader.scan({
               instances,

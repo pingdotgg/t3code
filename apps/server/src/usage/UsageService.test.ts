@@ -1709,6 +1709,115 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("asks for and reads Devin usage only for Devin ACP Registry instances", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const xdgDataHome = NodePath.join(home, "xdg");
+      const devinDir = NodePath.join(xdgDataHome, "devin", "cli");
+      yield* Effect.promise(() => NodeFSP.mkdir(devinDir, { recursive: true }));
+      const dbPath = NodePath.join(devinDir, "sessions.db");
+      yield* Effect.sync(() => {
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          db.exec("CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT)");
+          db.exec(
+            "CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY, session_id TEXT, created_at REAL, chat_message TEXT)",
+          );
+          db.prepare("INSERT INTO sessions VALUES (?, ?)").run("devin-session", "fusion-prod");
+          db.prepare("INSERT INTO message_nodes VALUES (?, ?, ?, ?)").run(
+            1,
+            "devin-session",
+            Date.parse("2026-08-01T10:00:00Z") / 1000,
+            JSON.stringify({
+              role: "assistant",
+              metadata: {
+                generation_model: "devin-sonnet",
+                request_id: "devin-request-1",
+                created_at: "2026-08-01T10:00:00.000Z",
+                metrics: {
+                  input_tokens: 20,
+                  cache_read_tokens: 4,
+                  cache_creation_tokens: 2,
+                  output_tokens: 13,
+                },
+              },
+            }),
+          );
+        } finally {
+          db.close();
+        }
+      });
+      const devinInstanceId = ProviderInstanceId.make("devin-acp");
+      const gooseInstanceId = ProviderInstanceId.make("goose-acp");
+      const acpInstance = (agentId: string): ProviderInstanceConfig => ({
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        config: { source: "registry", agentId },
+      });
+
+      yield* Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const setAcpInstances = (devinAccess?: "allowed" | "denied") =>
+          Effect.flatMap(settingsService.getSettings, (current) =>
+            settingsService.updateSettings({
+              providerInstances: {
+                ...current.providerInstances,
+                [devinInstanceId]: {
+                  ...acpInstance("devin"),
+                  ...(devinAccess === undefined ? {} : { usageAccess: devinAccess }),
+                },
+                [gooseInstanceId]: acpInstance("goose"),
+              },
+            }),
+          );
+        yield* setAcpInstances();
+        const service = yield* UsageService.make;
+        const asked = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(asked.accessRequests, [
+          {
+            instanceId: devinInstanceId,
+            driver: ProviderDriverKind.make("acpRegistry"),
+            provider: "devin",
+            paths: [],
+          },
+        ]);
+        assert.isFalse(asked.buckets.some((bucket) => bucket.provider === "devin"));
+
+        yield* setAcpInstances("allowed");
+        const allowed = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(allowed.accessRequests, []);
+        const devinBuckets = allowed.buckets.filter((bucket) => bucket.provider === "devin");
+        assert.strictEqual(devinBuckets.length, 1);
+        assert.strictEqual(devinBuckets[0]?.model, "devin-sonnet");
+        assert.deepStrictEqual(devinBuckets[0]?.totals, {
+          uncachedInputTokens: 20,
+          cachedInputTokens: 4,
+          cacheCreationTokens: 2,
+          outputTokens: 13,
+          reasoningTokens: 0,
+        });
+        assert.isTrue(
+          allowed.sources.some(
+            (source) =>
+              source.fingerprint.provider === "devin" &&
+              source.status === "ok" &&
+              source.scannedFiles === 1,
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-devin-test",
+            home,
+            settings,
+            environment: { XDG_DATA_HOME: xdgDataHome },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "uses explicit account settings before environment and default homes, then refreshes them",
     () =>

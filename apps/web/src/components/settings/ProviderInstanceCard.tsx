@@ -1002,9 +1002,20 @@ export function ProviderInstanceCard({
     onUpdate({ ...instance, enabled: value });
   };
 
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  const readsUsage = Object.values(PROVIDER_PRESENTATION).some((presentation) => {
+    if (presentation.driverKind !== instance.driver) return false;
+    if (presentation.acpRegistryAgentId === undefined) return true;
+    if (instance.driver !== "acpRegistry") return false;
+    const config =
+      typeof instance.config === "object" && instance.config !== null
+        ? (instance.config as Record<string, unknown>)
+        : undefined;
+    return (
+      config?.source !== "local" &&
+      typeof config?.agentId === "string" &&
+      config.agentId.trim().toLowerCase() === presentation.acpRegistryAgentId
+    );
+  });
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
 

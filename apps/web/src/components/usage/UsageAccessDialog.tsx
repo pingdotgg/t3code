@@ -126,10 +126,30 @@ function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
     const snapshot = presentations
       .get(prompt.environmentId)
       ?.serverConfig?.providers.find((provider) => provider.instanceId === prompt.instanceId);
+    const rawConfig =
+      prompt.driver === "acpRegistry"
+        ? presentations.get(prompt.environmentId)?.serverConfig?.settings.providerInstances[
+            prompt.instanceId
+          ]?.config
+        : undefined;
+    const config =
+      typeof rawConfig === "object" && rawConfig !== null
+        ? (rawConfig as Record<string, unknown>)
+        : undefined;
+    const remoteRegistry = config?.source !== "local";
+    const trimmedAgentId = typeof config?.agentId === "string" ? config.agentId.trim() : "";
+    const trimmedIconUrl =
+      typeof config?.registryIconUrl === "string" ? config.registryIconUrl.trim() : "";
+    const acpRegistryAgentId =
+      remoteRegistry && trimmedAgentId.length > 0 ? trimmedAgentId : undefined;
+    const acpRegistryIconUrl =
+      remoteRegistry && trimmedIconUrl.length > 0 ? trimmedIconUrl : undefined;
     return {
       prompt,
       key: promptKey(prompt),
       accentColor: snapshot?.accentColor,
+      acpRegistryAgentId,
+      acpRegistryIconUrl,
       label: resolveProviderInstanceDisplayName(
         snapshot ?? { instanceId: prompt.instanceId, driver: prompt.driver },
       ),
@@ -163,27 +183,31 @@ function UsageAccessRows({
               </h3>
             ) : null}
             <SettingsGroup>
-              {group.map(({ prompt, key, label, accentColor }) => (
-                <div key={key} className="flex items-center gap-3 px-3.5 py-3">
-                  <ProviderInstanceIcon
-                    driverKind={prompt.driver}
-                    displayName={label}
-                    accentColor={accentColor}
-                  />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-medium">{label}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {usageAccessReadsLabel(prompt.driver, m)}
-                    </span>
+              {group.map(
+                ({ prompt, key, label, accentColor, acpRegistryAgentId, acpRegistryIconUrl }) => (
+                  <div key={key} className="flex items-center gap-3 px-3.5 py-3">
+                    <ProviderInstanceIcon
+                      driverKind={prompt.driver}
+                      displayName={label}
+                      accentColor={accentColor}
+                      acpRegistryAgentId={acpRegistryAgentId}
+                      acpRegistryIconUrl={acpRegistryIconUrl}
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="text-sm font-medium">{label}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {usageAccessReadsLabel(prompt.driver, m)}
+                      </span>
+                    </div>
+                    <Switch
+                      aria-label={label}
+                      checked={!declined.has(key)}
+                      disabled={disabled}
+                      onCheckedChange={(checked) => onToggle(prompt, Boolean(checked))}
+                    />
                   </div>
-                  <Switch
-                    aria-label={label}
-                    checked={!declined.has(key)}
-                    disabled={disabled}
-                    onCheckedChange={(checked) => onToggle(prompt, Boolean(checked))}
-                  />
-                </div>
-              ))}
+                ),
+              )}
             </SettingsGroup>
           </section>
         );
