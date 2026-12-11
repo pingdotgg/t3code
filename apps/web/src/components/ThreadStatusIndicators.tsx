@@ -833,10 +833,12 @@ export function ThreadPullRequestsMiniList({
     pullRequestListLines(resolveThreadPullRequestChains(pullRequests)),
   );
   if (shown.length === 0) return null;
-  const term = changeRequestTermKind(
-    sourceControlClients.findByChangeRequestUrl(shown[0]!.lines[0]!.link.url)?.changeRequest ??
-      sourceControlClients.get(undefined).changeRequest,
-  );
+  // A thread can link stacks from more than one host, so each stack names its own.
+  const stackTerm = (lines: ReadonlyArray<PullRequestListLine>) =>
+    changeRequestTermKind(
+      sourceControlClients.findByChangeRequestUrl(lines[0]!.link.url)?.changeRequest ??
+        sourceControlClients.get(undefined).changeRequest,
+    );
   // Interactive rows carry their own hover padding; the stack heading lines up with them.
   const inset = onOpenPullRequest ? "px-1" : undefined;
   const row = (line: PullRequestListLine) => (
@@ -872,11 +874,11 @@ export function ThreadPullRequestsMiniList({
                     { count: group.length },
                     {
                       one: part`${{ count: group.length }} ${select(
-                        { term },
+                        { term: stackTerm(lines) },
                         { mr: "merge request", cr: "change request", other: "pull request" },
                       )}`,
                       other: part`${{ count: group.length }} ${select(
-                        { term },
+                        { term: stackTerm(lines) },
                         { mr: "merge requests", cr: "change requests", other: "pull requests" },
                       )}`,
                     },
