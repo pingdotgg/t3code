@@ -17,7 +17,7 @@ import {
   makeAcpReplayCompletenessAssertion,
   makeAcpReplayRuntime,
 } from "./AcpAdapterV2.testkit.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- one case serves a real node:http endpoint; fixture paths are joined inline
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 

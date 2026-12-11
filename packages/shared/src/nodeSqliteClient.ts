@@ -781,7 +781,7 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     if (stopped || scheduled) return;
     scheduled = true;
     // Writes in the window share one check, which also runs after the last write.
-    // @effect-diagnostics-next-line globalTimers:off - Called from the writer's reply callback, outside a fiber.
+    // oxlint-disable-next-line effecttsgo/global-timers -- Called from the writer's reply callback, outside a fiber.
     setTimeout(() => {
       scheduled = false;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
