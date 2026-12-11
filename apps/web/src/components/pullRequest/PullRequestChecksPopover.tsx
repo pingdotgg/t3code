@@ -180,10 +180,13 @@ export function PullRequestChecksPopover({
     <Popover>
       <PopoverTrigger
         nativeButton={variant !== "icon"}
+        // A labelled trigger is named by its visible words, then the checks summary below.
         aria-label={
           variant !== "icon"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : gt`Checks: ${{ summary: presentation.label }}`
+            : label === undefined
+              ? gt`Checks: ${{ summary: presentation.label }}`
+              : undefined
         }
         render={
           variant !== "icon" ? (
@@ -213,12 +216,17 @@ export function PullRequestChecksPopover({
           <presentation.Icon
             aria-hidden
             className={cn(
-              label === undefined ? "size-3.5" : "size-3 shrink-0",
+              label === undefined || variant !== "icon" ? "size-3.5" : "size-3 shrink-0",
               presentation.toneClassName,
             )}
           />
         )}
-        {label !== undefined && variant === "icon" ? label : null}
+        {label !== undefined && variant === "icon" ? (
+          <>
+            {label}
+            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+          </>
+        ) : null}
         {variantLabel !== null ? (
           <span className="min-w-0 truncate tabular-nums">{variantLabel}</span>
         ) : null}
