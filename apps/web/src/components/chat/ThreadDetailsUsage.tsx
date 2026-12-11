@@ -1,3 +1,4 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -5,8 +6,11 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type ThreadId,
   type UsageLimitSourceSnapshots,
+  type UsageSummary,
 } from "@t3tools/contracts";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   collectProviderUsageLimits,
@@ -17,16 +21,20 @@ import {
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { makeWindow } from "@t3tools/shared/usageFormat";
 import { Link } from "@tanstack/react-router";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
-import { useId, useRef, useState, type JSX, type ReactNode } from "react";
+import { use, useId, useRef, useState, type JSX, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentScope } from "../../state/session";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { useThreadInitiative } from "../../pluginCards/live/liveAtoms";
 import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -45,6 +53,9 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  usageEstimateSplit,
+  type UsageEstimateSegment,
+  type UsageWindowSplit,
 } from "./ThreadDetailsUsage.logic";
 import { usageMeterModel, type UsageMeterWindow } from "./usageMeter.logic";
 
@@ -53,6 +64,15 @@ const PACE_LABEL: Record<LimitPace, string> = {
   on: msg("On pace"),
   under: msg("Under pace"),
 };
+
+const SEGMENT_COLOR: Record<UsageEstimateSegment["kind"], string> = {
+  thisInitiative: "bg-foreground",
+  otherInitiatives: "bg-foreground/60",
+  everythingElse: "bg-foreground/40",
+};
+
+const NO_USAGE_SUMMARY = Atom.make(AsyncResult.initial<UsageSummary>());
+const ESTIMATE_FRESHNESS_MS = 15 * 60_000;
 
 export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
@@ -82,11 +102,16 @@ function UsageMeterTrack({
   row,
   stale,
   compact = false,
+  segments,
 }: {
   readonly row: UsageMeterWindow;
   readonly stale: boolean;
   readonly compact?: boolean;
+  readonly segments?: readonly UsageEstimateSegment[] | undefined;
 }) {
+  const segmentPercent = segments?.reduce((total, segment) => total + segment.percent, 0) ?? 0;
+  // Flex factors that sum below one leave part of the used fill empty.
+  const segmentDivisor = segmentPercent > 0 && segmentPercent < 1 ? segmentPercent : 1;
   const tick =
     row.elapsedPercent === null ? null : `clamp(3px, ${row.elapsedPercent}%, calc(100% - 3px))`;
   const left = `calc(${tick} - 2.5px)`;
@@ -110,18 +135,33 @@ function UsageMeterTrack({
       >
         <span
           className={cn(
-            "block h-full rounded-full transition-[width] duration-150 ease-out motion-reduce:transition-none",
-            stale
-              ? "bg-muted-foreground"
-              : row.tone === "error"
-                ? "bg-error"
-                : row.tone === "warning"
-                  ? "bg-warning"
-                  : "bg-foreground",
+            segments
+              ? "flex h-full gap-px overflow-hidden rounded-full"
+              : [
+                  "block h-full rounded-full transition-[width] duration-150 ease-out motion-reduce:transition-none",
+                  stale
+                    ? "bg-muted-foreground"
+                    : row.tone === "error"
+                      ? "bg-error"
+                      : row.tone === "warning"
+                        ? "bg-warning"
+                        : "bg-foreground",
+                ],
           )}
           data-testid="usage-meter-fill"
           style={{ width: `${row.usedPercent}%` }}
-        />
+        >
+          {segments?.map(({ kind, percent }) => (
+            <span
+              key={kind}
+              className={cn(
+                "h-full basis-0 first:rounded-s-full last:rounded-e-full",
+                SEGMENT_COLOR[kind],
+              )}
+              style={{ flexGrow: percent / segmentDivisor }}
+            />
+          ))}
+        </span>
       </span>
       {tick === null ? null : (
         <span
@@ -136,6 +176,91 @@ function UsageMeterTrack({
   );
 }
 
+function UsageEstimateLegend({ split }: { readonly split: UsageWindowSplit }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const dollars = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    trailingZeroDisplay: "stripIfInteger",
+  });
+  const showDollars = (usd: number) =>
+    usd < 0.01 ? gt("<{amount}", { amount: dollars.format(0.01) }) : dollars.format(usd);
+  if (split.segments === null) {
+    return (
+      <p className="mt-1 flex justify-between gap-2 text-muted-foreground tabular-nums">
+        <span>{gt("At API prices")}</span>
+        <span className="text-foreground/80">{showDollars(split.pricedUsd)}</span>
+      </p>
+    );
+  }
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 });
+  const labels = {
+    thisInitiative: gt("This initiative"),
+    otherInitiatives: gt("Other initiatives"),
+    everythingElse: gt("Everything else"),
+  };
+  return (
+    <ul className="mt-1 grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-0.5 tabular-nums">
+      {split.segments.map((segment) => (
+        <li key={segment.kind} className="col-span-4 grid grid-cols-subgrid items-center">
+          <span aria-hidden className={cn("size-2 rounded-xs", SEGMENT_COLOR[segment.kind])} />
+          <span className="text-muted-foreground">{labels[segment.kind]}</span>
+          <span className="text-end text-foreground/80">
+            {gt("≈{percent}", { percent: percent.format(segment.percent / 100) })}
+          </span>
+          <span className="min-w-10 text-end text-muted-foreground">
+            {showDollars(segment.usd)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function visibleUsageEstimate(
+  result: AsyncResult.AsyncResult<UsageSummary, unknown>,
+  instanceId: ProviderInstanceId,
+  initiativeSlug: string | null,
+  rows: readonly UsageMeterWindow[],
+) {
+  if (!AsyncResult.isSuccess(result) || result.waiting) return null;
+  const splits = usageEstimateSplit(result.value.limitEstimate, instanceId, initiativeSlug);
+  if (splits === null) return null;
+  for (const { window } of rows) {
+    const split = splits.get(window.id);
+    if (split !== undefined) {
+      const sampledAt = Date.parse(split.lastSampleAt);
+      if (Number.isFinite(sampledAt))
+        return { splits, lastSampleAt: split.lastSampleAt, sampledAt };
+    }
+  }
+  return null;
+}
+
+type UsageMeterProps = Omit<ThreadDetailsUsageInput, "contextWindow"> & {
+  readonly environmentId: EnvironmentId;
+};
+
+export function ThreadDetailsUsageMeter({
+  threadId,
+  ...props
+}: UsageMeterProps & { readonly threadId?: ThreadId }): JSX.Element | null {
+  return threadId === undefined ? (
+    <UsageMeter key={props.environmentId} {...props} initiativeSlug={null} />
+  ) : (
+    <ThreadUsageMeter key={props.environmentId} {...props} threadId={threadId} />
+  );
+}
+
+function ThreadUsageMeter({
+  threadId,
+  ...props
+}: UsageMeterProps & { readonly threadId: ThreadId }) {
+  const initiative = useThreadInitiative(props.environmentId, threadId);
+  return <UsageMeter {...props} initiativeSlug={initiative?.slug ?? null} />;
+}
+
 function meterPercentClass({ tone }: UsageMeterWindow, stale: boolean) {
   return cn(
     "font-medium tabular-nums",
@@ -147,12 +272,11 @@ function meterPercentClass({ tone }: UsageMeterWindow, stale: boolean) {
   );
 }
 
-export function ThreadDetailsUsageMeter({
+function UsageMeter({
   environmentId,
+  initiativeSlug,
   ...usage
-}: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
-  readonly environmentId: EnvironmentId;
-}): JSX.Element | null {
+}: UsageMeterProps & { readonly initiativeSlug: string | null }): JSX.Element | null {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
@@ -166,11 +290,41 @@ export function ThreadDetailsUsageMeter({
     reportFailure: false,
   });
   const [handle] = useState(PopoverCreateHandle);
+  const registry = use(RegistryContext);
+  const [summaryQuery, setSummaryQuery] = useState<ReturnType<
+    typeof serverEnvironment.usageSummary
+  > | null>(null);
+  const summary = useAtomValue(summaryQuery ?? NO_USAGE_SUMMARY);
   const triggerId = useId();
   const popupRef = useRef<HTMLDivElement>(null);
   const { provider, account, limits } = threadUsageAccount(usage, now);
   const model = usageMeterModel({ limits, environmentConnected, now }, m);
+  const estimate =
+    model === null || provider === undefined
+      ? null
+      : visibleUsageEstimate(summary, provider.instanceId, initiativeSlug, model.rows);
+  const estimateStale = useDeadlinePassed(
+    estimate === null
+      ? null
+      : estimate.sampledAt - toServerClock(environmentId, 0) + ESTIMATE_FRESHNESS_MS + 1,
+  );
   if (model === null || provider === undefined) return null;
+  const estimateNote =
+    estimate === null
+      ? null
+      : estimateStale
+        ? gt("Last reading {time}", {
+            time: formatUpcomingTimestamp(
+              estimate.lastSampleAt,
+              timestampFormat,
+              now,
+              undefined,
+              m,
+            ),
+          })
+        : initiativeSlug === null
+          ? gt("Weekly counts your whole account")
+          : gt("Estimated · weekly counts your whole account");
 
   const providerName = providerClients.get(provider.driver)?.label ?? String(provider.driver);
   const instanceName =
@@ -261,12 +415,31 @@ export function ThreadDetailsUsageMeter({
       <Popover
         handle={handle}
         onOpenChange={(open) => {
-          if (open && environmentConnected) {
-            void refreshUsageLimits(
+          if (!open) {
+            setSummaryQuery(null);
+            return;
+          }
+          if (!environmentConnected) return;
+          void refreshUsageLimits(
+            environmentId,
+            () => refreshProviders({ environmentId, input: {} }),
+            true,
+          );
+          if (provider.driver === "claudeAgent" && model.rows.length > 0) {
+            const query = serverEnvironment.usageSummary({
               environmentId,
-              () => refreshProviders({ environmentId, input: {} }),
-              true,
-            );
+              input: { ...makeWindow(8, new Date(now)), limitEstimate: true },
+            });
+            const cached = registry.get(query);
+            // An answer without an estimate is still fresh to the shared usage query.
+            if (
+              cached._tag !== "Initial" &&
+              !cached.waiting &&
+              visibleUsageEstimate(cached, provider.instanceId, initiativeSlug, model.rows) === null
+            ) {
+              registry.refresh(query);
+            }
+            setSummaryQuery(query);
           }
         }}
       >
@@ -321,29 +494,48 @@ export function ThreadDetailsUsageMeter({
             </div>
             {notice === null ? (
               <>
-                {rows.map(({ row, label, used, pace, reset }) => (
-                  <div key={row.window.id} className="flex flex-col gap-0.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-muted-foreground">{label}</span>
-                      <span className={cn("shrink-0", meterPercentClass(row, stale))}>{used}</span>
-                    </div>
-                    <UsageMeterTrack row={row} stale={stale} />
-                    <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted-foreground tabular-nums">
-                      {!stale && row.tone !== null ? (
-                        <span>{gt("{left}% left", { left: 100 - row.usedPercent })}</span>
-                      ) : row.pace !== null ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <PaceIcon pace={row.pace} />
-                          {pace}
+                {rows.map(({ row, label, used, pace, reset }) => {
+                  const split = estimate?.splits.get(row.window.id);
+                  return (
+                    <div
+                      key={row.window.id}
+                      className={cn(
+                        "flex flex-col gap-0.5",
+                        estimate && "[&+&]:border-t [&+&]:border-border/60 [&+&]:pt-3",
+                      )}
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-muted-foreground">{label}</span>
+                        <span className={cn("shrink-0", meterPercentClass(row, stale))}>
+                          {used}
                         </span>
-                      ) : null}
-                      {reset ? <span className="ms-auto">{reset}</span> : null}
+                      </div>
+                      <UsageMeterTrack
+                        row={row}
+                        stale={stale}
+                        segments={split?.segments ?? undefined}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 text-muted-foreground tabular-nums">
+                        {!stale && row.tone !== null ? (
+                          <span>{gt("{left}% left", { left: 100 - row.usedPercent })}</span>
+                        ) : row.pace !== null ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <PaceIcon pace={row.pace} />
+                            {pace}
+                          </span>
+                        ) : null}
+                        {reset ? <span className="ms-auto">{reset}</span> : null}
+                      </div>
+                      {split ? <UsageEstimateLegend split={split} /> : null}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 <p className="text-muted-foreground">
                   {gt("The line is where even spending would be.")}
                 </p>
+                {estimateNote ? (
+                  <p className="-mt-2 text-muted-foreground">{estimateNote}</p>
+                ) : null}
               </>
             ) : (
               <p className="text-muted-foreground">{notice}</p>

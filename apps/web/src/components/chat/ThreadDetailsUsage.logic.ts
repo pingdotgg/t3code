@@ -3,6 +3,8 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type UsageLimitEstimate,
+  type UsageLimitEstimateBucket,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
@@ -15,6 +17,64 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+
+const SEGMENT_ORDER = ["thisInitiative", "otherInitiatives", "everythingElse"] as const;
+
+export interface UsageEstimateSegment {
+  readonly kind: (typeof SEGMENT_ORDER)[number];
+  readonly percent: number;
+  readonly usd: number;
+}
+
+export interface UsageWindowSplit {
+  readonly pricedUsd: number;
+  readonly lastSampleAt: string;
+  readonly segments: readonly UsageEstimateSegment[] | null;
+}
+
+function initiativeSegments(
+  buckets: readonly UsageLimitEstimateBucket[],
+  slug: string,
+): readonly UsageEstimateSegment[] {
+  const totals = {
+    thisInitiative: { percent: 0, usd: 0 },
+    otherInitiatives: { percent: 0, usd: 0 },
+    everythingElse: { percent: 0, usd: 0 },
+  };
+  for (const { initiative, percent, usd } of buckets) {
+    if (!Number.isFinite(usd) || usd <= 0 || !Number.isFinite(percent) || percent < 0) continue;
+    const kind =
+      initiative === slug
+        ? "thisInitiative"
+        : initiative === null
+          ? "everythingElse"
+          : "otherInitiatives";
+    totals[kind].percent += percent;
+    totals[kind].usd += usd;
+  }
+  return SEGMENT_ORDER.filter((kind) => totals[kind].usd > 0).map((kind) => ({
+    kind,
+    ...totals[kind],
+  }));
+}
+
+export function usageEstimateSplit(
+  estimate: UsageLimitEstimate | undefined,
+  instanceId: ProviderInstanceId,
+  initiativeSlug: string | null,
+): ReadonlyMap<string, UsageWindowSplit> | null {
+  const account = estimate?.accounts.find(({ instanceIds }) => instanceIds.includes(instanceId));
+  if (account === undefined) return null;
+
+  const splits = new Map<string, UsageWindowSplit>();
+  for (const { windowId, pricedUsd, buckets } of account.windows) {
+    if (!Number.isFinite(pricedUsd) || pricedUsd <= 0) continue;
+    const segments = initiativeSlug === null ? null : initiativeSegments(buckets, initiativeSlug);
+    if (segments?.length === 0) continue;
+    splits.set(windowId, { pricedUsd, segments, lastSampleAt: account.lastSampleAt });
+  }
+  return splits;
+}
 
 export type ThreadDetailsLimits =
   | { readonly kind: "instance"; readonly limits: ServerProviderUsageLimits }
