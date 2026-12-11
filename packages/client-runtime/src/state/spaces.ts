@@ -13,6 +13,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { createSpacesDatabaseAtoms } from "./spacesDatabases.ts";
 import { createSpacesCommentAtoms } from "./spacesComments.ts";
 import { createSpacesAgentAtoms } from "./spacesAgent.ts";
+import { createSpacesContentAtoms } from "./spacesContent.ts";
 import { createSpacesPageAtoms } from "./spacesPages.ts";
 import { createSpacesLibraryAtoms, searchRequest, spacesFeature } from "./spacesLibrary.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
@@ -109,6 +110,10 @@ export function createSpacesEnvironmentAtoms<R, E>(
     databases,
     ...library,
     ...createSpacesAgentAtoms(runtime, {
+      ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
+      pageLive: pages.pageLive,
+    }),
+    ...createSpacesContentAtoms(runtime, {
       ...(options ? { capabilityAtom: options.capabilityAtom } : {}),
       pageLive: pages.pageLive,
     }),

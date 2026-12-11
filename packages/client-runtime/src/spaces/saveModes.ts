@@ -1,7 +1,11 @@
 interface SaveModesCapability {
   readonly version: number;
   readonly features?:
-    | { readonly pageDuplicate?: boolean | undefined; readonly appendBlocks?: boolean | undefined }
+    | {
+        readonly pageDuplicate?: boolean | undefined;
+        readonly appendBlocks?: boolean | undefined;
+        readonly tables?: boolean | undefined;
+      }
     | undefined;
 }
 
@@ -11,5 +15,6 @@ export function spaceSaveToPageModes(capability: SaveModesCapability | null | un
   return {
     create: supported && capability.features?.pageDuplicate === true,
     append: supported && capability.features?.appendBlocks === true,
+    tables: supported && capability.features?.tables === true,
   };
 }

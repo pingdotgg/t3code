@@ -260,6 +260,20 @@ const paragraphs = (count: number) =>
   Array.from({ length: count }, (_, index) => `Paragraph ${index}`).join("\n\n");
 
 describe("saveMarkdownToSpacePage", () => {
+  it("saves a Markdown table as a table block only when the server knows tables", async () => {
+    const markdown = "| a | b |\n| - | - |\n| 1 | 2 |";
+    const saved = async (tables: boolean) => {
+      const { deps, appends } = saveHarness(tables ? { tables } : {});
+      await saveMarkdownToSpacePage(
+        { environmentId, markdown, target: { kind: "page", page: target } },
+        deps,
+      );
+      return appends.flatMap((append) => append.blocks.map((block) => block.type));
+    };
+    expect(await saved(true)).toEqual(["table"]);
+    expect(await saved(false)).toEqual(["code"]);
+  });
+
   it("appends in chunks of 100 with their own mutation ids and the page's epoch", async () => {
     const { deps, appends } = saveHarness();
     const result = await saveMarkdownToSpacePage(

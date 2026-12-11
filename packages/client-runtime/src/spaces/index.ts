@@ -25,3 +25,5 @@ export * from "./comments.ts";
 export * from "./copyTitle.ts";
 export * from "./agent.ts";
 export * from "./saveModes.ts";
+export * from "./contentBlocks.ts";
+export * from "./history.ts";

@@ -173,6 +173,8 @@ export interface SpaceSavePageRef {
 
 export interface SaveMarkdownToSpacePageDeps {
   readonly newId: () => string;
+  /** The server knows table blocks; off keeps Markdown tables as code blocks. */
+  readonly tables?: boolean;
   /** False on servers without `spaces.blocks.append`. */
   readonly canAppend: boolean;
   readonly limits: Pick<SpaceLimits, "maxBlockBytes" | "maxDepth" | "maxTitleBytes">;
@@ -267,6 +269,7 @@ export async function saveMarkdownToSpacePage(
     maxBlocks: MAX_SAVED_BLOCKS,
     maxBlockBytes: deps.limits.maxBlockBytes,
     maxDepth: deps.limits.maxDepth,
+    tables: deps.tables === true,
   });
   const target = input.target;
   let blocks = converted.blocks;

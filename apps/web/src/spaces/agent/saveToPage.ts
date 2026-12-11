@@ -77,6 +77,7 @@ export async function saveMessageToSpacePage(input: {
       {
         newId: randomUUID,
         canAppend: modes.append,
+        tables: modes.tables,
         limits: capability.limits,
         createPage: async (title, blocks) => {
           if (target.kind !== "new") throw new Error("A new page needs a space.");
