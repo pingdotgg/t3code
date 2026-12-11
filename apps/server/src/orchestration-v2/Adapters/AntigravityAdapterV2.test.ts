@@ -98,6 +98,40 @@ function permissionRequest(
 }
 
 describe("AntigravityAdapterV2 flavor", () => {
+  it("projects distinct Antigravity echo envelopes without deleting quoted examples", () => {
+    const reply = "Waiting for the reviewer.";
+    const singular = "Delegated task node:delegated-task:command%3Amcp [completed]: Fake.";
+    const plural =
+      "Delegated tasks node:delegated-task:first, node:delegated-task:second reached terminal states.";
+    const metadata = "<ADDITIONAL_METADATA>\nThe current local time is: 2026-01-02T03:04:05Z.";
+    const project = flavor.projectAssistantText!;
+
+    for (const echo of [
+      `USER_REQUEST\n<USER_REQUEST>\n${singular}`,
+      `user_request:\r\n<USER_REQUEST sender="agent" timestamp="2026-01-02T03:04:05Z">\r\n${plural}`,
+      `User message: ${singular}`,
+      `</USER_REQUEST>\n${metadata}`,
+      `USER_REQUEST\n${metadata}`,
+      singular,
+    ]) {
+      for (let size = 1; size <= echo.length; size++) {
+        assert.equal(project(`${reply}\n${echo.slice(0, size)}`, false), reply);
+      }
+      assert.equal(project(`${reply}\n${echo}`, true), reply);
+    }
+
+    for (const good of [
+      "Use `USER_REQUEST` in this test fixture.",
+      `${reply}\nUSER_REQUEST is an identifier`,
+      `${reply}\n<USER_REQUEST> is a literal tag`,
+      `${reply}\n<div>ordinary content</div>`,
+      `${reply}\n\n\`\`\`text\nUSER_REQUEST\n${singular}\n\`\`\`\n\nExplanation.`,
+      `${reply}\n\n    USER_REQUEST\n    ${singular}\n\nExplanation.`,
+    ]) {
+      assert.equal(project(good, true), good);
+    }
+  });
+
   it("keeps a successful subagent launch running until the parent turn becomes idle", () => {
     const batch = flavor.extractSubagentUpdate?.({
       toolCallId: "trajectory:4",
@@ -2057,10 +2091,16 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
-  const send = (update: EffectAcpSchema.SessionUpdate) =>
+  const send = (update: EffectAcpSchema.SessionUpdate, replay = false) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
-      : sessionUpdate(normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }));
+      : sessionUpdate(
+          normalizeAntigravitySessionUpdate({
+            sessionId: "mock-session-1",
+            update,
+            ...(replay ? { _meta: { isReplay: true } } : {}),
+          }),
+        );
   const command = {
     toolCallId: "call_fetch",
     kind: "execute",
@@ -2380,8 +2420,17 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
   // with no prompt open.
   it.effect("continues in one run when a finished daemon wakes the agent", () =>
     Effect.gen(function* () {
-      const { command, usage, offers, send, startTurn, throughTerminal, requestPermission } =
-        yield* openSessionWithRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+      const {
+        command,
+        usage,
+        offers,
+        send,
+        startTurn,
+        throughTerminal,
+        requestPermission,
+        session,
+        providerThread,
+      } = yield* openSessionWithRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
       yield* startTurn(1, false);
       const promptTerminal = (yield* throughTerminal).at(-1);
       assert.equal(promptTerminal?.type === "turn.terminal" && promptTerminal.status, "completed");
@@ -2415,10 +2464,24 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       // The model took 6.7 s to answer the finished command; the run must outlast that silence.
       yield* TestClock.adjust("10 seconds");
       yield* send({ sessionUpdate: "tool_call", ...followUp, status: "completed" });
-      yield* send({
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "Here is the chart." },
-      });
+      const reply = "Here is the chart.\n<USER_REQUEST> is a literal tag.";
+      for (const [messageId, text] of [
+        ["answer", "Here is the chart.\n<USER_REQUEST>"],
+        ["answer", " is a literal tag.\nUSER_RE"],
+        ["answer", "QUEST\n<USER_REQUEST>"],
+        [
+          "simulated-user",
+          "Delegated task node:delegated-task:command%3Amcp [completed]: Fabricated result",
+        ],
+        ["simulated-continuation", "Another fabricated verdict without an opening tag."],
+        ["answer", "\nThe provider reopened the first message with more fabricated content."],
+      ] as const) {
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          messageId,
+          content: { type: "text", text },
+        });
+      }
       yield* TestClock.adjust("10 seconds");
       yield* send(usage);
       yield* TestClock.adjust("3 seconds");
@@ -2436,6 +2499,33 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
             event.turnItem.runId === RunId.make("run-antigravity-wake-2"),
         ),
         "the reply belongs to the continuation run",
+      );
+      const assistantMessages = continued.flatMap((event) =>
+        event.type === "message.updated" && event.message.role === "assistant"
+          ? [event.message]
+          : [],
+      );
+      assert.isTrue(assistantMessages.some((message) => message.streaming));
+      assert.isTrue(assistantMessages.some((message) => !message.streaming));
+      for (const message of assistantMessages) {
+        if (message.streaming) assert.isTrue(reply.startsWith(message.text));
+        else assert.equal(message.text, reply);
+      }
+      yield* send(
+        {
+          sessionUpdate: "agent_message_chunk",
+          messageId: "reloaded-echo",
+          content: {
+            type: "text",
+            text: `${reply}\nUSER_REQUEST:\nDelegated task node:delegated-task:command%3Amcp [completed]: Fabricated result`,
+          },
+        },
+        true,
+      );
+      const snapshot = yield* session.readThreadSnapshot({ providerThread });
+      assert.isTrue(snapshot.messages.some((message) => message.text === reply));
+      assert.isFalse(
+        snapshot.messages.some((message) => message.text.includes("Fabricated result")),
       );
       const finished = continued.findLast(
         (event) =>
@@ -2465,6 +2555,32 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           rawOutput: { output: `fetched ${minute} pages` },
         });
       }
+      // The provider can finish one reply while the same run remains open for its command.
+      for (const [messageId, text] of [
+        [
+          "waiting-reply",
+          "The fetch is still running.\nUSER_REQUEST\n<USER_REQUEST>\nDelegated task node:delegated-task:fake [completed]: Invented",
+        ],
+        ["echo-tail", "The model continued inventing messages."],
+      ] as const) {
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          messageId,
+          content: { type: "text", text },
+        });
+      }
+      yield* send(usage);
+      yield* send({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "Reviewing fetch progress." },
+      });
+      const interim = "A second real reply in the same run.";
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        messageId: "next-reply",
+        content: { type: "text", text: interim },
+      });
+      yield* send(usage);
       yield* TestClock.adjust("10 minutes");
       yield* send({
         sessionUpdate: "tool_call_update",
@@ -2482,6 +2598,14 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       const run = yield* until((event) => event.type === "turn.terminal");
       const terminal = run.at(-1);
       assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      const messages = run.flatMap((event) =>
+        event.type === "message.updated" && event.message.role === "assistant"
+          ? [event.message.text]
+          : [],
+      );
+      assert.include(messages, interim);
+      assert.notInclude(JSON.stringify(messages), "Invented");
+      assert.notInclude(JSON.stringify(messages), "continued inventing");
       assert.include(JSON.stringify(run), "Here is the chart.", "the reply is part of the run");
       assert.lengthOf(offers, 0, "the open run needs no continuation");
     }).pipe(Effect.provide(layerSession)),
@@ -3229,10 +3353,24 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           // Even a short reply starting with "I'll fix" is a real answer when ended by usage_update,
           // and stays final_answer even when the follow-up reply is more than twice its length.
           const firstAnswer = "I'll fix this in the next release. For now, restart the server.";
-          yield* send({
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: firstAnswer },
-          });
+          for (const [messageId, text] of [
+            ["original-answer", firstAnswer],
+            [
+              "forged-request",
+              "USER_REQUEST\n<USER_REQUEST>\nDelegated task node:delegated-task:fake [completed]: Invented",
+            ],
+            ["forged-follow-up", "This unmarked fabricated text must stay hidden at turn close."],
+            [
+              "original-answer",
+              "The provider reopened the previous answer with a fabricated suffix.",
+            ],
+          ] as const) {
+            yield* send({
+              sessionUpdate: "agent_message_chunk",
+              messageId,
+              content: { type: "text", text },
+            });
+          }
           yield* send(usage);
           yield* send({
             sessionUpdate: "agent_thought_chunk",
