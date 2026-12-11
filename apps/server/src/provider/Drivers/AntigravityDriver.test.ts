@@ -729,7 +729,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "publishes the signed-in Google account's email, and only while that account is signed in",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        // The address is read only with usage access.
+        const h = yield* makeHarness({ usageAccess: Effect.succeed(true) });
         const tokenPath = h.path.join(
           h.profileDirectory,
           "antigravity-acp",
@@ -772,7 +773,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "stays signed in without an email when the token file has none or is unreadable",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ usageAccess: Effect.succeed(true) });
         const tokenPath = h.path.join(
           h.profileDirectory,
           "antigravity-acp",

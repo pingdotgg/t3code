@@ -799,7 +799,8 @@ describe("VcsStatusBroadcaster", () => {
   it.effect("waits for an automatic pull before pulling manually in the same checkout", () => {
     const driverLayer = GitVcsDriver.layer.pipe(
       Layer.provide(VcsProcess.layer),
-      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-overlapping-pull-" })),
+      // The fork's driver keeps checkpoint shadow repos under the server's config.
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-overlapping-pull-" })),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
 

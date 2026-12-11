@@ -958,8 +958,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* auth).email).toBe("first@example.com");
 
       yield* Ref.set(email, "second@example.com");
+      // The health check a sign-in republishes reads the new account's address.
       yield* harness.provider.onSignedIn;
-      expect((yield* auth).email).toBeUndefined();
+      expect((yield* auth).email).toBe("second@example.com");
       yield* harness.provider.onSessionStarted(started);
       expect((yield* auth).email).toBe("second@example.com");
 
