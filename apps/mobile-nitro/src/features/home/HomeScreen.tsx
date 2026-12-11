@@ -770,6 +770,7 @@ function ChatsContent() {
         projectRefs,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
+        ...(threadSearch.query === query.trim() ? { matchedMessages: searchMatches } : {}),
         projectTitleByKey: searchProjectTitleByKey,
         ...(searchEnvironmentLabelById === undefined
           ? {}
@@ -793,6 +794,7 @@ function ChatsContent() {
       environmentFilter,
       projectRefs,
       query,
+      threadSearch.query,
       searchMatches,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
