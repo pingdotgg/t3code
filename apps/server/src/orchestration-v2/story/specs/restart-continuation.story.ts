@@ -115,6 +115,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       Story.succeed(Provider.compactThread),
       Story.emit(Provider.turnRunning(t1)),
     ];
+    const restart = [Story.reconcile("startup"), ...compacts];
     return autoContinueStory(
       Story.runningTurn(t1, "first task"),
       Story.when(Thread.queue(t1, "follow-up")),
@@ -124,8 +125,7 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       // Stop held the follow-up, so an agent's repeated compaction leaves it held.
       Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "mcp" })),
       compacts,
-      Story.reconcile("startup"),
-      compacts,
+      restart,
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["interrupted", "queued:held", "cancelled", "completed"]),
 
@@ -133,11 +133,9 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       Story.advance("1 second"),
       Story.when(Thread.send(t1, "/compact")),
       compacts,
-      Story.reconcile("startup"),
-      compacts,
+      restart,
       Story.advance("1 second"),
-      Story.reconcile("startup"),
-      compacts,
+      restart,
       Story.emit(Provider.turnCompleted(t1)),
       Story.turnStarts(t1, /follow-up/),
     );

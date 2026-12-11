@@ -3770,25 +3770,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
   const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
     threadId: ThreadId,
-    completedRun: OrchestrationV2Run,
+    completed: OrchestrationV2Run,
   ) {
-    const completedRunId = completedRun.id;
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
     if (held.length === 0) return;
+    const messageIds = held.map((run) => run.userMessageId);
+    const restart = completed.restartContinuationOfRunId;
+    if (restart !== undefined) messageIds.push(completed.userMessageId);
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "turnItems"],
       {
-        messageIds: [...held.map((run) => run.userMessageId), completedRun.userMessageId],
+        runStatuses:
+          restart === undefined
+            ? ["failed", "interrupted"]
+            : ["failed", "interrupted", "cancelled"],
+        includeLatestExecutedRun: true,
+        messageIds,
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        turnItemRunIds: [completed.id],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
+      latestExecutedRun(projection.runs)?.id !== completed.id ||
       projection.turnItems.length > 0 ||
       worktreeSetupPending(projection)
     )
@@ -3799,17 +3806,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
         .map((message) => message.id),
     );
-    // A restart that cut a compaction records the holds it added; redoing it releases those.
-    // Retried or re-cut continuations chain back to the run that recorded them.
+    const resumed = restart && messages.find((message) => message.id === completed.userMessageId);
     const restartHeld = new Set<RunId>();
-    const isCompaction = messages.some(
-      (message) => message.id === completedRun.userMessageId && isCompactionCommandMessage(message),
-    );
-    let id = isCompaction ? completedRun.restartContinuationOfRunId : undefined;
-    for (let hops = 0; id !== undefined && hops < projection.runs.length; hops++) {
-      const source = projection.runs.find((run) => run.id === id);
-      for (const heldId of source?.restartHeldRunIds ?? []) restartHeld.add(heldId);
-      id = source?.restartContinuationOfRunId;
+    // Runs arrive in ordinal order, so one backward pass covers retries and repeated restarts.
+    let sourceId = resumed && isCompactionCommandMessage(resumed) ? restart : undefined;
+    for (let i = projection.runs.length - 1; sourceId !== undefined && i >= 0; i--) {
+      const source = projection.runs[i];
+      if (source?.id !== sourceId) continue;
+      for (const heldId of source.restartHeldRunIds ?? []) restartHeld.add(heldId);
+      sourceId = source.restartContinuationOfRunId;
     }
     const now = yield* DateTime.now;
     const released = held.filter(
@@ -8045,7 +8050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined
+      command.idleCompaction === undefined || command.restartContinuationOfRunId !== undefined
         ? {
             keepRunIds,
             keepMessageId: command.messageId,
@@ -8208,22 +8213,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // The service checked idleness before this command; a run or a delegated result that landed
     // since makes the thread busy, and that turn refreshes the cache anyway.
-    // A restart's queued runs are held, so they will not refresh the cache.
     if (
+      command.restartContinuationOfRunId === undefined &&
       command.idleCompaction === "beforeCacheExpires" &&
       (projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        (command.restartContinuationOfRunId === undefined &&
-          projection.runs.some(
-            (run) =>
-              run.status === "queued" ||
-              isActiveRun(run) ||
-              (run.delegatedCompletion?.disposition === "open" &&
-                run.delegatedCompletion.delivery !== null &&
-                !projection.messages.some(
-                  (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
-                )),
-          )))
+        projection.runs.some(
+          (run) =>
+            run.status === "queued" ||
+            isActiveRun(run) ||
+            (run.delegatedCompletion?.disposition === "open" &&
+              run.delegatedCompletion.delivery !== null &&
+              !projection.messages.some(
+                (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
+              )),
+        ))
     ) {
       yield* emit(
         events,
@@ -8303,8 +8307,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Background wakes, delegated completions and scheduled-task runs continue work the user
     // already snoozed, so only a message someone actually sent ends the snooze.
     const automaticWake =
-      command.notification !== undefined ||
       command.restartContinuationOfRunId !== undefined ||
+      command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
     if (projection.thread.snoozedUntil != null && !automaticWake) {

@@ -317,30 +317,26 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       return;
     }
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source)) return;
-    const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
+    const { runs, providerTurns, attempts } = projection;
+    const compact = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
-    })).messages.find((message) => message.id === source.userMessageId);
-    // Compaction changes nothing a repeat could double, so a cut one runs again.
-    const recompact =
-      sourceMessage !== undefined &&
-      isCompactionCommandMessage(sourceMessage) &&
-      !isRestartNoteSource(source, projection.providerTurns);
-    if (!recompact && sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
+    })).messages.find(isNativeMaintenanceCommand);
+    if (
+      compact &&
+      (!isCompactionCommandMessage(compact) || isRestartNoteSource(source, providerTurns))
+    )
       return;
-    const note = restartContinuationNote(
-      source,
-      projection.runs,
-      projection.providerTurns,
-      projection.attempts,
-    );
+    const note = compact
+      ? undefined
+      : restartContinuationNote(source, runs, providerTurns, attempts);
     const noteText =
-      note.work.length === 0
+      !note || note.work.length === 0
         ? undefined
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
     const text =
       noteText === undefined
         ? CONTINUE_PROMPT
-        : note.settled
+        : note?.settled
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
     yield* threads
@@ -349,30 +345,24 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         commandId: CommandId.make(`command:restart-continuation:${input.sourceRunId}`),
         threadId: input.threadId,
         messageId,
-        text: recompact ? IDLE_COMPACTION_TEXT : text,
-        idleCompaction: recompact ? sourceMessage.idleCompaction : undefined,
-        notification: recompact
-          ? undefined
-          : {
-              source: { kind: "system" },
-              outcome: "updated",
-              summary:
-                input.cause === "provider_exit"
-                  ? "The agent runtime exited and stopped background work"
-                  : note.settled
-                    ? "T3 Code restarted and stopped background work"
-                    : "T3 Code restarted and resumed this turn",
-              detail: text,
-            },
+        text: compact ? IDLE_COMPACTION_TEXT : text,
+        idleCompaction: compact?.idleCompaction,
+        notification: note && {
+          source: { kind: "system" },
+          outcome: "updated",
+          summary:
+            input.cause === "provider_exit"
+              ? "The agent runtime exited and stopped background work"
+              : note.settled
+                ? "T3 Code restarted and stopped background work"
+                : "T3 Code restarted and resumed this turn",
+          detail: text,
+        },
         attachments: [],
         modelSelection: source.modelSelection,
         dispatchMode: { type: "start_immediately" },
-        // Agent + server with no idleCompaction reads as an automatic idle compaction.
-        createdBy: !recompact
-          ? "agent"
-          : idleCompactionOf(sourceMessage) === undefined
-            ? "user"
-            : sourceMessage.createdBy,
+        // An agent-created server /compact without an idle reason reads as automatic.
+        createdBy: compact ? (idleCompactionOf(compact) ? compact.createdBy : "user") : "agent",
         creationSource: "server",
         restartContinuationOfRunId: input.sourceRunId,
       })
