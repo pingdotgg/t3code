@@ -178,6 +178,53 @@ body {
   font-weight: 600;
 }
 
+.list-title {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.switch {
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 1px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.switch[data-checked] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.switch-thumb {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--muted);
+}
+
+.switch-thumb[data-checked] {
+  margin-left: 12px;
+  background: var(--on-accent);
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
 .actions {
   display: flex;
   flex: none;

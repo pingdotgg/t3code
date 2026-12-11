@@ -29,8 +29,12 @@ export const PairedEnvironment = Schema.Struct({
   enabled: Schema.Boolean,
   /** The environment ended the session. Only pairing again clears it. */
   revoked: Schema.Boolean,
-  /** The environment runs on this machine, so its `localhost` is the browser's. */
-  loopbackShared: Schema.Boolean,
+  /**
+   * The user lets this environment's agents reach the browser's machine and its network. On
+   * from the start only when paired through a loopback address, where the environment looks
+   * to be on this machine; the popup shows it, since a forwarded port looks the same.
+   */
+  localNetwork: Schema.Boolean,
   /** Sites the user answered "always allow" for. */
   allowedOrigins: Schema.Array(Schema.String),
 });
@@ -47,6 +51,8 @@ export const AgentTab = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   active: Schema.Boolean,
   usedAtMs: Schema.Number,
+  /** Why the tab was stopped for good. Its thread closes it and opens another. */
+  stopped: Schema.optionalKey(Schema.String),
 });
 export type AgentTab = typeof AgentTab.Type;
 
@@ -91,6 +97,8 @@ export const toPopupSnapshot = (
     environmentId: environment.environmentId,
     label: environment.label,
     enabled: environment.enabled,
+    localNetwork: environment.localNetwork,
+    allowedOrigins: environment.allowedOrigins,
     connection: environment.revoked
       ? "revoked"
       : serves(environment)

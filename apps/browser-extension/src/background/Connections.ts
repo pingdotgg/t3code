@@ -38,7 +38,7 @@ const REVOKED_CLOSE_CODE = 4401;
 // The environment pings every ten seconds; this long without a frame means the line is dead.
 const SILENCE_LIMIT = "25 seconds";
 // The environment drops a socket that sends a frame over 6 MiB; only a screenshot comes close.
-const MAX_FRAME_CHARS = 5_500_000;
+const MAX_FRAME_BYTES = 5_500_000;
 const MAX_STATE_URL_CHARS = 2_048;
 const MAX_STATE_TITLE_CHARS = 256;
 const REDIAL = Schedule.exponential("1 second").pipe(
@@ -53,6 +53,24 @@ const decodeMessage = Schema.decodeUnknownOption(
 );
 const encodeMessage = Schema.encodeSync(Schema.fromJsonString(ExternalBrowserWsClientMessage));
 const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
+// A UTF-16 unit is at most three bytes of UTF-8, so a short frame needs no measuring.
+const fits = (frame: string) =>
+  frame.length * 3 <= MAX_FRAME_BYTES || textEncoder.encode(frame).length <= MAX_FRAME_BYTES;
+
+type Response = Extract<ExternalBrowserWsClientMessage, { readonly type: "response" }>;
+
+/** The response without its picture, which is the only part of one that is ever large. */
+const withoutPicture = (response: Response): Response | undefined => {
+  if (!response.ok || typeof response.result !== "object" || response.result === null) {
+    return undefined;
+  }
+  const result = response.result as { readonly screenshot?: unknown };
+  const shot = result.screenshot;
+  if (typeof shot !== "object" || shot === null || !("data" in shot)) return undefined;
+  const { width, height } = shot as { readonly width?: unknown; readonly height?: unknown };
+  return { ...response, result: { ...result, screenshot: { width, height } } };
+};
 
 class SocketSilent extends Schema.TaggedError<SocketSilent>()("SocketSilent", {}) {}
 
@@ -158,12 +176,13 @@ export const layer = Layer.effect(
         yield* Effect.sleep(
           Math.max(5_000, environment.expiresAtMs - Pairing.RENEW_BEFORE_EXPIRY_MS - now),
         );
-        // The network may be down for a moment; only a refusal ends the session.
+        // The network may be down for a moment, and a proof can be refused for the clock's
+        // sake; only the session's own end stops this.
         const renewed = yield* Pairing.renew(environment).pipe(
           Effect.provideService(Dpop, dpop),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.catchIf(
-            (error) => !error.refused,
+            (error) => !error.revoked,
             () => Effect.succeed(environment),
           ),
         );
@@ -192,7 +211,7 @@ export const layer = Layer.effect(
         label: browser.label,
         browserName: browser.browserName,
         os: browser.os,
-        loopbackShared: environment.loopbackShared,
+        loopbackShared: environment.localNetwork,
         // None, where this browser cannot protect the user from the environment's pages.
         supportedOperations: canServe(environment, api) ? engine.operations : [],
       });
@@ -200,8 +219,12 @@ export const layer = Layer.effect(
       const answer = Effect.fnUntraced(function* (request: PreviewAutomationRequest) {
         const response = yield* automation.execute(environmentId, request);
         const frame = encodeMessage(response);
-        yield* frame.length <= MAX_FRAME_CHARS
-          ? writer.write(frame)
+        if (fits(frame)) return yield* writer.write(frame);
+        // A snapshot's text is worth more than its picture, and reads as one that has none.
+        const textOnly = withoutPicture(response);
+        const smaller = textOnly === undefined ? undefined : encodeMessage(textOnly);
+        yield* smaller !== undefined && fits(smaller)
+          ? writer.write(smaller)
           : send({
               type: "response",
               requestId: request.requestId,
@@ -209,7 +232,7 @@ export const layer = Layer.effect(
               error: {
                 _tag: "PreviewAutomationResultTooLargeError",
                 message: "The result is too large to send.",
-                detail: { maximumBytes: MAX_FRAME_CHARS },
+                detail: { maximumBytes: MAX_FRAME_BYTES },
               },
             });
       });
@@ -264,7 +287,7 @@ export const layer = Layer.effect(
         (ended._tag === "SocketError" &&
           ended.reason._tag === "SocketCloseError" &&
           ended.reason.code === REVOKED_CLOSE_CODE) ||
-        (ended._tag === "PairingError" && ended.refused)
+        (ended._tag === "PairingError" && ended.revoked)
       ) {
         return "revoked" as const;
       }
@@ -274,22 +297,31 @@ export const layer = Layer.effect(
 
     /** One socket, from dialing to its end. It fails when it never connected. */
     const dial = Effect.fn("Connections.dial")(function* (environmentId: EnvironmentId) {
-      const paired = (yield* state.get).environments.find(
-        (candidate) => candidate.environmentId === environmentId,
+      const find = Effect.map(state.get, (current) =>
+        current.environments.find((candidate) => candidate.environmentId === environmentId),
       );
+      const paired = yield* find;
       if (paired === undefined || !paired.enabled || paired.revoked) return "stopped" as const;
       yield* setConnection(environmentId, "connecting");
-      const opened = yield* Effect.gen(function* () {
-        const environment = yield* Pairing.renew(paired);
-        if (environment !== paired) yield* saveToken(environment);
+      const open = Effect.fnUntraced(function* (newToken: boolean) {
+        const saved = (yield* find) ?? paired;
+        const environment = yield* Pairing.renew(saved, newToken);
+        if (environment !== saved) yield* saveToken(environment);
         const url = yield* Pairing.socketUrl(environment);
         return { environment, socket: yield* Socket.makeWebSocket(url) };
-      }).pipe(
+      });
+      const opened = yield* open(false).pipe(
+        // A refusal that does not say the session ended may be the token's or the clock's
+        // doing: one new token is tried, and a second refusal waits out the redial backoff.
+        Effect.catchIf(
+          (error) => error._tag === "PairingError" && error.unauthorized && !error.revoked,
+          () => open(true),
+        ),
         Effect.provideService(Dpop, dpop),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.provideService(Socket.WebSocketConstructor, webSocket),
         Effect.catchIf(
-          (error) => error.refused,
+          (error) => error._tag === "PairingError" && error.revoked,
           () => Effect.succeed("revoked" as const),
         ),
       );

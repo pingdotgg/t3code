@@ -258,6 +258,10 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
   const snapshot = (): PageResult => {
     const refs = new Map<string, Element>();
     store[REFS] = refs;
+    // Each snapshot numbers its elements from one, so a ref carries the snapshot it is of:
+    // one from an earlier snapshot names nothing here, rather than another element.
+    // @effect-diagnostics-next-line globalRandom:off -- runs in the page, where there is no Effect
+    const generation = Math.random().toString(36).slice(2, 6);
     const lines: Array<string> = [];
     let size = 0;
     const visit = (element: Element, depth: number) => {
@@ -276,7 +280,7 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
           if (name) line += ` ${JSON.stringify(name)}`;
           if (value) line += ` value=${JSON.stringify(value)}`;
           if (interactive) {
-            const ref = `e${refs.size + 1}`;
+            const ref = `s${generation}e${refs.size + 1}`;
             refs.set(ref, element);
             line += ` [ref=${ref}]`;
           }
@@ -306,7 +310,10 @@ export function pageAgent(command: PageCommand, origin: string): PageResult {
       const element = store[REFS]?.get(ref[1] ?? "");
       return element?.isConnected
         ? element
-        : fail("stale-ref", `Element ref ${ref[1]} is stale. Take a new snapshot.`);
+        : fail(
+            "stale-ref",
+            `Element ref ${ref[1]} is not of the latest snapshot. Take a new snapshot and use its refs.`,
+          );
     }
     const role =
       locator === undefined ? null : /^role\s*=\s*([\w-]+)(?:\[name=(.+)\])?$/.exec(locator);

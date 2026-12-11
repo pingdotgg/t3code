@@ -5,8 +5,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 // The part of the WebExtension API the worker uses, as Chromium, Firefox and Safari share it.
-// Members a browser may lack are optional: `debugger` is Chromium's, and Safari has no
-// `declarativeNetRequest` session rules.
+// Members a browser may lack are optional: `debugger` is Chromium's, and Safari has neither
+// `declarativeNetRequest` session rules nor `webRequest`.
 
 export interface BrowserEvent<Args extends ReadonlyArray<unknown>> {
   addListener(listener: (...args: Args) => void): void;
@@ -31,11 +31,23 @@ export interface NetRequestRule {
   readonly priority: number;
   readonly action: { readonly type: "block" };
   readonly condition: {
-    readonly tabIds: ReadonlyArray<number>;
-    readonly urlFilter: string;
-    readonly resourceTypes: ReadonlyArray<string>;
+    readonly tabIds?: ReadonlyArray<number>;
+    readonly regexFilter?: string;
+    readonly resourceTypes?: ReadonlyArray<string>;
   };
 }
+
+/** A response as `webRequest` reports it once its headers are in. */
+export interface ResponseDetails {
+  readonly tabId: number;
+  readonly url: string;
+  /** The address the response came from. Absent for one the browser had cached. */
+  readonly ip?: string;
+  /** Firefox only: the proxy the request went through. */
+  readonly proxyInfo?: unknown;
+}
+
+type ResponseListener = (details: ResponseDetails) => void;
 
 export interface WebExtensionApi {
   readonly tabs: {
@@ -44,7 +56,8 @@ export interface WebExtensionApi {
     get(tabId: number): Promise<BrowserTab>;
     query(query: { active?: boolean; lastFocusedWindow?: boolean }): Promise<Array<BrowserTab>>;
     remove(tabId: number): Promise<void>;
-    captureVisibleTab?(windowId: number, options: { format: "png" }): Promise<string>;
+    /** Firefox's capture of one tab, whatever its window shows. */
+    captureTab?(tabId: number, options: { format: "png" }): Promise<string>;
     readonly onUpdated: BrowserEvent<
       [tabId: number, change: { status?: string; url?: string; title?: string }, tab: BrowserTab]
     >;
@@ -78,10 +91,21 @@ export interface WebExtensionApi {
   readonly declarativeNetRequest?: {
     /** Every kind of request this browser's rules can name. */
     readonly ResourceType?: Readonly<Record<string, string>>;
+    getSessionRules(): Promise<ReadonlyArray<NetRequestRule>>;
     updateSessionRules(options: {
       removeRuleIds?: ReadonlyArray<number>;
       addRules?: ReadonlyArray<NetRequestRule>;
     }): Promise<void>;
+  };
+  /** Observes requests; it cannot stop one. Safari has none. */
+  readonly webRequest?: {
+    readonly onResponseStarted: {
+      addListener(
+        listener: ResponseListener,
+        filter: { urls: ReadonlyArray<string>; tabId: number },
+      ): void;
+      removeListener(listener: ResponseListener): void;
+    };
   };
   readonly alarms?: {
     create(name: string, info: { periodInMinutes: number }): unknown;

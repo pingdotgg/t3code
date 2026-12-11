@@ -108,7 +108,14 @@ export const layer = (
   Layer.effect(
     PageEngine,
     Effect.gen(function* () {
-      const dialogs = new Map<number, PageDialog>();
+      /**
+       * Each open dialog with what keeps the debugger attached while it is open. Detached,
+       * nothing would say the dialog closed, and the tab would read as blocked for good.
+       */
+      const dialogs = new Map<
+        number,
+        { readonly dialog: PageDialog; readonly hold: Scope.Closeable }
+      >();
       /** Tabs whose emulated colour scheme lasts only while the debugger stays attached. */
       const pinned = new Map<number, Scope.Closeable>();
 
@@ -138,7 +145,11 @@ export const layer = (
       const attached = yield* RcMap.make({
         lookup: (tabId: number) =>
           Effect.acquireRelease(attach(tabId), () =>
-            call("debugger.detach", () => debuggerApi.detach({ tabId })).pipe(Effect.ignore),
+            // Detached, the browser no longer says when a dialog closes.
+            Effect.sync(() => dialogs.delete(tabId)).pipe(
+              Effect.andThen(call("debugger.detach", () => debuggerApi.detach({ tabId }))),
+              Effect.ignore,
+            ),
           ),
         idleTimeToLive: IDLE_DETACH,
       });
@@ -149,8 +160,14 @@ export const layer = (
         return yield* command(tabId, method, params).pipe(Effect.mapError(fromApiError));
       }, Effect.scoped);
 
-      const forget = Effect.fnUntraced(function* (tabId: number) {
+      const closeDialog = Effect.fnUntraced(function* (tabId: number) {
+        const open = dialogs.get(tabId);
         dialogs.delete(tabId);
+        if (open !== undefined) yield* Scope.close(open.hold, Exit.void);
+      });
+
+      const forget = Effect.fnUntraced(function* (tabId: number) {
+        yield* closeDialog(tabId);
         const pin = pinned.get(tabId);
         pinned.delete(tabId);
         if (pin !== undefined) yield* Scope.close(pin, Exit.void);
@@ -158,22 +175,28 @@ export const layer = (
       });
 
       yield* listen(debuggerApi.onEvent).pipe(
-        Stream.runForEach(([source, method, params]) =>
-          Effect.sync(() => {
+        Stream.runForEach(
+          Effect.fnUntraced(function* ([source, method, params]) {
             const tabId = (source as DebuggerTarget).tabId;
             if (tabId === undefined) return;
-            if (method === "Page.javascriptDialogClosed") dialogs.delete(tabId);
+            if (method === "Page.javascriptDialogClosed") return yield* closeDialog(tabId);
             if (method !== "Page.javascriptDialogOpening") return;
             const opened = params as {
               readonly type?: string;
               readonly message?: string;
               readonly defaultPrompt?: string;
             };
+            yield* closeDialog(tabId);
+            const hold = yield* Scope.make();
             dialogs.set(tabId, {
-              type: opened.type ?? "alert",
-              message: opened.message ?? "",
-              defaultValue: opened.defaultPrompt ?? "",
+              dialog: {
+                type: opened.type ?? "alert",
+                message: opened.message ?? "",
+                defaultValue: opened.defaultPrompt ?? "",
+              },
+              hold,
             });
+            yield* RcMap.get(attached, tabId).pipe(Scope.provide(hold), Effect.ignore);
           }),
         ),
         Effect.forkScoped,
@@ -297,15 +320,16 @@ export const layer = (
           });
         }),
         dialog: Effect.fn("PageEngine.dialog")((tabId) =>
-          Effect.sync(() => Option.fromUndefinedOr(dialogs.get(tabId))),
+          Effect.sync(() => Option.fromUndefinedOr(dialogs.get(tabId)?.dialog)),
         ),
         answerDialog: Effect.fnUntraced(function* (tabId, accept, promptText) {
           if (!dialogs.has(tabId)) return yield* executionFailure("The page shows no dialog.");
+          // Answered or not, the dialog is no longer waited on: when the browser says there
+          // is none to answer, a remembered one would block the tab for good.
           yield* send(tabId, "Page.handleJavaScriptDialog", {
             accept,
             ...(promptText === undefined ? {} : { promptText }),
-          });
-          dialogs.delete(tabId);
+          }).pipe(Effect.ensuring(closeDialog(tabId)));
         }),
         release: forget,
       });
