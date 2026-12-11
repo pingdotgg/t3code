@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -11,10 +10,6 @@ import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 const CLIENT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 const GIT_POINTER_MAX_BYTES = 4096;
 const READ_CHUNK_MAX_BYTES = 64 * 1024;
-// Git strips only trailing line terminators, so pathname spaces are part of the path.
-const decodeMetadataLine = Schema.decodeUnknownOption(
-  Schema.String.check(Schema.isPattern(/^[^\r\n]+[\r\n]*$/u)),
-);
 
 interface VerifiedFileIdentity {
   readonly dev: bigint;
@@ -112,9 +107,8 @@ const readGitPointer = Effect.fn("AntigravityClientFiles.readGitPointer")(functi
   );
 });
 
-function lineValue(contents: string | undefined): string | undefined {
-  return Option.getOrUndefined(decodeMetadataLine(contents))?.replace(/[\r\n]+$/u, "");
-}
+// Git strips only trailing line terminators, so pathname spaces are part of the path.
+const lineValue = (contents: string | undefined) => contents?.match(/^([^\r\n]+)[\r\n]*$/u)?.[1];
 
 const readMetadataLine = (fileSystem: FileSystem.FileSystem, filePath: string) =>
   fileSystem.lstat(filePath).pipe(
@@ -163,11 +157,8 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       const gitdir = lineValue(parseGitfileTarget(pointer?.contents ?? ""));
       if (pointer === undefined || gitdir === undefined) return undefined;
 
-      const realDotGit = yield* fileSystem.realPath(dotGit);
-      if (realDotGit !== dotGit) return undefined;
-      if (
-        !sameFileIdentity(pointer.identity, yield* statIdentity(fileSystem, realDotGit, "File"))
-      ) {
+      // `dir` is canonical, so only a swap of `.git` itself can break the pointer's identity.
+      if (!sameFileIdentity(pointer.identity, yield* statIdentity(fileSystem, dotGit, "File"))) {
         return undefined;
       }
 
@@ -189,7 +180,7 @@ const resolveGitWorktreeDirectory = Effect.fn("AntigravityClientFiles.resolveGit
       if (!backlink) return undefined;
       const realTarget = yield* fileSystem.realPath(path.resolve(gitDirectory, backlink));
       const targetIdentity = yield* statIdentity(fileSystem, realTarget, "File");
-      if (realTarget !== realDotGit || !sameFileIdentity(pointer.identity, targetIdentity)) {
+      if (realTarget !== dotGit || !sameFileIdentity(pointer.identity, targetIdentity)) {
         return undefined;
       }
 

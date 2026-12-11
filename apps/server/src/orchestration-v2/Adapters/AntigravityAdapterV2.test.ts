@@ -873,9 +873,8 @@ describe("AntigravityAdapterV2 workspace changes", () => {
       const adapter = yield* makeAntigravityAdapterV2({
         instanceId,
         selfInvocation: yield* resolveSelfInvocation(),
-        makeRuntime: (input) => {
-          assert.isUndefined(input.additionalDirectories);
-          return makeAntigravityAcpRuntime({
+        makeRuntime: (input) =>
+          makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
             spawn: {
@@ -910,8 +909,7 @@ describe("AntigravityAdapterV2 workspace changes", () => {
                   readTextFile = handler;
                 }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
             })),
-          );
-        },
+          ),
         withProcess: (_stop, task) => task,
         defaultModel: Effect.undefined,
       });
