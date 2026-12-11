@@ -20,6 +20,7 @@ import type { M } from "gt-i18n";
 import { createElement, Folder } from "lucide";
 
 import { fileTypeIconStyle } from "../../ui/fileTypeIcon.ts";
+import { markdownDestination } from "./images.ts";
 
 /** A link or code span naming a file or folder, resolved against the thread's checkout. */
 export interface FileChip {
@@ -172,7 +173,7 @@ export function findFileChips(node: ParentNode, cwd: string | undefined): Array<
         element: anchor,
         chip,
         // Drive paths keep backslash escapes literally, so character references stand in.
-        copy: `[${label.replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${raw})`,
+        copy: `[${label.replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(raw)})`,
         spoken: isMarkdownFileLinkLabel(label, normalizeMarkdownLinkDestination(raw)),
       });
     }

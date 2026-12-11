@@ -102,8 +102,8 @@ export function markdownImageSource(altSource: string, src: string, titleSuffix 
   return `![${altSource}](${destination}${titleSuffix})`;
 }
 
-// Raw HTML sources keep spaces and parentheses that a bare Markdown destination cannot hold.
-function markdownDestination(src: string): string {
+/** apps/web markdownDestination: a link or image destination that parses back to `src`. */
+export function markdownDestination(src: string): string {
   // Renderers keep escapes inside a drive path literally, so it keeps its backslashes as written.
   const windowsPath = isWindowsAbsolutePath(src);
   // `&amp;` survives both decoding and the drive-path rule that keeps `\&` a literal backslash.

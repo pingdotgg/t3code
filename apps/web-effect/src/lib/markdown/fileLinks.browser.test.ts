@@ -31,3 +31,13 @@ it.each([
     expect(fileChipLabels(found.map(({ chip }) => chip))).toEqual(["shared.ts"]);
   },
 );
+
+it("copies a destination with an unmatched parenthesis that parses back to the file, as apps/web (#52908)", () => {
+  const url = "file:///home/me/a(b/page.tsx";
+  const [found] = findFileChips(rendered(`See <${url}> here`), undefined);
+  expect(
+    rendered(found?.copy ?? "")
+      .querySelector("a")
+      ?.getAttribute("href"),
+  ).toBe(url);
+});
