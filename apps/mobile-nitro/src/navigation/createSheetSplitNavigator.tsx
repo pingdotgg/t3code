@@ -271,6 +271,8 @@ function SheetSplitNavigator({
       setPopTargetKey(remaining.at(-1)?.key ?? null);
       const configs = inspectorStore.getSnapshot();
       if (routes.slice(-count).some((route) => configs.get(route.key)?.revealKey !== undefined)) {
+        // Set during the callback: UIKit only slides the column along with a back action that hasn't started yet.
+        split.inspectorVisible = false;
         setInspectorVisibility(closeInspectorVisibility);
         return;
       }

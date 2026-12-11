@@ -50,7 +50,7 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6f2fc6be3 100644
+index c226d16550bdb66acfe23c318cd2719a58445beb..b548d9fc2452acb32e8ec639836d40aec9179f44 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
 @@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
@@ -61,8 +61,11 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    private var collapsedListeners: [UUID: any Callback<Bool, Void>] = [:]
    private var displayModeListeners: [UUID: any Callback<SplitDisplayMode, Void>] = [:]
    private var inspectorHiddenListeners: [UUID: any Callback<(), Void>] = [:]
-@@ -57,6 +58,23 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -55,8 +56,26 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   private var reportsDisplayModeSoon = false
+   private var updatesControllersSoon = false
    private var updatesInspectorSoon = false
++  private var coverFallback = 0
    // UIKit tells of no change for a split's first layout as it appears, and the window can have another width than the split last had.
    private var checksCollapsedOnLayout = true
 +  // apps/mobile's leading detail sidebar toggle: placed in every detail screen's left bar instead of UIKit's sidebar button.
@@ -85,7 +88,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
  
    private(set) var isCollapsed: Bool
  
-@@ -79,7 +97,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -79,7 +98,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var showsSidebarToggle = true {
@@ -97,7 +100,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    }
  
    var preferredSidebarWidth: Double? {
-@@ -95,24 +116,22 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -95,24 +117,22 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var inspectorVisible = false {
@@ -129,7 +132,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
      }
    }
  
-@@ -120,6 +139,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -120,6 +140,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
      try super.init()
      splitController.delegate = delegate
@@ -149,7 +152,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
      splitController.setViewController(primary.navigation, for: .primary)
      splitController.setViewController(secondary.navigation, for: .secondary)
      splitController.setViewController(compact.navigation, for: .compact)
-@@ -129,7 +161,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -129,7 +162,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
        splitController.hide(.inspector)
      }
      delegate.onCollapsedChanged = { [weak self] collapsed in self?.setCollapsed(collapsed) }
@@ -164,7 +167,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
      splitController.onDidLayout = { [weak self] in self?.didLayout() }
      delegate.onDidHideInspector = { [weak self] in self?.didHideInspector() }
      inspectorSheetDelegate.onDidDismiss = { [weak self] _ in self?.didCloseInspector() }
-@@ -140,10 +178,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -140,10 +179,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
          guard let screen = screens.first(where: { $0.viewController.viewController === controller }) else { return }
          column.navigation.setNavigationBarHidden(!screen.headerShown, animated: animated)
          updateBarTint(for: controller, in: column.navigation)
@@ -182,7 +185,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
        }
      }
    }
-@@ -221,6 +266,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -221,6 +267,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      return ListenerSubscription(remove: remove)
    }
  
@@ -198,7 +201,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    func restoreScreens() throws {
      updateControllersSoon()
    }
-@@ -245,11 +299,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -245,11 +300,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
  
    func showSidebar() throws {
      if isCollapsed { return }
@@ -217,7 +220,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
      splitController.hide(.primary)
    }
  
-@@ -313,8 +374,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -313,8 +375,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private func setCollapsed(_ collapsed: Bool) {
      guard isCollapsed != collapsed else { return }
      isCollapsed = collapsed
@@ -231,7 +234,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
-@@ -374,6 +440,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -374,6 +441,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -239,7 +242,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -384,6 +451,30 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -384,6 +452,35 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      column.navigation.setViewControllers(controllers, animated: animated)
    }
  
@@ -247,7 +250,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +  private func willShow(in column: SplitColumn) {
 +    let removedCount = column.expectedCount - column.navigation.viewControllers.count
 +    guard removedCount > 0, !popStartListeners.isEmpty else { return }
-+    let notify = { [weak self] in
++    let notify = { [weak self] (startsBackAction: Bool) in
 +      guard let self else { return }
 +      for listener in Array(popStartListeners.values) {
 +        do {
@@ -256,24 +259,30 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +          UIErrorHandler.report(error)
 +        }
 +      }
++      // A listener can change the inspector as the back action starts. UIKit slides a column change made
++      // now along with it, but holds one made later until the back action ends and then skips the animation.
++      if startsBackAction, inspectorVisible != showsInspectorColumn {
++        updateInspector(joiningBackAction: true)
++      }
 +    }
 +    // A back swipe can still be cancelled until the finger lifts.
 +    if let coordinator = column.navigation.transitionCoordinator, coordinator.isInteractive {
 +      coordinator.notifyWhenInteractionChanges { context in
-+        if !context.isCancelled { notify() }
++        if !context.isCancelled { notify(false) }
 +      }
 +    } else {
-+      notify()
++      notify(true)
 +    }
 +  }
 +
    private func didShow(in column: SplitColumn) {
      let count = column.navigation.viewControllers.count
      let removedCount = column.expectedCount - count
-@@ -413,15 +504,56 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -413,15 +510,62 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
+-  private func updateInspector() {
 +  private func fitsThreeColumns() -> Bool {
 +    guard !isCollapsed else { return false }
 +    let boundsWidth = splitController.viewIfLoaded?.bounds.width ?? 0
@@ -290,7 +299,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +    return boundsWidth - horizontalSafeArea - sidebarW - inspectorW >= minDetail
 +  }
 +
-   private func updateInspector() {
++  private func updateInspector(joiningBackAction: Bool = false) {
      if #available(iOS 26.0, *) {
 -      if inspectorVisible == showsInspectorColumn { return }
 +      if inspectorVisible == showsInspectorColumn {
@@ -304,6 +313,12 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +        {
 +          splitController.show(.inspector)
 +        }
++        return
++      }
++      // A back swipe has already started sliding by the time it closes the inspector, so the inspector closes after it.
++      if !inspectorVisible, !joiningBackAction, let coordinator = secondary.navigation.transitionCoordinator {
++        armCoverFallback()
++        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.updateInspectorSoon() }
 +        return
 +      }
        showsInspectorColumn = inspectorVisible
@@ -329,7 +344,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
        }
        return
      }
-@@ -437,12 +569,116 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +581,122 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -353,9 +368,10 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +    guard #available(iOS 26.0, *), showsInspectorColumn, isInWindow, !isCollapsed, transitionCovers.isEmpty else { return }
 +    coversClosingInspector = true
 +    cover(inspector.navigation.view)
-+    // A back action that closes the inspector slides the detail itself, and its bitmap would show the end state
-+    // and hold it until the fallback uncovers.
-+    if secondary.navigation.transitionCoordinator == nil {
++    // During a back action the detail column shows both screens as they slide, so only the leaving one is covered.
++    if let coordinator = secondary.navigation.transitionCoordinator {
++      cover(coordinator.viewController(forKey: .from)?.view)
++    } else {
 +      cover(secondary.navigation.view)
 +    }
 +  }
@@ -389,10 +405,15 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +      detailCoverSnapshot = snapshot
 +      detailCoverLeadingInset = view.safeAreaInsets.left
 +    }
-+    // Covers always come off, even if no transition runs.
-+    let covers = transitionCovers
++    armCoverFallback()
++  }
++
++  // Covers always come off, even if no transition runs.
++  private func armCoverFallback() {
++    coverFallback += 1
++    let armed = coverFallback
 +    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-+      guard let self, transitionCovers.first === covers.first else { return }
++      guard let self, coverFallback == armed else { return }
 +      removeTransitionCovers(animated: true)
 +    }
 +  }
@@ -412,8 +433,8 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
 +      snapshot.transform = CGAffineTransform(
 +        translationX: view.safeAreaInsets.left - detailCoverLeadingInset, y: 0)
 +    }
-+    // UIKit slides the column along with a back action in the detail. Without a coordinator, the fallback in
-+    // cover(_:) uncovers.
++    // UIKit slides the column along with a back action in the detail. Without a coordinator, the fallback uncovers.
++    armCoverFallback()
 +    let coordinator = splitController.transitionCoordinator ?? secondary.navigation.transitionCoordinator
 +    coordinator?.animate(alongsideTransition: { _ in slideDetail() }) { _ in uncover() }
 +  }
@@ -449,7 +470,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    // The user closed the inspector. React hears of it here and hides it as well.
    private func didCloseInspector() {
      showsInspectorColumn = false
-@@ -457,14 +693,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -457,14 +711,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -653,7 +674,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..ee1b3b8419c9ee8f8653b51cc3e781c6
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +902,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +920,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
