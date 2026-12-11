@@ -8,6 +8,7 @@ import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
+import { Dialog, DialogPopup } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -68,6 +69,7 @@ function Chat(props: {
   queued?: string[];
   contextReads?: string[];
   copied?: string[];
+  editedLast?: string[];
 }) {
   useChatShortcuts({
     enabled: true,
@@ -80,6 +82,7 @@ function Chat(props: {
       ...compileResolvedKeybindingsConfig([
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
+        { key: "ctrl+shift+u", command: "thread.editLastMessage" },
       ]),
     ],
     scriptKeybindings: props.scriptKeybindings ?? [],
@@ -107,6 +110,7 @@ function Chat(props: {
       "thread.stop": () => void props.stops?.push("main"),
       "thread.steerQueuedMessage": () => void props.queued?.push("main steer"),
       "thread.editQueuedMessage": () => void props.queued?.push("main edit"),
+      "thread.editLastMessage": () => void props.editedLast?.push("main"),
     },
     fallback: (command) =>
       props.scriptsRan ? () => void props.scriptsRan?.push(command) : undefined,
@@ -167,6 +171,7 @@ const sideChatKeybindings: ResolvedKeybindingsConfig = [
     { key: "ctrl+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
     { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
     { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
+    { key: "ctrl+shift+u", command: "thread.editLastMessage", when: "!terminalFocus" },
   ]),
 ];
 
@@ -179,6 +184,7 @@ function SideChat(props: {
   findCloses?: string[];
   queued?: string[];
   copied?: string[];
+  editedLast?: string[];
 }) {
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   useChatShortcuts({
@@ -207,6 +213,7 @@ function SideChat(props: {
       "chat.find": () => void props.finds?.push("side"),
       "thread.steerQueuedMessage": () => void props.queued?.push("side steer"),
       "thread.editQueuedMessage": () => void props.queued?.push("side edit"),
+      "thread.editLastMessage": () => void props.editedLast?.push("side"),
     },
     fallback: () => undefined,
   });
@@ -366,4 +373,30 @@ it("runs thread.copyReference for the side chat when focus is inside the side ch
   await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
 
   expect(copied).toEqual(["side", "main"]);
+});
+
+it("runs thread.editLastMessage in main and side chats, and blocks it while a dialog is open", async () => {
+  const editedLast: string[] = [];
+  function ChatsWithDialog({ dialogOpen }: { dialogOpen: boolean }) {
+    return (
+      <>
+        <Chat composerKeys={[]} editedLast={editedLast} />
+        <SideChat toggles={[]} stops={[]} editedLast={editedLast} />
+        <Dialog open={dialogOpen}>
+          <DialogPopup>Confirm</DialogPopup>
+        </Dialog>
+      </>
+    );
+  }
+
+  await using screen = await render(<ChatsWithDialog dialogOpen={false} />, options);
+  await userEvent.click(screen.getByLabelText("Main composer"));
+  await userEvent.keyboard("{Control>}{Shift>}U{/Shift}{/Control}");
+  await userEvent.click(screen.getByLabelText("Side chat timeline"));
+  await userEvent.keyboard("{Control>}{Shift>}U{/Shift}{/Control}");
+  expect(editedLast).toEqual(["main", "side"]);
+
+  await screen.rerender(<ChatsWithDialog dialogOpen />);
+  await userEvent.keyboard("{Control>}{Shift>}U{/Shift}{/Control}");
+  expect(editedLast).toEqual(["main", "side"]);
 });

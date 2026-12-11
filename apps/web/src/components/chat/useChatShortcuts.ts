@@ -37,12 +37,13 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "rightPanel.close",
   "rightPanel.toggleMaximized",
 ]);
-/** A side chat's own commands, run from anywhere in its pane: its find, copy, and queue. */
+/** A side chat's own commands, run from anywhere in its pane: its find, copy, rewind, and queue. */
 const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "chat.find",
   "thread.copyReference",
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
+  "thread.editLastMessage",
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
@@ -195,7 +196,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle";
+      command === "terminal.toggle" ||
+      command === "thread.editLastMessage";
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
     if (
@@ -253,6 +255,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       readContext: () => input.getShortcutContext(event.target),
     });
     let run: ChatShortcutHandler | undefined;
+    if (
+      command === "thread.editLastMessage" &&
+      pane.ownerDocument.querySelector(OPEN_LAYER) !== null
+    )
+      return;
     // A thread pop-out is the only chat in its window, so its stop shortcut stops its thread.
     // Escape still closes find or an open layer first.
     const stopsOwnThread =
