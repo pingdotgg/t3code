@@ -2296,28 +2296,7 @@
   "a7ddc2e3231f2462": "Uppdatera miljöer",
   "b7a9f45c51f95881": ["Logga in på ditt T3-konto för att konfigurera ", ["product"], "."],
   "ec88a8212d95fe67": "Visa inte det här igen",
-  "f340e3b7ed882d90": [
-    "Den finns kvar på ditt ",
-    ["connect"],
-    "-konto och behåller sin värdplats. Avregistrera den under ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " för att frigöra den."
-  ],
-  "69d9229628160937": ["Den finns inte längre på ditt ", ["connect"], "-konto."],
-  "bc2ca92986f086c5": [
-    "Detta ändrar inte ditt ",
-    ["connect"],
-    "-konto. Använd ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " för att avregistrera den där."
-  ],
   "819a868b666b7c22": "Ta bort från den här enheten?",
-  "76f6f402837b10f8": ["Glöm ", ["name"], " och dess cachade trådar på den här enheten."],
-  "c90db88f9421b5ae": ["Öppna ", ["account"]],
   "27e712cc626ee211": [
     "Glöm ",
     ["name"],
@@ -3051,14 +3030,6 @@
   "c99e8d1021a90ea8": "Kunde inte avregistrera servern",
   "6f56ff5d7cff7b06": [["message"], "\n\nSpårnings-id: ", ["traceId"]],
   "69ab232e17f6e4b2": "Avregistrera",
-  "9c8411f7f834de25": "Avregistrera servern?",
-  "b6156f7ff674672f": [
-    "”",
-    ["environment"],
-    "” tas bort från det här kontot. Åtkomsten till ",
-    ["product"],
-    " återkallas, en eventuell hanterad tunnel tas bort och en värdplats blir ledig. Lokala anslutningar på dina enheter ändras inte."
-  ],
   "5bd53cc3c8ecec50": "Läser in miljöer",
   "4c233923f48b1abf": "Inga servrar registrerade",
   "a82f6e5f21e1a8d8": [
@@ -13950,7 +13921,14 @@
     " % använt vid det här laget"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
@@ -13961,5 +13939,28 @@
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
-  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod."
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "e7eff32c7dfaf382": ["Det går inte att ta bort ", ["name"], " just nu"],
+  "fa871e428c2924c1": [
+    "Borttagning kräver ditt ",
+    ["connect"],
+    "-konto. Logga in eller anslut igen och försök sedan på nytt. Stäng av den för att sluta använda den här."
+  ],
+  "9e36adf4dc5897ed": "Stäng av",
+  "9c8c6811368395d5": ["Ta bort ", ["name"], " från ", ["connect"], "?"],
+  "c58aa238eb28e2e4": "Ta bort från den här enheten",
+  "8fc22e8afc5e7338": ["Ta bort från ", ["connect"]],
+  "08188a216e5794db": ["Det gick inte att ta bort ", ["name"], " från ", ["connect"]],
+  "1ffd2114f5398807": "T3 Connect-sessionen är inte tillgänglig.",
+  "86f0b1e63c274dbe": [
+    "Det tas bort från alla enheter på ditt ",
+    ["connect"],
+    "-konto. Vägar som hittats eller parkopplats via ",
+    ["connect"],
+    " tas bort med den. Andra vägar på den här enheten finns kvar."
+  ],
+  "2b6d1073befa289f": "Listan var inaktuell",
+  "3b03142d5804217a": [["name"], " har redan tagits bort eller länkats igen."],
+  "01a9e24e85cacf1b": "Kontrollera listan och försök igen om den fortfarande finns där.",
+  "60da0df24ed5ec8e": "Den här miljön finns på ditt T3 Connect-konto. Ta bort den från T3 Connect."
 }

@@ -16,6 +16,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -45,6 +46,8 @@ import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvide
 import * as HostRequests from "../environments/HostRequests.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
+import { makePgliteRelayDb } from "../persistence/pgliteTestDb.ts";
+import { relayEnvironmentLinks } from "../persistence/schema.ts";
 
 vi.mock("@clerk/backend", () => ({
   createClerkClient: vi.fn(),
@@ -784,6 +787,7 @@ describe("relay environment unlink", () => {
                   tunnelReleasedAt: null,
                   origin: null,
                   updatedAt: "2026-07-28T00:00:00.000Z",
+                  createdAt: "2026-07-28T00:00:00.000Z",
                   generation: 1,
                 }),
               clearInbox: (input) =>
@@ -823,6 +827,154 @@ describe("relay environment unlink", () => {
     },
   );
 
+  it.effect("a retry after a failed teardown finishes it and never touches a newer link", () =>
+    Effect.gen(function* () {
+      const { db, layer } = yield* makePgliteRelayDb;
+      yield* TestClock.setTime(Date.parse("2026-07-01T01:00:00.000Z"));
+      // `createdAt` is new only for a row reserved after the last was deleted.
+      const target = (
+        generation: number,
+        createdAt = "2026-06-30T00:00:00.000Z",
+        updatedAt = createdAt,
+      ) =>
+        ({
+          userId: "user-1",
+          environmentId: "env-1",
+          hostname: "dev-0123456789abcdef.example.test",
+          tunnelId: `tunnel-${generation}`,
+          tunnelName: "t3coderelay-managedendpoint-dev-0123456789abcdef",
+          dnsRecordId: "dns-1",
+          readyAt: "2026-07-28T00:00:00.000Z",
+          tunnelReleasedAt: null,
+          origin: null,
+          updatedAt,
+          createdAt,
+          generation,
+        }) satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
+      const setLink = (createdAt: string, revokedAt: string | null) =>
+        Effect.promise(() =>
+          db
+            .insert(relayEnvironmentLinks)
+            .values({
+              userId: "user-1",
+              environmentId: "env-1",
+              environmentPublicKey: "key-1",
+              endpointHttpBaseUrl: "https://env-1.example.test",
+              endpointWsBaseUrl: "wss://env-1.example.test",
+              endpointProviderKind: "cloudflare_tunnel",
+              revokedAt,
+              createdAt,
+              updatedAt: createdAt,
+            })
+            .onConflictDoUpdate({
+              target: [relayEnvironmentLinks.userId, relayEnvironmentLinks.environmentId],
+              set: { createdAt, revokedAt },
+            }),
+        );
+      const unlink = (options: {
+        readonly teardownFails?: boolean;
+        readonly relinkDuringPrepare?: boolean;
+        readonly provisionedBeforeLinkSaved?: boolean;
+        readonly claimLostToRelink?: boolean;
+        readonly refusedRefreshTouchedAllocation?: boolean;
+      }) => {
+        const calls: Array<string> = [];
+        let prepared = 0;
+        const record = (name: string) => Effect.sync(() => void calls.push(name));
+        return unlinkEnvironmentRecord({
+          userId: "user-1",
+          environmentId: "env-1",
+          managedEndpointNamespace: "dev",
+          linkedAt: "2026-07-01T00:00:00.000Z",
+        }).pipe(
+          Effect.result,
+          Effect.map((result) => ({
+            ok: result._tag === "Success" ? result.success : result.failure._tag,
+            calls,
+          })),
+          Effect.provide(
+            Layer.mergeAll(
+              EnvironmentLinks.layer.pipe(Layer.provide(layer)),
+              Layer.mock(HookInbox.HookInbox, { clear: () => record("inbox") }),
+              Layer.succeed(
+                RelayDb.RelayTransactions,
+                RelayDb.RelayTransactions.of({ withTransaction: (effect) => effect }),
+              ),
+              Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {
+                revokeForEnvironmentPublicKey: () => record("credential").pipe(Effect.as(true)),
+              }),
+              Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {
+                prepareDeprovision: () =>
+                  options.claimLostToRelink && prepared++ > 0
+                    ? record("prepare").pipe(Effect.as(target(4, "2026-07-02T00:00:00.000Z")))
+                    : options.relinkDuringPrepare
+                      ? record("prepare").pipe(
+                          Effect.andThen(setLink("2026-07-02T00:00:00.000Z", null)),
+                          Effect.as(target(2)),
+                        )
+                      : record("prepare").pipe(
+                          Effect.as(
+                            options.provisionedBeforeLinkSaved
+                              ? target(3, "2026-07-02T00:00:00.000Z")
+                              : options.refusedRefreshTouchedAllocation
+                                ? target(1, undefined, "2026-07-02T00:00:00.000Z")
+                                : target(1),
+                          ),
+                        ),
+                deprovision: (input) =>
+                  record(`deprovision tunnel-${input.target?.generation}`).pipe(
+                    Effect.andThen(
+                      options.claimLostToRelink
+                        ? Effect.succeed(false)
+                        : options.teardownFails
+                          ? Effect.fail(
+                              new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                                userId: input.userId,
+                                environmentId: input.environmentId,
+                                stage: "delete-tunnel",
+                                cause: new Error("unavailable"),
+                              }),
+                            )
+                          : Effect.succeed(true),
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        );
+      };
+
+      yield* setLink("2026-07-01T00:00:00.000Z", null);
+      expect(yield* unlink({ teardownFails: true })).toEqual({
+        ok: "ManagedEndpointDeprovisioningFailed",
+        calls: ["prepare", "credential", "inbox", "deprovision tunnel-1"],
+      });
+      // A relink provisions its allocation before it saves its link; that allocation is left alone.
+      expect(yield* unlink({ provisionedBeforeLinkSaved: true })).toEqual({
+        ok: false,
+        calls: ["prepare"],
+      });
+      // A newer link that becomes active while the retry loads its target is left alone.
+      expect(yield* unlink({ relinkDuringPrepare: true })).toEqual({
+        ok: false,
+        calls: ["prepare"],
+      });
+      yield* setLink("2026-07-01T00:00:00.000Z", "2026-07-01T01:00:00.000Z");
+      // A refused refresh re-reserved the old allocation after the revocation; it still goes.
+      expect(yield* unlink({ refusedRefreshTouchedAllocation: true })).toEqual({
+        ok: true,
+        calls: ["prepare", "deprovision tunnel-1"],
+      });
+      expect(yield* unlink({})).toEqual({ ok: true, calls: ["prepare", "deprovision tunnel-1"] });
+      // A relink takes the allocation after the revocation; its tunnel is not torn down.
+      yield* setLink("2026-07-01T00:00:00.000Z", null);
+      expect(yield* unlink({ claimLostToRelink: true })).toEqual({
+        ok: true,
+        calls: ["prepare", "credential", "inbox", "deprovision tunnel-1"],
+      });
+    }),
+  );
+
   it.effect("commits database revocation before deprovisioning the managed endpoint", () => {
     const calls: Array<string> = [];
     const deprovisionTarget = {
@@ -835,6 +987,7 @@ describe("relay environment unlink", () => {
       readyAt: "2026-07-28T00:00:00.000Z",
       origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
       updatedAt: "generation-before-unlink",
+      createdAt: "generation-before-unlink",
       generation: 1,
       tunnelReleasedAt: null,
     } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;

@@ -11670,37 +11670,6 @@
   "fe4e834cd36123fe": "No hay clientes móviles",
   "3260726e13a6882b": "Instala T3 Code en tu teléfono e inicia sesión en T3 Connect para recibir notificaciones push y Actividades en directo.",
   "de111af2fe5653a6": "No se pudieron cargar los clientes móviles",
-  "789f6d23627d33da": "Ajustes de T3 Connect",
-  "095fd3460c161958": "Ya no está en tu cuenta de T3 Connect.",
-  "fba00de8e861f8c1": "Ajustes de T3 Connect",
-  "9bcc27e193d36027": [
-    "¿Quitar ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de este dispositivo?"
-  ],
-  "e4881cc289fa945c": "Esto olvida aquí su emparejamiento, sus credenciales y sus hilos en caché.",
-  "eb464eca3db75e1b": [
-    "Sigue en tu cuenta de T3 Connect y conserva su plaza de host. Dalo de baja en",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para liberarla."
-  ],
-  "2addce828118b02b": [
-    "Esto no cambia tu cuenta de T3 Connect. Para darlo de baja allí, usa",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Quitar de este dispositivo",
   "16a86ee8ddca9ea4": [
     "Vincula una cuenta de pago de T3 Chat para tener más túneles de T3 Connect: hasta ",
     ["pro"],
@@ -11788,7 +11757,6 @@
     },
     "» se quitará de esta cuenta."
   ],
-  "f5dfd8cd69fc27fd": "Se revocará el acceso a T3 Connect, se quitará cualquier túnel gestionado y quedará disponible una plaza de host. Las conexiones locales de tus dispositivos no cambian.",
   "7364ee75aca1673d": "Mejora en T3 Chat",
   "aba7671e39196e96": "No se pudieron cargar los entornos de T3 Connect",
   "6e9c36110fff2893": "Cargando entornos…",
@@ -23289,5 +23257,23 @@
     },
     " no puede crear códigos de emparejamiento."
   ],
-  "906ff163a619191c": "Usar un código de emparejamiento en su lugar"
+  "906ff163a619191c": "Usar un código de emparejamiento en su lugar",
+  "80fa6f533268c3d4": ["Se quitó ", ["label"], " de T3 Connect"],
+  "f960d1109854dc04": ["No se pudo quitar ", ["label"], " de T3 Connect"],
+  "de76b2dd9e6dd678": "Quitar de T3 Connect",
+  "bf30207e8782e190": [
+    "¿Quitar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de T3 Connect?"
+  ],
+  "1b3a43c4aa01dc3b": "Quitar de T3 Connect…",
+  "02c06fa7379d914b": "Para quitarlo se necesita tu cuenta de T3 Connect",
+  "60da0df24ed5ec8e": "Este entorno está en tu cuenta de T3 Connect. Quítalo de T3 Connect.",
+  "2b6d1073befa289f": "Esta lista estaba desactualizada",
+  "ec84504f45b237d4": [["label"], " ya se quitó o se vinculó de nuevo."],
+  "01a9e24e85cacf1b": "Revisa la lista y vuelve a intentarlo si sigue ahí.",
+  "5cc5abc61ae2f506": "Esto lo quita de todos los dispositivos de tu cuenta de T3 Connect. Las rutas encontradas o emparejadas a través de T3 Connect se quitan con él. Las demás rutas de este dispositivo se mantienen."
 }

@@ -298,9 +298,7 @@ describe("RelayEnvironmentDiscovery", () => {
         const listed = environments[0]!.environmentId;
         const deregistered = "deregistered-environment";
         const before = yield* SubscriptionRef.get(discovery.state);
-        expect(RelayEnvironmentDiscovery.relayEnvironmentRegistration(before, deregistered)).toBe(
-          "unknown",
-        );
+        expect(before.listed).toBe(false);
 
         const requests = yield* Ref.get(harness.statusRequests);
         for (const environment of environments) {
@@ -312,12 +310,8 @@ describe("RelayEnvironmentDiscovery", () => {
         yield* discovery.refresh;
 
         const after = yield* SubscriptionRef.get(discovery.state);
-        expect(RelayEnvironmentDiscovery.relayEnvironmentRegistration(after, listed)).toBe(
-          "registered",
-        );
-        expect(RelayEnvironmentDiscovery.relayEnvironmentRegistration(after, deregistered)).toBe(
-          "unregistered",
-        );
+        expect(after.environments.has(listed)).toBe(true);
+        expect(after.listed && !after.environments.has(deregistered)).toBe(true);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -381,12 +375,20 @@ describe("RelayEnvironmentDiscovery", () => {
         const failed = yield* SubscriptionRef.get(discovery.state);
         expect(failed.environments.size).toBe(0);
         expect(Option.isSome(failed.error)).toBe(true);
-        expect(
-          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
-            failed,
-            environments[0]!.environmentId,
-          ),
-        ).toBe("unknown");
+        expect(failed.listed).toBe(false);
+
+        // A cached token of another account lists nothing for the signed-in one.
+        yield* Ref.set(harness.listFailure, null);
+        const encode = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/u, "");
+        const tokenFor = (sub: string) => `${encode({ alg: "RS256" })}.${encode({ sub })}.c2ln`;
+        yield* Ref.set(harness.clerkToken, tokenFor("account-2"));
+        yield* discovery.refresh;
+        const otherAccount = yield* SubscriptionRef.get(discovery.state);
+        expect(otherAccount.listed).toBe(false);
+        expect(Option.isSome(otherAccount.error)).toBe(true);
+        yield* Ref.set(harness.clerkToken, tokenFor("account-1"));
+        yield* discovery.refresh;
+        expect((yield* SubscriptionRef.get(discovery.state)).listed).toBe(true);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -572,12 +574,7 @@ describe("RelayEnvironmentDiscovery", () => {
         expect(state.environments.size).toBe(0);
         expect(state.refreshing).toBe(false);
         expect(Option.isNone(state.error)).toBe(true);
-        expect(
-          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
-            state,
-            environments[0]!.environmentId,
-          ),
-        ).toBe("unknown");
+        expect(state.listed).toBe(false);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -612,12 +609,7 @@ describe("RelayEnvironmentDiscovery", () => {
 
         const signedOut = yield* SubscriptionRef.get(discovery.state);
         expect(signedOut.environments.size).toBe(0);
-        expect(
-          RelayEnvironmentDiscovery.relayEnvironmentRegistration(
-            signedOut,
-            environments[0]!.environmentId,
-          ),
-        ).toBe("unknown");
+        expect(signedOut.listed).toBe(false);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );

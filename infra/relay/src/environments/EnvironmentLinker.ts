@@ -308,6 +308,16 @@ const make = Effect.gen(function* () {
           stage: "validate_existing_link",
         });
       }
+      // An automatic refresh renews only the link it saw: a removal since then wins. It fails like a
+      // save that lost, so the host checks the account again before any retry.
+      const expected = input.request.expectedLinkedAt;
+      if (expected !== undefined && existing?.linkedAt !== expected) {
+        return yield* new EnvironmentLinks.EnvironmentLinkUpsertPersistenceError({
+          userId: input.userId,
+          environmentId: verified.environmentId,
+          cause: "the link this refresh saw is no longer active",
+        });
+      }
       // An unlink whose teardown failed leaves its tunnel behind, and provisioning would reuse it by
       // name. Finish the teardown before any new link, publish-only too: once that link is active
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
@@ -364,14 +374,21 @@ const make = Effect.gen(function* () {
       }
       const environmentCredential = yield* transactions
         .withTransaction(
-          links.upsert({ ...input, proof: verified, endpoint }).pipe(
-            Effect.andThen(
-              credentials.create({
-                environmentId: verified.environmentId,
-                environmentPublicKey: verified.environmentPublicKey,
-              }),
+          links
+            .upsert({
+              ...input,
+              proof: verified,
+              endpoint,
+              observedLinkedAt: existing?.linkedAt,
+            })
+            .pipe(
+              Effect.andThen(
+                credentials.create({
+                  environmentId: verified.environmentId,
+                  environmentPublicKey: verified.environmentPublicKey,
+                }),
+              ),
             ),
-          ),
         )
         .pipe(
           Effect.mapError((cause) =>

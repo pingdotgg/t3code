@@ -111,6 +111,7 @@ describe("createManagedRelayQueryManager", () => {
       const error = yield* deregisterManagedRelayEnvironment(registry, {
         accountId: "previous-account",
         environmentId: environment.environmentId,
+        linkedAt: environment.linkedAt,
       }).pipe(
         Effect.provideService(ManagedRelay.ManagedRelayClient, createClient({ unlinkEnvironment })),
         Effect.flip,

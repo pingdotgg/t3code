@@ -123,6 +123,8 @@ export class EnvironmentLinks extends Context.Service<
       readonly request: RelayEnvironmentLinkRequest;
       readonly proof: RelayEnvironmentLinkProofPayload;
       readonly endpoint: RelayManagedEndpoint;
+      /** The active link this registration refreshes. Fails when it was revoked meanwhile. */
+      readonly observedLinkedAt?: string | undefined;
     }) => Effect.Effect<void, EnvironmentLinkUpsertPersistenceError>;
     readonly listDeliveryUsersForEnvironment: (input: {
       readonly environmentId: string;
@@ -137,10 +139,15 @@ export class EnvironmentLinks extends Context.Service<
       ReadonlyArray<RelayClientEnvironmentRecord>,
       EnvironmentLinkListPersistenceError
     >;
+    /** `includeRevoked` also returns the user's revoked link, with its `revokedAt`. */
     readonly getForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
-    }) => Effect.Effect<RelayLinkedEnvironmentRecord | null, EnvironmentLinkLookupPersistenceError>;
+      readonly includeRevoked?: boolean;
+    }) => Effect.Effect<
+      (RelayLinkedEnvironmentRecord & { readonly revokedAt?: string }) | null,
+      EnvironmentLinkLookupPersistenceError
+    >;
     /** Narrow by user or proven key: a public environment id alone does not authorize access to its links. */
     readonly findActiveManagedForEnvironment: (input: {
       readonly environmentId: string;
@@ -166,9 +173,11 @@ export class EnvironmentLinks extends Context.Service<
       readonly environmentPublicKey: string;
       readonly liveActivitiesEnabled: boolean;
     }) => Effect.Effect<boolean, EnvironmentLinkEnvironmentLookupPersistenceError>;
+    /** With `linkedAt`, revokes only that link, not one made again since. */
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly linkedAt?: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
@@ -217,7 +226,7 @@ const make = Effect.gen(function* () {
             yield* db.execute(
               sql`select pg_advisory_xact_lock(hashtext(${environmentId}), hashtext(${proof.environmentPublicKey}))`,
             );
-            yield* db
+            const saved = yield* db
               .insert(relayEnvironmentLinks)
               .values({
                 userId: input.userId,
@@ -248,11 +257,28 @@ const make = Effect.gen(function* () {
                   liveActivitiesEnabled: request.liveActivitiesEnabled,
                   managedTunnelsEnabled: request.managedTunnelsEnabled,
                   createdByDeviceId: request.deviceId ?? null,
+                  // Each registration gets its own `linkedAt`, so a removal confirmed against an
+                  // earlier one cannot revoke it.
+                  createdAt: sql`CASE WHEN ${relayEnvironmentLinks.revokedAt} IS NULL THEN ${relayEnvironmentLinks.createdAt} ELSE ${now} END`,
                   revokedAt: null,
                   updatedAt: now,
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
+                ...(input.observedLinkedAt === undefined
+                  ? {}
+                  : {
+                      setWhere: sql`${relayEnvironmentLinks.revokedAt} IS NULL AND ${relayEnvironmentLinks.createdAt} = ${input.observedLinkedAt}`,
+                    }),
+              })
+              .returning({ environmentId: relayEnvironmentLinks.environmentId });
+            // A refresh that saves after the account removed its link must not restore it.
+            if (saved.length === 0) {
+              return yield* new EnvironmentLinkUpsertPersistenceError({
+                userId: input.userId,
+                environmentId,
+                cause: "the link was revoked while it was refreshed",
               });
+            }
             yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now })
@@ -364,13 +390,14 @@ const make = Effect.gen(function* () {
           endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
           endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
           createdAt: relayEnvironmentLinks.createdAt,
+          revokedAt: relayEnvironmentLinks.revokedAt,
         })
         .from(relayEnvironmentLinks)
         .where(
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            isNull(relayEnvironmentLinks.revokedAt),
+            input.includeRevoked === true ? undefined : isNull(relayEnvironmentLinks.revokedAt),
           ),
         )
         .limit(1)
@@ -392,6 +419,7 @@ const make = Effect.gen(function* () {
                   },
                   environmentPublicKey: row.environmentPublicKey,
                   linkedAt: row.createdAt,
+                  ...(row.revokedAt === null ? {} : { revokedAt: row.revokedAt }),
                 }
               : null;
           }),
@@ -534,6 +562,9 @@ const make = Effect.gen(function* () {
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
             isNull(relayEnvironmentLinks.revokedAt),
+            input.linkedAt === undefined
+              ? undefined
+              : eq(relayEnvironmentLinks.createdAt, input.linkedAt),
           ),
         )
         .returning({ environmentId: relayEnvironmentLinks.environmentId })

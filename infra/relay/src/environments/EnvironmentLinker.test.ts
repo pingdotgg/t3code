@@ -297,7 +297,7 @@ describe("EnvironmentLinker", () => {
     );
   });
 
-  it.effect("refuses to move an active link to a different environment key", () => {
+  it.effect("refuses to move an active link to another key, or to refresh a removed one", () => {
     const touched: Array<string> = [];
     const activeLink = (environmentPublicKey: string) => ({
       environmentId: "env-link-test" as RelayEnvironmentLinkProofPayload["environmentId"],
@@ -311,6 +311,7 @@ describe("EnvironmentLinker", () => {
       linkedAt: "2026-01-01T00:00:00.000Z",
     });
     let linkedKey = "another-environment-key";
+    let linked = true;
     return Effect.gen(function* () {
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
       const refused = yield* linker
@@ -325,10 +326,33 @@ describe("EnvironmentLinker", () => {
       linkedKey = environmentKeyPair.publicKey.trim();
       yield* linker.link({ userId: "user_123", request: (yield* makeRequest).request });
       expect(touched).toEqual(["deprovision", "upsert"]);
+
+      // An automatic refresh renews the link it saw, and nothing once the account removed it.
+      const refresh = Effect.gen(function* () {
+        const { request } = yield* makeRequest;
+        return yield* linker.link({
+          userId: "user_123",
+          request: { ...request, expectedLinkedAt: "2026-01-01T00:00:00.000Z" },
+        });
+      });
+      touched.length = 0;
+      yield* refresh;
+      expect(touched).toEqual(["deprovision", "upsert"]);
+      linked = false;
+      touched.length = 0;
+      expect(yield* Effect.flip(refresh)).toBeInstanceOf(
+        EnvironmentLinks.EnvironmentLinkUpsertPersistenceError,
+      );
+      expect(touched).toEqual([]);
+      // Linking again on purpose sends no expected link and still enrolls.
+      yield* linker.link({ userId: "user_123", request: (yield* makeRequest).request });
+      expect(touched).toEqual(["prepare", "deprovision", "upsert"]);
     }).pipe(
       Effect.provide(
         layerTest({
-          getForUser: () => Effect.succeed(activeLink(linkedKey)),
+          getForUser: () => Effect.succeed(linked ? activeLink(linkedKey) : null),
+          prepareDeprovision: () =>
+            Effect.sync(() => void touched.push("prepare")).pipe(Effect.as(null)),
           upsert: () => Effect.sync(() => void touched.push("upsert")),
           deprovision: () => Effect.sync(() => touched.push("deprovision") > 0),
         }),
@@ -370,6 +394,7 @@ describe("EnvironmentLinker", () => {
                 readyAt: null,
                 origin: null,
                 updatedAt: "2026-01-01T00:00:00.000Z",
+                createdAt: "2026-01-01T00:00:00.000Z",
                 generation: 1,
                 tunnelReleasedAt: null,
               }),

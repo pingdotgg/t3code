@@ -80,9 +80,13 @@ export class ConnectionRegistrationStore extends Context.Service<
       environmentId: EnvironmentId,
       routes: ReadonlyArray<PersistedConnectionTarget>,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /**
+     * `detach` writes no removal record, so T3 Connect discovery can add the environment again,
+     * and keeps its pin and on/off choice for then.
+     */
     readonly remove: (
       environmentId: EnvironmentId,
-      options?: { readonly preservePin?: boolean },
+      options?: { readonly preservePin?: boolean; readonly detach?: boolean },
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,

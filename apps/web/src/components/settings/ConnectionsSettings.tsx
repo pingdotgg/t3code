@@ -1,6 +1,8 @@
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { connectRemoval } from "@t3tools/client-runtime/connection";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
@@ -99,7 +101,10 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
+import {
+  RemoveT3ConnectEnvironmentDialog,
+  type RemoveT3ConnectTarget,
+} from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -119,6 +124,7 @@ import {
   useEnvironment,
   useEnvironments,
   usePrimaryEnvironment,
+  useRelayEnvironmentDiscovery,
 } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
@@ -783,13 +789,25 @@ function ConnectionsSettingsContent({
     }
   };
 
-  // Removing a T3 Connect route preserves account registration; use a separate dialog pointing to
-  // deregistration.
+  const relayDiscovery = useRelayEnvironmentDiscovery();
+  const relayAccountId = useAtomValue(managedRelaySessionAtom)?.accountId;
   const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
-    useState<EnvironmentPresentation | null>(null);
-  const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
-      setPendingT3ConnectRemoval(environment);
+    useState<RemoveT3ConnectTarget | null>(null);
+  const handleRemoveSavedBackend = async (
+    environment: EnvironmentPresentation,
+    from: "account" | "device",
+  ) => {
+    const removal = connectRemoval(environment.entry, relayDiscovery);
+    if (removal === "unknown") return;
+    if (from === "account") {
+      const listed = relayDiscovery.environments.get(environment.environmentId)?.environment;
+      if (removal !== "account" || listed === undefined || relayAccountId === undefined) return;
+      setPendingT3ConnectRemoval({
+        label: environment.label,
+        environmentId: environment.environmentId,
+        accountId: relayAccountId,
+        linkedAt: listed.linkedAt,
+      });
       return;
     }
     const confirmed = await requestConfirmDialog(
@@ -1961,14 +1979,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       </SettingsSection>
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
-          environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-          environmentId={pendingT3ConnectRemoval?.environmentId ?? null}
-          onCancel={() => setPendingT3ConnectRemoval(null)}
-          onConfirm={() => {
-            if (!pendingT3ConnectRemoval) return;
-            setPendingT3ConnectRemoval(null);
-            void removeSavedBackend(pendingT3ConnectRemoval);
-          }}
+          target={pendingT3ConnectRemoval}
+          onClose={() => setPendingT3ConnectRemoval(null)}
         />
       ) : null}
       {environmentsView === "list"

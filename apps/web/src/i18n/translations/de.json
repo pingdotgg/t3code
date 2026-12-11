@@ -11803,36 +11803,6 @@
   "fe4e834cd36123fe": "Keine mobilen Clients",
   "3260726e13a6882b": "Installiere T3 Code auf deinem Smartphone und melde dich bei T3 Connect an, um Push-Benachrichtigungen und Live-Aktivitäten zu erhalten.",
   "de111af2fe5653a6": "Mobile Clients konnten nicht geladen werden",
-  "789f6d23627d33da": "T3-Connect-Einstellungen",
-  "095fd3460c161958": "Es ist nicht mehr in deinem T3-Connect-Konto.",
-  "fba00de8e861f8c1": "T3-Connect-Einstellungen",
-  "9bcc27e193d36027": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " von diesem Gerät entfernen?"
-  ],
-  "e4881cc289fa945c": "Dadurch werden Kopplung, Anmeldedaten und zwischengespeicherte Threads hier vergessen.",
-  "eb464eca3db75e1b": [
-    "Es bleibt in deinem T3-Connect-Konto und belegt weiter seinen Host-Platz. Melde es unter",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ab, um ihn freizugeben."
-  ],
-  "2addce828118b02b": [
-    "Dein T3-Connect-Konto bleibt unverändert. Um es dort abzumelden, verwende",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Von diesem Gerät entfernen",
   "16a86ee8ddca9ea4": [
     "Verknüpfe ein kostenpflichtiges T3-Chat-Konto für mehr T3-Connect-Tunnel: bis zu ",
     ["pro"],
@@ -11920,7 +11890,6 @@
     },
     "“ wird aus diesem Konto entfernt."
   ],
-  "f5dfd8cd69fc27fd": "Der T3-Connect-Zugriff wird widerrufen, ein verwalteter Tunnel wird entfernt, und ein Host-Platz wird frei. Lokale Verbindungen auf deinen Geräten bleiben unverändert.",
   "7364ee75aca1673d": "Auf T3 Chat upgraden",
   "aba7671e39196e96": "T3-Connect-Umgebungen konnten nicht geladen werden",
   "6e9c36110fff2893": "Umgebungen werden geladen…",
@@ -23359,5 +23328,22 @@
     },
     " kann keine Kopplungscodes erstellen."
   ],
-  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden"
+  "906ff163a619191c": "Stattdessen einen Kopplungscode verwenden",
+  "80fa6f533268c3d4": [["label"], " wurde aus T3 Connect entfernt"],
+  "f960d1109854dc04": [["label"], " konnte nicht aus T3 Connect entfernt werden"],
+  "de76b2dd9e6dd678": "Aus T3 Connect entfernen",
+  "bf30207e8782e190": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " aus T3 Connect entfernen?"
+  ],
+  "1b3a43c4aa01dc3b": "Aus T3 Connect entfernen…",
+  "02c06fa7379d914b": "Entfernen erfordert dein T3-Connect-Konto",
+  "60da0df24ed5ec8e": "Diese Umgebung gehört zu deinem T3-Connect-Konto. Entferne sie aus T3 Connect.",
+  "2b6d1073befa289f": "Diese Liste war veraltet",
+  "ec84504f45b237d4": [["label"], " wurde bereits entfernt oder erneut verknüpft."],
+  "01a9e24e85cacf1b": "Prüfe die Liste und versuche es erneut, wenn es noch da ist.",
+  "5cc5abc61ae2f506": "Dadurch wird es von jedem Gerät deines T3 Connect-Kontos entfernt. Routen, die über T3 Connect gefunden oder gekoppelt wurden, werden mit entfernt. Andere Routen auf diesem Gerät bleiben bestehen."
 }

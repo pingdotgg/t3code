@@ -2411,32 +2411,7 @@
   "a7ddc2e3231f2462": "Odśwież środowiska",
   "b7a9f45c51f95881": ["Zaloguj się do swojego konta T3, aby skonfigurować ", ["product"], "."],
   "ec88a8212d95fe67": "Nie pokazuj tego ponownie",
-  "f340e3b7ed882d90": [
-    "Pozostaje na Twoim koncie ",
-    ["connect"],
-    " i zachowuje swoje miejsce na hoście. Wyrejestruj je w ",
-    ["account"],
-    " → ",
-    ["connect"],
-    ", aby je zwolnić."
-  ],
-  "69d9229628160937": ["Nie ma go już na Twoim koncie ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "To nie zmienia Twojego konta ",
-    ["connect"],
-    ". Aby wyrejestrować je tam, użyj ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Usunąć z tego urządzenia?",
-  "76f6f402837b10f8": [
-    "Zapomnij ",
-    ["name"],
-    " i jego wątki zapisane w pamięci podręcznej na tym urządzeniu."
-  ],
-  "c90db88f9421b5ae": ["Otwórz ", ["account"]],
   "27e712cc626ee211": [
     "Zapomnij ",
     ["name"],
@@ -3168,14 +3143,6 @@
   "c99e8d1021a90ea8": "Nie udało się wyrejestrować serwera",
   "6f56ff5d7cff7b06": [["message"], "\n\nIdentyfikator trace'a: ", ["traceId"]],
   "69ab232e17f6e4b2": "Wyrejestruj",
-  "9c8411f7f834de25": "Wyrejestrować serwer?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” zostanie usunięte z tego konta. Dostęp ",
-    ["product"],
-    " zostanie cofnięty, wszelki zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Połączenia lokalne na Twoich urządzeniach nie są zmieniane."
-  ],
   "5bd53cc3c8ecec50": "Wczytywanie środowisk",
   "4c233923f48b1abf": "Brak zarejestrowanych serwerów",
   "a82f6e5f21e1a8d8": [
@@ -15211,5 +15178,28 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "e7eff32c7dfaf382": ["Nie można teraz usunąć ", ["name"]],
+  "fa871e428c2924c1": [
+    "Usunięcie wymaga Twojego konta ",
+    ["connect"],
+    ". Zaloguj się lub połącz ponownie, a potem spróbuj jeszcze raz. Wyłącz je, aby przestać go tu używać."
+  ],
+  "9e36adf4dc5897ed": "Wyłącz",
+  "9c8c6811368395d5": ["Usunąć ", ["name"], " z ", ["connect"], "?"],
+  "c58aa238eb28e2e4": "Usuń z tego urządzenia",
+  "8fc22e8afc5e7338": ["Usuń z ", ["connect"]],
+  "08188a216e5794db": ["Nie można usunąć ", ["name"], " z ", ["connect"]],
+  "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
+  "86f0b1e63c274dbe": [
+    "Spowoduje to usunięcie go ze wszystkich urządzeń na Twoim koncie ",
+    ["connect"],
+    ". Trasy znalezione lub sparowane przez ",
+    ["connect"],
+    " zostaną usunięte razem z nim. Inne trasy na tym urządzeniu pozostaną."
+  ],
+  "2b6d1073befa289f": "Ta lista była nieaktualna",
+  "3b03142d5804217a": [["name"], " zostało już usunięte lub ponownie połączone."],
+  "01a9e24e85cacf1b": "Sprawdź listę i spróbuj ponownie, jeśli nadal tam jest.",
+  "60da0df24ed5ec8e": "To środowisko jest na Twoim koncie T3 Connect. Usuń je z T3 Connect."
 }

@@ -2288,28 +2288,7 @@
   "a7ddc2e3231f2462": "Refresh environments",
   "b7a9f45c51f95881": ["Sign in to your T3 account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "Don't show this again",
-  "f340e3b7ed882d90": [
-    "It stays on your ",
-    ["connect"],
-    " account and keeps its host space. Deregister it under ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " to free it."
-  ],
-  "69d9229628160937": ["It's no longer on your ", ["connect"], " account."],
-  "bc2ca92986f086c5": [
-    "This doesn't change your ",
-    ["connect"],
-    " account. To deregister it there, use ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Remove from this device?",
-  "76f6f402837b10f8": ["Forget ", ["name"], " and its cached threads on this device."],
-  "c90db88f9421b5ae": ["Open ", ["account"]],
   "27e712cc626ee211": [
     "Forget ",
     ["name"],
@@ -3031,14 +3010,6 @@
   "c99e8d1021a90ea8": "Could not deregister server",
   "6f56ff5d7cff7b06": [["message"], "\n\nTrace ID: ", ["traceId"]],
   "69ab232e17f6e4b2": "Deregister",
-  "9c8411f7f834de25": "Deregister server?",
-  "b6156f7ff674672f": [
-    "“",
-    ["environment"],
-    "” will be removed from this account. ",
-    ["product"],
-    " access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed."
-  ],
   "5bd53cc3c8ecec50": "Loading environments",
   "4c233923f48b1abf": "No servers registered",
   "a82f6e5f21e1a8d8": [
@@ -13885,7 +13856,14 @@
     "% used by now"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " running"], "other": [["count"], " running"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
@@ -13896,5 +13874,28 @@
   "a225a064cdcfc41a": [["target"], " has not approved this device yet."],
   "9a0dec0467a9d35e": ["Could not connect to ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " is not online in T3 Code."],
-  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code."
+  "8b02d3cdb4d6ac64": "Start T3 Code there, then reconnect to link without a pairing code.",
+  "e7eff32c7dfaf382": ["Can't remove ", ["name"], " right now"],
+  "fa871e428c2924c1": [
+    "Removing it needs your ",
+    ["connect"],
+    " account. Sign in or reconnect, then try again. Switch it off to stop using it here."
+  ],
+  "9e36adf4dc5897ed": "Switch off",
+  "9c8c6811368395d5": ["Remove ", ["name"], " from ", ["connect"], "?"],
+  "c58aa238eb28e2e4": "Remove from this device",
+  "8fc22e8afc5e7338": ["Remove from ", ["connect"]],
+  "08188a216e5794db": ["Could not remove ", ["name"], " from ", ["connect"]],
+  "1ffd2114f5398807": "The T3 Connect session is unavailable.",
+  "86f0b1e63c274dbe": [
+    "This removes it from every device on your ",
+    ["connect"],
+    " account. Routes found or paired through ",
+    ["connect"],
+    " go with it. Other routes on this device stay."
+  ],
+  "2b6d1073befa289f": "This list was out of date",
+  "3b03142d5804217a": [["name"], " was already removed or linked again."],
+  "01a9e24e85cacf1b": "Check the list and try again if it is still there.",
+  "60da0df24ed5ec8e": "This environment is on your T3 Connect account. Remove it from T3 Connect."
 }

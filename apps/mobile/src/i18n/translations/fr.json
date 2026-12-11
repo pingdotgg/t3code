@@ -2319,28 +2319,7 @@
   "a7ddc2e3231f2462": "Actualiser les environnements",
   "b7a9f45c51f95881": ["Connectez-vous à votre compte T3 pour configurer ", ["product"], "."],
   "ec88a8212d95fe67": "Ne plus afficher",
-  "f340e3b7ed882d90": [
-    "Il reste sur votre compte ",
-    ["connect"],
-    " et conserve son emplacement d’hôte. Désinscrivez-le dans ",
-    ["account"],
-    " → ",
-    ["connect"],
-    " pour le libérer."
-  ],
-  "69d9229628160937": ["Il n’est plus sur votre compte ", ["connect"], "."],
-  "bc2ca92986f086c5": [
-    "Cela ne modifie pas votre compte ",
-    ["connect"],
-    ". Pour l’y désinscrire, utilisez ",
-    ["account"],
-    " → ",
-    ["connect"],
-    "."
-  ],
   "819a868b666b7c22": "Retirer de cet appareil ?",
-  "76f6f402837b10f8": ["Oublier ", ["name"], " et ses fils en cache sur cet appareil."],
-  "c90db88f9421b5ae": ["Ouvrir ", ["account"]],
   "27e712cc626ee211": [
     "Oublier ",
     ["name"],
@@ -3094,14 +3073,6 @@
   "c99e8d1021a90ea8": "Impossible de désinscrire le serveur",
   "6f56ff5d7cff7b06": [["message"], "\n\nID de trace : ", ["traceId"]],
   "69ab232e17f6e4b2": "Désinscrire",
-  "9c8411f7f834de25": "Désinscrire le serveur ?",
-  "b6156f7ff674672f": [
-    "« ",
-    ["environment"],
-    " » sera retiré de ce compte. L’accès ",
-    ["product"],
-    " sera révoqué, tout tunnel géré sera supprimé et un emplacement d’hôte sera libéré. Les connexions locales sur vos appareils ne sont pas modifiées."
-  ],
   "5bd53cc3c8ecec50": "Chargement des environnements",
   "4c233923f48b1abf": "Aucun serveur inscrit",
   "a82f6e5f21e1a8d8": [
@@ -14149,7 +14120,14 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
   ],
   "ed38905fcb789a13": [
     "Votre session sur ",
@@ -14164,5 +14142,28 @@
   "a225a064cdcfc41a": [["target"], " n’a pas encore approuvé cet appareil."],
   "9a0dec0467a9d35e": ["Impossible de se connecter à ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " n’est pas en ligne dans T3 Code."],
-  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage."
+  "8b02d3cdb4d6ac64": "Lancez T3 Code dessus, puis reconnectez-vous pour associer sans code d’appairage.",
+  "e7eff32c7dfaf382": ["Impossible de retirer ", ["name"], " pour le moment"],
+  "fa871e428c2924c1": [
+    "Le retrait nécessite votre compte ",
+    ["connect"],
+    ". Connectez-vous ou reconnectez-vous, puis réessayez. Désactivez-le pour ne plus l’utiliser ici."
+  ],
+  "9e36adf4dc5897ed": "Désactiver",
+  "9c8c6811368395d5": ["Retirer ", ["name"], " de ", ["connect"], " ?"],
+  "c58aa238eb28e2e4": "Retirer de cet appareil",
+  "8fc22e8afc5e7338": ["Retirer de ", ["connect"]],
+  "08188a216e5794db": ["Impossible de retirer ", ["name"], " de ", ["connect"]],
+  "1ffd2114f5398807": "La session T3 Connect est indisponible.",
+  "86f0b1e63c274dbe": [
+    "Cela le retire de tous les appareils de votre compte ",
+    ["connect"],
+    ". Les routes trouvées ou appairées via ",
+    ["connect"],
+    " partent avec lui. Les autres routes de cet appareil sont conservées."
+  ],
+  "2b6d1073befa289f": "Cette liste n’était plus à jour",
+  "3b03142d5804217a": [["name"], " a déjà été retiré ou lié à nouveau."],
+  "01a9e24e85cacf1b": "Vérifiez la liste et réessayez s’il y figure encore.",
+  "60da0df24ed5ec8e": "Cet environnement est sur votre compte T3 Connect. Retirez-le de T3 Connect."
 }

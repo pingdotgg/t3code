@@ -22,6 +22,7 @@ import {
 } from "./model.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { RelayEnvironmentDiscoveryState } from "../relay/discovery.ts";
 
 export type ConnectionRouteKind =
   | "relay"
@@ -590,6 +591,27 @@ export function pendingRouteOrder(
 /** Whether a T3 Connect sign-out removes the whole environment. */
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
   return routesAfterSignOut(connectionRoutes(entry)).length === 0;
+}
+
+/** Whether the environment has a route a T3 Connect sign-out would remove. */
+export function hasConnectOwnedRoute(entry: ConnectionCatalogEntry): boolean {
+  const routes = connectionRoutes(entry);
+  return routesAfterSignOut(routes).length !== routes.length;
+}
+
+/**
+ * What Remove does for a saved environment. `account` removes it from the T3 Connect account that
+ * lists it; routes that do not belong to T3 Connect stay. `local` forgets one with no T3 Connect
+ * route. `unknown` covers any other with a T3 Connect route, including one a listing dropped whose
+ * detach has not run: a local removal would delete its data and keep the account from adding it.
+ */
+export function connectRemoval(
+  entry: ConnectionCatalogEntry,
+  discovery: Pick<RelayEnvironmentDiscoveryState, "environments" | "listed" | "offline" | "error">,
+): "local" | "account" | "unknown" {
+  const trusted = discovery.listed && !discovery.offline && Option.isNone(discovery.error);
+  if (trusted && discovery.environments.has(entry.target.environmentId)) return "account";
+  return hasConnectOwnedRoute(entry) ? "unknown" : "local";
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {

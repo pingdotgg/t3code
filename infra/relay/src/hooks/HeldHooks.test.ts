@@ -34,6 +34,7 @@ const allocationFor = (
   tunnelReleasedAt: null,
   origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
   updatedAt: "2026-05-25T00:00:00.000Z",
+  createdAt: "2026-05-25T00:00:00.000Z",
   generation: 1,
 });
 

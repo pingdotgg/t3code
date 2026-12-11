@@ -248,9 +248,24 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
+    if (result._tag === "Success" && !result.value) {
+      environmentsState.refresh();
+      void runAtomCommand(
+        appAtomRegistry,
+        relayEnvironmentDiscovery.refreshAfterMutation,
+        undefined,
+      );
+      await showAlert(
+        mNow(msg("This list was out of date")),
+        mNow(msg`${{ name: environment.label }} was already removed or linked again.`),
+        [{ title: mNow(msg("OK")), style: "cancel" }],
+      );
+      return;
+    }
     if (result._tag === "Success") {
       setRemoved((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
@@ -266,6 +281,9 @@ function T3ConnectProfilePage() {
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
+    // The relay may have removed it before failing.
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
@@ -292,9 +310,9 @@ Trace ID: ${{ traceId }}`)
     ]);
     if (index !== 0) return;
     const confirmed = await confirmAlert({
-      title: mNow(msg("Deregister server?")),
+      title: mNow(msg`Remove ${{ name: environment.label }} from ${{ connect: "T3 Connect" }}?`),
       message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+        msg`This removes it from every device on your ${{ connect: "T3 Connect" }} account. Routes found or paired through ${{ connect: "T3 Connect" }} go with it. Other routes on this device stay.`,
       ),
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,

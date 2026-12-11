@@ -52,6 +52,7 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
+  hasConnectOwnedRoute,
   hasSavedBearerRoute,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
@@ -134,6 +135,10 @@ export class EnvironmentRegistry extends Context.Service<
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
+    /**
+     * Forgets the environment on this device. Fails for one with a T3 Connect route: that is
+     * removed from the account, and the route goes with the next listing.
+     */
     readonly remove: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<
@@ -175,6 +180,18 @@ export class EnvironmentRegistry extends Context.Service<
       Option.Option<ConnectionCatalogEntry>,
       Persistence.ConnectionPersistenceError
     >;
+    /**
+     * Drops the T3 Connect routes of environments the `adopt` generation's listing lacks, when
+     * `stillUnlisted` agrees under the environment's lock. Other routes, the pin and the on/off
+     * choice stay; with no route left it goes without removal record or clearing its data.
+     */
+    readonly detachRelayEnvironments: (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      options: {
+        readonly adopt: number;
+        readonly stillUnlisted: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+      },
+    ) => Effect.Effect<void>;
     readonly removeRelayEnvironments: () => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
@@ -642,7 +659,14 @@ export const make = Effect.gen(function* () {
           }
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
-        let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
+        // A detached environment kept its on/off choice for when it is saved again.
+        const disabled =
+          previous === undefined && (yield* storage.listDisabled).includes(environmentId);
+        let entry: ConnectionCatalogEntry = {
+          ...registered,
+          ...(pinned ? { pinned: true } : {}),
+          ...(disabled ? { enabled: false } : {}),
+        };
         if (previous !== undefined) {
           const routes = existing.filter(
             (existing) =>
@@ -936,26 +960,26 @@ export const make = Effect.gen(function* () {
     }
   }, reconcileLock.withPermits(1));
 
-  /** Callers hold its lease lock. */
+  /**
+   * Callers hold its lease lock and pass the entry `userEntry` returned. `detach` keeps local
+   * data, the pin and the on/off choice.
+   */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
-    environmentId: EnvironmentId,
+    entry: ConnectionCatalogEntry,
+    options?: { readonly detach?: boolean },
   ) {
-    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
-      return yield* new PlatformEnvironmentRemovalError({
-        environmentId,
-      });
-    }
-    const entry = yield* getEntry(environmentId);
+    const environmentId = entry.target.environmentId;
 
+    const detach = options?.detach === true;
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
+    yield* registrations.remove(environmentId, detach ? { detach } : undefined);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
       return next;
     });
     yield* Ref.update(pinnedEnvironmentIds, (current) => {
-      if (!current.has(environmentId)) return current;
+      if (detach || !current.has(environmentId)) return current;
       const next = new Set(current);
       next.delete(environmentId);
       return next;
@@ -966,20 +990,22 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    yield* Effect.all(
-      [
-        cache.clear(environmentId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not clear cached environment data after removal.", {
-              environmentId,
-              error,
-            }),
+    if (!detach) {
+      yield* Effect.all(
+        [
+          cache.clear(environmentId).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not clear cached environment data after removal.", {
+                environmentId,
+                error,
+              }),
+            ),
           ),
-        ),
-        ownedDataCleanup.clear(environmentId),
-      ],
-      { concurrency: "unbounded", discard: true },
-    );
+          ownedDataCleanup.clear(environmentId),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
+    }
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
@@ -990,7 +1016,22 @@ export const make = Effect.gen(function* () {
   });
 
   const remove = Effect.fn("EnvironmentRegistry.remove")(function* (environmentId: EnvironmentId) {
-    return yield* withLeaseLock(environmentId, removeLocked(environmentId));
+    return yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        // Checked under the lock, so a T3 Connect route saved meanwhile is never removed with it.
+        const entry = yield* userEntry(environmentId);
+        if (hasConnectOwnedRoute(entry)) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(
+              msg("This environment is on your T3 Connect account. Remove it from T3 Connect."),
+            ),
+          });
+        }
+        yield* removeLocked(entry);
+      }),
+    );
   });
 
   const disconnectSsh = (environmentId: EnvironmentId, profile: SshConnectionProfile) =>
@@ -1087,7 +1128,7 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* removeLocked(environmentId);
+        if (remaining.length === 0) return yield* removeLocked(entry);
         yield* replaceRoutesLocked(entry, remaining);
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
@@ -1150,28 +1191,64 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  /** Callers hold its lease lock. Removes the routes a T3 Connect sign-out removes. */
+  const dropConnectRoutesLocked = Effect.fn("EnvironmentRegistry.dropConnectRoutesLocked")(
+    function* (environmentId: EnvironmentId, options?: { readonly detach?: boolean }) {
+      const entry = yield* userEntry(environmentId);
+      const routes = connectionRoutes(entry);
+      const remaining = routesAfterSignOut(routes);
+      if (remaining.length === routes.length) return;
+      if (remaining.length === 0) return yield* removeLocked(entry, options);
+      yield* replaceRoutesLocked(entry, remaining);
+    },
+  );
+
+  const detachRelayEnvironments = Effect.fn("EnvironmentRegistry.detachRelayEnvironments")(
+    function* (
+      environmentIds: ReadonlyArray<EnvironmentId>,
+      options: Parameters<EnvironmentRegistry["Service"]["detachRelayEnvironments"]>[1],
+    ) {
+      // A sign-out cleanup since the listing already did this, and a sign-in after it may differ.
+      if (options.adopt !== (yield* Ref.get(relayGeneration))) return;
+      yield* Effect.forEach(
+        environmentIds,
+        (environmentId) =>
+          withLeaseLock(
+            environmentId,
+            Effect.gen(function* () {
+              if (!(yield* options.stillUnlisted(environmentId))) return;
+              yield* dropConnectRoutesLocked(environmentId, { detach: true });
+            }),
+          ).pipe(
+            Effect.catch((error) =>
+              error._tag === "EnvironmentNotRegisteredError" ||
+              error._tag === "PlatformEnvironmentRemovalError"
+                ? Effect.void
+                : Effect.logWarning("Could not detach an environment T3 Connect no longer lists.", {
+                    environmentId,
+                    error,
+                  }),
+            ),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+    },
+    (detach) => relayAdoptionLock.withPermits(1)(detach),
+  );
+
   const removeRelayEnvironments = Effect.fn("EnvironmentRegistry.removeRelayEnvironments")(
     function* () {
       yield* Ref.update(relayGeneration, (current) => current + 1);
       const relayEnvironmentIds = [...(yield* SubscriptionRef.get(entries)).values()]
-        .filter((entry) => {
-          const routes = connectionRoutes(entry);
-          return routesAfterSignOut(routes).length !== routes.length;
-        })
+        .filter(hasConnectOwnedRoute)
         .map((entry) => entry.target.environmentId);
 
       yield* Effect.forEach(
         relayEnvironmentIds,
         (environmentId) =>
-          withLeaseLock(
-            environmentId,
-            Effect.gen(function* () {
-              const entry = yield* userEntry(environmentId);
-              const remaining = routesAfterSignOut(connectionRoutes(entry));
-              if (remaining.length === 0) return yield* removeLocked(environmentId);
-              yield* replaceRoutesLocked(entry, remaining);
-            }),
-          ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
+          withLeaseLock(environmentId, dropConnectRoutesLocked(environmentId)).pipe(
+            Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
+          ),
         {
           concurrency: "unbounded",
           discard: true,
@@ -1373,6 +1450,7 @@ export const make = Effect.gen(function* () {
     removeRoute,
     reorderRoutes,
     followServerLabel,
+    detachRelayEnvironments,
     removeRelayEnvironments,
     retryNow,
     setEnabled,

@@ -70,6 +70,7 @@ import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
+  checkStoredCloudLink,
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
   setCliDesiredCloudLink,
@@ -920,19 +921,16 @@ const make = Effect.gen(function* () {
     );
 
   const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
-    function* (localOrigin: string) {
+    // The token is the one whose account the caller checked, so the link acts as that account.
+    function* (
+      localOrigin: string,
+      token: CliTokenManager.PersistedToken,
+      expectedLinkedAt: string | undefined,
+    ) {
       const parsedOrigin = yield* Effect.try({
         try: () => parseManagedEndpointLocalOrigin(localOrigin),
         catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
       });
-      const token = yield* cliTokenManager.getExisting.pipe(
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.fail(new CloudLinkAuthorizationMissingError({})),
-            onSome: Effect.succeed,
-          }),
-        ),
-      );
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;
@@ -960,6 +958,7 @@ const make = Effect.gen(function* () {
           notificationsEnabled: true,
           liveActivitiesEnabled: true,
           managedTunnelsEnabled,
+          ...(expectedLinkedAt === undefined ? {} : { expectedLinkedAt }),
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
@@ -1016,6 +1015,11 @@ const make = Effect.gen(function* () {
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
   );
 
+  /**
+   * Relinks a desired link at startup. A link this host already holds is relinked only while its
+   * account still lists it: removing it from T3 Connect must not be undone by a restart. Only an
+   * explicit `t3 connect link` replaces a link the account removed.
+   */
   const reconcileDesiredLinkIfStillDesired = Effect.fn(
     "environment.cloud.reconcileDesiredLinkIfStillDesired",
   )(function* (localOrigin: string) {
@@ -1024,7 +1028,24 @@ const make = Effect.gen(function* () {
         if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
           return null;
         }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
+        const token = yield* cliTokenManager.getExisting;
+        const stored = yield* checkStoredCloudLink({
+          relayUrl: yield* requireRelayUrl,
+          accessToken: Option.getOrUndefined(token)?.accessToken,
+          environmentId: yield* environment.getEnvironmentId,
+        }).pipe(withSecrets, Effect.provideService(HttpClient.HttpClient, httpClient));
+        if (stored === "removed") {
+          yield* Effect.logWarning(
+            "This environment was removed from T3 Connect. Run `t3 connect link` to link it again.",
+          );
+          return null;
+        }
+        if (Option.isNone(token)) return yield* new CloudLinkAuthorizationMissingError({});
+        // Without its own account confirming the link, a relink could move this host to another one.
+        if (stored === "unconfirmed") return yield* new CloudLinkAccountMismatchError({});
+        // A listed link is refreshed only while it is that link; with none stored, it links anew.
+        const expectedLinkedAt = typeof stored === "object" ? stored.linkedAt : undefined;
+        return yield* reconcileDesiredCloudLinkWith(localOrigin, token.value, expectedLinkedAt);
       }),
     );
   });

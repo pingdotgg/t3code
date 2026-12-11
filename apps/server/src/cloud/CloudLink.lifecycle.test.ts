@@ -27,6 +27,7 @@ import {
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as CliState from "./CliState.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
@@ -627,7 +628,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
         );
         expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(cloudUserId === "user-123");
       } else {
-        expect(Option.getOrThrow(result)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
+        // Startup leaves a revoked link alone; only an explicit link replaces it.
+        if (startup) expect(result).toEqual(Option.none());
+        else
+          expect(Option.getOrThrow(result)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
         expect(yield* link.linkState()).toMatchObject({
           cloudUserId: "user-123",
           linkRevoked: revoked,
@@ -658,6 +662,187 @@ describe("releaseManagedTunnelOnShutdown", () => {
           }),
       }),
     );
+  });
+
+  it.effect.each([
+    {
+      name: "keeps a host its account removed unlinked while the relay still accepts its credential",
+      stored: true,
+      challengeSub: "user-123",
+      listings: ["absent"],
+      expected: "removed",
+    },
+    {
+      name: "relinks a host its account still lists",
+      stored: true,
+      challengeSub: "user-123",
+      listings: ["listed"],
+      expected: "relinked",
+    },
+    {
+      name: "does not move a host to the account of another sign-in",
+      stored: true,
+      challengeSub: "user-456",
+      listings: [],
+      expected: "mismatch",
+    },
+    {
+      name: "retries a failed account listing, then relinks",
+      stored: true,
+      challengeSub: "user-123",
+      listings: ["unavailable", "listed"],
+      expected: "relinked",
+    },
+    {
+      name: "relinks a host that holds no link",
+      stored: false,
+      challengeSub: "user-123",
+      listings: [],
+      expected: "relinked",
+    },
+    {
+      name: "relinks a host its account removed after an explicit link",
+      stored: true,
+      challengeSub: "user-123",
+      listings: ["unavailable", "absent"],
+      explicitLink: true,
+      expected: "relinked",
+    },
+  ] as const)("$name", ({ stored, challengeSub, listings, expected, ...row }) => {
+    const { store, values } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+      ...(stored
+        ? ([
+            [CLOUD_LINKED_USER_ID, "user-123"],
+            [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+          ] as const)
+        : []),
+    ]);
+    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
+    const pendingListings: Array<string> = [...listings];
+    const relayNow = 1_800_000_000;
+    const cloudMintPublicKey =
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----";
+    let challenge = "";
+    const respond = () => {
+      const request = requests.at(-1)!;
+      if (request.url.endsWith("/environment-link-challenges")) {
+        return Response.json({ challenge, expiresAt: "2099-01-01T00:00:00.000Z" });
+      }
+      if (request.url.endsWith("/v1/environments")) {
+        const listing = pendingListings.shift();
+        if (listing === "unavailable") return new Response("unavailable", { status: 503 });
+        return Response.json({
+          environments:
+            listing === "listed"
+              ? [
+                  {
+                    environmentId: "env_123",
+                    label: "Test environment",
+                    endpoint: {
+                      httpBaseUrl: "https://env.example.test",
+                      wsBaseUrl: "wss://env.example.test",
+                      providerKind: "cloudflare_tunnel",
+                    },
+                    linkedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ]
+              : [],
+        });
+      }
+      return Response.json({
+        ok: true,
+        cloudUserId: "user-123",
+        environmentId: "env_123",
+        endpoint: {
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+          providerKind: "manual",
+        },
+        endpointRuntime: null,
+        relayIssuer: "https://relay.example.test",
+        environmentCredential: "fresh-credential",
+        cloudMintPublicKey,
+      });
+    };
+    const linkPosts = () =>
+      requests.filter((request) => request.url.endsWith("/v1/client/environment-links"));
+
+    return Effect.gen(function* () {
+      const relayKeys = yield* EnvironmentKeys.getOrCreateEnvironmentKeyPairFromSecretStore(
+        makeMemorySecretStore().store,
+      );
+      challenge = yield* signRelayJwt({
+        privateKey: relayKeys.privateKey,
+        typ: "t3-link-challenge+jwt",
+        payload: {
+          kind: "environment_link_challenge",
+          iss: "https://relay.example.test",
+          aud: "https://relay.example.test",
+          sub: challengeSub,
+          jti: "challenge-jti",
+          iat: relayNow,
+          exp: relayNow + 300,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled: true,
+        },
+      });
+      yield* TestClock.setTime(relayNow * 1_000);
+      const link = yield* CloudLink.CloudLink;
+      const reconcile = link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773");
+      if ("explicitLink" in row) {
+        // What `t3 connect link` does before the next start. A failed check fails the command.
+        const check = CliState.checkStoredCloudLink({
+          relayUrl: "https://relay.example.test",
+          accessToken: "cli-access-token",
+          environmentId: "env_123",
+        });
+        expect(CloudLink.shouldRetryCloudLink(yield* Effect.flip(check))).toBe(true);
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+        expect(yield* check).toBe("removed");
+        yield* CliState.dropRevokedCloudLink;
+      } else if (listings[0] === "unavailable") {
+        const failed = yield* Effect.flip(reconcile);
+        expect(CloudLink.shouldRetryCloudLink(failed)).toBe(true);
+        expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+      }
+      const result = yield* reconcile.pipe(Effect.flip, Effect.option, Effect.exit);
+      const text = (name: string) => new TextDecoder().decode(values.get(name));
+      // The removal check reads the account with the CLI sign-in, never the cached credential.
+      for (const request of requests) {
+        expect(request.headers.authorization).toBe("Bearer cli-access-token");
+      }
+      switch (expected) {
+        case "removed":
+          expect(linkPosts()).toEqual([]);
+          expect(values.has(CLOUD_LINK_REVOKED)).toBe(true);
+          expect(text(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe("old-credential");
+          break;
+        case "mismatch":
+          expect(result).toMatchObject({
+            _tag: "Success",
+            value: Option.some(expect.any(CloudLink.CloudLinkAccountMismatchError)),
+          });
+          expect(linkPosts()).toEqual([]);
+          expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+          break;
+        case "relinked": {
+          expect(linkPosts()).toHaveLength(1);
+          // Startup renews only the link the account listed; linking anew names none.
+          const body = linkPosts()[0]!.body;
+          const sent =
+            body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : {};
+          expect(sent.expectedLinkedAt).toBe(
+            listings.at(-1) === "listed" ? "2026-01-01T00:00:00.000Z" : undefined,
+          );
+          expect(text(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe("fresh-credential");
+          expect(values.has(CLOUD_LINK_REVOKED)).toBe(false);
+          break;
+        }
+      }
+    }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests, respond }));
   });
 
   it.effect(

@@ -59,15 +59,9 @@ export const EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE: RelayEnvironmentDiscoveryS
   error: Option.none(),
 };
 
-export type RelayEnvironmentRegistration = "registered" | "unregistered" | "unknown";
-
-export function relayEnvironmentRegistration(
-  state: RelayEnvironmentDiscoveryState,
-  environmentId: string,
-): RelayEnvironmentRegistration {
-  if (state.environments.has(environmentId)) return "registered";
-  return state.listed ? "unregistered" : "unknown";
-}
+// An activity-only link has no tunnel, so it is not an environment a client can connect to.
+const connectable = (environments: ReadonlyArray<RelayClientEnvironmentRecord>) =>
+  environments.filter((environment) => environment.endpoint.providerKind === "cloudflare_tunnel");
 
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
@@ -130,6 +124,25 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
   const refreshGeneration = yield* Ref.make(0);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+
+  // A cached token of another account must not list for the signed-in one.
+  const sessionAccountId = Effect.fn("RelayEnvironmentDiscovery.sessionAccountId")(function* (
+    clerkToken: string,
+  ) {
+    const accountId = yield* relayAccountId(clerkToken);
+    const identity = yield* session.identity;
+    if (
+      Option.isSome(accountId) &&
+      Option.isSome(identity) &&
+      accountId.value !== identity.value.accountId
+    ) {
+      return yield* new ConnectionBlockedError({
+        reason: "authentication",
+        ...translatableDetail(msg("The T3 Connect session is unavailable.")),
+      });
+    }
+    return accountId;
+  });
 
   const clearOfflineReport = Effect.fn("RelayEnvironmentDiscovery.clearOfflineReport")(function* (
     environmentId: string,
@@ -263,7 +276,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
-      const accountId = yield* relayAccountId(clerkToken);
+      const accountId = yield* sessionAccountId(clerkToken);
       const previousAccountId = yield* Ref.get(activeAccountId);
       if (
         Option.isSome(previousAccountId) &&
@@ -274,9 +287,9 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       yield* Ref.set(activeAccountId, accountId);
 
-      const environments = yield* relay
-        .listEnvironments({ clerkToken })
-        .pipe(Effect.mapError(mapManagedRelayError));
+      const environments = connectable(
+        yield* relay.listEnvironments({ clerkToken }).pipe(Effect.mapError(mapManagedRelayError)),
+      );
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
@@ -344,7 +357,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       }
       const generation = yield* Ref.get(accountGeneration);
       const clerkToken = yield* session.clerkToken;
-      const listed = yield* relay.listEnvironments({ clerkToken });
+      yield* sessionAccountId(clerkToken);
+      const listed = connectable(yield* relay.listEnvironments({ clerkToken }));
       if ((yield* Ref.get(accountGeneration)) !== generation) {
         return;
       }
@@ -354,12 +368,17 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         listed.every((environment) => known.has(environment.environmentId))
       ) {
         // A refresh already holding the lock checks every status itself; one queued behind
-        // this recheck publishes after it, so a late reply never overwrites newer state.
+        // this recheck publishes after it, so a late reply never overwrites newer state. The
+        // confirmed listing is published again, even an empty one, so a failed detach retries.
         return yield* refreshLock.withPermitsIfAvailable(1)(
-          Effect.forEach(
-            listed,
-            (environment) => refreshStatus(generation, clerkToken, environment),
-            { concurrency: "unbounded", discard: true },
+          SubscriptionRef.update(state, (latest) => ({ ...latest })).pipe(
+            Effect.andThen(
+              Effect.forEach(
+                listed,
+                (environment) => refreshStatus(generation, clerkToken, environment),
+                { concurrency: "unbounded", discard: true },
+              ),
+            ),
           ),
         );
       }

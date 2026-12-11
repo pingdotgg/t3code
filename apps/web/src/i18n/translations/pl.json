@@ -12725,37 +12725,6 @@
   "fe4e834cd36123fe": "Brak klientów mobilnych",
   "3260726e13a6882b": "Zainstaluj T3 Code na telefonie i zaloguj się do T3 Connect, aby otrzymywać powiadomienia push i Live Activities.",
   "de111af2fe5653a6": "Nie udało się wczytać klientów mobilnych",
-  "789f6d23627d33da": "Ustawienia T3 Connect",
-  "095fd3460c161958": "Nie ma go już na Twoim koncie T3 Connect.",
-  "fba00de8e861f8c1": "Ustawienia T3 Connect",
-  "9bcc27e193d36027": [
-    "Usunąć ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " z tego urządzenia?"
-  ],
-  "e4881cc289fa945c": "To usuwa tutaj jego parowanie, poświadczenia i zbuforowane wątki.",
-  "eb464eca3db75e1b": [
-    "Pozostaje na Twoim koncie T3 Connect i zachowuje swoje miejsce hosta. Wyrejestruj go w",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " aby go zwolnić."
-  ],
-  "2addce828118b02b": [
-    "To nie zmienia Twojego konta T3 Connect. Aby wyrejestrować go tam, użyj",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "3bd17825c03a079e": "Usuń z tego urządzenia",
   "16a86ee8ddca9ea4": [
     "Powiąż płatne konto T3 Chat, aby mieć więcej tuneli T3 Connect: do ",
     ["pro"],
@@ -12843,7 +12812,6 @@
     },
     "” zostanie usunięte z tego konta."
   ],
-  "f5dfd8cd69fc27fd": "Dostęp T3 Connect zostanie cofnięty, każdy zarządzany tunel zostanie usunięty, a miejsce hosta stanie się dostępne. Lokalne połączenia na Twoich urządzeniach nie zostaną zmienione.",
   "7364ee75aca1673d": "Ulepsz w T3 Chat",
   "aba7671e39196e96": "Nie udało się wczytać środowisk T3 Connect",
   "6e9c36110fff2893": "Wczytywanie środowisk…",
@@ -24923,5 +24891,23 @@
     },
     " nie może tworzyć kodów parowania."
   ],
-  "906ff163a619191c": "Użyj zamiast tego kodu parowania"
+  "906ff163a619191c": "Użyj zamiast tego kodu parowania",
+  "80fa6f533268c3d4": ["Usunięto ", ["label"], " z T3 Connect"],
+  "f960d1109854dc04": ["Nie można usunąć ", ["label"], " z T3 Connect"],
+  "de76b2dd9e6dd678": "Usuń z T3 Connect",
+  "bf30207e8782e190": [
+    "Usunąć ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " z T3 Connect?"
+  ],
+  "1b3a43c4aa01dc3b": "Usuń z T3 Connect…",
+  "02c06fa7379d914b": "Usunięcie wymaga konta T3 Connect",
+  "60da0df24ed5ec8e": "To środowisko jest na Twoim koncie T3 Connect. Usuń je z T3 Connect.",
+  "2b6d1073befa289f": "Ta lista była nieaktualna",
+  "ec84504f45b237d4": [["label"], " zostało już usunięte lub ponownie połączone."],
+  "01a9e24e85cacf1b": "Sprawdź listę i spróbuj ponownie, jeśli nadal tam jest.",
+  "5cc5abc61ae2f506": "Spowoduje to usunięcie go ze wszystkich urządzeń na Twoim koncie T3 Connect. Trasy znalezione lub sparowane przez T3 Connect zostaną usunięte razem z nim. Inne trasy na tym urządzeniu pozostaną."
 }
