@@ -1133,6 +1133,8 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     truncated: false,
     arriving: true,
     keys: [] as Array<string>,
+    /** The `T3-Mode-Limit` each launch request left under, in order. */
+    limits: [] as Array<string | null>,
     late: [] as Array<() => Promise<unknown>>,
     setup: undefined as Promise<void> | undefined,
   };
@@ -1152,6 +1154,7 @@ const captureLaunches = (nativeFetch: typeof globalThis.fetch, hang = false) => 
     }
     const first = state.keys.length === 0;
     state.keys.push(rpc.params.arguments?.clientRequestId ?? "");
+    state.limits.push(new Headers(init?.headers).get(McpInvocationContext.MODE_LIMIT_HEADER));
     if (!state.arriving) {
       state.late.push(() =>
         nativeFetch(input, { ...init, signal: null }).then((response) => response.text()),
@@ -1229,6 +1232,21 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
             target: { environmentId: box.environmentId },
             ...(key === "generated" ? {} : { clientRequestId: "suite-on-box" }),
           };
+          // The key names this session's task in the box, so the same key for another
+          // environment is refused, not answered with that task, and changes nothing here.
+          const refusedElsewhere = Effect.gen(function* () {
+            const sent = launches.state.keys.length;
+            const elsewhere = yield* a.call("delegate_task", {
+              ...input,
+              target: { environmentId: "environment-other" },
+            });
+            expect(elsewhere.isError).toBe(true);
+            expect(JSON.stringify(elsewhere.content)).toContain("for a task in Box");
+            expect(launches.state.keys).toHaveLength(sent);
+            expect(
+              (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents,
+            ).toHaveLength(1);
+          });
 
           // The box starts the thread and its reply is lost. The caller still gets a task it
           // can check and cancel, not an error that invites a second launch. Asked at the same
@@ -1269,6 +1287,7 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
               status: "starting",
             });
           }
+          if (key === "supplied") yield* refusedElsewhere;
 
           launches.state.losing = false;
           if (key === "supplied") {
@@ -1315,6 +1334,8 @@ it.effect.each(["supplied", "generated", "another session"] as const)(
             (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents,
           ).toHaveLength(1);
           expect(yield* a.unsettledLaunches).toBe(0);
+          // Still that task's key once it ended and its launch is forgotten.
+          if (key === "supplied") yield* refusedElsewhere;
 
           // Once the task ended, the same request is a launch of its own again.
           const again = yield* a.call(
@@ -1445,7 +1466,6 @@ it.effect("a launch the box accepted before a restart is attached and followed o
         expect(attached.remoteChild?.threadId).toBe(started);
         expect(new Set(launches.state.keys).size).toBe(1);
         expect(new Set(yield* Ref.get(thread.launches))).toEqual(new Set([started]));
-        expect(yield* after.unsettledLaunches).toBe(0);
 
         yield* Ref.set(thread.reply, "Finished across the restart.");
         yield* Ref.set(thread.status, "completed");
@@ -1454,6 +1474,9 @@ it.effect("a launch the box accepted before a restart is attached and followed o
           status: "completed",
           result: "Finished across the restart.",
         });
+        // Read once the task has its result: its launch is forgotten after the attach is
+        // recorded, so the attach alone does not say it is gone yet.
+        expect(yield* after.unsettledLaunches).toBe(0);
         expect(
           (yield* after.orchestrator.getThreadProjection(parentThreadId)).subagents,
         ).toHaveLength(1);
@@ -1465,7 +1488,7 @@ it.effect("a launch the box accepted before a restart is attached and followed o
   }),
 );
 
-it.effect.each(["task_cancel", "the parent's Stop"] as const)(
+it.effect.each(["task_cancel", "the parent's Stop", "the Stop command's own commit"] as const)(
   "%s on a task whose launch reply was lost stops its thread there after a restart",
   (ending) =>
     Effect.gen(function* () {
@@ -1497,11 +1520,33 @@ it.effect.each(["task_cancel", "the parent's Stop"] as const)(
               if (ending === "task_cancel") {
                 const cancelled = yield* before.call("task_cancel", { taskId: task.taskId });
                 expect(cancelled.structuredContent).toMatchObject({ status: "cancel_requested" });
-              } else {
+              } else if (ending === "the parent's Stop") {
                 yield* before.threads.stopDelegatedTasks({
                   threadId: parentThreadId,
                   commandId: CommandId.make("command:stop:laptop-parent-launching"),
                 });
+              } else {
+                // No effect worker runs here, so the effect that stops delegated tasks stays
+                // queued. The task has ended all the same: left open until that effect ran,
+                // its follower could ask the launch again and start the task after Stop.
+                yield* before.orchestrator.dispatch({
+                  type: "thread.stop",
+                  commandId: CommandId.make("command:thread-stop:laptop-parent-launching"),
+                  threadId: parentThreadId,
+                });
+                const parent = yield* before.orchestrator.getThreadProjection(parentThreadId);
+                const ended = { status: "interrupted", result: "Stopped with its parent." };
+                expect(
+                  parent.subagents.find((stopped) => stopped.id === task.taskId),
+                ).toMatchObject({
+                  ...ended,
+                  completionDelivery: { state: "disposed", observedByRunId: null },
+                });
+                expect(
+                  parent.turnItems.find(
+                    (item) => item.type === "subagent" && item.subagentId === task.taskId,
+                  ),
+                ).toMatchObject(ended);
               }
               expect(yield* taskResult(before, task.taskId)).toMatchObject({
                 status: ending === "task_cancel" ? "cancelled" : "interrupted",
@@ -1585,7 +1630,19 @@ it.effect(
           yield* Ref.set(thread.holdRead, false);
           yield* Deferred.succeed(thread.releaseRead, undefined);
 
-          // Not there yet was not never: the look after that finds the thread and stops it.
+          // Not there yet was not never: the look after that finds the thread and stops it. The
+          // box holds that answer too. The stop runs out as the look did, is not recorded here,
+          // and is sent again under the same key, which the box runs once.
+          yield* Ref.set(thread.holdFirstStop, true);
+          yield* Queue.offer(retries.retry, undefined);
+          yield* Deferred.await(thread.stopStarted);
+          yield* TestClock.adjust("30 seconds");
+          yield* Queue.take(retries.failed);
+          const unstopped = (yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents[0]
+            ?.remoteChild;
+          expect(unstopped?.threadId).toBe(yield* Ref.get(thread.launched));
+          expect(unstopped?.stoppedThere).not.toBe(true);
+          yield* Deferred.succeed(thread.releaseStop, undefined);
           yield* Queue.offer(retries.retry, undefined);
           const stopped = yield* stoppedThere(a, taskId, null);
           expect(stopped?.remoteChild?.threadId).toBe(yield* Ref.get(thread.launched));
@@ -1656,7 +1713,6 @@ it.effect.each(["over a link made since", "above modes lowered since"] as const)
           expect(ended).toMatchObject({ status: "failed" });
           expect(ended?.result).toContain("may still be running");
           expect(launches.state.keys).toHaveLength(sent);
-          expect(yield* a.unsettledLaunches).toBe(0);
           // It never had a thread there, and still reads as the task that failed.
           const status = yield* a.call("task_status", { taskId });
           expect(status.structuredContent).toMatchObject({ taskId, status: "failed" });
@@ -1736,7 +1792,6 @@ it.effect.each(["arrives late", "never arrives"] as const)(
             const failed = yield* taskResult(a, taskId);
             expect(failed).toMatchObject({ status: "failed" });
             expect(failed?.result).toContain("may still be running");
-            expect(yield* a.unsettledLaunches).toBe(0);
           }
           expect(launches.state.keys).toHaveLength(sent);
         }),
@@ -1790,6 +1845,8 @@ it.effect("a launch whose caller was lowered as it left is not sent again under 
           { concurrency: "unbounded" },
         );
         const { taskId } = delegated.structuredContent as { taskId: NodeId };
+        // Its first send left under the modes the caller had by then, not its grant's.
+        expect(launches.state.limits[0]).toBe("auto-accept-edits/default");
         yield* Queue.take(retries.failed);
 
         // Raised again, the launch still leaves as its first send did.

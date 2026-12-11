@@ -60,7 +60,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import { isOutcomeUnknown } from "./PeerMcpClient.ts";
+import { isOutcomeUnknown, transportFailure } from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -75,10 +75,10 @@ const FOLLOW_MAX_DEFECTS = 3;
  */
 const LAUNCH_ARRIVAL = Duration.minutes(5);
 /**
- * How long one send of a launch, or one look for its thread, waits for its answer. A peer that
- * holds the answer must not hold the caller's task id or the follower. A send that runs out may
- * have arrived, so it is asked again like any lost reply. A look that runs out says nothing
- * about the thread, so it is made again.
+ * How long one send of a launch, one look for its thread, or one stop there waits for its answer,
+ * so a peer that holds the answer holds neither the caller's task id nor the follower. A send
+ * that runs out may have arrived, so it is asked again like any lost reply. A look or a stop that
+ * runs out says nothing about the thread, so it is made again, a stop under the same key.
  */
 const LAUNCH_REPLY_TIMEOUT = Duration.seconds(30);
 /** How a follower retries; tests step it by hand. */
@@ -170,6 +170,17 @@ const notSettledYet = new OrchestratorMcpFailure({
   code: "orchestration_error",
   message: "The launch in the linked environment has no answer yet.",
 });
+
+/**
+ * A key that already names this session's task in another environment. The task's id derives
+ * from the session and the key alone, so answering with it would hand back a task that runs
+ * somewhere else than the caller asked.
+ */
+const keyNamesAnother = (clientRequestId: string, label: string) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `This session already used clientRequestId "${clientRequestId}" for a task in ${label}, so nothing was started. Pass a different clientRequestId to delegate to another environment.`,
+  });
 
 /** A launch that was about to be asked again when its task ended here, so it was not sent. */
 const endedBeforeSend = new OrchestratorMcpFailure({
@@ -507,6 +518,7 @@ const make = Effect.gen(function* () {
       if (input.clientRequestId !== undefined) {
         const taskId = yield* joinKeyed(scope, target.environmentId, input.clientRequestId).pipe(
           orNotRecorded,
+          Effect.flatMap(Effect.fromResult),
         );
         if (taskId !== undefined) return { taskId };
       }
@@ -639,10 +651,10 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The task a keyed request already has here, so that asking again starts nothing. A key is
-   * its provider session's. A launch left without an answer on its first send is also its
-   * key's for the thread's other sessions while its task is open: the session that asked may
-   * be gone, and a new one retrying under its own name would start a second thread there.
+   * The task a keyed request already has here, so that asking again starts nothing. A key is its
+   * provider session's. A launch left without an answer is also its key's for the thread's other
+   * sessions while its task is open: a new one retrying under its own name would start a second
+   * thread there. A key the session used for another environment is refused, with nothing joined.
    */
   const joinKeyed = Effect.fn("RemoteDelegation.joinKeyed")(function* (
     scope: ThreadScope,
@@ -654,21 +666,30 @@ const make = Effect.gen(function* () {
       commandId: delegateCommandId(scope.requestNamespace, clientRequestId),
     });
     while (true) {
-      if ((yield* readTask(parentThreadId, own)).task !== undefined) return own;
+      const { task: recorded } = yield* readTask(parentThreadId, own);
+      const there = recorded?.remoteChild ?? recorded?.remoteLaunch;
+      if (there !== undefined && there.environmentId !== environmentId) {
+        return Result.fail(keyNamesAnother(clientRequestId, there.label));
+      }
+      if (recorded !== undefined) return Result.succeed(own);
       const launch = yield* storedLaunch(own, { parentThreadId, environmentId, clientRequestId });
+      // Found by this session's task id, whichever environment it was kept for.
+      if (launch?.taskId === own && launch.environmentId !== environmentId) {
+        return Result.fail(keyNamesAnother(clientRequestId, launch.label));
+      }
       const first = following.get(launch?.taskId ?? own)?.first;
       if (first === undefined) {
-        if (launch === undefined) return undefined;
+        if (launch === undefined) return Result.succeed(undefined);
         const { task } = yield* readTask(parentThreadId, launch.taskId);
         // Another session's task that ended here: this request is a launch of its own.
         if (task !== undefined && task.result !== null) {
           yield* releaseKey(launch.taskId);
-          return undefined;
+          return Result.succeed(undefined);
         }
         // Cut off before its task was recorded.
         if (task === undefined) yield* recordLaunching(launch);
         yield* followOne(parentThreadId, launch.taskId).pipe(Effect.forkIn(followers));
-        return launch.taskId;
+        return Result.succeed(launch.taskId);
       }
       // A first send still out from here answers for this request too. Nothing is asked or
       // recorded beside it: what it leaves is read once it is over.
@@ -823,6 +844,19 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  /**
+   * Bounds a stop the follower or a launch's first send owes a thread there, the look before it
+   * included. Run out, it says nothing about whether the stop arrived: it fails as a lost reply
+   * does, so nothing records the thread as stopped and the next look sends the same stop again.
+   */
+  const answeredInTime = <A, R>(stop: Effect.Effect<A, OrchestratorMcpFailure, R>) =>
+    stop.pipe(
+      Effect.timeoutOrElse({
+        duration: LAUNCH_REPLY_TIMEOUT,
+        orElse: () => Effect.fail(transportFailure.replyTimedOut),
+      }),
+    );
+
   /** Stops a thread there that no task here follows. Gone, or above what this side may touch, ends it too. */
   const stopUnrecorded = (
     scope: ThreadScope,
@@ -830,6 +864,7 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
   ) =>
     stopThere(scope, remoteChild, "stop").pipe(
+      answeredInTime,
       Effect.catchIf(
         (error) => isFinal(error) || isModeRefusal(error),
         (error) =>
@@ -893,19 +928,20 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Forgets a launch that left nothing this side can follow. Its task, if one was recorded
-   * while it was launching, then fails with `reason` and stays readable as that. Stopped
-   * between the two, the task is still open, so it is followed again and fails as lost.
+   * Ends a launch that left nothing this side can follow. Its task, if one was recorded while
+   * it was launching, fails with `reason` and stays readable as that. The launch is forgotten
+   * only after that: it holds the reason, so a failed write or a restart between the two leaves
+   * the next look to fail the task with it, where a launch forgotten first would read as lost.
    */
   const endLaunch = Effect.fn("RemoteDelegation.endLaunch")(function* (
     launch: Launch,
     reason: string,
   ) {
     const { task } = yield* readTask(launch.parentThreadId, launch.taskId);
-    yield* forgetLaunch(launch.taskId);
     if (task !== undefined && task.remoteChild === undefined && task.result === null) {
       yield* complete(launch.parentThreadId, launch.taskId, "failed", reason, undefined);
     }
+    yield* forgetLaunch(launch.taskId);
   });
 
   /**
@@ -1488,6 +1524,7 @@ const make = Effect.gen(function* () {
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
         yield* stopTaskThere(scope, remote, key).pipe(
+          answeredInTime,
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>
