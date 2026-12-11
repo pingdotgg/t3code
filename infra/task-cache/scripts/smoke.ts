@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises real child processes and isolated workspaces.
-// @effect-diagnostics globalConsole:off - emits the deployment acceptance transcript.
-// @effect-diagnostics globalFetch:off - probes the deployed Worker directly.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises real child processes and isolated workspaces.
+// oxlint-disable effecttsgo/global-console -- emits the deployment acceptance transcript.
+// oxlint-disable effecttsgo/global-fetch -- probes the deployed Worker directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
