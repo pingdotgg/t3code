@@ -12,6 +12,7 @@ const NATIVE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   "pt-BR": "Português (Brasil)",
   ru: "Русский",
   sv: "Svenska",
+  tr: "Türkçe",
   zh: "中文（简体）",
 };
 
