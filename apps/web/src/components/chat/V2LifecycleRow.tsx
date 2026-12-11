@@ -687,8 +687,8 @@ export function FreshSessionRow() {
   return <TimelineSystemDivider label={gt`New session`} icon={EraserIcon} />;
 }
 
-/** A same-harness model or effort change. Shows only what changed. */
-export function ModelSwitchRow(props: {
+/** A same-harness model or effort change, noted under the message that made it. Shows only what changed. */
+export function ModelSwitchNote(props: {
   readonly environmentId: EnvironmentId;
   readonly modelSwitch: OrchestrationV2ModelSwitch;
 }) {
@@ -705,9 +705,9 @@ export function ModelSwitchRow(props: {
   };
   const { from, to } = props.modelSwitch;
   return (
-    <TimelineSystemDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-    />
+    <span className="min-w-0 truncate text-xs text-muted-foreground">
+      {`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+    </span>
   );
 }
 
