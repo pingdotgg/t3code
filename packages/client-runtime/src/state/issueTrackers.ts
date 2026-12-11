@@ -211,9 +211,10 @@ export function issueTrackerScopeOptions(
  * text is a name search or one of `keys` already.
  */
 export function manualIssueTrackerScope(keys: ReadonlyArray<string>, query: string): string | null {
-  // Trackers upper-case a scope before using it, so `plat` and `PLAT` are one project.
+  // Trackers upper-case a scope before using it, so `plat` and `PLAT` are one project. A key is
+  // letters, digits and underscores; trackers build patterns from it, so nothing else is bound.
   const key = query.trim().toUpperCase();
-  if (key === "" || /\s/.test(key)) return null;
+  if (!/^[A-Z][A-Z0-9_]*$/.test(key)) return null;
   return keys.some((known) => known.toUpperCase() === key) ? null : key;
 }
 

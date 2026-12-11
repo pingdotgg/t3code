@@ -13,6 +13,7 @@ describe("manualIssueTrackerScope", () => {
     expect(manualIssueTrackerScope(["ENG"], "eng")).toBeNull();
     expect(manualIssueTrackerScope(["ENG"], "platform team")).toBeNull();
     expect(manualIssueTrackerScope(["ENG"], "  ")).toBeNull();
+    expect(manualIssueTrackerScope(["ENG"], "(a*)*b")).toBeNull();
   });
 });
 

@@ -89,9 +89,10 @@ export function IssueTrackerScopePicker({
     setQuery("");
     combobox.clearHighlight();
     if (session === null) return;
-    const before = new Set(value);
+    // Order counts: the first pick is where agents file, and a re-ticked pick moves last.
     const changed =
-      session.draft.length !== value.length || session.draft.some((key) => !before.has(key));
+      session.draft.length !== value.length ||
+      session.draft.some((key, index) => key !== value[index]);
     if (changed) onChange(session.draft);
   };
 
@@ -140,8 +141,11 @@ export function IssueTrackerScopePicker({
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             // Enter ticks the highlighted match. With none it would close the list, so it adds
-            // the typed key instead.
-            if (event.key !== "Enter" || matches.length > 0 || manualKey === null) return;
+            // the typed key instead, unless that Enter is confirming an input method's text.
+            if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) {
+              return;
+            }
+            if (matches.length > 0 || manualKey === null) return;
             event.preventBaseUIHandler();
             addManualKey();
           }}
