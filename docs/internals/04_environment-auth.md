@@ -133,6 +133,14 @@ model.
   there is and is taken as the person's answer.
   What those files go on to run, such as a package script or a file they source, is not part of
   the digest, so an approval is for the named files and not for everything the push executes.
+- **The user's own browser serves only the user's own turns.** A paired browser carries the user's
+  signed-in sessions and may run on another machine, so full access to this environment's OS user
+  does not imply it. A preview call reaches one only from a turn a person started in a thread of
+  this environment: never from an outside MCP client, a thread a linked environment started
+  (unless adopted), a workflow, a scheduled run, or a turn another agent's message started, and
+  never when that cannot be read. The check runs on every call in
+  [`browserHost.ts`](../../apps/server/src/mcp/toolkits/preview/browserHost.ts); the broker routes
+  to an external browser only when a call names it.
 - **Peer-link client pairing.** Only a full-access peer link may mint a one-time client pairing on
   the linked environment (since full-access agents can already run `t3 auth pairing create`). The
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather

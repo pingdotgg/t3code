@@ -31,9 +31,18 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import {
+  forExternalBrowser,
+  isLoopbackNavigation,
+  listExternalHostsFor,
+  resolvePreviewHost,
+  type PreviewHost,
+} from "./browserHost.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -50,18 +59,32 @@ function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAu
   };
 }
 
+const websiteIcon = (pageUrl: string | null | undefined) =>
+  pageUrl && /^https?:\/\//i.test(pageUrl) && pageUrl.length <= 4096
+    ? { toolIcon: { _tag: "website" as const, pageUrl } }
+    : {};
+
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   operation: PreviewAutomationOperation,
   input: unknown,
   timeoutMs?: number,
   tabId?: PreviewTabId,
+  /** Already chosen by a handler that needed it first; otherwise the thread's binding decides. */
+  chosenHost?: PreviewHost,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts").PreviewAutomationError,
-  McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
+  import("@t3tools/contracts").PreviewAutomationError | OrchestratorMcpFailure,
+  | McpInvocationContext.McpInvocationContext
+  | PreviewAutomationBroker.PreviewAutomationBroker
+  | ThreadManagementService.ThreadManagementService
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const host = chosenHost ?? (yield* resolvePreviewHost(scope, { tabId }));
+  const route =
+    host.kind === "external"
+      ? { browserHostId: host.clientId, autoAllowOrigins: host.autoAllowOrigins }
+      : {};
   let targetTabId = tabId;
   const result = yield* broker.invoke<A>({
     onTargetTab: (resolvedTabId) => {
@@ -70,10 +93,22 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     scope,
     operation,
     input,
+    ...route,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(tabId === undefined ? {} : { tabId }),
   });
   if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
+  // The user's browser reports the page with each result, which saves a round trip to it.
+  if (
+    host.kind === "external" &&
+    operation !== "evaluate" &&
+    typeof result === "object" &&
+    result !== null &&
+    "url" in result &&
+    typeof result.url === "string"
+  ) {
+    return { result, ...websiteIcon(result.url) };
+  }
   const statusTabId =
     (operation !== "evaluate" && typeof result === "object" && result !== null
       ? (result as { tabId?: PreviewTabId }).tabId
@@ -83,17 +118,13 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       scope,
       operation: "status",
       input: {},
+      ...route,
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
     })
     .pipe(Effect.orElseSucceed(() => null));
-  return {
-    result,
-    ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096
-      ? { toolIcon: { _tag: "website" as const, pageUrl: page.url } }
-      : {}),
-  };
+  return { result, ...websiteIcon(page?.url) };
 });
 
 const invokeTargeted = <A extends object>(
@@ -103,9 +134,10 @@ const invokeTargeted = <A extends object>(
     readonly [key: string]: unknown;
   },
   timeoutMs?: number,
+  chosenHost?: PreviewHost,
 ) => {
   const { tabId, ...operationInput } = input;
-  return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
+  return invoke<A>(operation, operationInput, timeoutMs, tabId, chosenHost).pipe(
     Effect.map(({ result, toolIcon }) => ({
       ...result,
       ...(toolIcon ? { toolIcon } : {}),
@@ -194,26 +226,68 @@ const handlers = {
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const status = yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
+      const externalHosts = yield* listExternalHostsFor(scope);
+      return externalHosts.length === 0 ? status : { ...status, externalHosts };
+    }),
   ),
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
+  preview_open: McpToolAccess.actsAsCaller(({ target, url, browserHostId, ...input }) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const prefer = yield* settings.getSettings.pipe(
+        Effect.map((current) => current.preferExternalBrowser),
+        Effect.orElseSucceed(() => false),
+      );
+      const page: Parameters<typeof isLoopbackNavigation>[0] =
+        target === undefined ? { url } : { target };
+      const host = yield* resolvePreviewHost(scope, {
+        tabId: input.tabId,
+        browserHostId,
+        loopback: isLoopbackNavigation(page),
+        prefer,
+      });
+      const first = host.kind === "external" ? forExternalBrowser(page) : page;
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
-        ),
+        normalizePreviewOpenInput(first.url === undefined ? input : { ...input, url: first.url }),
+        undefined,
+        host,
       );
-      if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
-        target,
-        tabId: opened.tabId,
-      });
+      // Naming a browser, or being sent to the user's, is the thread's choice from here on.
+      if (browserHostId !== undefined || host.kind === "external") {
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        yield* broker.bindThread(
+          scope.thread.threadId,
+          host.kind === "external" ? host.clientId : null,
+        );
+      }
+      if (first.target === undefined || opened.tabId === null) return opened;
+      return yield* invokeTargeted<PreviewAutomationStatus>(
+        "navigate",
+        { target: first.target, tabId: opened.tabId },
+        undefined,
+        host,
+      );
     }),
   ),
   preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const host = yield* resolvePreviewHost(scope, {
+        tabId: input.tabId,
+        loopback: isLoopbackNavigation(input),
+      });
+      return yield* invokeTargeted<PreviewAutomationStatus>(
+        "navigate",
+        host.kind === "external" ? forExternalBrowser(input) : input,
+        input.timeoutMs,
+        host,
+      );
+    }),
   ),
   preview_resize: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
