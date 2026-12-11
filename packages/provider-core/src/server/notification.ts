@@ -233,12 +233,14 @@ export function notificationTurnItem(
   message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): OrchestrationV2TurnItem {
-  if (item.type !== "user_message") return item;
+  if (item.type !== "user_message" && item.type !== "notification") return item;
   const notification =
     message.delegatedCompletion === undefined
       ? message.notification
       : delegatedCompletionNotification(message.delegatedCompletion, tasks);
   if (notification === undefined) return item;
+  // A notice whose message changed is described again; the rest of its row stays as it was.
+  if (item.type === "notification") return { ...item, ...notification };
   const {
     type: _type,
     messageId: _messageId,

@@ -3,6 +3,7 @@ import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
   type NodeId,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -13,6 +14,7 @@ import { copySorted } from "@t3tools/shared/Array";
 
 import { resolveLinkedThreadOpen } from "../linkedThread.ts";
 import { sideThreadKindOf } from "../sideThread.ts";
+import type { ThreadStructure } from "./models.ts";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
@@ -188,6 +190,30 @@ export function subagentThreadTarget(
   return open === "direct"
     ? target
     : { ...target, linked: { viaEnvironmentId: environmentId, label: remote.label } };
+}
+
+/**
+ * The linked thread a pending background task runs as, when it runs in one. A delegated task is
+ * listed by its task id, so its subagent row names that thread even after the item that launched
+ * it has left the loaded history. Any other task is read from its turn item.
+ */
+export function pendingTaskRemoteChild(
+  task: OrchestrationV2PendingBackgroundTask,
+  subagents: ReadonlyArray<Pick<Subagent, "id" | "origin" | "remoteChild">> | undefined,
+  turnItems: ThreadStructure["turnItems"] | undefined,
+): Subagent["remoteChild"] {
+  if (task.kind !== "subagent") return undefined;
+  const delegated = subagents?.find(
+    (subagent) => subagent.origin === "app_owned" && subagent.id === task.taskId,
+  );
+  if (delegated !== undefined) return delegated.remoteChild;
+  const itemKey = task.nativeItemId ?? task.taskId;
+  const item = turnItems?.findLast((candidate) =>
+    task.itemId === undefined
+      ? (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey
+      : candidate.id === task.itemId,
+  );
+  return item?.type === "subagent" ? item.remoteChild : undefined;
 }
 
 /** How an agent row's Stop reaches the agent, or null when it offers none. */

@@ -236,6 +236,7 @@ export function backgroundWorkNowItem(
     readonly threadId: ThreadId;
     readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     readonly turnItems: ThreadStructure["turnItems"];
+    readonly subagents: Parameters<typeof BackgroundWorkDetails>[0]["subagents"];
     readonly stopDisabled: boolean;
     readonly stopping: boolean;
     readonly onStop: () => Promise<void>;
@@ -332,6 +333,7 @@ export function backgroundWorkNowItem(
           threadId={input.threadId}
           tasks={input.tasks}
           turnItems={input.turnItems}
+          subagents={input.subagents}
           onOpenThread={onOpenThread}
           lineLabel={only?.task.label}
         />
