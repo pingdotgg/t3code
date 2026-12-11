@@ -9,7 +9,7 @@ import {
 } from "./markdown-clipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
-import { markdownTree } from "./markdown/wordsHast";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 // Copied Markdown read back as the chat reads it, to check it says what was copied.
 const elementsOf = (node: Root | HastElement) =>
@@ -498,6 +498,39 @@ describe("copying a table as CSV", () => {
     expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
       'Col A,Col B\nline 1 line 2,para 1 para 2\nvisible,"a, b"',
     );
+  });
+
+  it("keeps each column's left, centre and right alignment in copied Markdown", () => {
+    // The chat renders a GFM column alignment as the cell's text-align style.
+    const th = (value: string, textAlign: string) =>
+      Object.assign(new FakeElement("TH").append(new FakeText(value)), { style: { textAlign } });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        row(th("الاسم", "left"), th("الوسط", "center"), th("المجموع", "right"), th("ملاحظة", "")),
+      ),
+      new FakeElement("TBODY").append(row(td(new FakeText("أحمد")), td(new FakeText("نعم")))),
+    );
+
+    const markdown = serializeTableElementToMarkdown(table as unknown as Element);
+    expect(markdown.split("\n")[1]).toBe("| :--- | :---: | ---: | --- |");
+    // Pasted into a message, an Arabic table reads right to left, so a column without a
+    // marker would move to the right.
+    const options = {
+      math: false,
+      breaks: true,
+      escapeHtml: true,
+      insights: false,
+      extensions: {},
+    };
+    const copied = elementsOf(wordsHast(markdown, options))[0]!;
+    expect(copied.properties.dir).toBe("rtl");
+    const header = elementsOf(elementsOf(elementsOf(copied)[0]!)[0]!);
+    expect(header.map((cell) => cell.properties.align ?? null)).toEqual([
+      "left",
+      "center",
+      "right",
+      null,
+    ]);
   });
 
   it("keeps Markdown values under their headers when cells are merged", () => {
