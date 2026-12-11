@@ -11,6 +11,9 @@ final class ThreadSettingsViewController: SettingsList {
     private var toolList: JSON?
     private var toolError: String?
     private var loading: Task<Void, Never>?
+    private lazy var resetTools = UIBarButtonItem(primaryAction: UIAction(
+        title: String(localized: "Reset all to defaults"), image: UIImage(systemName: "arrow.counterclockwise")
+    ) { [weak self] _ in self?.confirmReset() })
 
     private var editable: Bool {
         environment.permissions.contains("orchestration:operate") && !preferences.moved && pending == nil
@@ -163,6 +166,8 @@ final class ThreadSettingsViewController: SettingsList {
 
     private func rebuildTools() {
         guard let tools else { return }
+        let canReset = toolList != nil && editable && !preferences.running && !preferences.reflects(.resetTools)
+        tools.navigationItem.rightBarButtonItem = canReset ? resetTools : nil
         // Keep menu construction and wire decoding out of the search field’s keystroke path.
         let rows = toolSections()
         tools.build = { query in
@@ -205,13 +210,7 @@ final class ThreadSettingsViewController: SettingsList {
         let note = preferences.running
             ? String(localized: "Wait for this turn to finish before changing tools.")
             : String(localized: "Changes apply to the next turn in this thread.")
-        var actions: [Row] = []
-        if !preferences.reflects(.resetTools) && canChange {
-            actions.append(Row(String(localized: "Reset all to defaults"), symbol: "arrow.counterclockwise", color: .systemBlue) { [weak self] in
-                self?.confirmReset()
-            })
-        }
-        list.insert(Section(nil, actions, footer: note), at: 0)
+        list.insert(Section(nil, [], footer: note), at: 0)
         return list
     }
 
@@ -255,7 +254,7 @@ final class ThreadSettingsViewController: SettingsList {
         }
         let detail = tool.inherited == nil ? String(localized: "No longer available") : tool.detail
         var row = Row(tool.name, detail: detail, accessory: .menu(value, menu))
-        if canChange { row.detailLines = 3 }
+        row.detailLines = 3
         return row
     }
 }
