@@ -138,7 +138,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     }
     let end = index;
     while (text[end] === char) end += 1;
-    if (literalRuns.has(index)) {
+    if (literalRuns.has(index) || (char === "~" && end - index !== 2)) {
       push(index, end);
       index = end;
       continue;
@@ -185,8 +185,8 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         stack.pop();
         for (const piece of top.pieces) push(piece.start, piece.end, [top.mark, ...piece.marks]);
         index += top.delimiter.length;
-      } else if (canOpen && (char !== "~" || end - index >= 2)) {
-        const length = char === "~" || end - index >= 2 ? 2 : 1;
+      } else if (canOpen) {
+        const length = end - index >= 2 ? 2 : 1;
         const mark = char === "~" ? "strike" : length === 2 ? "bold" : "italic";
         // Prevent self-nesting, including alternate delimiters, to bound the stack by supported styles.
         if (stack.some((frame) => frame.mark === mark)) {
