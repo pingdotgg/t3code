@@ -883,7 +883,14 @@ function AutoSettleDaysInput({
 }
 
 /** Restores every device setting from the settings and appearance headers. */
-export function RestoreDeviceDefaultsButton({ onRestored }: { onRestored?: () => void }) {
+export function RestoreDeviceDefaultsButton({
+  onRestored,
+  labelBreakpoint = "sm",
+}: {
+  onRestored?: () => void;
+  /** The settings header's search overlay leaves room for the icon alone below md. */
+  labelBreakpoint?: "sm" | "md";
+}) {
   const gt = useGT();
   const { changedSettingLabels, restoreDefaults } = useSettingsRestore(onRestored);
   return (
@@ -897,7 +904,7 @@ export function RestoreDeviceDefaultsButton({ onRestored }: { onRestored?: () =>
           onClick={() => void restoreDefaults()}
         >
           <RotateCcwIcon className="size-3.5" />
-          <span className="max-sm:sr-only">
+          <span className={labelBreakpoint === "md" ? "max-md:sr-only" : "max-sm:sr-only"}>
             <T>Restore device defaults</T>
           </span>
         </Button>

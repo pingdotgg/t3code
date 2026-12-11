@@ -155,6 +155,7 @@ function SettingsContentLayout({ children }: { children: ReactNode }) {
             <div className="relative z-20 ms-auto flex shrink-0 items-center gap-1">
               {pathname === "/settings/general" ? (
                 <RestoreDeviceDefaultsButton
+                  labelBreakpoint="md"
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
               ) : null}
