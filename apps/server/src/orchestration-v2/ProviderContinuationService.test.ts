@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -109,6 +110,7 @@ function layerTest(input: {
     Layer.provide(
       Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
     ),
+    Layer.provide(NodeCrypto.layerSecureRandom),
   );
   return Layer.merge(ProviderContinuationRequests.layer, layerWorker);
 }
@@ -285,6 +287,7 @@ describe("ProviderContinuationService", () => {
           Layer.provide(
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
           ),
+          Layer.provide(NodeCrypto.layerSecureRandom),
         );
 
         yield* Effect.gen(function* () {
@@ -350,6 +353,7 @@ describe("ProviderContinuationService", () => {
           Layer.provide(
             Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
           ),
+          Layer.provide(NodeCrypto.layerSecureRandom),
         );
 
         yield* Effect.gen(function* () {

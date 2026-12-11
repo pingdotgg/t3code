@@ -481,11 +481,8 @@ it.effect.each(deliveries)(
       );
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     ),
@@ -765,11 +762,8 @@ it.effect("offers a continuation for a later wake after a queued continuation is
     );
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        IdAllocator.layer,
-        McpProviderSessions.layer,
-        NodeServices.layer,
-        NodeCrypto.layer,
+      Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   ),
@@ -1087,11 +1081,8 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
       );
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     ),
@@ -1158,7 +1149,11 @@ const exitWhileIdle = (options: {
           return ProviderAdapterRegistry.layerSingle(adapter);
         }),
       ).pipe(
-        Layer.provide(Layer.mergeAll(IdAllocator.layer, NodeServices.layer, NodeCrypto.layer)),
+        Layer.provide(
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
       );
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1340,11 +1335,8 @@ const exitWhileIdle = (options: {
       );
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     ),
