@@ -634,6 +634,7 @@ export const AppNoDeps = Html.component({
         paletteOpened: false,
         commandPaletteMode: "command",
         commandPaletteWorkspaceFolder: null,
+        commandPaletteAddProjectGroup: null,
         threadWorkspaceDialog: null,
         threadHandoffDialog: null,
         commandPaletteQuery: null,
@@ -1226,12 +1227,13 @@ export const AppNoDeps = Html.component({
             }),
           ).pipe(Command.asNoop),
         ),
-      RequestedAddProject: ($) =>
+      RequestedAddProject: ($, { group }) =>
         $.evolve({
           commandPaletteOpen: true,
           paletteOpened: true,
           commandPaletteMode: "add-project",
           commandPaletteQuery: null,
+          commandPaletteAddProjectGroup: group ?? null,
         }),
       RequestedShowLinkedItems: ($, { thread }) => {
         const key = scopedThreadKey(thread);

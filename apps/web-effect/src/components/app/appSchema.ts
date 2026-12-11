@@ -120,6 +120,8 @@ export const AppModel = Schema.Struct({
   ]),
   /** The thread and folder kind the palette's "workspace-folder" mode picks for. */
   commandPaletteWorkspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
+  /** The group of the draft whose project picker opened Add project; its new thread keeps it. */
+  commandPaletteAddProjectGroup: Schema.NullOr(ThreadGroup),
   /** apps/web's ThreadWorkspaceDialog: Move to project… or Continue without project. */
   threadWorkspaceDialog: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, mode: Schema.Literals(["project", "scratch"]) }),
@@ -278,7 +280,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedOpenCommandPalette: {},
   RequestedCloseCommandPalette: {},
   /** The sidebar's or the new-thread picker's "Add project": the palette's add-project flow. */
-  RequestedAddProject: {},
+  /** `group`: the group draft's group, which the added project's new thread keeps. */
+  RequestedAddProject: { group: Schema.optional(ThreadGroup) },
   /** "New thread on branch": a draft in that project; `null` is the primary's default. */
   RequestedNewThreadOnBranch: { project: Schema.NullOr(ScopedProjectRef), branch: Schema.String },
   /** The thread header's project button: a draft in that project, as apps/web. */

@@ -548,7 +548,8 @@ export type NewThreadMessage = typeof NewThreadMessage.Type;
 export const NewThreadEvents = UiSchema.TaggedEnum({
   StartedThread: { thread: ScopedThreadRef },
   /** "Add project" in the project picker; App opens the sidebar's add-project field. */
-  RequestedAddProject: {},
+  /** `group`: a group draft's group, which the added project's new thread keeps, as apps/web's. */
+  RequestedAddProject: { group: Schema.optional(ThreadGroup) },
   /** The header's project crumb: a fresh draft in that project, as apps/web's. */
   /** `group`: a group draft's group, which the fresh draft keeps, as apps/web's. */
   RequestedNewThreadInProject: { project: ScopedProjectRef, group: Schema.optional(ThreadGroup) },
@@ -2903,7 +2904,9 @@ export const NewThreadViewNoDeps = Html.component({
           }),
     UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query, pinHighlight: null }),
     PressedAddProject: ($) =>
-      $.evolve({ picker: "none", projectQuery: "" }).emit(NewThreadEvents.RequestedAddProject()),
+      $.evolve({ picker: "none", projectQuery: "" }).emit(
+        NewThreadEvents.RequestedAddProject($.model.group == null ? {} : { group: $.model.group }),
+      ),
     PressedNewThreadInProject: ($, { project }) =>
       $.emit(
         NewThreadEvents.RequestedNewThreadInProject({

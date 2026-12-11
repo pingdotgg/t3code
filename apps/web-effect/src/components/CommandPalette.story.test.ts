@@ -203,6 +203,9 @@ describe("CommandPalette", () => {
           AddPaletteProject,
           CommandPaletteMessage.AddedProject({ project, key: `${memoryEnvironmentId}\0/work` }),
         );
+        // Opened from a group draft's project picker, the new thread keeps its group.
+        const group = { id: "g1", name: "Launch" };
+        s.props((current) => ({ ...current, addProjectGroup: group }));
         s.resolve(
           AddPaletteProject,
           CommandPaletteMessage.AddedProject({
@@ -210,7 +213,7 @@ describe("CommandPalette", () => {
             key: `${memoryEnvironmentId}\0/srv`,
           }),
         ).emitted(
-          CommandPaletteEvents.RequestedCreateThread({ project: latest }),
+          CommandPaletteEvents.RequestedCreateThread({ project: latest, group }),
           CommandPaletteEvents.RequestedClose(),
         );
       }),

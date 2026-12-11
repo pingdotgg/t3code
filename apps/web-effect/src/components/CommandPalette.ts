@@ -44,6 +44,7 @@ import {
   ScopedThreadRef,
   SidebarProjectSortOrder,
   SourceControlProviderKind,
+  ThreadGroup,
   ThreadId,
   WS_METHODS,
   type FilesystemBrowseResult,
@@ -277,6 +278,8 @@ export const CommandPaletteProps = Schema.Struct({
       "change-theme",
     ]),
   ),
+  /** `mode: "add-project"` from a group draft: the added project's new thread keeps its group. */
+  addProjectGroup: Schema.optional(ThreadGroup),
   /** The thread and kind of folder `mode: "workspace-folder"` picks. */
   workspaceFolder: Schema.optional(Schema.NullOr(WorkspaceFolderTarget)),
   /** Opens the palette searching for this text, e.g. an issue URL from its linked-threads button. */
@@ -515,7 +518,7 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
     /** A message match: open the thread's find on this text, from this message. */
     find: Schema.optional(MessageFind),
   },
-  RequestedCreateThread: { project: ScopedProjectRef },
+  RequestedCreateThread: { project: ScopedProjectRef, group: Schema.optional(ThreadGroup) },
   RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
   RequestedOpenSettings: {},
   RequestedUseInAnotherApp: { environmentId: Schema.NullOr(EnvironmentId) },
@@ -3086,7 +3089,14 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         ? step
         : step
             .evolve({ addingProject: null, latestProjectAdd: null })
-            .emit(CommandPaletteEvents.RequestedCreateThread({ project }))
+            .emit(
+              CommandPaletteEvents.RequestedCreateThread({
+                project,
+                ...($.props.addProjectGroup === undefined
+                  ? {}
+                  : { group: $.props.addProjectGroup }),
+              }),
+            )
             .emit(CommandPaletteEvents.RequestedClose());
     },
     ReceivedEnvironments: ($, { environments, count }) =>

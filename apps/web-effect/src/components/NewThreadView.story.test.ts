@@ -41,6 +41,7 @@ import {
   EnsureScratch,
   LaunchThreads,
   MintDraftThread,
+  NewThreadEvents,
   NewThreadMessage,
   NewThreadViewNoDeps,
   ReadDraftAttachments,
@@ -275,6 +276,10 @@ describe("NewThreadView", () => {
         [group],
       );
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      // Its project picker's Add project carries the group to the added project's thread.
+      s.send(NewThreadMessage.PressedAddProject()).emitted(
+        NewThreadEvents.RequestedAddProject({ group }),
+      );
     }),
   );
 

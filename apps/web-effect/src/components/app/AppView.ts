@@ -667,7 +667,7 @@ export function AppView(
                   case "RequestedNavigate":
                     return AppMessage.RequestedNavigateWorkspace({ target: event.target });
                   case "RequestedAddProject":
-                    return AppMessage.RequestedAddProject();
+                    return AppMessage.RequestedAddProject({});
                   case "RequestedMoveThreadWorkspace":
                     return AppMessage.RequestedThreadWorkspace({
                       thread: event.thread,
@@ -845,6 +845,10 @@ export function AppView(
               ...(model.commandPaletteMode === "workspace-folder"
                 ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
                 : {}),
+              ...(model.commandPaletteMode === "add-project" &&
+              model.commandPaletteAddProjectGroup !== null
+                ? { addProjectGroup: model.commandPaletteAddProjectGroup }
+                : {}),
               ...(model.commandPaletteQuery !== null
                 ? {
                     initialQuery: model.commandPaletteQuery.query,
@@ -879,6 +883,7 @@ export function AppView(
                 case "RequestedCreateThread":
                   return AppMessage.RequestedCreateThread({
                     project: event.project,
+                    ...(event.group === undefined ? {} : { group: event.group }),
                   });
                 case "RequestedCreateThreadOnBranch":
                   return AppMessage.RequestedNewThreadOnBranch({
@@ -1122,7 +1127,9 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
       onEmit: (event) => {
         switch (event._tag) {
           case "RequestedAddProject":
-            return AppMessage.RequestedAddProject();
+            return AppMessage.RequestedAddProject(
+              event.group === undefined ? {} : { group: event.group },
+            );
           case "RequestedNewThreadInProject":
             return AppMessage.RequestedNewThreadInProject({
               project: event.project,
@@ -1420,7 +1427,7 @@ function noProjectsHero(h: Html.H<AppMessage>, m: PageContext["m"], canStartScra
           : m(msg("Add a project to start your first thread.")),
         children: [
           h.div.class("flex justify-center gap-2").children(
-            Button(h, { size: "sm", onPress: AppMessage.RequestedAddProject() }).children(
+            Button(h, { size: "sm", onPress: AppMessage.RequestedAddProject({}) }).children(
               LucideIcon(h, Plus, { size: 16 }),
               m(msg("Add project")),
             ),
