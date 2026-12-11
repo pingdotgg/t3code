@@ -136,7 +136,10 @@ import {
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
-import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
+import {
+  SettingsVoiceAdvancedRouteScreen,
+  SettingsVoiceRouteScreen,
+} from "./features/settings/SettingsVoiceRouteScreen";
 import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
@@ -201,6 +204,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
   SettingsVoice: msg("Voice"),
+  SettingsVoiceAdvanced: msg("Advanced"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
@@ -227,7 +231,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   ConnectionsNew: msg("Add Environment"),
 };
 
-// Thread settings keep the Duo's vertical bar so close, search and filter sit in the
+// Thread settings keep the Duo's vertical bar so cancel, search, filter and confirm sit in the
 // rail. The picker stack spans the sheet so its header reaches the rail, and insets its content.
 const THREAD_SETTINGS_ROUTE = sheetRoute({
   detent: "full",
@@ -371,6 +375,11 @@ const SETTINGS_SCREENS = {
   SettingsVoice: createNativeStackScreen({
     screen: SettingsVoiceRouteScreen,
     linking: { path: "settings/voice", alias: ["settings/microphone"] },
+    options: settingsPage(),
+  }),
+  SettingsVoiceAdvanced: createNativeStackScreen({
+    screen: SettingsVoiceAdvancedRouteScreen,
+    linking: "settings/voice/advanced",
     options: settingsPage(),
   }),
   SettingsVoiceModels: createNativeStackScreen({

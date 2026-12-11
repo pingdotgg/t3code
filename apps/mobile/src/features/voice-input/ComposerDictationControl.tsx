@@ -279,7 +279,12 @@ export const CompactVoiceWaveform = memo(function CompactVoiceWaveform(props: {
 
 export const VoiceWaveform = memo(function VoiceWaveform(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
+  readonly height?: number;
 }) {
+  const height = Math.max(
+    WAVEFORM_MIN_BAR_HEIGHT,
+    Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
+  );
   const [barCount, setBarCount] = useState(0);
   const handleLayout = (event: LayoutChangeEvent) => {
     setBarCount(
@@ -298,13 +303,14 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
       className="min-w-0 flex-1 flex-row items-center justify-between overflow-hidden"
-      style={{ height: WAVEFORM_BAR_HEIGHT }}
+      style={{ height }}
       onLayout={handleLayout}
     >
       {Array.from({ length: barCount }, (_, index) => (
         <WaveformBar
           key={index}
           audioLevels={props.audioLevels}
+          height={height}
           sampleIndex={VOICE_WAVEFORM_SAMPLE_COUNT - barCount + index}
         />
       ))}
@@ -527,6 +533,57 @@ export function ComposerDictationPrimaryAction({
   }
 
   return <ComposerDictationStartAction ref={ref} {...props} />;
+}
+
+/**
+ * Single-slot dictation button: mic when idle or errored, stop while recording,
+ * and a non-tappable spinner while preparing or finishing.
+ */
+export function ComposerDictationButton(props: {
+  readonly size?: "regular" | "large";
+  readonly state: VoiceInputState;
+  readonly statusLabel: string | null;
+  readonly isAvailable: boolean;
+  readonly disabled?: boolean;
+  readonly onStart: () => void;
+  readonly onStop: () => void;
+  readonly onCancel: () => void;
+}) {
+  const gt = useGT();
+  if (!props.isAvailable) return null;
+
+  const phase = props.state.phase;
+  const openSettings = phase === "error" && props.state.errorAction === "settings";
+  const busy = phase === "preparing" || phase === "transcribing" || phase === "post-processing";
+  const recording = phase === "recording";
+
+  return (
+    <VoiceActionButton
+      size={props.size}
+      accessibilityLabel={
+        busy
+          ? (props.statusLabel ?? gt`Preparing voice input`)
+          : recording
+            ? gt`Stop voice input`
+            : openSettings
+              ? gt`Open microphone settings`
+              : gt`Start dictation`
+      }
+      disabled={busy || (!recording && props.disabled)}
+      icon={recording ? "stop.fill" : "mic"}
+      loading={busy}
+      onPress={
+        recording
+          ? props.onStop
+          : openSettings
+            ? () => {
+                props.onCancel();
+                void Linking.openSettings();
+              }
+            : props.onStart
+      }
+    />
+  );
 }
 
 export function ComposerDictationStartAction({

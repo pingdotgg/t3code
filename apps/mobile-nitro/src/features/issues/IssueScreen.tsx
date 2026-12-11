@@ -210,11 +210,12 @@ function Identity(props: Rows["identity"]) {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {detail.closedAt
             ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
             : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
@@ -408,7 +409,7 @@ function LinkCard(props: {
           {props.title}
         </Text>
         {props.subtitle === null ? null : (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {props.subtitle}
           </Text>
         )}
@@ -585,6 +586,7 @@ function CommentRow(props: Rows["comment"]) {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {comment.author?.login ?? m(msg("Unknown author"))}
@@ -650,10 +652,12 @@ function EventRow(props: Rows["event"]) {
       }}
     >
       <Avatar actor={event.actor} size={18} />
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
         {`${event.actor?.login ?? m(msg({ context: "an unknown person" })`Someone`)} ${props.sentence}`}
       </Text>
-      {source === undefined ? null : <Icon name="arrow.up.right" size={10} color={theme.primary} />}
+      {source === undefined ? null : (
+        <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
+      )}
       <Text fontSize={11} color={theme.tertiary}>
         {relativeTime(event.createdAt, props.nowMs)}
       </Text>
