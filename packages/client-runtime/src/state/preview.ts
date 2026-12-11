@@ -1,8 +1,15 @@
-import { HtmlPreviewColor, WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ExternalBrowserStateSnapshot,
+  HtmlPreviewColor,
+  type ScopedThreadRef,
+  type ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -13,7 +20,29 @@ import {
 } from "./runtime.ts";
 
 const idleHtmlPreviewTheme = Atom.make(null);
+const idleExternalBrowserSnapshot = Atom.make<ExternalBrowserStateSnapshot | null>(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
+
+/** What one thread sees of the user's own browsers: the one it is bound to, and its share of it. */
+export function externalBrowserThreadState(
+  snapshot: ExternalBrowserStateSnapshot | null,
+  threadId: ThreadId,
+) {
+  const clientId =
+    snapshot?.threadBindings.find((binding) => binding.threadId === threadId)?.clientId ?? null;
+  const host =
+    clientId === null
+      ? null
+      : (snapshot?.hosts.find((candidate) => candidate.clientId === clientId) ?? null);
+  return {
+    clientId,
+    host,
+    offline: clientId !== null && host === null,
+    tabs: host?.tabs.filter((tab) => tab.threadId === threadId) ?? [],
+    pendingApprovals:
+      host?.pendingApprovals.filter((approval) => approval.threadId === threadId) ?? [],
+  };
+}
 
 export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -25,6 +54,17 @@ export function createPreviewEnvironmentAtoms<R, E>(
     tag: WS_METHODS.subscribeHtmlPreviewTheme,
     idleTtlMs: 0,
   });
+  const externalBrowserEvents = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:preview:external-browser-events",
+    tag: WS_METHODS.subscribeExternalBrowserEvents,
+  });
+  const externalBrowserSnapshot = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        AsyncResult.getOrElse(get(externalBrowserEvents({ environmentId, input: {} })), () => null)
+          ?.snapshot ?? null,
+    ),
+  );
   const lifecycleConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
@@ -113,6 +153,20 @@ export function createPreviewEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.tabId]),
       },
+    }),
+    externalBrowserSnapshot: (environmentId: EnvironmentId | null) =>
+      environmentId === null ? idleExternalBrowserSnapshot : externalBrowserSnapshot(environmentId),
+    externalBrowserBindThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-bind-thread",
+      tag: WS_METHODS.externalBrowserBindThread,
+    }),
+    externalBrowserResolveOriginApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-resolve-origin-approval",
+      tag: WS_METHODS.externalBrowserResolveOriginApproval,
+    }),
+    externalBrowserInstall: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:external-browser-install",
+      tag: WS_METHODS.externalBrowserInstall,
     }),
   };
 }
