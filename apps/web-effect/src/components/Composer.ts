@@ -311,6 +311,7 @@ import {
   DictationNotice,
   FILLED_PILL_SLOT,
   QUIET_NO_SPEECH_MS,
+  VoiceLevelPill,
   VoiceLevelRow,
   VoiceSetupDialog,
 } from "./composer/ComposerVoice.ts";
@@ -7290,8 +7291,11 @@ const startVoice = ($: ComposerStep) => {
   }
   // A Record again after a failure keeps the field the failed dictation was for.
   const question = $.model.voice === "failed" ? null : openQuestion($.model, $.props);
+  const target = $.model.voice === "failed" ? voiceQuestionOf($.model, $.props) : question;
+  const draft = target === null ? $.model.draft : target.customAnswer;
   return $.evolve({
     voice: "starting",
+    voiceDraftHadText: draft.trim().length > 0,
     voiceError: null,
     uploadError: null,
     voiceTranscript: null,
@@ -7705,6 +7709,7 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceTarget: "prompt",
       voiceQuestion: null,
       voiceBusyElsewhere: false,
+      voiceDraftHadText: false,
       dismissedFallback: Option.getOrNull(fallbackNoticeDismissal($.props.environmentId).read()),
       scannedWorkspaces: [],
       permissionsOverflow: false,
@@ -10395,9 +10400,16 @@ export const ComposerNoDeps = ComposerDef.make({
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
+    // apps/web: the level row stands in for an empty draft; a draft that already had text stays
+    // readable, and its level floats above the composer instead.
     const coversDraft =
       model.voiceTarget === "prompt" &&
+      !model.voiceDraftHadText &&
       (model.voice === "recording" || model.voice === "transcribing" || model.voice === "cleaning");
+    const levelFloats =
+      model.voiceTarget === "prompt" &&
+      model.voiceDraftHadText &&
+      (model.voice === "recording" || model.voice === "transcribing");
     const menuOpen = menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
       findCatalogProvider(model.catalog, props.provider),
@@ -10588,6 +10600,7 @@ export const ComposerNoDeps = ComposerDef.make({
             stack,
           )
           .children(
+            levelFloats && VoiceLevelPill(h, model.voice === "recording"),
             ComposerBannerStack(
               h,
               m,
@@ -10689,8 +10702,8 @@ export const ComposerNoDeps = ComposerDef.make({
                           m,
                         ),
                     h.div.class("relative grid text-sm leading-relaxed").children(
-                      // apps/web: the level row covers the draft from the first sound until the
-                      // transcript lands, so stopping never flashes the placeholder.
+                      // From the first sound until the transcript lands, so stopping never
+                      // flashes the placeholder.
                       coversDraft && VoiceLevelRow(h, model.voice === "recording"),
                       h.div
                         .key(model.settings.richText ? "prompt-rich" : "prompt-plain")

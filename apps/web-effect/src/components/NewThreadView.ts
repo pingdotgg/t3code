@@ -4594,36 +4594,43 @@ export const NewThreadViewNoDeps = Html.component({
             model.fileDragActive && FileDropOverlay(h, m),
             h.div
               .key("lane")
-              .class("relative w-full max-w-[calc(46rem+2.5rem)]")
+              .class("group/draft-lane relative w-full max-w-[calc(46rem+2.5rem)]")
               .children(
                 h.div.class("absolute inset-x-0 bottom-full px-3 sm:px-5").children(
-                  h.div.class("pb-2").children(
-                    h.div.class("mx-auto flex w-full max-w-5xl flex-col items-center").children(
-                      headline,
-                      // apps/web's DraftHeroHeadline: a group draft names the group it joins.
-                      model.group != null &&
-                        h.p
-                          .class(
-                            "mt-2 flex max-w-full items-center justify-center gap-1.5 text-sm text-muted-foreground",
-                          )
-                          .children(
-                            LucideIcon(h, ListTree, { size: 16 }).attr("class", "size-4 shrink-0"),
-                            h.span
-                              .class("min-w-0 truncate")
-                              .children(m(msg`In group ${{ name: model.group.name }}`)),
-                          ),
-                      // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
-                      // heading; a project draft offers to start without one.
-                      facts.scratchRoot !== null &&
-                        h.p
-                          .class("mt-2 flex h-6 w-full items-center justify-center text-sm")
-                          .children(
-                            scratchDraft
-                              ? projectPicker
-                              : (project !== undefined || rows.length > 0) && startWithoutProject,
-                          ),
+                  // apps/web: the dictation level pill floats in the same spot, so the headline
+                  // steps up for it.
+                  h.div
+                    .class("pb-2 group-has-data-[chat-composer-dictation-pill]/draft-lane:pb-14")
+                    .children(
+                      h.div.class("mx-auto flex w-full max-w-5xl flex-col items-center").children(
+                        headline,
+                        // apps/web's DraftHeroHeadline: a group draft names the group it joins.
+                        model.group != null &&
+                          h.p
+                            .class(
+                              "mt-2 flex max-w-full items-center justify-center gap-1.5 text-sm text-muted-foreground",
+                            )
+                            .children(
+                              LucideIcon(h, ListTree, { size: 16 }).attr(
+                                "class",
+                                "size-4 shrink-0",
+                              ),
+                              h.span
+                                .class("min-w-0 truncate")
+                                .children(m(msg`In group ${{ name: model.group.name }}`)),
+                            ),
+                        // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
+                        // heading; a project draft offers to start without one.
+                        facts.scratchRoot !== null &&
+                          h.p
+                            .class("mt-2 flex h-6 w-full items-center justify-center text-sm")
+                            .children(
+                              scratchDraft
+                                ? projectPicker
+                                : (project !== undefined || rows.length > 0) && startWithoutProject,
+                            ),
+                      ),
                     ),
-                  ),
                 ),
                 h.div.class("relative").children(
                   Composer(h, {

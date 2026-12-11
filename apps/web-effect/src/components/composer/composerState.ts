@@ -666,6 +666,8 @@ export const ComposerModel = Schema.Struct({
   ),
   /** Another draft's dictation holds the microphone, so this mic waits. */
   voiceBusyElsewhere: Schema.Boolean,
+  /** The draft already held text when this dictation began, so its level must not cover it. */
+  voiceDraftHadText: Schema.Boolean,
   /** The transcript waiting on cleanup, which Skip inserts as it is. */
   voiceTranscript: Schema.NullOr(Schema.String),
   /** Finish was asked for while the recording was still starting. */

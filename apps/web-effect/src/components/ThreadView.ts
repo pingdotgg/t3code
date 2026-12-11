@@ -4028,7 +4028,8 @@ const ThreadViewBase = Html.component({
             // spans; the terminal drawer sits below it.
             h.div
               .key("canvas")
-              .class("relative flex min-h-0 flex-1 flex-col")
+              // The group lets the composer's dictation pill clear Scroll to end.
+              .class("group/thread-view relative flex min-h-0 flex-1 flex-col")
               // apps/web: the whole chat takes file drops, its composer included.
               .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
               .on("drop", ({ files }) =>

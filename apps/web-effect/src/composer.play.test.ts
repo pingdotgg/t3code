@@ -455,6 +455,29 @@ it.effect(
     ),
 );
 
+it.effect(
+  "a draft with text stays readable while its level floats in a pill above, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Ship"));
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+      yield* play.expect(Locator.attr("data-chat-composer-dictation-pill", "true")).toExist();
+      yield* play.expect(dictationLevel).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* expectDraft(play, "Ship hello world");
+      yield* play.expect(Locator.attr("data-chat-composer-dictation-pill", "true")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: { activity: Stream.never, stop: Effect.succeed("hello world") },
+        }),
+      ),
+    ),
+);
+
 // Two threads' composers on one page, as App keeps them, with the indicator App shows.
 const TwoThreadComposers = Html.component({
   name: "TwoThreadComposers",

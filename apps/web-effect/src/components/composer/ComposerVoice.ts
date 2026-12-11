@@ -138,6 +138,31 @@ export const VoiceLevelRow = <Msg>(h: Html.H<Msg>, live: boolean) =>
     )
     .children(h.div.class("h-8 w-full").onMount(MountVoiceLevel({})));
 
+/**
+ * apps/web's ComposerDictationLevelPill: the short meter for a draft that already had text when
+ * dictation began. It floats above the composer, so the text stays readable.
+ */
+export const VoiceLevelPill = <Msg>(h: Html.H<Msg>, live: boolean) =>
+  h.div
+    .key("dictation-pill")
+    .attr("data-chat-composer-dictation-pill", "true")
+    // Clears the Scroll to end button when it shows in the same spot.
+    .class(
+      "pointer-events-none absolute inset-x-0 bottom-full z-20 mb-2 flex justify-center group-has-data-[scroll-to-end]/thread-view:mb-12",
+    )
+    .children(
+      // The capsule is translucent; this backs it so the conversation under it does not show.
+      h.div
+        .class("rounded-full bg-popover shadow-lg")
+        .children(
+          pillShell(h, "default", "default").children(
+            h.span
+              .class("flex items-center px-3 text-foreground", live ? "" : "opacity-50")
+              .children(h.div.class("h-5 w-40 shrink-0").onMount(MountVoiceLevel({}))),
+          ),
+        ),
+    );
+
 /** apps/web's StopGlyph: the recording-stop square, the composer's Interrupt shape. */
 export const stopGlyph = <Msg>(h: Html.H<Msg>, tone: "destructive" | "current" = "destructive") =>
   h.span
