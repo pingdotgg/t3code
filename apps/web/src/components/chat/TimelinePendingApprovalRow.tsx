@@ -59,19 +59,21 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           </div>
         </div>
         {approval.fullAccessOverride ? (
-          <Popover>
-            <PopoverTrigger openOnHover render={<InlineButton tone="muted" className="ms-auto" />}>
-              {m(FULL_ACCESS_OVERRIDE_QUESTION)}
-            </PopoverTrigger>
-            <PopoverPopup
-              aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
-              tooltipStyle
-              side="top"
-              className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
-            >
-              {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
-            </PopoverPopup>
-          </Popover>
+          <span className="ms-auto">
+            <Popover>
+              <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
+                {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+              </PopoverTrigger>
+              <PopoverPopup
+                aria-label={m(FULL_ACCESS_OVERRIDE_QUESTION)}
+                tooltipStyle
+                side="top"
+                className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
+              >
+                {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
+              </PopoverPopup>
+            </Popover>
+          </span>
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
