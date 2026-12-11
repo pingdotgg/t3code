@@ -11,6 +11,12 @@ describe("projectMonogram", () => {
     expect(projectMonogram("Café Ünïcode")).toBe("CÜ");
   });
 
+  it("keeps Thai and Lao sara am whole", () => {
+    expect(projectMonogram("สำนักงาน")).toBe("สน");
+    expect(projectMonogram("ສຳນັກງານ")).toBe("ສນ");
+    expect(projectMonogram("น้ำใส ทำ")).toBe("น้ท");
+  });
+
   it("uses one character for CJK names", () => {
     expect(projectMonogram("健康顾问")).toBe("健");
     expect(projectMonogram("定时任务与编排")).toBe("定");
@@ -62,6 +68,11 @@ describe("countProjectMonogramGraphemes", () => {
 
   it("counts Burmese vowel and tone signs with their letter", () => {
     expect(countProjectMonogramGraphemes("ကားခါ", segmenter)).toBe(2);
+  });
+
+  it("counts Thai and Lao sara am after NFKC with its letter", () => {
+    expect(countProjectMonogramGraphemes("ทำง".normalize("NFKC"), segmenter)).toBe(2);
+    expect(countProjectMonogramGraphemes("ຄຳນ".normalize("NFKC"), segmenter)).toBe(2);
   });
 
   it("still counts separate letters", () => {

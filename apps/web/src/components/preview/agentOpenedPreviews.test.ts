@@ -19,6 +19,7 @@ import {
   readThreadPreviewState,
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
+  setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -349,11 +350,14 @@ describe("startAgentOpenedPreviews", () => {
   it("reveals an existing tab only for a new reveal request", () => {
     using _following = following();
     const tab = serverTab({ revealRequest: { id: "r1", force: false } });
-    reconcilePreviewServerSessions(ref, { sessions: [tab], serverEpoch, revision: 1 });
+    const other = serverTab({ tabId: "tab_b", updatedAt: "2026-01-01T00:00:01.000Z" });
+    reconcilePreviewServerSessions(ref, { sessions: [tab, other], serverEpoch, revision: 1 });
 
     navigated(2, { ...tab, updatedAt: "2026-01-01T00:00:01.000Z" });
     expect(floatingTabId()).toBeNull();
 
+    useRightPanelStore.getState().openBrowser(ref, other.tabId);
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_b");
     navigated(3, {
       ...tab,
       revealRequest: { id: "r2", force: true },
@@ -362,6 +366,31 @@ describe("startAgentOpenedPreviews", () => {
     expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
       "browser:tab_a",
     );
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
+  });
+
+  it("makes the tab the panel falls back to the active preview when the server closes its tab", () => {
+    using _following = following();
+    // Tab B was touched last, so the latest-tab fallback differs from the panel's first tab.
+    const tabA = serverTab({ tabId: "tab_a", updatedAt: "2026-01-01T00:00:00.000Z" });
+    const tabB = serverTab({ tabId: "tab_b", updatedAt: "2026-01-01T00:00:02.000Z" });
+    const tabC = serverTab({ tabId: "tab_c", updatedAt: "2026-01-01T00:00:01.000Z" });
+    reconcilePreviewServerSessions(ref, { sessions: [tabA, tabB, tabC], serverEpoch, revision: 1 });
+    useRightPanelStore.getState().openBrowser(ref, tabC.tabId);
+    setActivePreviewTab(ref, tabC.tabId);
+
+    applyPreviewServerEvent(ref, {
+      type: "closed",
+      threadId: "thread-1",
+      tabId: tabC.tabId,
+      createdAt: "2026-01-01T00:00:03.000Z",
+      serverEpoch,
+      revision: 2,
+    });
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "browser:tab_a",
+    );
+    expect(readThreadPreviewState(ref).activeTabId).toBe("tab_a");
   });
 
   it("never reveals tabs this client opened, desktop tabs, or a tab whose close failed", () => {

@@ -103,6 +103,7 @@ describe("getRenderablePatch", () => {
   it.each([
     ["  const x = 1;\t", "\tconst x=1;", 0, 0],
     ["const x = 1;", "const x = 2;", 1, 1],
+    ["const x = 1;", "const\u00a0x = 1;", 1, 1],
   ])("filters whitespace in %j to %j", (before, after, additions, deletions) => {
     const patch = [
       "diff --git a/example.ts b/example.ts",

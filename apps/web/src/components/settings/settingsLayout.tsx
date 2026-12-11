@@ -634,8 +634,12 @@ export function useSettingsControlLock({
   return {
     reason,
     unavailable,
-    // An environment-wide setting stays resettable; every other lock leaves nothing to write.
-    writable: !unavailable && !deviceReadOnly && managedBy === undefined && managed === undefined,
+    writable:
+      !unavailable &&
+      !environmentWide &&
+      !deviceReadOnly &&
+      managedBy === undefined &&
+      managed === undefined,
     context,
     canWriteSettings,
     isProjectScope,
