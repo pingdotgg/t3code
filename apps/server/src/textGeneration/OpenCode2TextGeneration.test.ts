@@ -142,7 +142,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
   it.effect("names the reason when OpenCode's free usage limit fails the generation", () =>
     Effect.gen(function* () {
       const started = OPENCODE2_TITLE_GENERATION.findIndex(
-        (entry) => entry.label === "session.execution.started",
+        (entry) => "label" in entry && entry.label === "session.execution.started",
       );
       const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
       const server = yield* OpenCode2AdapterV2Testkit.replayServer({
