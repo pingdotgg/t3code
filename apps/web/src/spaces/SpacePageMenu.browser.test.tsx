@@ -7,6 +7,7 @@ import { page as browserPage, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { spaceAskAgentAtom } from "./agent/askAgentState";
+import { spacePageHistoryAtom } from "./history/historyState";
 
 const mocks = vi.hoisted(() => ({
   calls: [] as string[],
@@ -56,7 +57,8 @@ vi.mock(import("@t2code/client-runtime/spaces-markdown"), async (original) => ({
   }) as never,
 }));
 
-vi.mock(import("./pageActions"), () => ({
+vi.mock(import("./pageActions"), async (original) => ({
+  ...(await original()),
   useSpacesFeatures: (() => mocks.features) as never,
   duplicateSpacePage: ((input: { includeSubpages: boolean }) => {
     mocks.calls.push(`duplicate:${input.includeSubpages}`);
@@ -136,6 +138,7 @@ function reset() {
   mocks.copied.mockReset();
   mocks.downloaded.mockReset();
   appAtomRegistry.set(spaceAskAgentAtom, null);
+  appAtomRegistry.set(spacePageHistoryAtom, null);
   mocks.features = { pageDuplicate: true };
   mocks.dirty = false;
   localStorage.removeItem(PAGE_WIDTH_STORAGE_KEY);
@@ -290,6 +293,26 @@ describe("SpacePageMenu", () => {
     await browserPage.getByRole("menuitem", { name: "Ask agent…" }).click();
     await vi.waitFor(() =>
       expect(appAtomRegistry.get(spaceAskAgentAtom)).toEqual({
+        environmentId,
+        pageId: target.pageId,
+      }),
+    );
+  });
+
+  it("offers Version history only where the server keeps it, for row pages too, and opens it for the page", async () => {
+    reset();
+    await using screen = await render(menu());
+    await openMenu();
+    await expect.element(browserPage.getByRole("menuitem", { name: "View trash" })).toBeVisible();
+    expect(labels()).not.toContain("Version history…");
+    await userEvent.keyboard("{Escape}");
+
+    mocks.features = { pageDuplicate: true, pageHistory: true };
+    await screen.rerender(menu({ isRow: true }));
+    await openMenu();
+    await browserPage.getByRole("menuitem", { name: "Version history…" }).click();
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(spacePageHistoryAtom)).toEqual({
         environmentId,
         pageId: target.pageId,
       }),

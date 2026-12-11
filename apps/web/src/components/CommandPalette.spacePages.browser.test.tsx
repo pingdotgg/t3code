@@ -8,6 +8,7 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { spaceAskAgentAtom } from "../spaces/agent/askAgentState";
+import { spacePageHistoryAtom } from "../spaces/history/historyState";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 
 const environmentId = EnvironmentId.make("env");
@@ -92,6 +93,7 @@ function setup() {
   mocks.features = {};
   mocks.openPage = null;
   appAtomRegistry.set(spaceAskAgentAtom, null);
+  appAtomRegistry.set(spacePageHistoryAtom, null);
 }
 
 describe("CommandPalette Spaces pages", () => {
@@ -165,5 +167,31 @@ describe("CommandPalette Spaces pages", () => {
         page.getByRole("option", { name: /Ask agent about this page/ }).elements(),
       ).toHaveLength(0);
     }
+  });
+
+  it("offers Show version history only on a Spaces page of a server that keeps versions", async () => {
+    setup();
+    mocks.openPage = { environmentId, pageId: "p-plan" };
+    {
+      await using _screen = await render(<CommandPalette>{null}</CommandPalette>, {
+        router: "/spaces/env/space1/p-plan",
+      });
+      dispatchCommandPalette({ _tag: "SetOpen", open: true });
+      await expect.element(page.getByRole("option", { name: /Show comments/ })).toBeVisible();
+      expect(page.getByRole("option", { name: /Show version history/ }).elements()).toHaveLength(0);
+    }
+    useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+    mocks.features = { pageHistory: true };
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>, {
+      router: "/spaces/env/space1/p-plan",
+    });
+    dispatchCommandPalette({ _tag: "SetOpen", open: true });
+    await page.getByRole("option", { name: /Show version history/ }).click();
+    await vi.waitFor(() =>
+      expect(appAtomRegistry.get(spacePageHistoryAtom)).toEqual({
+        environmentId,
+        pageId: "p-plan",
+      }),
+    );
   });
 });

@@ -17,6 +17,7 @@ import { useEnvironment } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { spacesEnvironment } from "../state/spaces";
 import { randomUUID } from "../lib/utils";
+import { spaceDocuments } from "./sessionRuntime";
 
 type SpacesFeatures = NonNullable<SpaceCapability["features"]>;
 const NO_FEATURES: SpacesFeatures = {};
@@ -25,6 +26,30 @@ const NO_FEATURES: SpacesFeatures = {};
 export function useSpacesFeatures(environmentId: EnvironmentId | null): SpacesFeatures {
   const capability = useEnvironment(environmentId)?.serverConfig?.environment.capabilities.spaces;
   return capability?.version === 2 ? (capability.features ?? NO_FEATURES) : NO_FEATURES;
+}
+
+/**
+ * Sends edits still waiting on the autosave, so a copy, export or restore reads the saved revision.
+ * False when edits are still unsaved afterwards.
+ */
+export async function saveOpenDocument(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+  pageId: SpacePageSummary["id"],
+): Promise<boolean> {
+  try {
+    const document = spaceDocuments(registry).open({ environmentId, pageId });
+    try {
+      const controller = await document.ready;
+      if (controller.session.getSnapshot().dirty) await controller.save();
+      const state = controller.session.getSnapshot();
+      return !state.dirty && !state.pending;
+    } finally {
+      document.release();
+    }
+  } catch {
+    return false;
+  }
 }
 
 const failure = (cause: Cause.Cause<unknown>) => {

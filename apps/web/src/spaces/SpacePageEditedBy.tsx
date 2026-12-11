@@ -1,21 +1,19 @@
-import { useGT, useMessages, T, Var } from "gt-react";
+import { useGT, T, Var } from "gt-react";
 import { Link } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t2code/client-runtime/environment";
-import { spaceActorLabel, spaceLatestEdit } from "@t2code/client-runtime/spaces";
-import { resolveProviderInstanceDisplayName } from "@t2code/client-runtime/state/provider-instance-display";
+import { spaceLatestEdit } from "@t2code/client-runtime/spaces";
 import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceActor, SpacePageSummary } from "@t2code/contracts/spaces";
 
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
-import { useThreadShell } from "~/state/entities";
-import { useEnvironmentProviders } from "~/state/environments";
 import { useEnvironmentQueryData } from "~/state/query";
 import { spacesEnvironment } from "~/state/spaces";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import type { useSpacePageActivity } from "./agent/agentActivity";
 import { useSpacesFeatures } from "./pageActions";
+import { openSpacePageHistory } from "./history/historyState";
+import { useSpaceAgentActor } from "./history/useSpaceActorName";
 
 /** "2m ago", or the raw timestamp when it cannot be read. */
 export function useRelativeText(isoDate: string): string {
@@ -31,23 +29,8 @@ function EditedByAgent({
   readonly environmentId: EnvironmentId;
   readonly actor: Extract<SpaceActor, { kind: "agent" }>;
 }) {
-  const resolve = useMessages();
-  const providers = useEnvironmentProviders();
-  const threadRef =
-    actor.threadId === undefined ? null : scopeThreadRef(environmentId, actor.threadId);
-  const shell = useThreadShell(threadRef);
-  const instanceId = shell
-    ? (shell.runtime?.providerInstanceId ?? shell.modelSelection.instanceId)
-    : null;
-  const provider = instanceId
-    ? providers.get(environmentId)?.find((entry) => entry.instanceId === instanceId)
-    : undefined;
-  const name = spaceActorLabel(
-    actor,
-    { providerName: provider ? resolveProviderInstanceDisplayName(provider) : undefined },
-    resolve,
-  );
-  if (threadRef === null || shell === null) return name;
+  const { name, threadRef } = useSpaceAgentActor(environmentId, actor);
+  if (threadRef === null) return name;
   return (
     <Link
       to="/$environmentId/$threadId"
@@ -68,7 +51,8 @@ export function SpacePageEditedBy({
   readonly page: Pick<SpacePageSummary, "id" | "updatedAt">;
 }) {
   const gt = useGT();
-  const enabled = useSpacesFeatures(environmentId).revisionActors === true;
+  const features = useSpacesFeatures(environmentId);
+  const enabled = features.revisionActors === true;
   const result = useEnvironmentQueryData(
     enabled
       ? spacesEnvironment.pageRevisions({
@@ -101,7 +85,18 @@ export function SpacePageEditedBy({
             {" · "}
           </>
         )}
-        {when}
+        {features.pageHistory === true ? (
+          <button
+            type="button"
+            aria-label={gt`Version history`}
+            className="underline-offset-2 hover:text-foreground hover:underline"
+            onClick={() => openSpacePageHistory({ environmentId, pageId: page.id })}
+          >
+            {when}
+          </button>
+        ) : (
+          when
+        )}
       </TooltipTrigger>
       <TooltipPopup side="bottom">{new Date(page.updatedAt).toLocaleString()}</TooltipPopup>
     </Tooltip>

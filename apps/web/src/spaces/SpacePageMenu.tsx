@@ -1,7 +1,6 @@
 import { useGT, T } from "gt-react";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useState, type RefObject } from "react";
-import type { AtomRegistry } from "effect/reactivity";
 import {
   ArrowUpRightIcon,
   ClipboardCopyIcon,
@@ -11,6 +10,7 @@ import {
   FileDownIcon,
   FilePlusIcon,
   FolderInputIcon,
+  HistoryIcon,
   LayoutTemplateIcon,
   LinkIcon,
   PanelRightIcon,
@@ -22,7 +22,6 @@ import {
 } from "lucide-react";
 import { Link, useRouter } from "@tanstack/react-router";
 import type { SpacePageNavigationTarget } from "@t2code/client-runtime/spaces";
-import type { EnvironmentId } from "@t2code/contracts";
 import type { SpaceId, SpacePageSummary } from "@t2code/contracts/spaces";
 import { spacesEnvironment } from "../state/spaces";
 import { Button } from "../components/ui/button";
@@ -40,34 +39,20 @@ import { useMainAppThreadRef, useNavigateToMainApp } from "../components/sidebar
 import { useRightPanelStore } from "../rightPanelStore";
 import { openSpaceAskAgent } from "./agent/askAgentState";
 import { copySpacePageMarkdown, exportSpacePageMarkdown } from "./agent/pageMarkdown";
-import { duplicateSpacePage, setSpacePageTemplate, useSpacesFeatures } from "./pageActions";
+import {
+  duplicateSpacePage,
+  saveOpenDocument,
+  setSpacePageTemplate,
+  useSpacesFeatures,
+} from "./pageActions";
+import { openSpacePageHistory } from "./history/historyState";
 import { usePageFullWidth } from "./pageWidth";
 import type { SpaceSavedHistoryHandle } from "./savedHistory";
-import { spaceDocuments } from "./sessionRuntime";
 import { openSpacePageShareDialog } from "./spacePageShareDialogState";
 import type { SpaceRecoveryHandle } from "./SpaceRecoveryControls";
 import type { SpaceStructureHandle } from "./SpaceStructureControls";
 
 const NO_HISTORY = { undo: false, redo: false };
-
-// Duplicating, copying and exporting read the saved revision, so edits still waiting on the autosave go out first.
-async function saveOpenDocument(
-  registry: AtomRegistry.AtomRegistry,
-  environmentId: EnvironmentId,
-  pageId: SpacePageSummary["id"],
-) {
-  try {
-    const document = spaceDocuments(registry).open({ environmentId, pageId });
-    try {
-      const controller = await document.ready;
-      if (controller.session.getSnapshot().dirty) await controller.save();
-    } finally {
-      document.release();
-    }
-  } catch {
-    // The editor already reports a failed save; the copy then holds the last saved revision.
-  }
-}
 
 interface SpacePageMenuProps {
   readonly target: SpacePageNavigationTarget;
@@ -244,6 +229,16 @@ export function SpacePageMenu({
           <Redo2Icon />
           <T>Redo saved change</T>
         </MenuItem>
+        {features.pageHistory === true ? (
+          <MenuItem
+            onClick={() =>
+              afterSave(() => openSpacePageHistory({ environmentId, pageId: page.id }))
+            }
+          >
+            <HistoryIcon />
+            <T>Version history…</T>
+          </MenuItem>
+        ) : null}
         {openBeside || openFull ? <MenuSeparator /> : null}
         {openBeside ? (
           <MenuItem

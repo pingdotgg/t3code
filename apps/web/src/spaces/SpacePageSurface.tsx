@@ -37,6 +37,7 @@ import { SpaceTitleSkeleton } from "./SpaceSkeletons";
 import { SpacePageMenu } from "./SpacePageMenu";
 import { SpacePageAgentChanges, SpacePageEditedBy } from "./SpacePageEditedBy";
 import { SpacePageSessions } from "./SpacePageSessions";
+import { SpacePageBacklinks } from "./SpacePageBacklinks";
 import { useSpacePageActivity } from "./agent/agentActivity";
 import { usePageFullWidth } from "./pageWidth";
 import type { SpaceSavedHistoryHandle } from "./savedHistory";
@@ -517,6 +518,13 @@ function SpacePageMetadata({
           </Suspense>
         ) : null}
         <div className="mt-4">{children}</div>
+        <SpacePageBacklinks
+          key={page.id}
+          environmentId={target.environmentId}
+          pageId={page.id}
+          spaceId={page.spaceId}
+          onOpenPage={onOpenPage}
+        />
       </PageColumn>
     </>
   );

@@ -984,6 +984,11 @@
   "4e079d711b826b58": "Esa solicitud es demasiado larga o no es válida.",
   "8a86013386cd239a": "Este servidor no puede consultar a los agentes sobre páginas.",
   "cdb305d7c5065a39": "Hilo",
+  "8d2344a8b79aa342": "The page changed. Open the version again.",
+  "f13b4d0bee94cf33": "This version changes too many blocks to restore at once.",
+  "5e5dd86db81018e9": "This version is no longer kept.",
+  "e750e547631247ca": "Restore the page from Trash first.",
+  "7e5b1676143fc823": "Couldn't restore this version.",
   "52d048efb5f567be": "La página cambió durante la exportación. Inténtalo de nuevo.",
   "f50a4b33ee56224c": [
     "Se guardaron ",
@@ -1208,6 +1213,8 @@
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
   "9333b0820a073585": "Este servidor no puede añadir bloques a una página.",
+  "29249c826bf7876d": "This server can't restore earlier versions.",
+  "53c958e6c3ac14b7": "This server can't preview bookmarks.",
   "0b98a0ffafeee75e": "This server does not support form links.",
   "1f18ce565b54190e": [
     [
