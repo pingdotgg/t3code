@@ -68,6 +68,7 @@ import {
   ArrowUpLeft,
   CircleAlert,
   ChevronDown,
+  MessageSquare,
   PanelBottom,
   PanelRight,
   SquareMenu,
@@ -270,6 +271,7 @@ import {
   badgeClass,
   Button,
   ConfirmDialog,
+  Empty,
   Input,
   LucideIcon,
   Menu,
@@ -4132,11 +4134,14 @@ const ThreadViewBase = Html.component({
                                         .key("sync-status")
                                         .class("pointer-events-none absolute inset-x-0 top-0")
                                         .children(syncStatus),
-                                      h.p
-                                        .class("text-sm text-muted-foreground")
-                                        .children(
-                                          m(msg("Send a message to start the conversation.")),
+                                      Empty(h, {
+                                        size: "compact",
+                                        icon: LucideIcon(h, MessageSquare, { size: 18 }),
+                                        title: m(msg("No messages yet")),
+                                        description: m(
+                                          msg("Send a message to start the conversation."),
                                         ),
+                                      }),
                                     )
                                 : WorkspaceRevision(h, {
                                     key: "timeline-workspace",
