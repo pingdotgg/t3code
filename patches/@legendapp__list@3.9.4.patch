@@ -1,8 +1,8 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f6598f230 100644
+index af10db77da05c2d83874c90ab512332a165d2636..d3e655979c9419c7037ba3b267edf864d1c67202 100644
 --- a/react-native.js
 +++ b/react-native.js
-@@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1363,7 +1363,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -12,7 +12,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8288,7 +8289,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8553,7 +8554,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -22,13 +22,13 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
        elementAtIndex: (index) => {
-         var _a3;
-         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6002863e6 100644
+index f662b799069ad5c63efc3ffb6a1bdd04034b157a..590292ee305f2e341308f87677356a13cd46fb12 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
-@@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1342,7 +1342,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -38,7 +38,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8267,7 +8268,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8532,7 +8533,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -48,13 +48,13 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
        elementAtIndex: (index) => {
-         var _a3;
-         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react-native.web.js b/react-native.web.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
+index 4089a9c08b4acffb1093837fcecfa68e37b5e129..5aa88784c75c7d8b01c819031591735daf37bb93 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
-@@ -9024,7 +9024,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9283,7 +9283,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -64,13 +64,13 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
        elementAtIndex: (index) => {
-         var _a3;
-         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196adb3ba5c0 100644
+index ec2bd5d89ead3dd78fecd2d228a163bdb952f248..f7c12d3b2bb4796257a60a8ddf0993c06b276571 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
-@@ -9003,7 +9003,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9262,7 +9262,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -80,13 +80,13 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
        elementAtIndex: (index) => {
-         var _a3;
-         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+index 4089a9c08b4acffb1093837fcecfa68e37b5e129..90c278a650c6558239356b758a5c0af4bf728e12 100644
 --- a/react.js
 +++ b/react.js
-@@ -6415,7 +6415,8 @@ function useOnLayoutSync({
+@@ -6525,7 +6525,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -96,16 +96,16 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = React3.useCallback(
-@@ -6448,7 +6449,7 @@ function useOnLayoutSync({
+@@ -6558,7 +6559,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
 -    return createResizeObserver(element, (entry) => {
 +    const disconnectResizeObserver = createResizeObserver(element, (entry) => {
-       var _a4, _b2, _c;
+       var _a5, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6466,7 +6467,30 @@ function useOnLayoutSync({
+@@ -6576,7 +6577,30 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -137,7 +137,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7842,10 +7866,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7965,10 +7989,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -150,7 +150,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    return /* @__PURE__ */ React3__namespace.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7922,6 +7946,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8045,6 +8069,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -166,8 +166,8 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
 +  };
    const updateFooterSize = React3.useCallback(
      (size, afterSizeUpdate) => {
-       var _a4;
-@@ -7976,7 +8010,7 @@ var ListComponent = typedMemo(function ListComponent2({
+       var _a5;
+@@ -8099,7 +8133,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -176,7 +176,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3__namespace.createElement(
-@@ -8000,7 +8034,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8123,7 +8157,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -184,8 +184,8 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
 +    ListHeaderComponent && /* @__PURE__ */ React3__namespace.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3__namespace.createElement(AlignItemsAtEndSpacer, { horizontal }),
-     (renderRows || extentFooter) && /* @__PURE__ */ React3__namespace.createElement(
-@@ -8909,7 +8943,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+     (!ListEmptyComponent ) && /* @__PURE__ */ React3__namespace.createElement(
+@@ -9168,7 +9202,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -199,7 +199,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9024,7 +9063,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9283,7 +9322,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -209,13 +209,13 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
        elementAtIndex: (index) => {
-         var _a3;
-         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+index ec2bd5d89ead3dd78fecd2d228a163bdb952f248..c027dc04891ac00ede85175024490b7ac49fb184 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -6394,7 +6394,8 @@ function useOnLayoutSync({
+@@ -6504,7 +6504,8 @@ function useOnLayoutSync({
    onLayoutProp,
    onLayoutChange,
    webLayoutResync,
@@ -225,16 +225,16 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
  }, deps) {
    const callbacks = useLatestRef({ onLayoutChange, onLayoutProp, webLayoutResync });
    const onExternalLayout = useCallback(
-@@ -6427,7 +6428,7 @@ function useOnLayoutSync({
+@@ -6537,7 +6538,7 @@ function useOnLayoutSync({
        emit(toLayout(rect), true);
        prevRect = rect;
      }
 -    return createResizeObserver(element, (entry) => {
 +    const disconnectResizeObserver = createResizeObserver(element, (entry) => {
-       var _a4, _b2, _c;
+       var _a5, _b2, _c;
        const target = entry.target instanceof HTMLElement ? entry.target : void 0;
        const borderBoxSize = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
-@@ -6445,7 +6446,30 @@ function useOnLayoutSync({
+@@ -6555,7 +6556,30 @@ function useOnLayoutSync({
          emit(toLayout(rectObserved), false);
        }
      });
@@ -266,7 +266,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return webExternalScroll ? { onLayout: onExternalLayout } : {};
  }
  function toLayout(rect) {
-@@ -7821,10 +7845,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
+@@ -7944,10 +7968,10 @@ function useStableRenderComponent(renderComponent, mapProps) {
      [mapPropsRef, renderComponentRef]
    );
  }
@@ -279,7 +279,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    return /* @__PURE__ */ React3.createElement("div", { ...rest, ref }, children);
  };
  var subscribeScreenReader = () => () => {
-@@ -7901,6 +7925,16 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8024,6 +8048,16 @@ var ListComponent = typedMemo(function ListComponent2({
    );
    const ScrollComponent = renderScrollComponent ? CustomScrollComponent : ListComponentScrollView;
    const SnapOrScroll = snapToIndices ? SnapWrapper : ScrollComponent;
@@ -295,8 +295,8 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
 +  };
    const updateFooterSize = useCallback(
      (size, afterSizeUpdate) => {
-       var _a4;
-@@ -7955,7 +7989,7 @@ var ListComponent = typedMemo(function ListComponent2({
+       var _a5;
+@@ -8078,7 +8112,7 @@ var ListComponent = typedMemo(function ListComponent2({
      },
      [horizontal, onLayoutFooter, updateFooterSize]
    );
@@ -305,7 +305,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
    const renderRows = canRender && !ListEmptyComponent;
    const extentFooter = void 0;
    return /* @__PURE__ */ React3.createElement(
-@@ -7979,7 +8013,7 @@ var ListComponent = typedMemo(function ListComponent2({
+@@ -8102,7 +8136,7 @@ var ListComponent = typedMemo(function ListComponent2({
        style: autoOtherAxisStyle ? [autoOtherAxisStyle, style] : style
      },
      Platform.OS !== "web",
@@ -313,8 +313,8 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
 +    ListHeaderComponent && /* @__PURE__ */ React3.createElement(LayoutView, { measureRef: measureHeaderRef, onLayoutChange: onLayoutHeader, style: ListHeaderComponentStyle }, getComponent(ListHeaderComponent)),
      ListEmptyComponent && getComponent(ListEmptyComponent),
      shouldRenderAlignItemsAtEndSpacer && /* @__PURE__ */ React3.createElement(AlignItemsAtEndSpacer, { horizontal }),
-     (renderRows || extentFooter) && /* @__PURE__ */ React3.createElement(
-@@ -8888,7 +8922,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+     (!ListEmptyComponent ) && /* @__PURE__ */ React3.createElement(
+@@ -9147,7 +9181,12 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
          runScrollRequest(
            pendingScroll.token,
            state.pendingScrollResolve,
@@ -328,7 +328,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
            () => isScrollToIndexReady(state.props.data.length - 1, true)
          );
        }
-@@ -9003,7 +9042,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -9262,7 +9301,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -338,5 +338,5 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
 +        return Math.max(0, getContentSize(ctx) - getObservedScrollOffset(ctx) - state.scrollLength);
 +      },
        elementAtIndex: (index) => {
-         var _a3;
-         return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+         var _a4;
+         return (_a4 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a4.current;
