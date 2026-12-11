@@ -57,6 +57,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  outgoing?: Outgoing<P, E, R>,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -79,6 +80,15 @@ let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
 
+/** What `outgoing` returns for a call it answers here, with its `environmentId`, instead of sending it. */
+export const answerHere: unique symbol = Symbol("McpToolAccess.answerHere");
+
+/** What a call bound for a linked environment sends there instead, such as without a field only this side reads. */
+type Outgoing<P, E, R> = (params: P) => Effect.Effect<object | typeof answerHere, E, R>;
+let outgoingOf: <Handler>(
+  declaration: Declaration<Handler>,
+) => Outgoing<never, unknown, unknown> | undefined;
+
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
 interface CheckedHandler extends Struct.Lambda {
@@ -96,28 +106,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #outgoing: Outgoing<never, unknown, unknown> | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    outgoing: Outgoing<never, unknown, unknown> | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#outgoing = outgoing;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, outgoing) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        outgoing as Outgoing<never, unknown, unknown> | undefined,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    outgoingOf = (declaration) => declaration.#outgoing;
   }
 }
 
@@ -341,15 +356,19 @@ export const either = <P, A, E, R, A2, E2, R2>(
 /**
  * `declaration`, whose result from a linked environment then goes through
  * `forwarded` here, for what this environment records about the call.
+ * `outgoing`, when given, is what goes there in place of the call's parameters, or
+ * `answerHere` for a call the handler here answers with its `environmentId`.
  */
-export const afterForwarding = <P, A, E, R, E2, R2>(
+export const afterForwarding = <P, A, E, R, E2, R2, E3 = never, R3 = never>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   forwarded: Forwarded<P, A, E2, R2>,
+  outgoing?: Outgoing<P, E3, R3>,
 ) =>
   declare(
-    checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
+    checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2 | E3, R | R2 | R3>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
     forwarded,
+    outgoing,
   );
 
 const fullAccessRequired =
@@ -477,6 +496,9 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const forwarded = forwardedOf(declaration) as
       | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
       | undefined;
+    const outgoing = outgoingOf(declaration) as
+      | Outgoing<object, Tool.Failure<Tools[keyof Tools]>, never>
+      | undefined;
     if (remote === undefined)
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
@@ -489,11 +511,13 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        const sent = outgoing === undefined ? params : yield* outgoing(params);
+        if (sent === answerHere) return yield* here({ ...params, environmentId });
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
         const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
+          ...sent,
           environmentId,
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);

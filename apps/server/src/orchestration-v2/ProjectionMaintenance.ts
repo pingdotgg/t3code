@@ -167,6 +167,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               -- Codex usage history reads the selection a run attempt started with.
               WHEN event.event_type = 'run.updated'
                 AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
+              -- A completion watch made before an archive ends there, even after an unarchive;
+              -- see mcp/ThreadCompletionWatches.ts. Pruned once the watch is delivered or gone.
+              WHEN event.event_type = 'thread.archived' AND EXISTS (
+                SELECT 1 FROM thread_completion_watches AS watch
+                WHERE watch.caller_thread_id = event.stream_id
+                  AND watch.delivered_at IS NULL
+                  AND watch.caller_sequence < event.sequence
+              ) THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
               WHEN event.sequence = (
                 SELECT MAX(newer.sequence) FROM orchestration_events AS newer

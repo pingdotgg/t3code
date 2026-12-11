@@ -228,6 +228,11 @@ export interface OrchestratorMcpServiceShape {
   readonly createThreads: (
     scope: McpInvocationScope,
     input: OrchestratorMcpCreateThreadsInput,
+    /** Runs on each thread as it is created, before the next one. */
+    afterEach?: (
+      created: OrchestratorMcpCreatedThread,
+      index: number,
+    ) => Effect.Effect<OrchestratorMcpCreatedThread, OrchestratorMcpFailure>,
   ) => Effect.Effect<OrchestratorMcpCreateThreadsResult, OrchestratorMcpFailure>;
   readonly scheduleTask: (
     scope: McpInvocationScope,
@@ -262,10 +267,14 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
   ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
+  /** `taskId`: the caller's own task carrying the run, kept from the agent by `finishWait`. */
   readonly waitForThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadWaitInput,
-  ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<
+    OrchestratorMcpThreadWaitResult & { readonly taskId?: NodeId | undefined },
+    OrchestratorMcpFailure
+  >;
   readonly interruptThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadInterruptInput,
@@ -3564,7 +3573,7 @@ const make = Effect.gen(function* () {
       };
     }),
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
-      function* (callerScope, input) {
+      function* (callerScope, input, afterEach) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
@@ -3733,8 +3742,13 @@ const make = Effect.gen(function* () {
                     ),
                   );
               }
-              const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              const run = projection.runs.at(-1);
+              // A retry names the run its prompt started, even one a steer restarted since.
+              const projection = yield* loadThreadRecords(
+                threadId,
+                ["runs"],
+                initialMessage && { runForMessageId: initialMessage.messageId },
+              );
+              const run = initialMessage === undefined ? undefined : projection.runs[0];
               yield* threadManagement
                 .dispatch({
                   type: "thread.created.record",
@@ -3767,7 +3781,7 @@ const make = Effect.gen(function* () {
                   scope.thread.threadId,
                   (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
                 );
-              return {
+              const thread = {
                 threadId,
                 link: formatThreadLink(
                   { environmentId: scope.environmentId, threadId },
@@ -3781,6 +3795,7 @@ const make = Effect.gen(function* () {
                 providerInstanceId: resolvedModelSelection.instanceId,
                 model: resolvedModelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;
+              return afterEach === undefined ? thread : yield* afterEach(thread, index);
             }),
           { concurrency: 1 },
         );
@@ -4097,7 +4112,6 @@ const make = Effect.gen(function* () {
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
       const ownedTask =
         result.timedOut &&
-        status !== "waiting" &&
         parent !== undefined &&
         taskId !== undefined &&
         (yield* loadTasks(parent.thread.id, [taskId])).some(
@@ -4110,13 +4124,15 @@ const make = Effect.gen(function* () {
             (result.run?.delegatedTaskId !== undefined || task.result === null),
         );
       // A child waiting on a question or approval needs an answer, not a wake.
-      const childRequests = ownedTask
-        ? (yield* threadManagement
-            .getThreadRecords(input.threadId, ["runtimeRequests"])
-            .pipe(Effect.mapError(threadManagementFailure))).runtimeRequests
-        : [];
+      const childRequests =
+        ownedTask && status !== "waiting"
+          ? (yield* threadManagement
+              .getThreadRecords(input.threadId, ["runtimeRequests"])
+              .pipe(Effect.mapError(threadManagementFailure))).runtimeRequests
+          : [];
       const wakesCaller =
         ownedTask &&
+        status !== "waiting" &&
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
@@ -4126,13 +4142,14 @@ const make = Effect.gen(function* () {
         status,
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
+        ...(ownedTask ? { taskId } : {}),
         ...(result.resultRun === undefined
           ? {}
           : {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
-      } satisfies OrchestratorMcpThreadWaitResult;
+      } satisfies OrchestratorMcpThreadWaitResult & { readonly taskId?: NodeId | undefined };
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);

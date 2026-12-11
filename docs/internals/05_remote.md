@@ -41,6 +41,11 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
+- **The calling side holds follow-up state.** A remote task's follower
+  ([`RemoteDelegation`](../../apps/server/src/peer/RemoteDelegation.ts)) and a `notifyOnCompletion`
+  watch ([`ThreadCompletionWatches`](../../apps/server/src/mcp/ThreadCompletionWatches.ts)) live in
+  the caller's environment and only read the target over the link. The flag never crosses the link,
+  so the target needs no matching version and a watch cannot own or stop it.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.

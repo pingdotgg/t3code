@@ -175,6 +175,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import {
   isBufferedProviderNotification,
+  isCompletionWatchNotice,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -8002,6 +8003,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.usageLimitContinuationOfRunId,
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
+      command.unlessStoppedSince?.runId,
       ...(command.dispatchMode.type === "steer_active" ||
       command.dispatchMode.type === "restart_active"
         ? [command.dispatchMode.targetRunId]
@@ -8037,6 +8039,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.deletedAt !== null ||
         (yield* stopReachedRun(command, command.threadId, source.id))
       ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
+      }
+    }
+    // Checked under the thread's lock, so a Stop that lands while the notice is composed still wins.
+    if (command.unlessStoppedSince !== undefined) {
+      const guard = command.unlessStoppedSince;
+      const since = projection.runs.find((run) => run.id === guard.runId);
+      const stopped =
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        (yield* archivedSince(command, command.threadId, guard.sequence)) ||
+        (yield* Effect.forEach(
+          projection.runs.filter((run) => run.ordinal >= (since?.ordinal ?? 0)),
+          (run) => stopReachedRun(command, command.threadId, run.id),
+        )).includes(true);
+      if (stopped) {
         yield* emit(
           events,
           command,
@@ -8834,6 +8861,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // Queued, a completion watch notice could no longer be cancelled. Its sender retries under the
+    // same command id once the thread is idle.
+    if (shouldQueue && isCompletionWatchNotice(command)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is busy: a completion notice waits for its turn to end.`,
+      });
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -14800,6 +14836,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runId: RunId,
   ) => projectionStore.hasRunInterruptRequest(threadId, runId).pipe(mapDispatchError(command));
 
+  /** Whether the thread was archived after `afterSequence`, even if unarchived since. */
+  const archivedSince = (
+    command: OrchestrationV2ServerCommand,
+    threadId: ThreadId,
+    afterSequence: number,
+  ) =>
+    eventSink.latestSequence({ threadId }).pipe(
+      Effect.flatMap((throughSequence) =>
+        eventSink
+          .stream({ threadId, afterSequence, throughSequence, eventType: "thread.archived" })
+          .pipe(Stream.runHead),
+      ),
+      Effect.map(Option.isSome),
+      mapDispatchError(command),
+    );
+
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
@@ -18381,12 +18433,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes or an open question the user can change; a recorded rejection
-          // would block the retry.
+          // Refusals depend on modes or an open question the user can change, and a completion
+          // watch notice retries under its command id until it lands: a recorded rejection would
+          // block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            (command.type === "message.dispatch" && isCompletionWatchNotice(command))
           ) {
             return yield* cause;
           }

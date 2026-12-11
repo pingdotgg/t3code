@@ -12,6 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as Watches from "../../ThreadCompletionWatches.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const groupsHidden = Effect.map(
@@ -159,7 +160,18 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.createThreads(scope, input);
+      const watched = input.threads.filter((thread) => thread.notifyOnCompletion === true);
+      if (watched.length > 0) {
+        yield* Watches.refuseUnwatchable({
+          startsWork: watched.every((thread) => thread.prompt !== undefined),
+        });
+      }
+      // Each thread is watched as it starts, so one that fails later leaves the others watched.
+      return yield* service.createThreads(scope, input, (thread, index) =>
+        Watches.watchStarted(input.threads[index]?.notifyOnCompletion, undefined, thread).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        ),
+      );
     }),
   ),
   t3_thread_list: McpToolAccess.afterForwarding(
@@ -204,7 +216,11 @@ const handlers = {
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.sendToThread(scope, input);
+          if (input.notifyOnCompletion === true) {
+            yield* Watches.refuseUnwatchable({ startsWork: true, threadId: input.threadId });
+          }
+          const sent = yield* service.sendToThread(scope, Watches.withoutNotify(input));
+          return yield* Watches.watchStarted(input.notifyOnCompletion, undefined, sent);
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.
@@ -212,15 +228,21 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
-        return yield* remote.followUp(scope, environmentId, input, sent);
+        const followed = yield* remote.followUp(scope, environmentId, input, sent);
+        return yield* Watches.watchStarted(input.notifyOnCompletion, environmentId, followed);
       }),
+    Watches.leaveNotifyHere(),
   ),
-  t3_thread_wait: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.waitForThread(scope, input);
-    }),
+  t3_thread_wait: McpToolAccess.afterForwarding(
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* Watches.waitHere(input, (shaped) => service.waitForThread(scope, shaped));
+      }),
+    ),
+    (input, environmentId, now) => Watches.finishWait(input, environmentId, now),
+    Watches.waitOutgoing,
   ),
   t3_thread_handoff: McpToolAccess.writesThreads(
     () => [],
