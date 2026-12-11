@@ -1044,6 +1044,39 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("counts the agent's approvals and change requests on a watched PR", () =>
+    Effect.gen(function* () {
+      const watch = {
+        startedAt: "2026-08-20T00:00:00.000Z",
+        headSha: "abc123",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: "2026-08-20T00:00:00.000Z",
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const review = (watched: boolean, verdict: "comment" | "request-changes") =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            thread: {
+              ...branchThread,
+              pullRequests: [makeLink(42, watched ? { watch } : {})],
+            },
+            pullRequests: { submitReview: () => Effect.void },
+          });
+          yield* harness.call("pull_request_review", { verdict, body: "Two things." });
+          return yield* Ref.get(harness.commands);
+        });
+      expect(yield* review(true, "request-changes")).toMatchObject([
+        { type: "thread.pull-request-watch.agent-verdict", threadId: THREAD_ID, number: 42 },
+      ]);
+      expect(yield* review(true, "comment")).toEqual([]);
+      expect(yield* review(false, "request-changes")).toEqual([]);
+    }),
+  );
+
   it.effect("opens a PR from the thread's worktree and links it even if dismissed", () =>
     Effect.gen(function* () {
       const opened: Array<{

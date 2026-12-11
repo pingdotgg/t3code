@@ -724,6 +724,26 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, botAuthored, comments).changes, []);
   });
 
+  it("skips the verdicts the agent submitted itself, oldest first", () => {
+    const verdict = (id: string, reviewState: string, createdAt: string): PullRequestComment => ({
+      ...remark("agent-user", createdAt, ""),
+      id,
+      kind: "review",
+      path: null,
+      reviewState,
+    });
+    const agents = verdict("agents", "CHANGES_REQUESTED", "2026-10-02T12:05:00Z");
+    const persons = verdict("persons", "APPROVED", "2026-10-02T12:06:00Z");
+    const botAuthored = detail({ author: { login: "bot-user", name: null, avatarUrl: null } });
+    const report = evaluatePullRequestWatch(watch({ agentVerdicts: 1 }), botAuthored, [agents]);
+    assert.deepEqual(report.changes, []);
+    assert.equal(report.next.agentVerdictsSeen, 1);
+    assert.deepEqual(
+      evaluatePullRequestWatch(report.next, botAuthored, [agents, persons]).changes,
+      [{ kind: "remarks", remarks: [persons] }],
+    );
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),

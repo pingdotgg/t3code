@@ -4296,6 +4296,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     projectId: ProjectId,
   }),
+  /** The thread's agent submitted an approval or change request on a pull request it watches. */
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request-watch.agent-verdict"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...ThreadPullRequestKey.fields,
+  }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push
    * can start new ones. Applied to the watches as they are then, so no earlier read overwrites them.

@@ -1455,7 +1455,7 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
-        const { target, ref } = yield* locate(input);
+        const { thread, target, ref } = yield* locate(input);
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
           .submitReview({
@@ -1468,6 +1468,29 @@ const make = Effect.gen(function* () {
               : { expectedHeadSha: input.expectedHeadSha }),
           })
           .pipe(Effect.mapError(forgeFailure));
+        // The review is posted as the signed-in account, which the watch otherwise reports when
+        // someone approves from it. The review already happened, so a failed count only logs.
+        if (
+          input.verdict !== "comment" &&
+          threadPullRequestsOf(thread).some(
+            (link) => link.watch !== undefined && threadPullRequestKeysEqual(link, target),
+          )
+        ) {
+          yield* engine
+            .dispatch({
+              type: "thread.pull-request-watch.agent-verdict",
+              commandId: yield* commandId("mcp-pull-request-review", thread.id),
+              threadId: thread.id,
+              host: target.host,
+              repository: target.repository,
+              number: target.number,
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("counting the agent's review on a watch failed", cause),
+              ),
+            );
+        }
         return identityOf(target);
       }),
     ),
