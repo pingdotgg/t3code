@@ -10,10 +10,12 @@ import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
+const EMPTY_LEVELS: ReadonlyArray<number> = [];
 
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
   readonly stop: () => void;
   /** A send tapped while dictating waits for the transcript. */
@@ -57,6 +59,7 @@ export function useDictation(draft: {
   return {
     state,
     isAvailable,
+    levels: isOwner ? global.levels : EMPTY_LEVELS,
     start: () => {
       const captured = draftRef.current;
       if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;

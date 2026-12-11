@@ -161,6 +161,13 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
+const WAVEFORM_BAR_WIDTH = 3;
+const WAVEFORM_BAR_GAP = 2;
+const WAVEFORM_BAR_STEP = WAVEFORM_BAR_WIDTH + WAVEFORM_BAR_GAP;
+const WAVEFORM_BAR_MIN_HEIGHT = 3;
+const WAVEFORM_FALLBACK_BARS = 24;
+const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
+const HIDDEN_EDITOR_STYLE = { opacity: 0 } as const;
 
 type Selection = { readonly start: number; readonly end: number };
 
@@ -293,6 +300,53 @@ function SendButton(props: {
         ) : null
       }
     />
+  );
+}
+
+function Waveform(props: {
+  readonly levels: ReadonlyArray<number>;
+  readonly width: number;
+  readonly top: number;
+  readonly height: number;
+}) {
+  const theme = useTheme();
+  const barCount = Math.min(
+    props.levels.length,
+    props.width > 0
+      ? Math.max(1, Math.floor((props.width + WAVEFORM_BAR_GAP) / WAVEFORM_BAR_STEP))
+      : WAVEFORM_FALLBACK_BARS,
+  );
+  const visibleLevels = props.levels.slice(props.levels.length - barCount);
+  const barStyle = { background: theme.secondary, cornerRadius: WAVEFORM_BAR_WIDTH / 2 };
+  const maxDelta = props.height - WAVEFORM_BAR_MIN_HEIGHT;
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{
+        position: "absolute",
+        top: props.top,
+        left: 0,
+        right: 0,
+        height: props.height,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        overflow: "hidden",
+      }}
+    >
+      {visibleLevels.map((value, index) => (
+        <View
+          // Bars are positional: index is the slot, its height the level shifting through it.
+          // oxlint-disable-next-line react/no-array-index-key
+          key={index}
+          layout={{
+            width: WAVEFORM_BAR_WIDTH,
+            height: WAVEFORM_BAR_MIN_HEIGHT + value * maxDelta,
+          }}
+          style={barStyle}
+        />
+      ))}
+    </View>
   );
 }
 
@@ -487,6 +541,7 @@ export function Composer(props: {
     expanded: false,
     inlineWidth: 0,
   });
+  const [editorWidth, setEditorWidth] = useState(0);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
@@ -631,6 +686,7 @@ export function Composer(props: {
     },
   });
   const phase = dictation.state.phase;
+  const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
   const dictationBusy = phase === "preparing" || transcribing;
@@ -1302,89 +1358,7 @@ export function Composer(props: {
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
               {expanded ? null : attachButton}
-              <ComposerEditor
-                placeholder={
-                  transcribing ? m(msg("Transcribing")) : (offeredPromptSuggestion ?? placeholder)
-                }
-                placeholderHint={
-                  offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
-                }
-                textColor={theme.foreground}
-                placeholderColor={theme.secondary}
-                fontSize={FONT_SIZE}
-                font={uiFonts.regular}
-                lineHeight={LINE_HEIGHT}
-                contentInsetVertical={TEXT_INSET}
-                editable={editable}
-                scrollEnabled={editorScrolls}
-                enterBehavior={composerEnterBehavior}
-                submitTitle={presentation.label}
-                alternateSubmitTitle={
-                  presentation.alternate === null
-                    ? presentation.label
-                    : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
-                }
-                textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
-                maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
-                onAttach={(handle) => {
-                  editor.current = handle;
-                  const text = draftRef.current;
-                  const caret = selection.current?.end ?? text.length;
-                  handle.setDocument(
-                    { text, selectionStart: caret, selectionEnd: caret },
-                    chipsFor(text),
-                  );
-                  return () => {
-                    if (editor.current === handle) editor.current = null;
-                    props.onFocusChange?.(false);
-                  };
-                }}
-                onChange={(state) => {
-                  // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                  if (offeredPromptSuggestion !== null && state.text === " ") {
-                    const end = offeredPromptSuggestion.length;
-                    replaceDraft(offeredPromptSuggestion);
-                    // UIKit places its caret after the typed space once this edit returns.
-                    requestAnimationFrame(() => editor.current?.setSelection(end, end));
-                    return;
-                  }
-                  draftRef.current = state.text;
-                  setDraft(state.text);
-                  setComposerDraftText(composerKey, state.text);
-                  track(state.text, { start: state.selectionStart, end: state.selectionEnd });
-                  editor.current?.setChips(state.text, chipsFor(state.text));
-                }}
-                onSelectionChange={(state) =>
-                  track(state.text, { start: state.selectionStart, end: state.selectionEnd })
-                }
-                onSubmit={(alternate) =>
-                  void send(
-                    alternate && presentation.alternate !== null
-                      ? presentation.alternate
-                      : undefined,
-                  )
-                }
-                onPasteImages={(fileURLs) => {
-                  if (editable) void addPastedImages({ key: composerKey, environmentId, fileURLs });
-                }}
-                onPasteText={(text, state) => void pasteText(text, state)}
-                onChipPress={openChip}
-                onContentSizeChange={(width, height, viewWidth) =>
-                  setTextSize((size) =>
-                    nextComposerTextSize(
-                      size,
-                      { width, height, viewWidth },
-                      draftRef.current || (offeredPromptSuggestion ?? ""),
-                      {
-                        lineHeight: LINE_HEIGHT,
-                        minMeasurableWidth: MIN_MEASURABLE_WIDTH,
-                      },
-                    ),
-                  )
-                }
+              <View
                 layout={{
                   flex: 1,
                   // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
@@ -1396,7 +1370,108 @@ export function Composer(props: {
                   marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
                   marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                 }}
-              />
+              >
+                <ComposerEditor
+                  placeholder={
+                    transcribing ? m(msg("Transcribing")) : (offeredPromptSuggestion ?? placeholder)
+                  }
+                  placeholderHint={
+                    offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
+                  }
+                  textColor={theme.foreground}
+                  placeholderColor={theme.secondary}
+                  fontSize={FONT_SIZE}
+                  font={uiFonts.regular}
+                  lineHeight={LINE_HEIGHT}
+                  contentInsetVertical={TEXT_INSET}
+                  editable={editable}
+                  scrollEnabled={editorScrolls}
+                  enterBehavior={composerEnterBehavior}
+                  submitTitle={presentation.label}
+                  alternateSubmitTitle={
+                    presentation.alternate === null
+                      ? presentation.label
+                      : m(FOLLOW_UP_ACTION_LABEL[presentation.alternate])
+                  }
+                  textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
+                  maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
+                  {...(props.onFocusChange === undefined
+                    ? {}
+                    : { onFocusChange: props.onFocusChange })}
+                  onAttach={(handle) => {
+                    editor.current = handle;
+                    const text = draftRef.current;
+                    const caret = selection.current?.end ?? text.length;
+                    handle.setDocument(
+                      { text, selectionStart: caret, selectionEnd: caret },
+                      chipsFor(text),
+                    );
+                    return () => {
+                      if (editor.current === handle) editor.current = null;
+                      props.onFocusChange?.(false);
+                    };
+                  }}
+                  onChange={(state) => {
+                    // Mobile has no Tab key; a leading space has no other use in an empty draft.
+                    if (offeredPromptSuggestion !== null && state.text === " ") {
+                      const end = offeredPromptSuggestion.length;
+                      replaceDraft(offeredPromptSuggestion);
+                      // UIKit places its caret after the typed space once this edit returns.
+                      requestAnimationFrame(() => editor.current?.setSelection(end, end));
+                      return;
+                    }
+                    draftRef.current = state.text;
+                    setDraft(state.text);
+                    setComposerDraftText(composerKey, state.text);
+                    track(state.text, { start: state.selectionStart, end: state.selectionEnd });
+                    editor.current?.setChips(state.text, chipsFor(state.text));
+                  }}
+                  onSelectionChange={(state) =>
+                    track(state.text, { start: state.selectionStart, end: state.selectionEnd })
+                  }
+                  onSubmit={(alternate) =>
+                    void send(
+                      alternate && presentation.alternate !== null
+                        ? presentation.alternate
+                        : undefined,
+                    )
+                  }
+                  onPasteImages={(fileURLs) => {
+                    if (editable)
+                      void addPastedImages({ key: composerKey, environmentId, fileURLs });
+                  }}
+                  onPasteText={(text, state) => void pasteText(text, state)}
+                  onChipPress={openChip}
+                  onContentSizeChange={(width, height, viewWidth) => {
+                    if (viewWidth > 0) {
+                      setEditorWidth((current) =>
+                        Math.abs(viewWidth - current) > 0.5 ? viewWidth : current,
+                      );
+                    }
+                    setTextSize((size) =>
+                      nextComposerTextSize(
+                        size,
+                        { width, height, viewWidth },
+                        draftRef.current || (offeredPromptSuggestion ?? ""),
+                        {
+                          lineHeight: LINE_HEIGHT,
+                          minMeasurableWidth: MIN_MEASURABLE_WIDTH,
+                        },
+                      ),
+                    );
+                  }}
+                  style={recording ? HIDDEN_EDITOR_STYLE : undefined}
+                  layout={EDITOR_FILL_LAYOUT}
+                />
+                {recording ? (
+                  <Waveform
+                    levels={dictation.levels}
+                    width={editorWidth}
+                    top={TEXT_INSET}
+                    height={LINE_HEIGHT}
+                  />
+                ) : null}
+              </View>
               {expanded ? null : (
                 <>
                   {attachments.length > 0 && keptAttachments.length === 0 ? (
