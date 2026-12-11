@@ -1913,10 +1913,11 @@ it.effect.each([
 
 const idleReleaseAroundRun = (
   start: "compactThread" | "resumeTurn",
-  release: "timeout" | "afterTurn" = "timeout",
+  release: "timeout" | "afterTurn" | "missedChange" = "timeout",
 ) =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const changed = yield* Ref.make(false);
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1977,8 +1978,34 @@ const idleReleaseAroundRun = (
           })
         : runtime.resumeTurn!({ ...run, messageId });
 
-      if (release === "afterTurn") {
-        yield* manager.releaseAfterTurn({ providerSessionId, reason: "manual_shutdown" });
+      const providerTurnId = idAllocator.derive.providerTurn({
+        driver: CODEX_DRIVER,
+        nativeTurnId: `native-turn-${start}`,
+      });
+      if (release !== "timeout") {
+        if (release === "afterTurn") {
+          yield* manager.releaseAfterTurn({ providerSessionId, reason: "manual_shutdown" });
+        } else {
+          yield* Ref.set(changed, true);
+        }
+        const message = {
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          messageId,
+          text: "keep going",
+          attachments: [],
+        };
+        const refused = yield* runtime
+          .startTurn({ ...run, runOrdinal: 2, message })
+          .pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "ProviderAdapterTurnStartError");
+        const other = ThreadId.make("other-thread");
+        const reopen = yield* manager
+          .open({ threadId: other, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.flip);
+        assert.strictEqual(reopen._tag, "ProviderSessionOpenError");
+        const active = Option.getOrThrow(yield* manager.get(providerSessionId));
+        yield* active.steerTurn({ ...run, providerTurnId, message });
       }
       // A running compaction or continuation can go minutes without a provider event.
       yield* TestClock.adjust("2 seconds");
@@ -1990,10 +2017,7 @@ const idleReleaseAroundRun = (
         type: "turn.terminal",
         driver: CODEX_DRIVER,
         providerThreadId: providerThread.id,
-        providerTurnId: idAllocator.derive.providerTurn({
-          driver: CODEX_DRIVER,
-          nativeTurnId: `native-turn-${start}`,
-        }),
+        providerTurnId,
         runOrdinal: 1,
         status: "completed",
         failure: null,
@@ -2003,9 +2027,13 @@ const idleReleaseAroundRun = (
       const delivered = Option.getOrThrow(yield* Fiber.join(terminal));
       assert.strictEqual(delivered.type === "turn.terminal" && delivered.status, "completed");
       // Only an explicit release can close the session before the idle timeout.
-      yield* TestClock.adjust(release === "afterTurn" ? "1 millis" : "2 seconds");
+      yield* TestClock.adjust(release === "timeout" ? "2 seconds" : "1 millis");
       assert.isFalse(yield* manager.isLive(providerSessionId));
-    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, idleTimeoutMs: 1_000, credentialsChanged: Ref.get(changed) }),
+      ),
+    );
   });
 
 it.effect.each([
@@ -2016,8 +2044,9 @@ it.effect.each([
   ({ start }) => idleReleaseAroundRun(start),
 );
 
-it.effect("ProviderSessionManagerV2 releases after the running turn when asked to", () =>
-  idleReleaseAroundRun("resumeTurn", "afterTurn"),
+it.effect.each(["afterTurn", "missedChange"] as const)(
+  "ProviderSessionManagerV2 lets only the running turn finish after a sign-in change (%s)",
+  (release) => idleReleaseAroundRun("resumeTurn", release),
 );
 
 it.effect(
