@@ -337,10 +337,22 @@ function collectMatches(
   return matches;
 }
 
+// Ends a path at the `](` that closes a Markdown label opened before it, which `separated` (the
+// same span of the line with label ends blanked) marks. Brackets opened within the path, as in
+// `foo[bar](baz).ts`, and a `]` no label opened are part of its name.
+function endAtMarkdownLabel(path: string, separated: string): string {
+  let depth = 0;
+  for (const { 0: bracket, index } of path.matchAll(/[[\]]/gu)) {
+    depth += bracket === "[" ? 1 : -1;
+    if (depth < 0 && separated.startsWith("  ", index)) return path.slice(0, index);
+  }
+  return path;
+}
+
 // A folder whose name has a space would end at it, so an unquoted path under the terminal's own
 // folder is read from that folder on. Each match starts where a bare path could and runs to the
 // next space, as other paths do.
-function* spacedFolderCandidates(line: string, folder: string): Generator<LinkCandidate> {
+function* spacedFolderCandidates(line: string, separatedLine: string, folder: string) {
   // Windows tools may print the folder with either separator, as in `C:/My App` for `C:\My App`.
   const separatorsAsEither = folder
     .replace(/[\\/]+$/u, "")
@@ -349,8 +361,10 @@ function* spacedFolderCandidates(line: string, folder: string): Generator<LinkCa
     .join("[\\\\/]");
   for (const { 0: root, index } of line.matchAll(new RegExp(separatorsAsEither, "gu"))) {
     if (/[^\s"'`<>(=:[{*]/u.test(line.charAt(index - 1))) continue;
-    const rest = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(index + root.length))?.[0] ?? "";
-    const after = line.slice(index + root.length + rest.length);
+    const start = index + root.length;
+    const tail = /^(?:[\\/][^\s"'`<>]*)?/u.exec(line.slice(start))?.[0] ?? "";
+    const rest = endAtMarkdownLabel(tail, separatedLine.slice(start, start + tail.length));
+    const after = line.slice(start + rest.length);
     // `/my app2` and `/my app.bak` are other folders; `/my app.` ends a sentence.
     if (rest === "" && !/^(?:$|[\s"'`<>)\]}*]|[:,.;](?:$|\s))/u.test(after)) continue;
     yield { 0: root + rest, index };
@@ -402,7 +416,7 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   ]).filter((match) => !isProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(line, "path", spacedFolderCandidates(line, folder), [
+      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
           ...promptMatches,
           ...urlMatches,
         ])
