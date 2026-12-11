@@ -7,6 +7,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type RunId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -21,7 +22,7 @@ export const delegatedTaskWillWake = (records: {
   readonly thread: Pick<OrchestrationV2AppThread, "archivedAt" | "deletedAt">;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "delegatedCompletion">>;
   readonly subagents: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "origin" | "status" | "runId" | "completionDelivery">
+    Pick<OrchestrationV2Subagent, "id" | "origin" | "status" | "runId" | "completionDelivery">
   >;
 }): boolean =>
   records.thread.archivedAt === null &&
@@ -29,14 +30,22 @@ export const delegatedTaskWillWake = (records: {
   records.subagents.some((task) => {
     const run = records.runs.find((candidate) => candidate.id === task.runId);
     const delivery = task.completionDelivery?.state;
+    if (
+      task.origin !== "app_owned" ||
+      !run ||
+      (run.delegatedCompletion?.disposition ?? "open") !== "open"
+    )
+      return false;
+    if (isOrchestrationV2WorkActive(task.status)) {
+      return delivery !== "acknowledged" && delivery !== "delivered" && delivery !== "disposed";
+    }
+    const inFlight = run.delegatedCompletion?.delivery;
+    // Finalizing this delivery reserves a new wake for terminal siblings still pending.
     return (
-      task.origin === "app_owned" &&
-      isOrchestrationV2WorkActive(task.status) &&
-      run !== undefined &&
-      (run.delegatedCompletion?.disposition ?? "open") === "open" &&
-      delivery !== "acknowledged" &&
-      delivery !== "delivered" &&
-      delivery !== "disposed"
+      task.status !== "idle" &&
+      delivery === "pending" &&
+      inFlight != null &&
+      !inFlight.taskIds.includes(task.id)
     );
   });
 
@@ -79,6 +88,7 @@ function earlierStarts(
 const taskBefore = Effect.fnUntraced(function* (
   before: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  adopters: ReadonlySet<RunId>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
   if (!before.startedAt) return undefined;
@@ -94,7 +104,7 @@ const taskBefore = Effect.fnUntraced(function* (
     );
     for (const { run, start } of batch) {
       const input = inputs.get(run.userMessageId);
-      if (!isWaitControl(input)) return { run, input, until };
+      if (adopters.has(run.id) || !isWaitControl(input)) return { run, input, until };
       until = start.time;
     }
   }
@@ -109,20 +119,19 @@ const legacyMonitorParent = Effect.fnUntraced(function* (
   stamps: ReadonlyArray<MonitorPullRequestStamp>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
-  const prior = (yield* taskBefore(run, runs, store))?.run;
-  if (!prior) return undefined;
+  const adopters = new Set<RunId>();
   for (const stamp of stamps) {
     const link = thread.pullRequests?.find((candidate) =>
       threadPullRequestKeysEqual(candidate, stamp),
     );
-    if (
-      [link?.watch, link?.endedWatch].some(
-        (watch) => watch?.startedAt === stamp.watchStartedAt && watch.adoptedByRunId === prior.id,
-      )
-    )
-      return prior.id;
+    for (const watch of [link?.watch, link?.endedWatch]) {
+      if (watch?.startedAt === stamp.watchStartedAt && watch.adoptedByRunId)
+        adopters.add(watch.adoptedByRunId);
+    }
   }
-  return undefined;
+  if (!adopters.size) return undefined;
+  const prior = (yield* taskBefore(run, runs, adopters, store))?.run;
+  return prior && adopters.has(prior.id) ? prior.id : undefined;
 });
 
 function watchStart(
@@ -142,6 +151,7 @@ const interveningTask = Effect.fnUntraced(function* (
   after: RunStart,
   before: OrchestrationV2Run,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  adopters: ReadonlySet<RunId>,
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getMessagesById">,
 ) {
   const between = earlierStarts(before, runs, after).filter(
@@ -153,6 +163,7 @@ const interveningTask = Effect.fnUntraced(function* (
     between.map(({ run }) => run.userMessageId),
   );
   return between.find(({ run }) => {
+    if (adopters.has(run.id)) return true;
     const input = inputs.get(run.userMessageId);
     if (input?.creationSource === "server" && (input.notification || input.delegatedCompletion))
       return false;
@@ -168,13 +179,18 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
   store: Pick<ProjectionStore.ProjectionStoreV2Shape, "getRunMessage" | "getMessagesById">,
 ) {
   if (!awaited.length) return undefined;
+  const adopters = new Set(
+    awaited.flatMap(({ watch }) => (watch?.adoptedByRunId ? [watch.adoptedByRunId] : [])),
+  );
   let run = latestStartedRun(runs, thread.activeProviderThreadId);
-  let ownerId: OrchestrationV2Run["id"] | undefined;
+  let ownerId: RunId | undefined;
   let before = Infinity;
   while (run?.startedAt) {
+    // A resumed goal can start provider work and explicitly adopt its own watch.
+    if (adopters.has(run.id)) return ownerId ?? run.id;
     let message = yield* store.getRunMessage(thread.id, run.id);
     if (isWaitControl(message)) {
-      const prior = yield* taskBefore(run, runs, store);
+      const prior = yield* taskBefore(run, runs, adopters, store);
       if (!prior?.run.startedAt) return undefined;
       run = prior.run;
       message = prior.input;
@@ -205,7 +221,7 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
       const newest = stamped
         .map((link) => watchStart(link, runs))
         .reduce((a, b) => (compareStarts(a, b) >= 0 ? a : b));
-      if (!(yield* interveningTask(newest, run, runs, store))) return ownerId;
+      if (!(yield* interveningTask(newest, run, runs, adopters, store))) return ownerId;
     }
 
     const monitorParent =
@@ -227,7 +243,7 @@ export const pullRequestWaitRunId = Effect.fnUntraced(function* (
       ordinal: sourceRun.ordinal,
     };
     if (compareStarts(origin, { time: start, ordinal: run.ordinal }) >= 0) return undefined;
-    const parent = (yield* interveningTask(origin, run, runs, store)) ?? sourceRun;
+    const parent = (yield* interveningTask(origin, run, runs, adopters, store)) ?? sourceRun;
     // A waiting parent can lack completedAt. Another run's watch must never
     // be attributed to it merely because the delivery arrived later.
     const parentStart = {

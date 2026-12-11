@@ -6,6 +6,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   EnvironmentId,
   MessageId,
+  NodeId,
+  RunId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -59,7 +61,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { pullRequestWaitRunId } from "./pendingGoalWake.ts";
+import { delegatedTaskWillWake, pullRequestWaitRunId } from "./pendingGoalWake.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -2419,6 +2421,44 @@ it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resu
   }),
 );
 
+it("counts a pending successor delivery without counting the current delivery", () => {
+  const parent = RunId.make("delivery-parent");
+  const current = NodeId.make("current-result");
+  const sibling = NodeId.make("successor-result");
+  const records = {
+    thread: { archivedAt: null, deletedAt: null },
+    runs: [
+      {
+        id: parent,
+        delegatedCompletion: {
+          disposition: "open" as const,
+          nextGeneration: 2,
+          delivery: {
+            generation: 1,
+            messageId: MessageId.make("current-delivery"),
+            taskIds: [current],
+          },
+        },
+      },
+    ],
+  };
+  const task = {
+    id: current,
+    runId: parent,
+    origin: "app_owned" as const,
+    status: "completed" as const,
+    completionDelivery: { state: "claimed" as const, observedByRunId: null },
+  };
+  const pending = {
+    ...task,
+    id: sibling,
+    completionDelivery: { state: "pending" as const, observedByRunId: null },
+  };
+  assert.isFalse(delegatedTaskWillWake({ ...records, subagents: [task] }));
+  assert.isTrue(delegatedTaskWillWake({ ...records, subagents: [task, pending] }));
+  assert.isFalse(delegatedTaskWillWake({ ...records, subagents: [{ ...pending, id: current }] }));
+});
+
 it.effect(
   "ProviderSessionManagerV2 issues MCP credentials before opening and revokes them on close",
   () =>
@@ -2678,6 +2718,24 @@ it.effect(
             text === "/goal clear" ? undefined : runId,
             `wait owner after ${text}`,
           );
+          if (text === "/goal resume") {
+            yield* updateWatch({ ...watch, adoptedByRunId: deliveryId });
+            assert.isTrue(
+              yield* captured!.hasPendingWake!,
+              "the resumed provider is waiting on its own PR",
+            );
+            const resumed = yield* store.getThread(threadId);
+            assert.equal(
+              yield* pullRequestWaitRunId(
+                runs,
+                resumed,
+                resumed.pullRequests?.filter((pr) => pr.watch) ?? [],
+                store,
+              ),
+              deliveryId,
+            );
+            yield* updateWatch({ ...watch, adoptedByRunId: runId });
+          }
         }
         const nextGoalId = idAllocator.derive.run({ threadId, ordinal: 2 });
         const nextGoalMessageId = MessageId.make("replacement-goal");
