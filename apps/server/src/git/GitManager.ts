@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as NodeUtil from "node:util";
 import {
   GitActionProgressEvent,
   GitActionProgressPhase,
@@ -746,7 +747,8 @@ function sanitizeCommitMessage(
 }
 
 function sanitizeProgressText(value: string): string | null {
-  const trimmed = value.trim();
+  // Hooks often colour their output; the progress line shows plain text.
+  const trimmed = NodeUtil.stripVTControlCharacters(value).trim();
   if (trimmed.length === 0) {
     return null;
   }
@@ -791,7 +793,11 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 
   return {
     subject,
-    body: rest.join("\n").trim(),
+    // Drop blank lines around the body, but keep its first line's indentation (indented code).
+    body: rest
+      .join("\n")
+      .replace(/^(?:[ \t]*\n)+/, "")
+      .trimEnd(),
   };
 }
 

@@ -470,6 +470,30 @@ describe("serverSettings helpers", () => {
     expect(Object.keys(removed.secretProviders)).toEqual([work]);
   });
 
+  it("applies a text generator update only while the generator exists", () => {
+    const id = ProviderInstanceId.make("openrouter");
+    const generator = {
+      kind: "openaiCompatible" as const,
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "",
+      enabled: true,
+    };
+    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      textGenerators: { [id]: generator },
+    });
+    const edited = applyServerSettingsPatch(saved, {
+      textGenerators: { [id]: { update: { ...generator, enabled: false } } },
+    });
+    expect(edited.textGenerators[id]?.enabled).toBe(false);
+
+    // Removed elsewhere while an editor was open: its save must not bring it back.
+    const removed = applyServerSettingsPatch(edited, { textGenerators: { [id]: null } });
+    const lateEdit = applyServerSettingsPatch(removed, {
+      textGenerators: { [id]: { update: generator } },
+    });
+    expect(lateEdit.textGenerators).toEqual({});
+  });
+
   it("stores background activity profiles as a versioned object and syncs legacy aliases", () => {
     const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       backgroundActivity: {

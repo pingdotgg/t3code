@@ -10,7 +10,6 @@ const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
 // Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
 const UNCLOSED_HTML_PATTERN =
   /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
-const CODE_SPAN_PATTERN = /(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)/g;
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
@@ -23,6 +22,28 @@ const ATX_HEADING_PATTERN =
 // Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
+
+// An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
+function stripCodeSpans(line: string): string {
+  const runEndByLength = new Map<number, number>();
+  const spanEndByOpen = new Map<number, number>();
+  for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
+    let slashes = 0;
+    while (line[index - slashes - 1] === "\\") slashes++;
+    const open = index + (slashes % 2);
+    const spanEnd = runEndByLength.get(index + ticks.length - open);
+    if (spanEnd !== undefined) spanEndByOpen.set(open, spanEnd);
+    runEndByLength.set(ticks.length, index + ticks.length);
+  }
+  let kept = "";
+  let from = 0;
+  for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
+    if (open < from) continue;
+    kept += line.slice(from, open);
+    from = spanEnd;
+  }
+  return kept + line.slice(from);
+}
 
 /**
  * Cuts Markdown at blank lines that close every open block, so each piece renders exactly as it
@@ -89,10 +110,7 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       afterBlankLine = true;
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;
-      if (
-        UNCLOSED_HTML_PATTERN.test(line) &&
-        UNCLOSED_HTML_PATTERN.test(line.replace(CODE_SPAN_PATTERN, ""))
-      )
+      if (UNCLOSED_HTML_PATTERN.test(line) && UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line)))
         return null;
       afterContentLine = opener === undefined;
       if (
