@@ -3166,6 +3166,10 @@ it.effect("keeps a live question's answer after the provider reports it resolved
     });
 
     assert.deepEqual((yield* projections.getRuntimeRequest(threadId, requestId))?.answers, answers);
+    assert.deepEqual(
+      (yield* projections.getRuntimeRequest(threadId, requestId))?.responseProvenance,
+      { createdBy: "user", creationSource: "web" },
+    );
     const projection = yield* projections.getThreadProjection(threadId);
     const reply = projection.messages.find((message) => message.role === "user");
     assert.equal(reply?.text, "Which colour should the button be?\nGreen");

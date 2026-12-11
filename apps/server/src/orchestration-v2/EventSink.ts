@@ -534,10 +534,15 @@ const layerBase: Layer.Layer<
               // Provider callbacks retain the responder recorded by the server.
               const current = yield* projectionStore
                 .getRuntimeRequest(event.threadId, event.payload.id)
-                .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }));
+                .pipe(
+                  Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
+                );
               return current?.responseProvenance === undefined
                 ? event
-                : { ...event, payload: { ...event.payload, responseProvenance: current.responseProvenance } };
+                : {
+                    ...event,
+                    payload: { ...event.payload, responseProvenance: current.responseProvenance },
+                  };
             }
             if (event.type !== "turn-item.updated") return event;
             const payload = yield* turnItemPositions.normalize(
