@@ -6246,6 +6246,8 @@ function menuAccess(
       offersLinkedEnvironments(loaded) &&
       model.operateGranted !== false &&
       (snapshot?.meta.handoffActive ?? props.fallbackThread?.handoffActive) !== true,
+    shortcutLabel: (command) =>
+      shortcutLabelForCommand(command, { keybindings: keybindingsOf(config) }),
   };
 }
 

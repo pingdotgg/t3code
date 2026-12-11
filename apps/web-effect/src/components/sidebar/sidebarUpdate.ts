@@ -2,7 +2,7 @@ import { nativeSidebarMenu } from "./sidebarNativeMenu.ts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { GroupHeading, SectionEntry } from "./sidebarGroups.ts";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
 import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
@@ -33,7 +33,11 @@ import * as Schema from "effect/Schema";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
-import { threadJumpIndexFromCommand } from "../../lib/keybindings.ts";
+import {
+  keybindingsOf,
+  shortcutLabelForCommand,
+  threadJumpIndexFromCommand,
+} from "../../lib/keybindings.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
@@ -304,6 +308,7 @@ export interface Ctx {
   readonly linkEnvironments: ReadonlyArray<string>;
   /** The machines with Labs → Thread groups on, whose threads the group actions offer. */
   readonly threadGroupEnvironments: ReadonlyArray<string>;
+  readonly shortcutLabel: (command: KeybindingCommand) => string | null;
 }
 
 /** Props as the sidebar reads them: an explicit prop wins over the client setting. */
@@ -364,6 +369,7 @@ interface Inputs {
     readonly collapsedGroups?: ReadonlyArray<string> | undefined;
   };
   readonly queries: {
+    readonly config: Parameters<typeof keybindingsOf>[0];
     readonly messageSearch: MessageSearch;
     readonly messageSearchAcross: MessageSearch;
     readonly configs: ReadonlyArray<{
@@ -417,6 +423,8 @@ export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Input
         ? [args.environmentId]
         : [],
     ),
+    shortcutLabel: (command) =>
+      shortcutLabelForCommand(command, { keybindings: keybindingsOf(inputs.queries.config) }),
   };
 };
 
@@ -1190,6 +1198,8 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
       ...(ctx.threadGroupEnvironments.includes(thread.ref.environmentId)
         ? { grouped: thread.group !== undefined }
         : {}),
+      // apps/web: only the open thread's menu, which the shortcuts act on.
+      ...(isSelected(ctx, thread.ref) ? { shortcutLabel: ctx.shortcutLabel } : {}),
     },
     ctx.m,
   );

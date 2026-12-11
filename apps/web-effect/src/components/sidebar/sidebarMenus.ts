@@ -1,4 +1,4 @@
-import type { ThreadGroup } from "@t3tools/contracts";
+import type { KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import {
   resolveSnoozePresets,
   type SnoozePreset,
@@ -75,6 +75,30 @@ export interface ThreadMenuState {
   readonly grouped?: boolean;
   /** The groups the palette lists to join; the sidebar opens the group dialog instead. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
+  /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
+  readonly shortcutLabel?: ((command: KeybindingCommand) => string | null) | undefined;
+}
+
+/** Thread actions whose keyboard shortcut runs the same action on the open thread. */
+export const THREAD_ACTION_SHORTCUTS: Readonly<Record<string, KeybindingCommand>> = {
+  settle: "thread.settle",
+  unsettle: "thread.settle",
+  pin: "thread.pin",
+  unpin: "thread.pin",
+  "regenerate-title": "thread.regenerateTitle",
+};
+
+/** apps/web's withShortcutDetails: each action's shortcut as its detail. */
+function withShortcutDetails(
+  items: ReadonlyArray<SidebarMenuItem>,
+  shortcutLabel: ThreadMenuState["shortcutLabel"],
+): ReadonlyArray<SidebarMenuItem> {
+  if (shortcutLabel === undefined) return items;
+  return items.map((item) => {
+    const command = THREAD_ACTION_SHORTCUTS[item.id];
+    const label = command === undefined ? null : shortcutLabel(command);
+    return label === null ? item : { ...item, detail: label };
+  });
 }
 
 /**
@@ -260,7 +284,7 @@ export function buildThreadMenuItems(
   state: ThreadMenuState,
   resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
-  const items = threadMenuItems(state, resolve);
+  const items = withShortcutDetails(threadMenuItems(state, resolve), state.shortcutLabel);
   return state.canOperate === false ? readOnly(items) : items;
 }
 
@@ -409,7 +433,7 @@ export function buildSidebarThreadMenuItems(
       ? [{ id: "share-guest", label: resolve(msg("Share with guest…")) }]
       : []),
   ];
-  const items = joinMenuGroups([
+  const grouped = joinMenuGroups([
     status,
     [
       { id: "rename", label: resolve(msg("Rename…")), disabled: !state.canRename },
@@ -467,6 +491,7 @@ export function buildSidebarThreadMenuItems(
       },
     ],
   ]);
+  const items = withShortcutDetails(grouped, state.shortcutLabel);
   return state.canOperate === false ? readOnly(items) : items;
 }
 

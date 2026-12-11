@@ -97,6 +97,7 @@ import {
 import {
   buildThreadMenuItems,
   currentSnoozePresets,
+  THREAD_ACTION_SHORTCUTS,
   type SidebarMenuIcon,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
@@ -823,14 +824,6 @@ function appearanceItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     action: { _tag: "SelectTheme", theme } as const,
   }));
 }
-
-const THREAD_ACTION_SHORTCUTS: Readonly<Record<string, KeybindingCommand>> = {
-  settle: "thread.settle",
-  unsettle: "thread.settle",
-  pin: "thread.pin",
-  unpin: "thread.pin",
-  "regenerate-title": "thread.regenerateTitle",
-};
 
 function menuItemToPalette(
   input: PaletteContext,

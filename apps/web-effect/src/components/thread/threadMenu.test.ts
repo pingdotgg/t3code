@@ -65,4 +65,21 @@ describe("threadMenuEntries", () => {
     });
     assert.isTrue(row({ canContinueElsewhere: true }, "running")?.disabled);
   });
+
+  it("shows the open thread's shortcuts beside their actions, as apps/web (#53166)", () => {
+    const details = (overrides: Partial<ThreadMenuAccess>) =>
+      Object.fromEntries(
+        ids(overrides)
+          .filter((item) => item.detail !== undefined)
+          .map((item) => [item.id, item.detail]),
+      );
+    assert.deepStrictEqual(details({}), {});
+    assert.deepStrictEqual(
+      details({
+        shortcutLabel: (command) =>
+          command === "thread.pin" ? "⌘⇧P" : command === "thread.settle" ? "⌘⇧S" : null,
+      }),
+      { pin: "⌘⇧P", settle: "⌘⇧S" },
+    );
+  });
 });

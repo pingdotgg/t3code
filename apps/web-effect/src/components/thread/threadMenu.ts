@@ -1,4 +1,4 @@
-import { ThreadId, EnvironmentId } from "@t3tools/contracts";
+import { ThreadId, EnvironmentId, type KeybindingCommand } from "@t3tools/contracts";
 import { Command, Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -84,6 +84,8 @@ export interface ThreadMenuAccess {
   readonly canMoveWorkspace: boolean;
   /** apps/web canContinueElsewhere: links offered, moves allowed, and no move under way. */
   readonly canContinueElsewhere: boolean;
+  /** The open thread's shortcuts, which its menu shows beside their actions. */
+  readonly shortcutLabel?: ((command: KeybindingCommand) => string | null) | undefined;
 }
 
 /** apps/web's rows that need the server's config before it offers them. */
@@ -148,6 +150,7 @@ export function threadMenuEntries(
       canMoveWorkspace: access.canMoveWorkspace,
       canContinueElsewhere: access.canContinueElsewhere,
       supportsAutoSettleOptOut: access.supportsAutoSettleOptOut,
+      shortcutLabel: access.shortcutLabel,
     },
     m,
   ).filter(
