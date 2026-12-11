@@ -76,6 +76,7 @@ export interface WordsHastOptions {
 const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
 
 const RAW_HEADING = /<h[12][\s/>]/i;
+const HEADING = /^h[1-6]$/;
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
 // Unlike CommonMark, an HTML parser keeps `=` in an unquoted attribute value (`src=a.png?size=2`).
@@ -218,7 +219,13 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         });
         continue;
       }
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
+      // Any heading end tag closes the open heading, as `<h2>Title</h3>` does in an HTML parser.
+      const heading = HEADING.test(tagName);
+      const at = stack.findLastIndex(
+        (node) =>
+          node.type === "element" &&
+          (node.tagName === tagName || (heading && HEADING.test(node.tagName))),
+      );
       if (at > 0) {
         for (let index = at; index < stack.length; index++) {
           if ((stack[index] as Element).tagName === "svg") svgDepth--;
