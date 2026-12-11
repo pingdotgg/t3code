@@ -345,11 +345,14 @@ describe("worktree repository selection", () => {
     });
   });
 
-  it("stops adding repositories at what a launch takes", () => {
+  it("caps a selection at the repositories one launch takes", () => {
     const many = Array.from({ length: PROJECT_TRACKED_FOLDERS_MAX + 1 }, (_, index) => ({
       repositoryPath: `/work/repo-${index}`,
       name: `repo-${index}`,
     }));
+    expect(
+      resolveWorktreeRepositorySelection({ choices: many.slice(1), chosen: [] }),
+    ).toMatchObject({ canSelectMore: true, canSelectAll: true });
     expect(resolveWorktreeRepositorySelection({ choices: many, chosen: [] })).toMatchObject({
       canSelectMore: true,
       canSelectAll: false,
