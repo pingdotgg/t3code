@@ -1666,7 +1666,10 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       });
     case "PastedFiles":
       // A pasted folder becomes an `@path` mention, as a dropped one does.
-      return ComposerMessage.DroppedFiles({ files: [...event.files] });
+      return ComposerMessage.DroppedFiles({
+        files: [...event.files],
+        ...(event.selection === undefined ? {} : { selection: event.selection }),
+      });
     case "PastedLongText":
       return ComposerMessage.PastedLongText({ text: event.text, selection: event.selection });
     case "PastedTooLarge":
@@ -4870,6 +4873,8 @@ interface IntakeOptions {
   readonly draft?: string;
   /** Where their chips go in `draft`. */
   readonly cursor?: number;
+  /** The prompt text their chips replace, as a paste over a selection does. */
+  readonly selection?: { readonly start: number; readonly end: number };
   /** For each file, the references already in the draft it takes over when it lands. */
   readonly replaces?: ReadonlyArray<ReadonlyArray<string>>;
   /** For each file, the bytes a saved draft kept, so they need not be read again. */
@@ -5077,12 +5082,15 @@ const intake = (
     else claimed.add(marker.id);
   }
   const chips = accepted.filter((entry) => entry.replaces[0] === pendingChipId(entry));
+  const replaced = options.selection;
   const inserted =
     chips.length === 0
       ? null
       : insertAttachmentReferences(
-          base,
-          Math.min(options.cursor ?? $.model.cursor ?? base.length, base.length),
+          replaced === undefined ? base : replaceRange(base, replaced.start, replaced.end, "").text,
+          replaced === undefined
+            ? Math.min(options.cursor ?? $.model.cursor ?? base.length, base.length)
+            : replaced.start,
           chips.map((entry) => ({
             type: entry.type,
             id: ChatAttachmentId.make(entry.id),
@@ -7802,17 +7810,27 @@ export const ComposerNoDeps = ComposerDef.make({
             ($) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
             ($) => $.run(focusPrompt()),
           ),
-    DroppedFiles: ($, { files }) =>
+    DroppedFiles: ($, { files, selection }) =>
       $.evolve({ dragActive: false }).run(
         ResolveComposerDrop.make({
           files,
           environmentId: $.props.environmentId,
           locale: $.reads.i18n.locale ?? "en",
-        }).pipe(Command.map((drop) => ComposerMessage.ResolvedDrop(drop))),
+        }).pipe(
+          Command.map((drop) =>
+            ComposerMessage.ResolvedDrop(selection === undefined ? drop : { ...drop, selection }),
+          ),
+        ),
       ),
-    ResolvedDrop: ($, { files, mentions, errors }) =>
+    ResolvedDrop: ($, { files, mentions, errors, selection }) =>
       $.combine(
-        ($) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
+        ($) =>
+          uploadFiles(
+            $,
+            messagesFor($.reads.i18n.locale),
+            files,
+            selection === undefined || selection.end <= selection.start ? {} : { selection },
+          ),
         ($) => {
           if (mentions.length === 0) return $.model;
           const current = $.model.draft;

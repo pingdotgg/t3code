@@ -847,10 +847,15 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   DismissedPanels: {},
   PressedModelSearchEscape: {},
   ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
-  DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  /** `selection` is the prompt text that pasting only files replaces with their chips. */
+  DroppedFiles: {
+    files: Schema.Array(Schema.instanceOf(File)),
+    selection: Schema.optional(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
+  },
   /** A drop split into files to attach and the folders it mentions, as apps/web's composer. */
   ResolvedDrop: {
     files: Schema.Array(Schema.instanceOf(File)),
+    selection: Schema.optional(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
     mentions: Schema.Array(Schema.String),
     errors: Schema.Array(Schema.String),
   },

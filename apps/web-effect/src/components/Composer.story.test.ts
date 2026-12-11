@@ -396,6 +396,32 @@ it.effect("a reloaded draft's image goes up again on the new machine from its ke
   }),
 );
 
+it.effect(
+  "an image pasted over selected text takes its place as a chip, as apps/web (#51660)",
+  () =>
+    Effect.gen(function* () {
+      const s = Story.start(ComposerNoDeps, props)
+        .shared(DraftReviewComments, [])
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("settings").keepPending("catalog").keepPending("notices");
+      s.send(ComposerMessage.EditedPrompt({ value: "Draft", cursor: 0, textChanged: true }));
+      s.send(
+        ComposerMessage.ResolvedDrop({
+          files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+          mentions: [],
+          errors: [],
+          selection: { start: 0, end: 5 },
+        }),
+      );
+      const draft = s.current.model.draft;
+      assert.notInclude(draft, "Draft");
+      assert.strictEqual(collectComposerContextReferences(draft).length, 1);
+    }),
+);
+
 it.effect("an image keeps its uploaded bytes when its own read is late, or it is a capture", () =>
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)

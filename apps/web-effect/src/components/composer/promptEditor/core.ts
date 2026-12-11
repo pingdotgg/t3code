@@ -140,7 +140,12 @@ export type PromptEditorEvent =
       readonly selectionEnd?: number;
       readonly textChanged: boolean;
     }
-  | { readonly _tag: "PastedFiles"; readonly files: ReadonlyArray<File> }
+  /** Files to attach; pasted alone, their chips take the place of `selection`. */
+  | {
+      readonly _tag: "PastedFiles";
+      readonly files: ReadonlyArray<File>;
+      readonly selection?: { readonly start: number; readonly end: number };
+    }
   /** A pasted image whose bytes have not arrived yet, as a Universal Clipboard photo. */
   | { readonly _tag: "PastedUnreadyImage" }
   /** Long text to attach as a file in place of `selection` (offsets into the value). */
@@ -948,18 +953,18 @@ export function createPromptEditor(
           asText,
           plainTextOnly: asText || isInCode(view),
         });
-        if (attachFiles) {
-          event.preventDefault();
-          emit({ _tag: "PastedFiles", files });
-          return true;
-        }
-        if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });
-        const text = paste.text;
         const map = serializeEditorDoc(view.state.doc);
         const selection = {
           start: flatToMarkdown(map, pmToFlat(map, view.state.selection.from)),
           end: flatToMarkdown(map, pmToFlat(map, view.state.selection.to)),
         };
+        if (attachFiles) {
+          event.preventDefault();
+          emit({ _tag: "PastedFiles", files, selection });
+          return true;
+        }
+        if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });
+        const text = paste.text;
         if (paste.context !== null && paste.context.records.length > 0) {
           // The composer brings the records into the draft, so it places the text that names them.
           event.preventDefault();
