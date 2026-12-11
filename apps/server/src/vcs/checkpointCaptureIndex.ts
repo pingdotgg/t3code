@@ -264,7 +264,8 @@ export const make = (
     // The fingerprint starts with the capture's Git config.
     const ignoreCase = lastConfigValue(fingerprint, "core.ignorecase");
     const precompose = lastConfigValue(fingerprint, "core.precomposeunicode");
-    if ((ignoreCase === undefined || !gitBool(ignoreCase)) && precompose === undefined) {
+    const ignoresCase = ignoreCase !== undefined && gitBool(ignoreCase);
+    if (!ignoresCase && precompose === undefined) {
       return new Set<string>();
     }
     // Git reads names from disk as NFC then, so only a change beyond normalization respells.
@@ -302,9 +303,9 @@ export const make = (
         if (misspelled(names, index)) folders.add(names.slice(0, index + 1).join("/"));
       }
     }
-    if (folders.size === 0) return new Set(suspects);
-    // Git spells a new file's folders as HEAD does, whatever the disk says, so a folder HEAD
-    // tracks under this spelling is not a rename.
+    if (folders.size === 0 || !ignoresCase) return new Set(suspects);
+    // With core.ignorecase, Git spells a new file's folders as HEAD does, whatever the disk
+    // says, so a folder HEAD tracks under this spelling is not a rename.
     const listed = yield* execute({
       operation,
       cwd: topLevel,
