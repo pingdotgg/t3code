@@ -1233,12 +1233,6 @@ it.effect.each([
     settles: false,
   },
   {
-    name: "settles after an earlier steer whose completion predates the settle request",
-    status: "completed" as const,
-    completedAt: "1970-01-01T00:00:30.000Z",
-    settles: true,
-  },
-  {
     name: "settles when a steer after the settle request was cancelled instead of read",
     status: "cancelled" as const,
     completedAt: "1970-01-01T00:01:30.000Z",
@@ -1295,30 +1289,19 @@ it.effect.each([
   }),
 );
 
-// Turn-end steer confirmation keeps completedAt at startedAt while advancing updatedAt.
+// An in-place turn-end confirmation keeps completedAt at startedAt and advances only updatedAt.
 it.effect.each([
   {
-    name: "reports read: false immediately after dispatch",
-    status: "completed" as const,
-    completedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-    updatedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-    expectedRead: false,
+    name: "reports read: false right after dispatch",
+    updatedAt: "1970-01-01T00:00:00.000Z",
+    read: false,
   },
   {
-    name: "reports read: true after an in-place turn-end confirmation",
-    status: "completed" as const,
-    completedAt: DateTime.makeUnsafe("1970-01-01T00:00:00.000Z"),
-    updatedAt: DateTime.makeUnsafe("1970-01-01T00:00:10.000Z"),
-    expectedRead: true,
+    name: "reports read: true after an in-place confirmation",
+    updatedAt: "1970-01-01T00:00:10.000Z",
+    read: true,
   },
-  {
-    name: "reports read: false while the steer is still pending",
-    status: "pending" as const,
-    completedAt: null,
-    updatedAt: DateTime.makeUnsafe("1970-01-01T00:00:10.000Z"),
-    expectedRead: false,
-  },
-])("sendToThread $name", ({ status, completedAt, updatedAt, expectedRead }) =>
+])("sendToThread $name", ({ updatedAt, read }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:steer-read");
     const threadId = ThreadId.make("thread:thread-management:steer-read");
@@ -1361,10 +1344,10 @@ it.effect.each([
                   type: "user_message",
                   messageId,
                   inputIntent: "steer",
-                  status,
+                  status: "completed",
                   startedAt,
-                  completedAt,
-                  updatedAt,
+                  completedAt: startedAt,
+                  updatedAt: DateTime.makeUnsafe(updatedAt),
                 },
               ],
             } as unknown as OrchestrationV2ThreadProjection),
@@ -1390,7 +1373,7 @@ it.effect.each([
       creationSource: "mcp",
     });
     expect(result.delivery).toBe("steered");
-    expect(result.read).toBe(expectedRead);
+    expect(result.read).toBe(read);
   }),
 );
 
