@@ -30,39 +30,85 @@ export function ShelfHeader(props: {
   readonly count: number;
   readonly expanded: boolean;
   readonly onToggle: () => void;
+  readonly position?: "bottom" | "top";
+  readonly onTogglePosition?: () => void;
   /** On the split view's drawer surface, where apps/mobile uses the drawer's own roles. */
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const color = props.sidebarPane === true ? theme.drawerForegroundMuted : theme.muted;
+  const positionAction =
+    props.kind === "working" && props.onTogglePosition !== undefined
+      ? props.onTogglePosition
+      : null;
+  const atTop = props.position === "top";
   return (
-    <Pressable
-      onPress={props.onToggle}
+    <View
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 8,
         minHeight: 32,
         paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight:
+          positionAction !== null
+            ? props.sidebarPane === true
+              ? 10
+              : 12
+            : props.sidebarPane === true
+              ? SIDEBAR_EDGE_INSET
+              : 20,
       }}
     >
-      <Text
-        fontSize={13}
-        fontWeight="medium"
-        color={color}
-        numberOfLines={1}
-        iosRenderer="core-text"
-        layout={{ flex: 1 }}
+      <Pressable
+        onPress={props.onToggle}
+        layout={{
+          flex: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          minHeight: 32,
+          paddingRight: positionAction !== null ? 4 : 0,
+        }}
       >
-        {m(SHELF_LABELS[props.kind])}
-      </Text>
-      <Text fontSize={13} color={color}>
-        {String(props.count)}
-      </Text>
-      <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
-    </Pressable>
+        <Text
+          fontSize={13}
+          fontWeight="medium"
+          color={color}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          layout={{ flex: 1 }}
+        >
+          {m(SHELF_LABELS[props.kind])}
+        </Text>
+        <Text fontSize={13} color={color}>
+          {String(props.count)}
+        </Text>
+        {positionAction === null ? (
+          <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
+        ) : null}
+      </Pressable>
+      {positionAction !== null ? (
+        <>
+          <Pressable
+            onPress={positionAction}
+            layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon name={atTop ? "arrow.down" : "arrow.up"} size={12} color={color} />
+          </Pressable>
+          <Pressable
+            onPress={props.onToggle}
+            layout={{ width: 28, height: 32, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon
+              name={props.expanded ? "chevron.down" : "chevron.right"}
+              size={12}
+              color={color}
+            />
+          </Pressable>
+        </>
+      ) : null}
+    </View>
   );
 }
 

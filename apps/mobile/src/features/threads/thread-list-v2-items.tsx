@@ -416,6 +416,8 @@ type ThreadListV2ShelfHeaderProps = {
   readonly expanded: boolean;
   readonly onToggle: () => void;
   readonly pane?: "screen" | "sidebar";
+  readonly position?: "bottom" | "top";
+  readonly onTogglePosition?: () => void;
 };
 
 const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
@@ -465,41 +467,97 @@ const SHELF_COPY = {
 function ThreadListV2ShelfHeader(
   props: ThreadListV2ShelfHeaderProps & { readonly kind: keyof typeof SHELF_COPY },
 ) {
+  const gt = useGT();
   const m = useMessages();
   const copy = SHELF_COPY[props.kind];
   const sidebarPane = props.pane === "sidebar";
   const textToneClassName = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
+  const tintColorClassName = sidebarPane
+    ? "accent-drawer-foreground-muted"
+    : "accent-foreground-muted";
+  const positionAction =
+    props.kind === "working" && props.onTogglePosition !== undefined
+      ? props.onTogglePosition
+      : null;
+  const atTop = props.position === "top";
   return (
-    <Pressable
-      accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
-      accessibilityLabel={m(copy.count({ count: props.count }))}
-      accessibilityRole="button"
-      accessibilityState={{
-        disabled: props.disabled,
-        expanded: props.expanded,
-      }}
-      className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
-      disabled={props.disabled}
-      onPress={props.onToggle}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    <View
+      className={cn(
+        "min-h-8 flex-row items-center",
+        sidebarPane ? "pl-3 pr-1" : "pl-5 pr-3",
+        positionAction === null && (sidebarPane ? "pr-3" : "pr-5"),
+      )}
     >
-      <Text
-        className={cn("min-w-0 flex-1 text-xs font-t3-medium", textToneClassName)}
-        numberOfLines={1}
+      <Pressable
+        accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
+        accessibilityLabel={m(copy.count({ count: props.count }))}
+        accessibilityRole="button"
+        accessibilityState={{
+          disabled: props.disabled,
+          expanded: props.expanded,
+        }}
+        className="min-h-8 flex-1 flex-row items-center gap-2"
+        disabled={props.disabled}
+        onPress={props.onToggle}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
-        {m(copy.label)}
-      </Text>
-      <Text className={cn("shrink-0 text-xs tabular-nums", textToneClassName)}>{props.count}</Text>
-      <SymbolView
-        name="chevron.down"
-        size={12}
-        tintColorClassName={
-          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
-        }
-        type="monochrome"
-        style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
-      />
-    </Pressable>
+        <Text
+          className={cn("min-w-0 flex-1 text-xs font-t3-medium", textToneClassName)}
+          numberOfLines={1}
+        >
+          {m(copy.label)}
+        </Text>
+        <Text className={cn("shrink-0 text-xs tabular-nums", textToneClassName)}>
+          {props.count}
+        </Text>
+        {positionAction === null ? (
+          <SymbolView
+            name="chevron.down"
+            size={12}
+            tintColorClassName={tintColorClassName}
+            type="monochrome"
+            style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
+          />
+        ) : null}
+      </Pressable>
+      {positionAction !== null ? (
+        <>
+          <Pressable
+            accessibilityLabel={
+              atTop ? gt`Move Working section to bottom` : gt`Move Working section to top`
+            }
+            accessibilityRole="button"
+            className="h-8 w-8 items-center justify-center"
+            disabled={props.disabled}
+            onPress={positionAction}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            <SymbolView
+              name={atTop ? "arrow.down" : "arrow.up"}
+              size={12}
+              tintColorClassName={tintColorClassName}
+              type="monochrome"
+            />
+          </Pressable>
+          <Pressable
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            className="h-8 w-7 items-center justify-center"
+            disabled={props.disabled}
+            onPress={props.onToggle}
+            style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+          >
+            <SymbolView
+              name="chevron.down"
+              size={12}
+              tintColorClassName={tintColorClassName}
+              type="monochrome"
+              style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
+            />
+          </Pressable>
+        </>
+      ) : null}
+    </View>
   );
 }
 

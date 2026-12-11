@@ -15212,5 +15212,9 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "8c3c0beed8aceb25": "Pokaż sekcję roboczą na górze",
+  "55b5bf2777df5b2b": "Umieść pod przypiętymi wątkami zamiast na dole.",
+  "3ae473ab5145539d": "Przenieś sekcję roboczą na dół",
+  "302047b56e3c0aa0": "Przenieś sekcję roboczą na górę"
 }

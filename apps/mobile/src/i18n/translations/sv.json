@@ -13951,7 +13951,14 @@
     " % använt vid det här laget"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
   ],
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
@@ -13962,5 +13969,9 @@
   "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
   "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
-  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod."
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "8c3c0beed8aceb25": "Visa avsnittet Arbetar överst",
+  "55b5bf2777df5b2b": "Placera under fästa trådar i stället för längst ned.",
+  "3ae473ab5145539d": "Flytta avsnittet Arbetar längst ned",
+  "302047b56e3c0aa0": "Flytta avsnittet Arbetar längst upp"
 }

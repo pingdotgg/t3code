@@ -26,6 +26,7 @@ import {
   type ResponseStreamingMode,
   type QuitConfirmationMode,
   SidebarProjectSortOrder,
+  SidebarWorkingShelfPosition,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
@@ -102,6 +103,7 @@ import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -160,6 +162,7 @@ const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string>
   manual: msg("Manual"),
 };
 const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
+const isSidebarWorkingShelfPosition = Schema.is(SidebarWorkingShelfPosition);
 
 const TIMESTAMP_FORMAT_LABELS = {
   locale: msg("System default"),
@@ -563,6 +566,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarWorkingShelfPosition !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfPosition
+      ? [gt`Working section position`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -761,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarWorkingShelfPosition: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfPosition,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1015,7 +1023,52 @@ export function GeneralSettingsPanel() {
               aria-label={gt`Working section`}
             />
           }
-        />
+        >
+          {settings.sidebarWorkingShelfEnabled ? (
+            <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
+              <SettingsRow
+                {...setting("working-shelf-position")}
+                className="px-0 py-2 sm:px-0"
+                description={
+                  <T>
+                    Place the Working section below pinned threads or at the bottom of the sidebar.
+                  </T>
+                }
+                resetAction={
+                  settings.sidebarWorkingShelfPosition !==
+                  DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfPosition ? (
+                    <SettingResetButton
+                      ariaLabel={gt`Reset working section position to default`}
+                      onClick={() =>
+                        updateSettings({
+                          sidebarWorkingShelfPosition:
+                            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfPosition,
+                        })
+                      }
+                    />
+                  ) : null
+                }
+                control={
+                  <ToggleGroup
+                    aria-label={gt`Working section position`}
+                    value={[settings.sidebarWorkingShelfPosition]}
+                    onValueChange={(values) => {
+                      const next = values[0];
+                      if (isSidebarWorkingShelfPosition(next)) {
+                        updateSettings({ sidebarWorkingShelfPosition: next });
+                      }
+                    }}
+                  >
+                    <Toggle value="top">{gt({ context: "sidebar section position" })`Top`}</Toggle>
+                    <Toggle value="bottom">
+                      {gt({ context: "sidebar section position" })`Bottom`}
+                    </Toggle>
+                  </ToggleGroup>
+                }
+              />
+            </div>
+          ) : null}
+        </SettingsRow>
       </SettingsSection>
 
       <SettingsSection id="confirmations" title={gt`Confirmations`}>

@@ -23299,5 +23299,15 @@
     },
     " não pode criar códigos de pareamento."
   ],
-  "906ff163a619191c": "Usar um código de pareamento em vez disso"
+  "906ff163a619191c": "Usar um código de pareamento em vez disso",
+  "3ae473ab5145539d": "Mover a seção Trabalhando para baixo",
+  "302047b56e3c0aa0": "Mover a seção Trabalhando para cima",
+  "9d72616168a15185": "Mover para baixo",
+  "c91ec63c9409a518": "Mover para cima",
+  "d7b3eb809150194e": "Posição da seção Trabalhando",
+  "ad16019471fbb91c": "Redefinir a posição da seção Trabalhando para o padrão",
+  "0ba90870867a60f2": "Topo",
+  "17cf4ee64835fba6": "Rodapé",
+  "c33bc9903077855a": "Coloca a seção Trabalhando abaixo das conversas fixadas ou na parte inferior da barra lateral.",
+  "94ec763c4cbf4a03": "trabalhando em execução seção topo baixo fixadas barra lateral posição ordem"
 }

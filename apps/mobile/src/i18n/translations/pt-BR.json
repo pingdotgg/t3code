@@ -14092,7 +14092,10 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
     ]
   ],
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
@@ -14104,5 +14107,9 @@
   "a225a064cdcfc41a": [["target"], " ainda não aprovou este dispositivo."],
   "9a0dec0467a9d35e": ["Não foi possível conectar a ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " não está online no T3 Code."],
-  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento."
+  "8b02d3cdb4d6ac64": "Inicie o T3 Code lá e reconecte para vincular sem um código de pareamento.",
+  "8c3c0beed8aceb25": "Mostrar a seção Trabalhando no topo",
+  "55b5bf2777df5b2b": "Posicionar abaixo das conversas fixadas em vez de no rodapé.",
+  "3ae473ab5145539d": "Mover a seção Trabalhando para baixo",
+  "302047b56e3c0aa0": "Mover a seção Trabalhando para cima"
 }

@@ -104,6 +104,7 @@ export function GeneralScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const preferences = useAtomValue(preferencesAtom);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   return (
     <SettingsPage>
       <GroupedSection>
@@ -146,6 +147,17 @@ export function GeneralScreen() {
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
+        {preferences.workingShelfEnabled ? (
+          <ToggleRow
+            title={m(msg("Show Working section at top"))}
+            description={m(msg("Place below pinned threads instead of at the bottom."))}
+            value={preferences.workingShelfPosition === "top"}
+            disabled={!preferencesLoaded}
+            onChange={(atTop) =>
+              void savePreferences({ workingShelfPosition: atTop ? "top" : "bottom" })
+            }
+          />
+        ) : null}
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow

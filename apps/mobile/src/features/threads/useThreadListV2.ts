@@ -12,7 +12,7 @@ import {
   resolveOlderSettledScopes,
   type ThreadListV2ProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, SidebarWorkingShelfPosition } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
@@ -185,6 +185,7 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly workingShelfPosition?: SidebarWorkingShelfPosition;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
@@ -321,6 +322,7 @@ export function useThreadListV2(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        workingShelfPosition: input.workingShelfPosition,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -356,6 +358,7 @@ export function useThreadListV2(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      input.workingShelfPosition,
       projectFolders,
       inbox.returnedAt,
       inbox.isWorking,
@@ -404,7 +407,9 @@ export function useThreadListV2(input: {
       projectFolders: layout.projectFolders,
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
+      workingShelfPosition: input.workingShelfPosition,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
+      workingShelfEndIndex: layout.workingShelfEndIndex,
       snoozedCount: layout.snoozedCount,
       snoozedShelfExpanded: input.snoozedShelfExpanded,
       snoozedShelfHeaderIndex: layout.snoozedShelfHeaderIndex,
@@ -425,6 +430,7 @@ export function useThreadListV2(input: {
     layout,
     pendingTasks,
     input.workingShelfExpanded,
+    input.workingShelfPosition,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,

@@ -91,6 +91,7 @@ describe("decodePreferences", () => {
         },
       ],
       workingShelfEnabled: false,
+      workingShelfPosition: "top",
       boringSidebarEnabled: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },

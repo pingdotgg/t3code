@@ -23132,5 +23132,15 @@
     },
     " kan inte skapa parkopplingskoder."
   ],
-  "906ff163a619191c": "Använd en parkopplingskod i stället"
+  "906ff163a619191c": "Använd en parkopplingskod i stället",
+  "3ae473ab5145539d": "Flytta avsnittet Arbetar längst ned",
+  "302047b56e3c0aa0": "Flytta avsnittet Arbetar längst upp",
+  "9d72616168a15185": "Flytta längst ned",
+  "c91ec63c9409a518": "Flytta längst upp",
+  "d7b3eb809150194e": "Placering av avsnittet Arbetar",
+  "ad16019471fbb91c": "Återställ placeringen av avsnittet Arbetar till standard",
+  "0ba90870867a60f2": "Överst",
+  "17cf4ee64835fba6": "Nederst",
+  "c33bc9903077855a": "Placera avsnittet Arbetar under fästa trådar eller längst ned i sidopanelen.",
+  "94ec763c4cbf4a03": "arbetar körs avsnitt överst nederst fästa sidopanel placering ordning"
 }
