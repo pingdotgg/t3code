@@ -32,6 +32,7 @@ CODEX_HOME=~/.codex_personal codex login
 - Both instances must share the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
 - The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
 - Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
+- On Windows, a shadow home and a connected ChatGPT account need Developer Mode (**Settings → System → For developers**) to link Codex's files. Without it, setup stops with an error that names this setting.
 
 To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
 
