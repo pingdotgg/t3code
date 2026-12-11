@@ -1,4 +1,5 @@
 import type { ContributionStatusTone, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react";
 import { memo } from "react";
 
 import { useThreadContributionStatus } from "../../state/contributionStatus";
@@ -34,6 +35,7 @@ const TONE_TEXT = {
  * tooltip and origin, so a truncated or hidden status is always reachable.
  */
 function ContributionStatusChips(props: { readonly chips: ReadonlyArray<ContributionStatusChip> }) {
+  const gt = useGT();
   const { chips } = props;
   const visible = chips.slice(0, VISIBLE_CHIPS);
   const hiddenCount = chips.length - visible.length;
@@ -45,7 +47,7 @@ function ContributionStatusChips(props: { readonly chips: ReadonlyArray<Contribu
         render={
           <button
             type="button"
-            aria-label={`Thread status: ${chips.map((chip) => chip.text).join(", ")}`}
+            aria-label={gt`Thread status: ${{ status: chips.map((chip) => chip.text).join(", ") }}`}
             data-thread-contribution-status
             className="relative isolate flex min-w-0 max-w-[45%] shrink cursor-pointer items-center gap-1 rounded-sm outline-none before:pointer-events-none before:absolute before:inset-0 before:z-10 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11"
           />
@@ -95,7 +97,8 @@ export const ThreadContributionStatus = memo(function ThreadContributionStatus(p
   threadId: ThreadId;
 }) {
   const entries = useThreadContributionStatus(props.environmentId, props.threadId);
-  const chips = contributionStatusChips(entries);
+  const messages = useMessages();
+  const chips = contributionStatusChips(entries, messages);
   if (chips.length === 0) return null;
   return <ContributionStatusChips chips={chips} />;
 });

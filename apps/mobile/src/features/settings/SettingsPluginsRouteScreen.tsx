@@ -29,11 +29,13 @@ import {
   resolvePluginDetail,
   type PluginStateTone,
 } from "@t3tools/client-runtime/state/pluginPresentation";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -140,12 +142,13 @@ const SCROLL_PROPS = {
 } as const;
 
 export function SettingsPluginsRouteScreen() {
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { availableTargets, selectedTargets } = useSettingsEnvironmentFilter();
   const targets = selectedTargets.filter(supportsPlugins);
   return (
-    <SettingsScreen title="Plugins" menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Plugins`} menus={[environmentMenu]}>
       <ScrollView
         {...SCROLL_PROPS}
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
@@ -156,11 +159,13 @@ export function SettingsPluginsRouteScreen() {
           ))
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
-            {availableTargets.length === 0
-              ? "Connect an environment to see its plugins."
-              : selectedTargets.length === 0
-                ? "Select an environment to see its plugins."
-                : "Update T3 Code on the selected environments to see their plugins."}
+            {availableTargets.length === 0 ? (
+              <T>Connect an environment to see its plugins.</T>
+            ) : selectedTargets.length === 0 ? (
+              <T>Select an environment to see its plugins.</T>
+            ) : (
+              <T>Update T3 Code on the selected environments to see their plugins.</T>
+            )}
           </Text>
         )}
       </ScrollView>
@@ -169,6 +174,7 @@ export function SettingsPluginsRouteScreen() {
 }
 
 function EnvironmentPlugins({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
   const navigation = useNavigation<NativeStackNavigationProp<PluginRoutes>>();
   const environmentId = environment.environmentId;
   const catalog = usePluginCatalog(environmentId, environment);
@@ -194,13 +200,17 @@ function EnvironmentPlugins({ environment }: { readonly environment: SettingsTar
           <>
             <Text className="p-4 text-base text-danger-foreground">{catalog.state.message}</Text>
             <View className="border-t border-border-subtle">
-              <SettingsActionRow icon="arrow.clockwise" label="Retry" onPress={catalog.retry} />
+              <SettingsActionRow icon="arrow.clockwise" label={gt`Retry`} onPress={catalog.retry} />
             </View>
           </>
         ) : installations === null ? (
-          <Text className="p-4 text-base text-foreground-muted">Loading plugins…</Text>
+          <Text className="p-4 text-base text-foreground-muted">
+            <T>Loading plugins…</T>
+          </Text>
         ) : installations.length === 0 ? (
-          <Text className="p-4 text-base text-foreground-muted">No plugins yet.</Text>
+          <Text className="p-4 text-base text-foreground-muted">
+            <T>No plugins yet.</T>
+          </Text>
         ) : (
           installations.map((installation, index) => (
             <PluginListRow
@@ -287,8 +297,11 @@ function PluginListRow({
 }
 
 /** Each declared capability on its own line, with what it lets the plugin do. */
-function capabilityLines(capabilities: ReadonlyArray<string>): string {
-  if (capabilities.length === 0) return "None declared";
+function capabilityLines(
+  capabilities: ReadonlyArray<string>,
+  resolve: MessageResolver = m,
+): string {
+  if (capabilities.length === 0) return resolve(msg("None declared"));
   return describePluginCapabilities(capabilities)
     .map((capability) =>
       capability.meaning ? `${capability.name}: ${capability.meaning}` : capability.name,
@@ -339,6 +352,8 @@ function PluginDetail({
   readonly environmentId: EnvironmentId;
   readonly installationId: PluginInstallationId;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const insets = useSafeAreaInsets();
   const { availableTargets } = useSettingsEnvironmentFilter();
   const environment = availableTargets.find((target) => target.environmentId === environmentId);
@@ -353,26 +368,30 @@ function PluginDetail({
 
   if (detail._tag !== "found") {
     return (
-      <SettingsScreen title="Plugin">
+      <SettingsScreen title={gt`Plugin`}>
         <ScrollView {...SCROLL_PROPS}>
           {detail._tag === "failed" ? (
-            <SettingsSection title="Could not load plugins">
+            <SettingsSection title={gt`Could not load plugins`}>
               <Text selectable className="p-4 text-base text-danger-foreground">
                 {detail.message}
               </Text>
               <View className="border-t border-border-subtle">
-                <SettingsActionRow icon="arrow.clockwise" label="Retry" onPress={catalog.retry} />
+                <SettingsActionRow
+                  icon="arrow.clockwise"
+                  label={gt`Retry`}
+                  onPress={catalog.retry}
+                />
               </View>
             </SettingsSection>
           ) : (
             <Text className="px-2 text-base text-foreground-muted">
               {detail._tag === "missing"
-                ? `This plugin is no longer installed on ${label}.`
+                ? gt`This plugin is no longer installed on ${{ label }}.`
                 : detail._tag === "loading"
-                  ? "Loading plugin…"
+                  ? gt`Loading plugin…`
                   : detail._tag === "disconnected"
-                    ? `Reconnect ${label} to see its plugins.`
-                    : `${label} does not support plugins. Update T3 Code there.`}
+                    ? gt`Reconnect ${{ label }} to see its plugins.`
+                    : gt`${{ label }} does not support plugins. Update T3 Code there.`}
             </Text>
           )}
         </ScrollView>
@@ -413,13 +432,13 @@ function PluginDetail({
             </>
           ) : null}
         </View>
-        <SettingsSection title="Plugin">
+        <SettingsSection title={gt`Plugin`}>
           {manifest ? (
             <>
-              <DetailField first label="Plugin ID" value={manifest.id} mono />
-              <DetailField label="Version" value={manifest.version} />
+              <DetailField first label={gt`Plugin ID`} value={manifest.id} mono />
+              <DetailField label={gt`Version`} value={manifest.version} />
               {manifest.description ? (
-                <DetailField label="Description" value={manifest.description} />
+                <DetailField label={gt`Description`} value={manifest.description} />
               ) : null}
             </>
           ) : null}
@@ -427,11 +446,11 @@ function PluginDetail({
             <>
               <DetailField
                 first={manifest === null}
-                label="Package"
+                label={gt`Package`}
                 value={describePluginNpmSource(npmPackage)}
               />
               <DetailField
-                label="Integrity"
+                label={gt`Integrity`}
                 value={`${npmPackage.source.integrity}\n${PLUGIN_NPM_INTEGRITY_STATEMENT}`}
                 mono
               />
@@ -439,38 +458,38 @@ function PluginDetail({
           ) : provenance._tag === "unknown" ? (
             <DetailField
               first={manifest === null}
-              label="Package"
+              label={gt`Package`}
               value={
                 npm.state._tag === "failed"
-                  ? "Not known: where it came from did not load"
-                  : "Checking where it came from…"
+                  ? gt`Not known: where it came from did not load`
+                  : gt`Checking where it came from…`
               }
             />
           ) : null}
           <DetailField
             first={manifest === null}
-            label={`Directory on ${label}`}
+            label={gt`Directory on ${{ label }}`}
             value={installation.directory}
             mono
           />
           <DetailField
-            label="Files"
-            value={installation.source ? describePluginSource(installation.source) : "Unreadable"}
+            label={gt`Files`}
+            value={installation.source ? describePluginSource(installation.source) : gt`Unreadable`}
           />
-          {digest !== null ? <DetailField label="Digest" value={digest} mono /> : null}
+          {digest !== null ? <DetailField label={gt`Digest`} value={digest} mono /> : null}
           {manifest ? (
             <DetailField
-              label="Capabilities"
+              label={gt`Capabilities`}
               value={
-                capabilityLines(manifest.capabilities) +
+                capabilityLines(manifest.capabilities, messages) +
                 (manifest.proposedApi
-                  ? "\nUses proposed APIs that may change between T3 Code versions."
+                  ? "\n" + gt`Uses proposed APIs that may change between T3 Code versions.`
                   : "")
               }
             />
           ) : null}
           {installation.problem ? (
-            <DetailField label="Problem" value={installation.problem} />
+            <DetailField label={gt`Problem`} value={installation.problem} />
           ) : null}
         </SettingsSection>
         {manifest ? (
@@ -483,12 +502,12 @@ function PluginDetail({
         ) : null}
 
         {npm.state._tag === "failed" ? (
-          <SettingsSection title="npm package">
+          <SettingsSection title={gt`npm package`}>
             <Text selectable className="p-4 text-base text-danger-foreground">
               {npm.state.message}
             </Text>
             <View className="border-t border-border-subtle">
-              <SettingsActionRow icon="arrow.clockwise" label="Retry" onPress={npm.refresh} />
+              <SettingsActionRow icon="arrow.clockwise" label={gt`Retry`} onPress={npm.refresh} />
             </View>
           </SettingsSection>
         ) : null}
@@ -515,6 +534,7 @@ function PluginContributionsSection({
   readonly manifest: PluginInstallationManifest;
   readonly installation: PluginInstallation;
 }) {
+  const gt = useGT();
   const capabilities = environment?.serverConfig.environment.capabilities;
   const offered = installation.enabled;
   const actions = usePluginActionsSnapshot(
@@ -547,9 +567,11 @@ function PluginContributionsSection({
     views: offeredViews,
   });
   return (
-    <SettingsSection title="Contributes">
+    <SettingsSection title={gt`Contributes`}>
       {groups.length === 0 ? (
-        <Text className="p-4 text-base text-foreground-muted">Nothing declared</Text>
+        <Text className="p-4 text-base text-foreground-muted">
+          <T>Nothing declared</T>
+        </Text>
       ) : (
         groups.map((group, index) => (
           <View

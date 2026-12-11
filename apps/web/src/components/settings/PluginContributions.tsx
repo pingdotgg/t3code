@@ -3,6 +3,7 @@ import {
   type PluginOfferedViews,
 } from "@t3tools/client-runtime/state/pluginContributions";
 import type { PluginInstallation, PluginInstallationManifest } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 
 import type { EnvironmentPresentation } from "../../state/environments";
 import { pluginActionEnvironment } from "../../state/pluginActions";
@@ -19,6 +20,7 @@ export function PluginContributionsList({
   readonly manifest: PluginInstallationManifest;
   readonly installation: PluginInstallation | null;
 }) {
+  const gt = useGT();
   const environmentId = environment.environmentId;
   const capabilities = environment.serverConfig?.environment.capabilities;
   const offered = installation !== null && installation.enabled;
@@ -55,7 +57,7 @@ export function PluginContributionsList({
   if (groups.length === 0)
     return (
       <span className="text-muted-foreground">
-        {installation === null ? "Nothing listed" : "Nothing declared"}
+        {installation === null ? gt`Nothing listed` : gt`Nothing declared`}
       </span>
     );
   return (

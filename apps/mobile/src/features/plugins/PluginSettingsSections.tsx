@@ -3,6 +3,7 @@ import { supportsPluginSettings } from "@t3tools/client-runtime/state/pluginSett
 import type { EnvironmentId, ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { T } from "gt-react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { pluginEnvironment } from "../../state/plugins";
@@ -43,8 +44,10 @@ function InstalledPluginSettings({ environmentId }: { readonly environmentId: En
         />
       ))}
       <Text className="px-2 text-sm text-foreground-muted">
-        Plugin settings are view-only on mobile. Edit them from an administrative web or desktop
-        connection.
+        <T>
+          Plugin settings are view-only on mobile. Edit them from an administrative web or desktop
+          connection.
+        </T>
       </Text>
     </>
   );

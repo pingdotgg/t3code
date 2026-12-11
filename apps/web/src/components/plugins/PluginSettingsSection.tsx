@@ -3,6 +3,7 @@ import { supportsPluginSettings } from "@t3tools/client-runtime/state/pluginSett
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
 
 import { pluginEnvironment } from "../../state/plugins";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -33,6 +34,7 @@ function InstalledPluginSettings({
   readonly environmentId: EnvironmentId;
   readonly readOnly: boolean;
 }) {
+  const gt = useGT();
   const catalog = Option.getOrNull(
     AsyncResult.value(useAtomValue(pluginEnvironment.catalog({ environmentId, input: {} }))),
   );
@@ -49,7 +51,7 @@ function InstalledPluginSettings({
         <SettingsSection
           key={installation.installationId}
           id={`plugin-settings-${installation.installationId}`}
-          title={installation.manifest?.name ?? "Plugin"}
+          title={installation.manifest?.name ?? gt`Plugin`}
         >
           <div className="p-4">
             <PluginSettingsForm

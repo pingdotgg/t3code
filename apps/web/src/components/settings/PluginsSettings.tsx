@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { T, Var, useGT } from "gt-react";
 import {
   type PluginInstallation,
   type PluginInstallationId,
@@ -194,6 +195,7 @@ function useRefreshOnChange(key: string | null, refresh: () => void) {
 }
 
 export function PluginsSettings() {
+  const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const { scope, environments } = useSettingsScope();
   // An older server has no catalogue, so its section is not shown at all.
@@ -203,7 +205,7 @@ export function PluginsSettings() {
   return (
     <SettingsPageContainer>
       {scope.kind === "unavailable" ? (
-        <SettingsSection title="Unavailable selection">
+        <SettingsSection title={gt`Unavailable selection`}>
           <SettingsRow title={scope.message} />
         </SettingsSection>
       ) : supported.length === 0 ? (
@@ -212,9 +214,11 @@ export function PluginsSettings() {
             <EmptyMedia variant="icon">
               <PlugIcon />
             </EmptyMedia>
-            <EmptyTitle>Plugins are not available</EmptyTitle>
+            <EmptyTitle>
+              <T>Plugins are not available</T>
+            </EmptyTitle>
             <EmptyDescription>
-              Update T3 Code on the selected environments to manage plugins.
+              <T>Update T3 Code on the selected environments to manage plugins.</T>
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -321,6 +325,7 @@ export function PluginEnvironmentCatalog({
   readonly access: PluginManageAccess;
   readonly onRetryAccess: (() => void) | null;
 }) {
+  const gt = useGT();
   const connected =
     environment.connection.phase === "connected" && environment.serverConfig !== null;
   const catalog = useEnvironmentQuery(
@@ -389,7 +394,7 @@ export function PluginEnvironmentCatalog({
               onClick={() => setAdding(true)}
             >
               <PlusIcon className="size-3" />
-              Add plugin
+              <T>Add plugin</T>
             </Button>
             {npmSupported ? (
               <Button
@@ -399,7 +404,7 @@ export function PluginEnvironmentCatalog({
                 onClick={() => setInstallingNpm(true)}
               >
                 <PackageIcon className="size-3" />
-                Install from npm
+                <T>Install from npm</T>
               </Button>
             ) : null}
           </span>
@@ -407,33 +412,33 @@ export function PluginEnvironmentCatalog({
       >
         {catalogState._tag === "disconnected" ? (
           <SettingsRow
-            title="Environment disconnected"
-            description={`Reconnect ${environment.label} to manage its plugins.`}
+            title={gt`Environment disconnected`}
+            description={gt`Reconnect ${{ label: environment.label }} to manage its plugins.`}
           />
         ) : catalogState._tag === "failed" ? (
           <SettingsRow
-            title="Could not load plugins"
+            title={gt`Could not load plugins`}
             description={catalogState.message}
             control={
               <Button size="sm" variant="outline" onClick={catalog.refresh}>
-                Retry
+                <T>Retry</T>
               </Button>
             }
           />
         ) : installations === null ? (
-          <SettingsRow title="Loading plugins…" role="status" />
+          <SettingsRow title={gt`Loading plugins…`} role="status" />
         ) : (
           <>
             {explainedAccess === "denied" ? (
-              <SettingsRow title="View only" description={PLUGIN_MANAGE_ACCESS_REQUIRED} />
+              <SettingsRow title={gt`View only`} description={PLUGIN_MANAGE_ACCESS_REQUIRED} />
             ) : explainedAccess === "unreadable" ? (
               <SettingsRow
-                title="View only"
+                title={gt`View only`}
                 description={PLUGIN_MANAGE_ACCESS_UNREADABLE}
                 control={
                   onRetryAccess ? (
                     <Button size="sm" variant="outline" onClick={onRetryAccess}>
-                      Retry
+                      <T>Retry</T>
                     </Button>
                   ) : null
                 }
@@ -441,8 +446,8 @@ export function PluginEnvironmentCatalog({
             ) : null}
             {installations.length === 0 ? (
               <SettingsRow
-                title="No plugins"
-                description={`Plugins are trusted local code that runs on ${environment.label}'s machine. Add one from a directory there.`}
+                title={gt`No plugins`}
+                description={gt`Plugins are trusted local code that runs on ${{ label: environment.label }}'s machine. Add one from a directory there.`}
               />
             ) : (
               installations.map((installation) => {
@@ -558,6 +563,7 @@ function PluginRow({
   readonly canManage: boolean;
   readonly onReview: () => void;
 }) {
+  const gt = useGT();
   const view = presentPluginInstallation(installation);
   const npmPackage = provenance._tag === "found" ? provenance.package : null;
   const [busy, setBusy] = useState(false);
@@ -631,14 +637,14 @@ function PluginRow({
           <div className="flex items-center gap-2">
             {view.canReview ? (
               <Button size="sm" variant="outline" disabled={busy} onClick={onReview}>
-                Review
+                <T>Review</T>
               </Button>
             ) : null}
             {view.status === "enabled" || view.status === "disabled" ? (
               <Switch
                 checked={installation.enabled}
                 disabled={!manageable}
-                aria-label={`Enable ${view.title}`}
+                aria-label={gt`Enable ${{ title: view.title }}`}
                 onCheckedChange={(checked) =>
                   void act(checked ? "Could not enable plugin" : "Could not disable plugin", () =>
                     settle(checked ? enable(target) : disable(target)),
@@ -653,7 +659,7 @@ function PluginRow({
                     size="icon-sm"
                     variant="ghost"
                     disabled={busy}
-                    aria-label={`Actions for ${view.title}`}
+                    aria-label={gt`Actions for ${{ title: view.title }}`}
                   />
                 }
               >
@@ -662,7 +668,7 @@ function PluginRow({
               <MenuPopup align="end">
                 <MenuItem onClick={onReview}>
                   <FileSearchIcon />
-                  {view.canReview ? "Review" : "Details"}
+                  {view.canReview ? <T>Review</T> : <T>Details</T>}
                 </MenuItem>
                 {view.canResume ? (
                   <MenuItem
@@ -672,7 +678,7 @@ function PluginRow({
                     }
                   >
                     <RotateCcwIcon />
-                    Resume
+                    <T>Resume</T>
                   </MenuItem>
                 ) : null}
                 {view.canDisable && view.status !== "enabled" ? (
@@ -683,7 +689,7 @@ function PluginRow({
                     }
                   >
                     <PowerOffIcon />
-                    Disable
+                    <T>Disable</T>
                   </MenuItem>
                 ) : null}
                 <MenuItem
@@ -693,7 +699,7 @@ function PluginRow({
                   }
                 >
                   <RefreshCwIcon />
-                  Check files again
+                  <T>Check files again</T>
                 </MenuItem>
                 <MenuSeparator />
                 <MenuItem
@@ -702,7 +708,7 @@ function PluginRow({
                   onClick={() => setConfirmingRemove(true)}
                 >
                   <Trash2Icon />
-                  Remove
+                  <T>Remove</T>
                 </MenuItem>
               </MenuPopup>
             </Menu>
@@ -712,13 +718,19 @@ function PluginRow({
       <AlertDialog open={confirmingRemove} onOpenChange={setConfirmingRemove}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove {view.title}?</AlertDialogTitle>
+            <AlertDialogTitle>
+              <T>
+                Remove <Var>{view.title}</Var>?
+              </T>
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {pluginRemoveDescription(provenance, environment.label)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
             <Button
               variant="destructive"
               disabled={!manageable}
@@ -727,7 +739,7 @@ function PluginRow({
                 void act("Could not remove plugin", () => settle(remove(target)));
               }}
             >
-              Remove
+              <T>Remove</T>
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -784,8 +796,14 @@ export function AddPluginDialog({
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add plugin</DialogTitle>
-          <DialogDescription>Add a plugin directory on {environment.label}.</DialogDescription>
+          <DialogTitle>
+            <T>Add plugin</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              Add a plugin directory on <Var>{environment.label}</Var>.
+            </T>
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -795,7 +813,9 @@ export function AddPluginDialog({
               void submit();
             }}
           >
-            <Label htmlFor={inputId}>Plugin directory</Label>
+            <Label htmlFor={inputId}>
+              <T>Plugin directory</T>
+            </Label>
             <Input
               id={inputId}
               nativeInput
@@ -825,14 +845,14 @@ export function AddPluginDialog({
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
-            Cancel
+            <T>Cancel</T>
           </DialogClose>
           <Button
             size="sm"
             disabled={pluginAddDirectory({ canManage, busy, directory }) === null}
             onClick={() => void submit()}
           >
-            Add and review
+            <T>Add and review</T>
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -856,6 +876,7 @@ function InstallFromNpmDialog({
   readonly onClose: () => void;
   readonly onInstalled: (result: PluginNpmInstallationResult) => void;
 }) {
+  const gt = useGT();
   const inputId = useId();
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
@@ -885,10 +906,14 @@ function InstallFromNpmDialog({
     >
       <DialogPopup className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Install from npm</DialogTitle>
+          <DialogTitle>
+            <T>Install from npm</T>
+          </DialogTitle>
           <DialogDescription>
-            {environment.label} downloads the package, checks it against the registry's checksum,
-            and unpacks it. Review its files before approving it.
+            <T>
+              <Var>{environment.label}</Var> downloads the package, checks it against the registry's
+              checksum, and unpacks it. Review its files before approving it.
+            </T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -900,14 +925,16 @@ function InstallFromNpmDialog({
             }}
           >
             <div className="space-y-1.5">
-              <Label htmlFor={`${inputId}-name`}>Package</Label>
+              <Label htmlFor={`${inputId}-name`}>
+                <T>Package</T>
+              </Label>
               <Input
                 id={`${inputId}-name`}
                 nativeInput
                 autoFocus
                 spellCheck={false}
                 autoComplete="off"
-                placeholder="t3-notifier or @acme/t3-notifier"
+                placeholder={gt`t3-notifier or @acme/t3-notifier`}
                 maxLength={214}
                 value={name}
                 disabled={locked}
@@ -915,7 +942,9 @@ function InstallFromNpmDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`${inputId}-version`}>Version or tag</Label>
+              <Label htmlFor={`${inputId}-version`}>
+                <T>Version or tag</T>
+              </Label>
               <Input
                 id={`${inputId}-version`}
                 nativeInput
@@ -929,7 +958,9 @@ function InstallFromNpmDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`${inputId}-registry`}>Registry (optional)</Label>
+              <Label htmlFor={`${inputId}-registry`}>
+                <T>Registry (optional)</T>
+              </Label>
               <Input
                 id={`${inputId}-registry`}
                 nativeInput
@@ -960,10 +991,10 @@ function InstallFromNpmDialog({
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
-            Cancel
+            <T>Cancel</T>
           </DialogClose>
           <Button size="sm" disabled={request._tag !== "ready"} onClick={() => void submit()}>
-            Download and review
+            <T>Download and review</T>
           </Button>
         </DialogFooter>
       </DialogPopup>
@@ -1004,7 +1035,7 @@ function CapabilityList({
   readonly capabilities: ReadonlyArray<string>;
   readonly added: ReadonlyArray<string>;
 }) {
-  if (capabilities.length === 0) return "None declared";
+  if (capabilities.length === 0) return <T>None declared</T>;
   return (
     <span className="block space-y-1">
       {describePluginCapabilities(capabilities).map((capability) => (
@@ -1044,6 +1075,7 @@ export function PluginReviewDialog({
   readonly onRetry: () => void;
   readonly onClose: () => void;
 }) {
+  const gt = useGT();
   const checkboxId = useId();
   const installation = detail._tag === "found" ? detail.installation : null;
   // The digest the user acknowledged; new bytes need a new acknowledgement.
@@ -1154,25 +1186,25 @@ export function PluginReviewDialog({
           <DialogTitle>
             {view !== null
               ? view.canReview
-                ? `Review ${view.title}`
+                ? gt`Review ${{ title: view.title }}`
                 : view.title
               : detail._tag === "missing"
-                ? "Plugin removed"
-                : "Plugin"}
+                ? gt`Plugin removed`
+                : gt`Plugin`}
           </DialogTitle>
           <DialogDescription>
             {installation !== null && view !== null
               ? !view.canReview
-                ? `${view.stateLabel} on ${environment.label}.`
+                ? gt`${{ stateLabel: view.stateLabel }} on ${{ label: environment.label }}.`
                 : installation.consent === null
-                  ? `Approve these exact files to run this plugin on ${environment.label}.`
-                  : "Its files changed since you approved it. Approve the new files to run it again."
+                  ? gt`Approve these exact files to run this plugin on ${{ label: environment.label }}.`
+                  : gt`Its files changed since you approved it. Approve the new files to run it again.`
               : detail._tag === "missing"
-                ? `This plugin is no longer installed on ${environment.label}.`
+                ? gt`This plugin is no longer installed on ${{ label: environment.label }}.`
                 : detail._tag === "failed"
-                  ? `Could not load the current plugins from ${environment.label}: ${detail.message}`
+                  ? gt`Could not load the current plugins from ${{ label: environment.label }}: ${{ message: detail.message }}`
                   : detail._tag === "loading"
-                    ? "Loading plugin…"
+                    ? gt`Loading plugin…`
                     : notice}
           </DialogDescription>
         </DialogHeader>
@@ -1182,16 +1214,18 @@ export function PluginReviewDialog({
               <dl className="space-y-2">
                 {manifest ? (
                   <>
-                    <ReviewField label="Plugin ID">
+                    <ReviewField label={gt`Plugin ID`}>
                       <span className="font-mono text-xs">{manifest.id}</span>
                     </ReviewField>
-                    <ReviewField label="Version">{manifest.version}</ReviewField>
+                    <ReviewField label={gt`Version`}>{manifest.version}</ReviewField>
                   </>
                 ) : null}
                 {npmPackage ? (
                   <>
-                    <ReviewField label="Package">{describePluginNpmSource(npmPackage)}</ReviewField>
-                    <ReviewField label="Integrity">
+                    <ReviewField label={gt`Package`}>
+                      {describePluginNpmSource(npmPackage)}
+                    </ReviewField>
+                    <ReviewField label={gt`Integrity`}>
                       <span className="font-mono text-xs break-all">
                         {npmPackage.source.integrity}
                       </span>
@@ -1201,37 +1235,45 @@ export function PluginReviewDialog({
                     </ReviewField>
                   </>
                 ) : provenance._tag === "checking" ? (
-                  <ReviewField label="Package">Checking what is installed…</ReviewField>
+                  <ReviewField label={gt`Package`}>
+                    <T>Checking what is installed…</T>
+                  </ReviewField>
                 ) : provenance._tag === "unknown" ? (
-                  <ReviewField label="Package">
-                    {npm?.state._tag === "failed"
-                      ? "Not known: where it came from did not load"
-                      : "Checking where it came from…"}
+                  <ReviewField label={gt`Package`}>
+                    {npm?.state._tag === "failed" ? (
+                      <T>Not known: where it came from did not load</T>
+                    ) : (
+                      <T>Checking where it came from…</T>
+                    )}
                   </ReviewField>
                 ) : null}
-                <ReviewField label="Directory">
+                <ReviewField label={gt`Directory`}>
                   <span className="font-mono text-xs break-all">{installation.directory}</span>
                 </ReviewField>
-                <ReviewField label="Files">
-                  {installation.source ? describePluginSource(installation.source) : "Unreadable"}
+                <ReviewField label={gt`Files`}>
+                  {installation.source ? (
+                    describePluginSource(installation.source)
+                  ) : (
+                    <T>Unreadable</T>
+                  )}
                 </ReviewField>
                 {digest !== null ? (
-                  <ReviewField label="Digest">
+                  <ReviewField label={gt`Digest`}>
                     <span className="font-mono text-xs break-all">{digest}</span>
                   </ReviewField>
                 ) : null}
                 {manifest ? (
-                  <ReviewField label="Capabilities">
+                  <ReviewField label={gt`Capabilities`}>
                     <CapabilityList capabilities={manifest.capabilities} added={[]} />
                     {manifest.proposedApi ? (
                       <span className="mt-1 block text-muted-foreground">
-                        Uses proposed APIs that may change between T3 Code versions.
+                        <T>Uses proposed APIs that may change between T3 Code versions.</T>
                       </span>
                     ) : null}
                   </ReviewField>
                 ) : null}
                 {manifest ? (
-                  <ReviewField label="Contributes">
+                  <ReviewField label={gt`Contributes`}>
                     <PluginContributionsList
                       environment={environment}
                       manifest={manifest}
@@ -1240,7 +1282,7 @@ export function PluginReviewDialog({
                   </ReviewField>
                 ) : null}
                 {view.delivery ? (
-                  <ReviewField label="Event delivery">
+                  <ReviewField label={gt`Event delivery`}>
                     <Badge variant={TONE_BADGE[view.delivery.tone]}>{view.delivery.label}</Badge>
                     {view.delivery.detail ? (
                       <span className="mt-1 block text-muted-foreground">
@@ -1250,22 +1292,26 @@ export function PluginReviewDialog({
                   </ReviewField>
                 ) : null}
                 {installation.consent ? (
-                  <ReviewField label="Approved">
+                  <ReviewField label={gt`Approved`}>
                     {formatRelativeTimeLabel(installation.consent.grantedAt)}
-                    {installation.consent.digest === digest ? "" : " (different files)"}
+                    {installation.consent.digest === digest ? "" : <T> (different files)</T>}
                   </ReviewField>
                 ) : null}
               </dl>
               {installation.problem ? (
                 <Alert variant="error">
-                  <AlertTitle>Unavailable</AlertTitle>
+                  <AlertTitle>
+                    <T>Unavailable</T>
+                  </AlertTitle>
                   <AlertDescription>{installation.problem}</AlertDescription>
                 </Alert>
               ) : null}
               {view.canReview ? (
                 <>
                   <Alert variant="warning">
-                    <AlertTitle>Trusted local code</AlertTitle>
+                    <AlertTitle>
+                      <T>Trusted local code</T>
+                    </AlertTitle>
                     <AlertDescription>
                       <p>{pluginTrustStatement(environment.label)}</p>
                       <p>{PLUGIN_DIGEST_STATEMENT}</p>
@@ -1282,7 +1328,9 @@ export function PluginReviewDialog({
                       disabled={busy || digest === null || !canManage}
                       onCheckedChange={(checked) => setTrustedDigest(checked ? digest : null)}
                     />
-                    I trust this code to run as my user on {environment.label}
+                    <T>
+                      I trust this code to run as my user on <Var>{environment.label}</Var>
+                    </T>
                   </label>
                   {notice ? <p className="text-sm text-muted-foreground">{notice}</p> : null}
                   <p className="text-sm text-muted-foreground">
@@ -1297,10 +1345,12 @@ export function PluginReviewDialog({
               {npm?.state._tag === "failed" ? (
                 <div className="flex items-center justify-between gap-3 text-sm">
                   <span className="text-muted-foreground">
-                    Could not load where this plugin came from: {npm.state.message}
+                    <T>
+                      Could not load where this plugin came from: <Var>{npm.state.message}</Var>
+                    </T>
                   </span>
                   <Button size="sm" variant="outline" onClick={npm.refresh}>
-                    Retry
+                    <T>Retry</T>
                   </Button>
                 </div>
               ) : null}
@@ -1325,13 +1375,13 @@ export function PluginReviewDialog({
         <DialogFooter>
           {detail._tag === "failed" ? (
             <Button size="sm" variant="outline" onClick={onRetry}>
-              Retry
+              <T>Retry</T>
             </Button>
           ) : null}
           {view?.canReview ? (
             <>
               <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
-                Cancel
+                <T>Cancel</T>
               </DialogClose>
               {canDiscard ? (
                 <Button
@@ -1340,7 +1390,7 @@ export function PluginReviewDialog({
                   disabled={!canManage || busy}
                   onClick={() => void discard()}
                 >
-                  Discard
+                  <T>Discard</T>
                 </Button>
               ) : null}
               <Button
@@ -1348,12 +1398,12 @@ export function PluginReviewDialog({
                 disabled={!canManage || !acknowledged || !provenanceKnown || busy}
                 onClick={() => void approve()}
               >
-                Approve and enable
+                <T>Approve and enable</T>
               </Button>
             </>
           ) : (
             <DialogClose render={<Button variant="outline" size="sm" disabled={busy} />}>
-              Close
+              <T>Close</T>
             </DialogClose>
           )}
         </DialogFooter>
@@ -1381,6 +1431,7 @@ function PluginNpmUpdateSection({
   /** Called after every step that ran, with its reply or null when it failed. */
   readonly onSettled: (reply: PluginNpmPackage | null) => void;
 }) {
+  const gt = useGT();
   const inputId = useId();
   const checkboxId = useId();
   const [version, setVersion] = useState("");
@@ -1469,10 +1520,12 @@ function PluginNpmUpdateSection({
 
   return (
     <div className="space-y-3 border-t pt-4">
-      <h3 className="text-sm font-medium">Updates</h3>
+      <h3 className="text-sm font-medium">
+        <T>Updates</T>
+      </h3>
       {pkg === null ? (
         <p className="text-sm text-muted-foreground" role="status">
-          Checking what is installed…
+          <T>Checking what is installed…</T>
         </p>
       ) : update === null ? (
         <form
@@ -1482,7 +1535,9 @@ function PluginNpmUpdateSection({
             void download();
           }}
         >
-          <Label htmlFor={inputId}>Version or tag</Label>
+          <Label htmlFor={inputId}>
+            <T>Version or tag</T>
+          </Label>
           <div className="flex gap-2">
             <Input
               id={inputId}
@@ -1496,55 +1551,63 @@ function PluginNpmUpdateSection({
               onChange={(event) => setVersion(event.target.value)}
             />
             <Button type="submit" size="sm" variant="outline" disabled={request._tag !== "ready"}>
-              Download update
+              <T>Download update</T>
             </Button>
           </div>
           {request._tag === "invalid" ? (
             <p className="text-sm text-destructive">{request.message}</p>
           ) : null}
           <p className="text-sm text-muted-foreground">
-            Downloads that version next to the installed one and checks it. The installed version
-            keeps running until you apply the update.
+            <T>
+              Downloads that version next to the installed one and checks it. The installed version
+              keeps running until you apply the update.
+            </T>
           </p>
         </form>
       ) : (
         <>
           <dl className="space-y-2">
-            <ReviewField label="New version">
+            <ReviewField label={gt`New version`}>
               {update.update.version}
-              {update.sameAsInstalled ? " (the files already installed)" : ""}
+              {update.sameAsInstalled ? <T> (the files already installed)</T> : ""}
             </ReviewField>
-            <ReviewField label="Integrity">
+            <ReviewField label={gt`Integrity`}>
               <span className="font-mono text-xs break-all">{update.update.integrity}</span>
             </ReviewField>
-            <ReviewField label="Files">{describePluginSource(update.update.source)}</ReviewField>
-            <ReviewField label="Digest">
+            <ReviewField label={gt`Files`}>
+              {describePluginSource(update.update.source)}
+            </ReviewField>
+            <ReviewField label={gt`Digest`}>
               <span className="font-mono text-xs break-all">{update.update.source.digest}</span>
             </ReviewField>
-            <ReviewField label="Capabilities">
+            <ReviewField label={gt`Capabilities`}>
               <CapabilityList
                 capabilities={update.update.manifest.capabilities}
                 added={update.addedCapabilities}
               />
               {update.addedCapabilities.length > 0 ? (
                 <span className="mt-1 block text-muted-foreground">
-                  New: {update.addedCapabilities.join(", ")}
+                  <T>
+                    New: <Var>{update.addedCapabilities.join(", ")}</Var>
+                  </T>
                 </span>
               ) : null}
               {update.removedCapabilities.length > 0 ? (
                 <span className="mt-1 block text-muted-foreground">
-                  No longer declared: {update.removedCapabilities.join(", ")}
+                  <T>
+                    No longer declared: <Var>{update.removedCapabilities.join(", ")}</Var>
+                  </T>
                 </span>
               ) : null}
             </ReviewField>
-            <ReviewField label="Contributes">
+            <ReviewField label={gt`Contributes`}>
               <PluginContributionsList
                 environment={environment}
                 manifest={update.update.manifest}
                 installation={null}
               />
             </ReviewField>
-            <ReviewField label="Downloaded">
+            <ReviewField label={gt`Downloaded`}>
               {formatRelativeTimeLabel(update.update.stagedAt)}
             </ReviewField>
           </dl>
@@ -1561,25 +1624,30 @@ function PluginNpmUpdateSection({
               disabled={busy || !canManage}
               onCheckedChange={(checked) => setTrustedDigest(checked ? stagedDigest : null)}
             />
-            I trust version {update.update.version} to run as my user on {environment.label}
+            <T>
+              I trust version <Var>{update.update.version}</Var> to run as my user on{" "}
+              <Var>{environment.label}</Var>
+            </T>
           </label>
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="outline" disabled={busy || !canManage} onClick={discard}>
-              Discard update
+              <T>Discard update</T>
             </Button>
             <Button
               size="sm"
               disabled={busy || !canManage || !acknowledged}
               onClick={() => void apply()}
             >
-              Apply update
+              <T>Apply update</T>
             </Button>
           </div>
         </>
       )}
       {applied ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Updated to {applied}.
+          <T>
+            Updated to <Var>{applied}</Var>.
+          </T>
         </p>
       ) : null}
       {error ? (

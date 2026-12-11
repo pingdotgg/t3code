@@ -252,7 +252,6 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
-import { useDeviceState } from "~/state/device";
 import { sidePanelPluginViews, usePluginViews } from "~/state/pluginViews";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";

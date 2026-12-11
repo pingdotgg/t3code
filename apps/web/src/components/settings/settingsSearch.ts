@@ -1678,7 +1678,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "plugins",
-    title: "Plugins",
+    title: msg("Plugins"),
     to: "/settings/plugins",
     searchTerms: [
       "extensions trusted local code add directory review approve consent digest enable disable remove resume",

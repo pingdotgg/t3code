@@ -1,4 +1,5 @@
 import type { PullRequestRef } from "@t3tools/contracts";
+import { useGT } from "gt-react";
 
 import { PullRequestDetailPanel } from "~/components/pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "~/components/pullRequest/PullRequestGhosts";
@@ -36,14 +37,15 @@ export default function PullRequestSidePanel({
   revealUrl,
   onRevealSettled,
 }: PullRequestSidePanelProps) {
+  const gt = useGT();
   const { threadRef, composerDraftTarget } = usePanelHost();
   const serverConfig = useEnvironment(threadRef.environmentId)?.serverConfig ?? null;
   if (serverConfig === null) return <PullRequestDetailGhost />;
   if (serverConfig.environment.capabilities.pullRequests !== true) {
     return (
       <PullRequestsUnavailableState
-        title="Pull requests unavailable"
-        error="Update this environment's T3 Code server to browse pull requests."
+        title={gt`Pull requests unavailable`}
+        error={gt`Update this environment's T3 Code server to browse pull requests.`}
       />
     );
   }

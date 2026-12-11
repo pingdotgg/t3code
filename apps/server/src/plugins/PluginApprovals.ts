@@ -458,6 +458,7 @@ export const make = Effect.fn("PluginApprovals.make")(function* (
   yield* watch.pipe(
     Effect.retry({ while: fellBehind }),
     Effect.tapError((error) => Effect.logWarning("Plugin approval offers stopped", { error })),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- daemon subscription: the capped backoff runs until the service scope closes
     Effect.retry(Schedule.spaced("1 minute")),
     Effect.forkScoped,
   );

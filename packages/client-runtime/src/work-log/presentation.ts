@@ -81,6 +81,7 @@ const isContextEntry = (value: unknown): value is { title: string; text: string 
  */
 export function pluginContextInspection(
   item: OrchestrationV2TurnItem,
+  resolve: M = mFallback,
 ): PluginContextInspection | null {
   if (!isPluginContextTurnItem(item)) return null;
   const key = item.toolSource?.key ?? "";
@@ -103,14 +104,25 @@ export function pluginContextInspection(
   if (item.status !== "completed")
     return {
       source,
-      blocks: [{ label: "Not added", text: reason ?? "No reason was recorded." }],
+      blocks: [
+        {
+          label: resolve(msg("Not added")),
+          text: reason ?? resolve(msg("No reason was recorded.")),
+        },
+      ],
     };
   if (!Array.isArray(context) || !context.every(isContextEntry))
     return {
       source,
-      blocks: [{ label: "Context", text: "The saved context is not available here." }],
+      blocks: [
+        {
+          label: resolve(msg("Context")),
+          text: resolve(msg("The saved context is not available here.")),
+        },
+      ],
     };
-  if (context.length === 0) return { source, blocks: [{ label: "Context", text: "None." }] };
+  if (context.length === 0)
+    return { source, blocks: [{ label: resolve(msg("Context")), text: resolve(msg("None.")) }] };
   return { source, blocks: context.map((entry) => ({ label: entry.title, text: entry.text })) };
 }
 

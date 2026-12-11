@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { pluginSettingsEnvironment } from "../../state/plugins";
@@ -38,6 +39,7 @@ export function PluginSettingsForm({
   readonly installation: PluginInstallation;
   readonly readOnly?: boolean;
 }) {
+  const gt = useGT();
   const fields = installation.manifest?.settings ?? [];
   const installationId = installation.installationId;
   const result = useAtomValue(
@@ -108,7 +110,7 @@ export function PluginSettingsForm({
                   <SelectTrigger id={id} size="sm" aria-label={field.label}>
                     <SelectValue>
                       {field.options.find((option) => option.value === draft)?.label ??
-                        "Choose an option"}
+                        gt`Choose an option`}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
@@ -143,8 +145,8 @@ export function PluginSettingsForm({
                     placeholder={
                       field.type === "secret"
                         ? row.saved
-                          ? "Saved. Enter a new value to replace it."
-                          : "Not set"
+                          ? gt`Saved. Enter a new value to replace it.`
+                          : gt`Not set`
                         : undefined
                     }
                     value={String(draft)}
@@ -162,7 +164,7 @@ export function PluginSettingsForm({
                 </p>
                 {row.saved ? (
                   <Button size="xs" variant="ghost" onClick={reset}>
-                    {field.type === "secret" ? "Clear" : "Reset"}
+                    {field.type === "secret" ? gt`Clear` : gt`Reset`}
                   </Button>
                 ) : null}
               </div>
@@ -171,7 +173,7 @@ export function PluginSettingsForm({
         })}
         <div className="flex justify-end">
           <Button type="submit" size="xs" disabled={changes.length === 0 || invalid}>
-            Save
+            <T>Save</T>
           </Button>
         </div>
       </fieldset>

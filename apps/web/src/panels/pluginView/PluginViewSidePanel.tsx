@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -79,6 +80,7 @@ const END_DESCRIPTIONS: Record<MountEnd, string> = {
  * the view can come back, and says why it is empty meanwhile.
  */
 export default function PluginViewSidePanel(props: { readonly surface: PluginViewSurface }) {
+  const gt = useGT();
   const { threadRef } = usePanelHost();
   const environmentId = threadRef.environmentId;
   const { session, views } = usePluginViews(environmentId);
@@ -90,22 +92,25 @@ export default function PluginViewSidePanel(props: { readonly surface: PluginVie
   switch (target._tag) {
     case "waiting":
       return (
-        <PluginViewNotice title={props.surface.title} description="Waiting for the environment." />
+        <PluginViewNotice
+          title={props.surface.title}
+          description={gt`Waiting for the environment.`}
+        />
       );
     case "unsupported":
       return (
         <PluginViewNotice
-          title="Plugin views are unavailable"
-          description="This environment's T3 Code server cannot show plugin views."
+          title={gt`Plugin views are unavailable`}
+          description={gt`This environment's T3 Code server cannot show plugin views.`}
         />
       );
     case "unavailable":
       return (
         <PluginViewNotice
-          title={`${props.surface.title} is not available`}
+          title={gt`${{ title: props.surface.title }} is not available`}
           description={
             target.problem ??
-            "Its plugin is disabled, removed, still loading, or changed since it was approved."
+            gt`Its plugin is disabled, removed, still loading, or changed since it was approved.`
           }
         />
       );
@@ -126,6 +131,7 @@ function PluginViewMount(props: {
   view: PluginView;
   threadRef: ScopedThreadRef;
 }) {
+  const gt = useGT();
   // The key fixes installation, generation and view, and a generation's manifest never changes.
   const [view] = useState(props.view);
   const { environmentId } = props;
@@ -146,17 +152,17 @@ function PluginViewMount(props: {
   if (bundle.error !== null && bundle.data === null)
     return (
       <PluginViewNotice
-        title={`${view.title} could not load`}
+        title={gt`${{ title: view.title }} could not load`}
         description={bundle.error}
-        action={{ label: "Try again", onClick: bundle.refresh }}
+        action={{ label: gt`Try again`, onClick: bundle.refresh }}
       />
     );
   if (document === null)
-    return <PluginViewNotice title={view.title} description="Loading the view." />;
+    return <PluginViewNotice title={view.title} description={gt`Loading the view.`} />;
   if (Result.isFailure(document))
     return (
       <PluginViewNotice
-        title={`${view.title} could not load`}
+        title={gt`${{ title: view.title }} could not load`}
         description={document.failure.message}
       />
     );
@@ -166,7 +172,7 @@ function PluginViewMount(props: {
         title={`${view.title} stopped`}
         description={END_DESCRIPTIONS[ended]}
         action={{
-          label: "Reload",
+          label: gt`Reload`,
           onClick: () => {
             setEnded(null);
             setAttempt((current) => current + 1);

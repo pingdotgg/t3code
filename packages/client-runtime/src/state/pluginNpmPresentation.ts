@@ -10,6 +10,7 @@ import {
   PluginNpmVersionRequest,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { mFallback, msg, type M } from "gt-i18n";
 
 /** Whether an environment's server installs plugins from npm; older servers omit the flag. */
 export const supportsPluginNpm = (
@@ -50,25 +51,29 @@ function versionRequest(version: string): PluginNpmVersionRequest | null {
  * `blocked` while management is off or a step is running. Every submit path
  * goes through this, so a form that lost access while open sends nothing.
  */
-export function pluginNpmInstallRequest(input: {
-  readonly canManage: boolean;
-  readonly busy: boolean;
-  readonly name: string;
-  readonly version: string;
-  readonly registry: string;
-}): PluginNpmRequest<PluginNpmAddInput> {
+export function pluginNpmInstallRequest(
+  input: {
+    readonly canManage: boolean;
+    readonly busy: boolean;
+    readonly name: string;
+    readonly version: string;
+    readonly registry: string;
+  },
+  resolve: M = mFallback,
+): PluginNpmRequest<PluginNpmAddInput> {
   if (!input.canManage || input.busy) return { _tag: "blocked" };
   const name = input.name.trim();
   if (name.length === 0) return { _tag: "blocked" };
   if (!isPackageName(name))
     return {
       _tag: "invalid",
-      message: "Enter an npm package name, such as t3-notifier or @acme/t3-notifier.",
+      message: resolve(msg("Enter an npm package name, such as t3-notifier or @acme/t3-notifier.")),
     };
   const version = versionRequest(input.version);
   if (version === null) return { _tag: "invalid", message: VERSION_HELP };
   const registry = input.registry.trim();
-  if (registry.length > 2048) return { _tag: "invalid", message: "The registry URL is too long." };
+  if (registry.length > 2048)
+    return { _tag: "invalid", message: resolve(msg("The registry URL is too long.")) };
   return {
     _tag: "ready",
     input: { name, version, ...(registry.length === 0 ? {} : { registry }) },
@@ -174,16 +179,27 @@ export const PLUGIN_NPM_PROVENANCE_PENDING =
  * What removing an installation deletes, as far as the screen knows where its
  * files came from. Saved settings and storage always go.
  */
-export function pluginRemoveDescription(provenance: PluginNpmProvenance, label: string): string {
-  const forgets =
-    "T3 Code stops the plugin, forgets your approval, and deletes its saved settings and storage.";
+export function pluginRemoveDescription(
+  provenance: PluginNpmProvenance,
+  label: string,
+  resolve: M = mFallback,
+): string {
+  const forgets = resolve(
+    msg(
+      "T3 Code stops the plugin, forgets your approval, and deletes its saved settings and storage.",
+    ),
+  );
   switch (provenance._tag) {
     case "found":
-      return `${forgets} It also deletes the copy of ${provenance.package.source.name} it downloaded to ${label}'s machine.`;
+      return resolve(
+        msg`${{ forgets }} It also deletes the copy of ${{ package: provenance.package.source.name }} it downloaded to ${{ label }}'s machine.`,
+      );
     case "none":
-      return `${forgets} Its directory stays on ${label}'s machine.`;
+      return resolve(msg`${{ forgets }} Its directory stays on ${{ label }}'s machine.`);
     default:
-      return `${forgets} A plugin added from a directory keeps it; one downloaded from npm has its copy deleted from ${label}'s machine.`;
+      return resolve(
+        msg`${{ forgets }} A plugin added from a directory keeps it; one downloaded from npm has its copy deleted from ${{ label }}'s machine.`,
+      );
   }
 }
 
@@ -229,11 +245,11 @@ export function presentPluginNpmUpdate(
 }
 
 /** A short line for a plugin list row: where it came from and any update waiting. */
-export function pluginNpmRowLabel(pkg: PluginNpmPackage): string {
+export function pluginNpmRowLabel(pkg: PluginNpmPackage, resolve: M = mFallback): string {
   const source = `npm · ${describePluginNpmSource(pkg)}`;
   // A download of the installed version still waits to be applied or discarded.
   if (pkg.stagedUpdate === null) return source;
   return pkg.stagedUpdate.version === pkg.source.version
-    ? `${source} · Download ready to review`
-    : `${source} · Update ${pkg.stagedUpdate.version} ready to review`;
+    ? resolve(msg`${{ source }} · Download ready to review`)
+    : resolve(msg`${{ source }} · Update ${{ version: pkg.stagedUpdate.version }} ready to review`);
 }

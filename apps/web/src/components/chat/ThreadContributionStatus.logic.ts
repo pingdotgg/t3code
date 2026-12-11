@@ -6,6 +6,9 @@ import {
   contributionStatusSourceKey,
   ProviderDriverKind,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "~/i18n/messages";
 
 const PI_DRIVER = ProviderDriverKind.make("pi");
 
@@ -19,24 +22,28 @@ export interface ContributionStatusChip {
   readonly origin: string;
 }
 
-function contributionStatusOrigin(source: ContributionStatusSource): string {
-  if (source.kind === "plugin") return `From the ${source.name} plugin.`;
+function contributionStatusOrigin(
+  source: ContributionStatusSource,
+  resolve: MessageResolver,
+): string {
+  if (source.kind === "plugin") return resolve(msg`From the ${{ name: source.name }} plugin.`);
   const name = resolveProviderInstanceDisplayName({
     instanceId: source.providerInstanceId,
     driver: source.driver,
   });
   return source.driver === PI_DRIVER
-    ? `From a ${name} extension. It can lag a session change.`
-    : `From ${name}. It can lag a session change.`;
+    ? resolve(msg`From a ${{ name }} extension. It can lag a session change.`)
+    : resolve(msg`From ${{ name }}. It can lag a session change.`);
 }
 
 /** One chip per status item, in the server's order. */
 export function contributionStatusChips(
   entries: ReadonlyArray<ContributionStatusEntry>,
+  resolve: MessageResolver = m,
 ): ReadonlyArray<ContributionStatusChip> {
   return entries.flatMap((entry) => {
     const sourceKey = contributionStatusSourceKey(entry.source);
-    const origin = contributionStatusOrigin(entry.source);
+    const origin = contributionStatusOrigin(entry.source, resolve);
     return entry.items.map((item) => ({
       id: JSON.stringify([sourceKey, item.key]),
       text: item.text,

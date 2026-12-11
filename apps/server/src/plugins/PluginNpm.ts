@@ -251,10 +251,11 @@ const checkPackage = Effect.fnUntraced(function* (
     });
   const packageJson = yield* decodePackageJson(new TextDecoder().decode(manifest.data)).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new PluginCatalogError({
           reason: "npm-package-mismatch",
           message: "The package's package.json is invalid.",
+          cause,
         }),
     ),
   );
@@ -491,10 +492,11 @@ export const make = Effect.fn("PluginNpm.make")(function* (options: PluginNpmOpt
     );
     const metadata = yield* decodeMetadata(new TextDecoder().decode(body)).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new PluginCatalogError({
             reason: "npm-registry-invalid",
             message: `The registry's description of ${what} is invalid.`,
+            cause,
           }),
       ),
     );

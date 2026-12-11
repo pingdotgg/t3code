@@ -543,7 +543,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
 
       {pluginContext ? (
         <div className="space-y-2">
-          <p className="text-muted-foreground">From {pluginContext.source}</p>
+          <p className="text-muted-foreground">
+            <T>
+              From <Var>{pluginContext.source}</Var>
+            </T>
+          </p>
           {pluginContext.blocks.map((block) => (
             <div key={JSON.stringify(block)}>
               <p className="mb-1 text-3xs font-medium tracking-wide uppercase text-muted-foreground">

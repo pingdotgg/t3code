@@ -11,9 +11,11 @@ import {
   type PluginActionTarget,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
+import { msg } from "gt-react-native";
 import { Alert } from "react-native";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { m } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
 import { readEnvironmentScope } from "./session";
@@ -53,7 +55,10 @@ export async function runPluginAction(input: {
 }): Promise<boolean> {
   const { action } = input;
   if (!canRunPluginActionsNow(input.environmentId)) {
-    Alert.alert(`${action.title} unavailable`, "This connection cannot run plugin actions.");
+    Alert.alert(
+      m(msg`${{ title: action.title }} unavailable`),
+      m(msg("This connection cannot run plugin actions.")),
+    );
     return false;
   }
   const result = await runAtomCommand(
@@ -73,8 +78,8 @@ export async function runPluginAction(input: {
   if (isAtomCommandInterrupted(result)) return false;
   const error = squashAtomCommandFailure(result);
   Alert.alert(
-    `${action.title} failed`,
-    error instanceof Error ? error.message : "The plugin action failed.",
+    m(msg`${{ title: action.title }} failed`),
+    error instanceof Error ? error.message : m(msg("The plugin action failed.")),
   );
   return false;
 }

@@ -5,8 +5,10 @@ import {
   pluginNotificationDescription,
   type PluginNotificationMark,
 } from "@t3tools/client-runtime/state/plugin-notifications";
+import { msg } from "gt-react";
 import { useEffect, useRef } from "react";
 
+import { m } from "../i18n/messages";
 import { useEnvironments } from "../state/environments";
 import { usePluginNotificationFrame } from "../state/pluginNotifications";
 import { toastManager } from "./ui/toast";
@@ -57,7 +59,7 @@ function EnvironmentPluginNotifications({ environmentId }: { environmentId: Envi
           ? {}
           : {
               actionProps: {
-                children: "Open thread",
+                children: m(msg("Open thread")),
                 onClick: () => {
                   toastManager.close(toastId);
                   void navigate({

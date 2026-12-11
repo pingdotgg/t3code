@@ -152,6 +152,9 @@ export const make = Effect.fn("PluginNotifications.make")(function* () {
         message: `The plugin did not declare the "${PLUGIN_NOTIFICATIONS_CAPABILITY}" capability.`,
       });
     const request = yield* decodeShowInput(input).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Rejected a plugin notification input", { cause }),
+      ),
       Effect.mapError(
         () =>
           new PluginSupervisor.PluginHostCallError({

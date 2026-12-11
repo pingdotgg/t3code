@@ -11,6 +11,7 @@ import {
   type PluginViewProblem,
   pluginInstallationStatus,
 } from "@t3tools/contracts";
+import { mFallback, msg, part, plural, type M } from "gt-i18n";
 
 /** One declared contribution as a details screen lists it. */
 interface PluginContributionItem {
@@ -80,25 +81,21 @@ function toolItem(tool: PluginToolDeclaration): PluginContributionItem {
 }
 
 const SETTING_TYPES: Record<PluginSettingField["type"], string> = {
-  text: "Text",
-  secret: "Secret, kept on the server",
-  boolean: "On or off",
-  number: "Number",
-  select: "Choice",
+  text: msg("Text"),
+  secret: msg("Secret, kept on the server"),
+  boolean: msg("On or off"),
+  number: msg("Number"),
+  select: msg("Choice"),
 };
 
-function settingItem(field: PluginSettingField): PluginContributionItem {
+function settingItem(field: PluginSettingField, resolve: M): PluginContributionItem {
   return {
     key: field.key,
     title: field.label,
-    detail: [SETTING_TYPES[field.type], field.description]
+    detail: [resolve(SETTING_TYPES[field.type]), field.description]
       .filter((part) => part !== undefined)
       .join(" · "),
   };
-}
-
-function plural(count: number, one: string, many: string): string {
-  return count === 1 ? `1 ${one}` : `${count} ${many}`;
 }
 
 // Only enabled, consented actions outside quarantine/incompatibility count toward the environment limit.
@@ -113,13 +110,43 @@ function pluginActionsEligible(installation: PluginInstallation): boolean {
   );
 }
 
+function actionLimitNotice(
+  omitted: NonNullable<PluginActionsSnapshot["omitted"]>,
+  resolve: M,
+): string {
+  const plugins = resolve(
+    msg`${plural(
+      { count: omitted.plugins },
+      {
+        one: part`${{ count: omitted.plugins }} plugin`,
+        other: part`${{ count: omitted.plugins }} plugins`,
+      },
+    )}`,
+  );
+  const actions = resolve(
+    msg`${plural(
+      { count: omitted.actions },
+      {
+        one: part`${{ count: omitted.actions }} action`,
+        other: part`${{ count: omitted.actions }} actions`,
+      },
+    )}`,
+  );
+  return resolve(
+    msg`Not offered: this environment's action limit left out ${{ plugins }} with ${{ actions }}, including this one. Disable another plugin with actions to make room.`,
+  );
+}
+
 // Absent capabilities or snapshots withhold live contributions; manifest inspection never starts a plugin.
-export function describePluginContributions(input: {
-  readonly manifest: PluginInstallationManifest;
-  readonly installation: PluginInstallation | null;
-  readonly actions: PluginActionsSnapshot | null;
-  readonly views: PluginOfferedViews | null;
-}): ReadonlyArray<PluginContributionGroup> {
+export function describePluginContributions(
+  input: {
+    readonly manifest: PluginInstallationManifest;
+    readonly installation: PluginInstallation | null;
+    readonly actions: PluginActionsSnapshot | null;
+    readonly views: PluginOfferedViews | null;
+  },
+  resolve: M = mFallback,
+): ReadonlyArray<PluginContributionGroup> {
   const { manifest, installation } = input;
   const groups: Array<PluginContributionGroup> = [];
 
@@ -137,11 +164,9 @@ export function describePluginContributions(input: {
       !snapshot.actions.some((action) => action.pluginId === manifest.id);
     groups.push({
       kind: "actions",
-      label: "Actions",
+      label: resolve(msg("Actions")),
       items: actions.map(actionItem),
-      notice: left
-        ? `Not offered: this environment's action limit left out ${plural(omitted.plugins, "plugin", "plugins")} with ${plural(omitted.actions, "action", "actions")}, including this one. Disable another plugin with actions to make room.`
-        : null,
+      notice: left ? actionLimitNotice(omitted, resolve) : null,
     });
   }
 
@@ -149,7 +174,7 @@ export function describePluginContributions(input: {
   if (tools.length > 0)
     groups.push({
       kind: "tools",
-      label: "Tools for agents",
+      label: resolve(msg("Tools for agents")),
       items: tools.map(toolItem),
       notice: null,
     });
@@ -158,19 +183,22 @@ export function describePluginContributions(input: {
     const views = installation?.enabled === true ? input.views : null;
     groups.push({
       kind: "views",
-      label: "Views",
+      label: resolve(msg("Views")),
       items: (views?.views ?? []).map((view) => ({
         key: view.viewId,
         title: view.title,
-        detail: view.placement === "side-panel" ? "Side panel on web and desktop" : view.placement,
+        detail:
+          view.placement === "side-panel"
+            ? resolve(msg("Side panel on web and desktop"))
+            : view.placement,
       })),
       notice:
         views === null
-          ? "Declares views. Their titles show here while the plugin is enabled."
+          ? resolve(msg("Declares views. Their titles show here while the plugin is enabled."))
           : views.problems.length > 0
             ? views.problems.map((problem) => problem.message).join(" ")
             : views.views.length === 0
-              ? "Declares no views it can show."
+              ? resolve(msg("Declares no views it can show."))
               : null,
     });
   }
@@ -179,21 +207,24 @@ export function describePluginContributions(input: {
   if (settings.length > 0)
     groups.push({
       kind: "settings",
-      label: "Settings",
-      items: settings.map(settingItem),
+      label: resolve(msg("Settings")),
+      items: settings.map((field) => settingItem(field, resolve)),
       notice: null,
     });
 
   if (manifest.capabilities.includes(PLUGIN_EVENTS_CAPABILITY))
     groups.push({
       kind: "events",
-      label: "Events",
+      label: resolve(msg("Events")),
       items: [
         {
           key: "runs",
-          title: "Finished runs",
-          detail:
-            "Each run's outcome with its thread's title and IDs; never message contents. Delivered in order, at least once.",
+          title: resolve(msg("Finished runs")),
+          detail: resolve(
+            msg(
+              "Each run's outcome with its thread's title and IDs; never message contents. Delivered in order, at least once.",
+            ),
+          ),
         },
       ],
       notice: null,

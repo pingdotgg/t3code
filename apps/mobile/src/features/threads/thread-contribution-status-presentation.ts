@@ -6,6 +6,9 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
 } from "@t3tools/contracts";
+import { msg } from "gt-react-native";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export interface ThreadContributionStatusChip {
   /** Source key plus item key, so a provider session taking over re-keys the chip. */
@@ -32,21 +35,25 @@ function sourceLabel(source: ContributionStatusSource): string {
   return source.kind === "plugin" ? source.name : providerLabel(source.driver);
 }
 
-function statusHelp(source: ContributionStatusSource): string {
-  if (source.kind === "plugin") return `Set by the ${source.name} plugin.`;
-  const origin = source.driver === "pi" ? "a Pi extension" : providerLabel(source.driver);
-  return `Set by ${origin}. It can lag a session change.`;
+function statusHelp(source: ContributionStatusSource, resolve: MessageResolver): string {
+  if (source.kind === "plugin") {
+    return resolve(msg`Set by the ${{ name: source.name }} plugin.`);
+  }
+  const origin =
+    source.driver === "pi" ? resolve(msg("a Pi extension")) : providerLabel(source.driver);
+  return resolve(msg`Set by ${{ origin }}. It can lag a session change.`);
 }
 
 /** Flattens a thread's status entries into chips, in the server's order. */
 export function threadContributionStatusChips(
   entries: ReadonlyArray<ContributionStatusEntry>,
+  resolve: MessageResolver = m,
 ): ReadonlyArray<ThreadContributionStatusChip> {
   return entries.flatMap((entry) => {
     const { source } = entry;
     const sourceKey = contributionStatusSourceKey(source);
     const label = sourceLabel(source);
-    const help = statusHelp(source);
+    const help = statusHelp(source, resolve);
     return entry.items.map((item, index) => ({
       id: JSON.stringify([sourceKey, item.key]),
       driver: source.kind === "plugin" ? null : source.driver,

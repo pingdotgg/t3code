@@ -12,8 +12,10 @@ import {
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
+import { m } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { pluginActionEnvironment, readPluginActions } from "./state/pluginActions";
 import { readEnvironmentScope } from "./state/session";
@@ -49,7 +51,7 @@ export async function runPluginAction(input: {
     toastManager.add({
       type: "error",
       title: `${action.title} unavailable`,
-      description: "This connection cannot run plugin actions.",
+      description: m(msg("This connection cannot run plugin actions.")),
     });
     return false;
   }
@@ -72,7 +74,7 @@ export async function runPluginAction(input: {
   toastManager.add({
     type: "error",
     title: `${action.title} failed`,
-    description: error instanceof Error ? error.message : "The plugin action failed.",
+    description: error instanceof Error ? error.message : m(msg("The plugin action failed.")),
   });
   return false;
 }

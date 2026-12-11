@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { mFallback, msg } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -64,7 +65,9 @@ export function pluginNotificationChanges(
 /** Says who sent it: plugins share the toast surface with the app itself. */
 export function pluginNotificationDescription(entry: ReceivedPluginNotification): string {
   const { pluginName, body } = entry.notification;
-  return body === undefined ? `From ${pluginName}` : `${body} · ${pluginName}`;
+  return body === undefined
+    ? mFallback(msg`From ${{ plugin: pluginName }}`)
+    : `${body} · ${pluginName}`;
 }
 
 // Subscribe only when the session advertises support; cached configuration cannot authorize a call.

@@ -1532,7 +1532,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : [
             {
               id: "plugin-actions",
-              title: "Plugin actions",
+              title: gt`Plugin actions`,
               image: "puzzlepiece.extension",
               subactions: pluginMenuEntries.map((entry) => ({
                 id: entry.menuId,
@@ -1540,7 +1540,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               })),
             },
           ],
-    [pluginMenuEntries],
+    [gt, pluginMenuEntries],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const nested = Platform.OS === "ios";

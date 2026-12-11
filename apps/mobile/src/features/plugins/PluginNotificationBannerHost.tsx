@@ -7,6 +7,7 @@ import {
   type ReceivedPluginNotification,
 } from "@t3tools/client-runtime/state/plugin-notifications";
 import type { ContributionStatusTone, EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -117,6 +118,7 @@ function PluginNotificationBanner(props: {
   readonly onDone: (banner: Banner) => void;
 }) {
   const { banner, onDone } = props;
+  const gt = useGT();
   const insets = useSafeAreaInsets();
   const linkTo = useLinkTo();
   const { threadId, title, tone } = banner.entry.notification;
@@ -140,7 +142,7 @@ function PluginNotificationBanner(props: {
         accessibilityRole={threadId === undefined ? "button" : "link"}
         accessibilityLabel={`${title}. ${description}`}
         accessibilityHint={
-          threadId === undefined ? "Dismisses the notification" : "Opens the thread"
+          threadId === undefined ? gt`Dismisses the notification` : gt`Opens the thread`
         }
         className="w-full max-w-[480px] flex-row items-start gap-2.5 rounded-2xl border border-border-subtle bg-card-alt px-3.5 py-3 active:opacity-70"
         onPress={() => {

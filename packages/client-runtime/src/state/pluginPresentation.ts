@@ -7,6 +7,7 @@ import {
   PLUGIN_EVENTS_CAPABILITY,
   pluginInstallationStatus,
 } from "@t3tools/contracts";
+import { mFallback, msg, type M } from "gt-i18n";
 
 import { latestPluginCatalogRevision, type PluginCatalogView } from "./plugins.ts";
 
@@ -47,46 +48,61 @@ function failureCount(failures: number): string {
 
 function enabledState(
   hostState: PluginInstallation["hostState"],
+  resolve: M = mFallback,
 ): Pick<PluginInstallationPresentation, "stateLabel" | "tone" | "detail" | "canResume"> {
   // Absent on an enabled row is a state this client cannot decode, never idle.
   if (hostState === undefined)
     return {
-      stateLabel: "Unknown state",
+      stateLabel: resolve(msg("Unknown state")),
       tone: "warning",
-      detail: "The server reported a plugin state this app does not recognize. Update the app.",
+      detail: resolve(
+        msg("The server reported a plugin state this app does not recognize. Update the app."),
+      ),
       canResume: false,
     };
   switch (hostState._tag) {
     case "idle":
       return {
-        stateLabel: "Enabled",
+        stateLabel: resolve(msg("Enabled")),
         tone: "success",
-        detail: "Starts when first used.",
+        detail: resolve(msg("Starts when first used.")),
         canResume: false,
       };
     case "starting":
-      return { stateLabel: "Starting", tone: "info", detail: null, canResume: false };
+      return {
+        stateLabel: resolve(msg("Starting")),
+        tone: "info",
+        detail: null,
+        canResume: false,
+      };
     case "running":
-      return { stateLabel: "Running", tone: "success", detail: null, canResume: false };
+      return {
+        stateLabel: resolve(msg("Running")),
+        tone: "success",
+        detail: null,
+        canResume: false,
+      };
     case "backoff":
       return {
-        stateLabel: "Restarting",
+        stateLabel: resolve(msg("Restarting")),
         tone: "warning",
-        detail: `Failed ${failureCount(hostState.failures)}: ${hostState.reason} It starts again on next use after a short wait.`,
+        detail: resolve(
+          msg`Failed ${{ failures: failureCount(hostState.failures) }}: ${{ reason: hostState.reason }} It starts again on next use after a short wait.`,
+        ),
         canResume: true,
       };
     case "quarantined":
       return {
-        stateLabel: "Stopped after repeated failures",
+        stateLabel: resolve(msg("Stopped after repeated failures")),
         tone: "error",
-        detail: `${hostState.reason} Fix the problem, then resume it.`,
+        detail: resolve(msg`${{ reason: hostState.reason }} Fix the problem, then resume it.`),
         canResume: true,
       };
     case "incompatible":
       return {
-        stateLabel: "Incompatible",
+        stateLabel: resolve(msg("Incompatible")),
         tone: "error",
-        detail: `${hostState.reason} Update the plugin, then resume it.`,
+        detail: resolve(msg`${{ reason: hostState.reason }} Update the plugin, then resume it.`),
         canResume: true,
       };
   }
@@ -94,37 +110,53 @@ function enabledState(
 
 function deliveryState(
   eventDelivery: PluginInstallation["eventDelivery"],
+  resolve: M = mFallback,
 ): PluginEventDeliveryPresentation & { readonly canResume: boolean } {
   // Absent means not reported yet, an older server, or a state this client cannot decode; never healthy.
   if (eventDelivery === undefined)
     return {
-      label: "Event delivery unknown",
+      label: resolve(msg("Event delivery unknown")),
       tone: "neutral",
-      detail: "The server has not reported how event delivery is going.",
+      detail: resolve(msg("The server has not reported how event delivery is going.")),
       canResume: false,
     };
   switch (eventDelivery._tag) {
     case "active":
-      return { label: "Receiving events", tone: "success", detail: null, canResume: false };
+      return {
+        label: resolve(msg("Receiving events")),
+        tone: "success",
+        detail: null,
+        canResume: false,
+      };
     case "retrying":
       return {
-        label: "Event delivery retrying",
+        label: resolve(msg("Event delivery retrying")),
         tone: "warning",
-        detail: `Failed ${failureCount(eventDelivery.failures)}: ${eventDelivery.reason} It tries again shortly, or resume it now.`,
+        detail: resolve(
+          msg`Failed ${{ failures: failureCount(eventDelivery.failures) }}: ${{ reason: eventDelivery.reason }} It tries again shortly, or resume it now.`,
+        ),
         canResume: true,
       };
-    case "quarantined":
+    case "quarantined": {
+      const failure =
+        eventDelivery.failures === 0
+          ? resolve(msg("An event could not be read."))
+          : resolve(msg`Failed ${{ failures: failureCount(eventDelivery.failures) }}.`);
       return {
-        label: "Event delivery stopped",
+        label: resolve(msg("Event delivery stopped")),
         tone: "error",
-        detail: `${eventDelivery.failures === 0 ? "An event could not be read." : `Failed ${failureCount(eventDelivery.failures)}.`} ${eventDelivery.reason} Fix the problem, then resume it. No events are skipped.`,
+        detail: resolve(
+          msg`${{ failure }} ${{ reason: eventDelivery.reason }} Fix the problem, then resume it. No events are skipped.`,
+        ),
         canResume: true,
       };
+    }
   }
 }
 
 export function presentPluginInstallation(
   installation: PluginInstallation,
+  resolve: M = mFallback,
 ): PluginInstallationPresentation {
   const status = pluginInstallationStatus(installation);
   const title = installation.manifest?.name ?? directoryName(installation.directory);
@@ -141,36 +173,47 @@ export function presentPluginInstallation(
     case "unavailable":
       return {
         ...base,
-        stateLabel: "Unavailable",
+        stateLabel: resolve(msg("Unavailable")),
         tone: "error",
-        detail: installation.problem ?? "The plugin directory could not be read.",
+        detail: installation.problem ?? resolve(msg("The plugin directory could not be read.")),
         canResume: false,
       };
     case "needs-consent":
       return installation.consent === null
         ? {
             ...base,
-            stateLabel: "Needs approval",
+            stateLabel: resolve(msg("Needs approval")),
             tone: "info",
-            detail: "Review its files and capabilities to approve it. Nothing runs until then.",
+            detail: resolve(
+              msg("Review its files and capabilities to approve it. Nothing runs until then."),
+            ),
             canResume: false,
           }
         : {
             ...base,
-            stateLabel: "Changed since approval",
+            stateLabel: resolve(msg("Changed since approval")),
             tone: "warning",
-            detail:
-              "Files in its directory changed after you approved it, so it was stopped. Review the new files to run it again.",
+            detail: resolve(
+              msg(
+                "Files in its directory changed after you approved it, so it was stopped. Review the new files to run it again.",
+              ),
+            ),
             canResume: false,
           };
     case "disabled":
-      return { ...base, stateLabel: "Disabled", tone: "neutral", detail: null, canResume: false };
+      return {
+        ...base,
+        stateLabel: resolve(msg("Disabled")),
+        tone: "neutral",
+        detail: null,
+        canResume: false,
+      };
     case "enabled": {
-      const host = enabledState(installation.hostState);
+      const host = enabledState(installation.hostState, resolve);
       if (!installation.manifest?.capabilities.includes(PLUGIN_EVENTS_CAPABILITY))
         return { ...base, ...host };
       // Delivery recovers independently of the process: a running plugin can have stopped delivery.
-      const { canResume, ...delivery } = deliveryState(installation.eventDelivery);
+      const { canResume, ...delivery } = deliveryState(installation.eventDelivery, resolve);
       return { ...base, ...host, delivery, canResume: host.canResume || canResume };
     }
   }
@@ -187,8 +230,10 @@ export function describePluginSource(source: NonNullable<PluginInstallation["sou
 }
 
 /** Shown before consent: plugins are trusted code, not a sandbox. */
-export function pluginTrustStatement(environmentLabel: string): string {
-  return `Plugins are trusted local code, not a sandbox. Once enabled, this plugin runs as your user account on ${environmentLabel}'s machine, with the same access to its files, programs, and network. Only approve code you trust.`;
+export function pluginTrustStatement(environmentLabel: string, resolve: M = mFallback): string {
+  return resolve(
+    msg`Plugins are trusted local code, not a sandbox. Once enabled, this plugin runs as your user account on ${{ environment: environmentLabel }}'s machine, with the same access to its files, programs, and network. Only approve code you trust.`,
+  );
 }
 
 /** What the digest does and does not promise. */
@@ -202,14 +247,18 @@ export const PLUGIN_DIRECTORY_GUIDANCE =
 export function pluginDirectoryLocation(
   environmentLabel: string,
   device: "this-device" | "other-device" | "unknown",
+  resolve: M = mFallback,
 ): string {
-  const where =
+  const where = resolve(
     device === "this-device"
-      ? `on ${environmentLabel}'s machine (this device)`
+      ? msg`on ${{ environment: environmentLabel }}'s machine (this device)`
       : device === "other-device"
-        ? `on ${environmentLabel}'s machine, not on this device`
-        : `on ${environmentLabel}'s machine, which may not be this device`;
-  return `An absolute path ${where}. Adding reads its manifest and files; nothing runs until you approve it.`;
+        ? msg`on ${{ environment: environmentLabel }}'s machine, not on this device`
+        : msg`on ${{ environment: environmentLabel }}'s machine, which may not be this device`,
+  );
+  return resolve(
+    msg`An absolute path ${{ where }}. Adding reads its manifest and files; nothing runs until you approve it.`,
+  );
 }
 
 /**
@@ -294,16 +343,21 @@ export function pluginManagementNotice(
   access: PluginManageAccess,
   catalog: PluginCatalogState,
   environmentLabel: string,
+  resolve: M = mFallback,
 ): string | null {
   switch (catalog._tag) {
     case "disconnected":
-      return `Reconnect ${environmentLabel} to manage its plugins.`;
+      return resolve(msg`Reconnect ${{ environment: environmentLabel }} to manage its plugins.`);
     case "failed":
-      return `Could not load the current plugins from ${environmentLabel}. Retry to manage them.`;
+      return resolve(
+        msg`Could not load the current plugins from ${{ environment: environmentLabel }}. Retry to manage them.`,
+      );
     case "loading":
-      return "Loading plugins…";
+      return resolve(msg("Loading plugins…"));
     case "unsupported":
-      return `${environmentLabel} does not support plugins. Update T3 Code there.`;
+      return resolve(
+        msg`${{ environment: environmentLabel }} does not support plugins. Update T3 Code there.`,
+      );
     case "available":
       switch (access) {
         case "granted":
@@ -504,10 +558,10 @@ export function pluginAddDirectory(input: {
 }
 
 /** The server's own message for a failed plugin command. */
-export function pluginCommandErrorMessage(error: unknown): string {
+export function pluginCommandErrorMessage(error: unknown, resolve: M = mFallback): string {
   if (typeof error === "object" && error !== null && "message" in error) {
     const message = error.message;
     if (typeof message === "string" && message.trim().length > 0) return message;
   }
-  return "The plugin command failed. Try again.";
+  return resolve(msg("The plugin command failed. Try again."));
 }

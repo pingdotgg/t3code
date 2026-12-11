@@ -501,6 +501,7 @@ export const make = Effect.fn("PluginEventFeed.make")(function* (
           });
         }),
       ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- daemon delivery loop: the capped backoff runs until the installation worker stops
       Effect.retry(Schedule.spaced(maxRetryBackoff)),
       Effect.asVoid,
     );
@@ -563,6 +564,7 @@ export const make = Effect.fn("PluginEventFeed.make")(function* (
     Effect.tapError((error) =>
       Effect.logWarning("Plugin event reconciliation failed; retrying", { error }),
     ),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- daemon subscription: the capped backoff runs until the service scope closes
     Effect.retry(Schedule.spaced(maxRetryBackoff)),
     Effect.forkScoped,
   );
@@ -585,6 +587,7 @@ export const make = Effect.fn("PluginEventFeed.make")(function* (
   yield* wakeOnCommits.pipe(
     Effect.retry({ while: fellBehind }),
     Effect.tapError((error) => Effect.logWarning("Plugin event wakeups stopped", { error })),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- daemon subscription: the capped backoff runs until the service scope closes
     Effect.retry(Schedule.spaced(maxRetryBackoff)),
     Effect.forkScoped,
   );
