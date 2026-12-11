@@ -22709,8 +22709,6 @@
   "81c869a8f4debf4e": "Verifying runtime",
   "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
   "cb78e2584edf76d0": [["downloaded"], " MB"],
-  "3528948a99f538e0": "Step 2 of 3",
-  "86849ebaa6288e61": "Step 3 of 3",
   "9a6fcef05b4d56b8": ["Installing on ", ["environment"], "…"],
   "c52036972256f4c9": "Uses the custom binary path below. Installation keeps that path.",
   "e763aafce331988f": ["Installed on ", ["environment"], " (", ["version"], ")."],

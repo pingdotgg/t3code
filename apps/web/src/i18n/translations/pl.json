@@ -24646,8 +24646,6 @@
   "81c869a8f4debf4e": "Weryfikowanie środowiska uruchomieniowego",
   "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
   "cb78e2584edf76d0": [["downloaded"], " MB"],
-  "3528948a99f538e0": "Krok 2 z 3",
-  "86849ebaa6288e61": "Krok 3 z 3",
   "9a6fcef05b4d56b8": ["Instalowanie na ", ["environment"], "…"],
   "c52036972256f4c9": "Używa niestandardowej ścieżki pliku binarnego poniżej. Instalacja zachowuje tę ścieżkę.",
   "e763aafce331988f": ["Zainstalowano na ", ["environment"], " (", ["version"], ")."],

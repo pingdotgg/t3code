@@ -23015,8 +23015,6 @@
   "81c869a8f4debf4e": "Verificando o runtime",
   "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
   "cb78e2584edf76d0": [["downloaded"], " MB"],
-  "3528948a99f538e0": "Etapa 2 de 3",
-  "86849ebaa6288e61": "Etapa 3 de 3",
   "9a6fcef05b4d56b8": ["Instalando em ", ["environment"], "…"],
   "c52036972256f4c9": "Usa o caminho de binário personalizado abaixo. A instalação mantém esse caminho.",
   "e763aafce331988f": ["Instalado em ", ["environment"], " (", ["version"], ")."],

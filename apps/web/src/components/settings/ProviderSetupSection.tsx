@@ -85,9 +85,7 @@ function InstallProgress({
       ? total !== null
         ? gt`${{ downloaded: formatMegabytes(installation.downloadedBytes) }} / ${{ total: formatMegabytes(total) }} MB`
         : gt`${{ downloaded: formatMegabytes(installation.downloadedBytes) }} MB`
-      : installation.phase === "extracting"
-        ? gt`Step 2 of 3`
-        : gt`Step 3 of 3`;
+      : null;
   return (
     <div className="my-2 grid gap-2 rounded-lg border border-border/50 p-3">
       <div className="flex items-baseline justify-between gap-3">
@@ -95,10 +93,12 @@ function InstallProgress({
           <Spinner size="xs" tone="muted" />
           <span className="truncate">{phaseTitle}</span>
         </span>
-        <span className="flex shrink-0 items-baseline gap-2 font-mono tabular-nums">
-          <span className="text-muted-foreground">{metric}</span>
-          {percent !== null ? <span className="text-foreground">{`${percent}%`}</span> : null}
-        </span>
+        {metric !== null ? (
+          <span className="flex shrink-0 items-baseline gap-2 font-mono tabular-nums">
+            <span className="text-muted-foreground">{metric}</span>
+            {percent !== null ? <span className="text-foreground">{`${percent}%`}</span> : null}
+          </span>
+        ) : null}
       </div>
       {total !== null ? (
         <progress
@@ -222,24 +222,30 @@ function ProviderSetupActions({
   const versionLabel = getProviderVersionLabel(
     provider.installed && provider.version ? provider.version : installation?.installedVersion,
   );
+  const withEnvironment = (detail: string) =>
+    enabled ? `${environmentLabel} · ${detail}` : detail;
   const runtimeDescription = installActive
     ? gt`Installing on ${{ environment: environmentLabel }}…`
     : installed
       ? usesCustomBinary
-        ? gt`Uses the custom binary path below. Installation keeps that path.`
+        ? withEnvironment(gt`Uses the custom binary path below. Installation keeps that path.`)
         : versionLabel
           ? gt`Installed on ${{ environment: environmentLabel }} (${{ version: versionLabel }}).`
           : gt`Installed on ${{ environment: environmentLabel }}.`
       : usesCustomBinary
         ? enabled
-          ? gt`The configured ${{ name }} binary is unavailable.`
+          ? withEnvironment(gt`The configured ${{ name }} binary is unavailable.`)
           : gt`The configured ${{ name }} binary has not been checked.`
         : !provider.setup?.canInstall
-          ? gt`Automatic installation unavailable. Set a binary path or use another environment.`
+          ? withEnvironment(
+              gt`Automatic installation unavailable. Set a binary path or use another environment.`,
+            )
           : installation === null
-            ? gt`Checking ${{ name }}.`
+            ? withEnvironment(gt`Checking ${{ name }}.`)
             : installation.totalBytes
-              ? gt`Not installed (${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download).`
+              ? withEnvironment(
+                  gt`Not installed (${{ size: Math.ceil(installation.totalBytes / 1_000_000) }} MB download).`,
+                )
               : gt`Not installed on ${{ environment: environmentLabel }}.`;
 
   async function runCommand<A, E>(

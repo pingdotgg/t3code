@@ -23077,8 +23077,6 @@
   "81c869a8f4debf4e": "Laufzeitumgebung wird überprüft",
   "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " MB"],
   "cb78e2584edf76d0": [["downloaded"], " MB"],
-  "3528948a99f538e0": "Schritt 2 von 3",
-  "86849ebaa6288e61": "Schritt 3 von 3",
   "9a6fcef05b4d56b8": ["Wird auf ", ["environment"], " installiert…"],
   "c52036972256f4c9": "Verwendet den benutzerdefinierten Binärpfad unten. Die Installation behält diesen Pfad bei.",
   "e763aafce331988f": ["Auf ", ["environment"], " installiert (", ["version"], ")."],

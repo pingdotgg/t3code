@@ -23114,8 +23114,6 @@
   "81c869a8f4debf4e": "Vérification de l’environnement d’exécution",
   "e5dbb629c642caa1": [["downloaded"], " / ", ["total"], " Mo"],
   "cb78e2584edf76d0": [["downloaded"], " Mo"],
-  "3528948a99f538e0": "Étape 2 sur 3",
-  "86849ebaa6288e61": "Étape 3 sur 3",
   "9a6fcef05b4d56b8": ["Installation sur ", ["environment"], "…"],
   "c52036972256f4c9": "Utilise le chemin de binaire personnalisé ci-dessous. L’installation conserve ce chemin.",
   "e763aafce331988f": ["Installé sur ", ["environment"], " (", ["version"], ")."],
