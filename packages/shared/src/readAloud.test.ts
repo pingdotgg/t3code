@@ -71,9 +71,6 @@ it("reads file chips as they show, and bare addresses as a person would say them
   ).toBe(
     "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
-});
-
-it("reads Codex citations and follow-ups as the chip and label they show, not their syntax", () => {
   expect(
     readAloudText(
       'See :codex-file-citation{path="/repo/src/app.ts" line_range_start=12}, then :codex-followup[run the tests]{prompt="Run the tests"}.',
