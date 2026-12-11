@@ -125,7 +125,7 @@ export function ProviderAuthenticationSection({
   const shownError =
     error === CODE_COPY_FAILED
       ? gt`Could not copy the sign-in code.`
-      : (error ?? query.error ?? (active ? null : statusMessage));
+      : (error ?? query.error ?? (pending ? null : statusMessage));
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
   const selectedMethodId = auth?.methods?.some((method) => method.id === methodId) ? methodId : "";
@@ -512,12 +512,14 @@ export function ProviderAuthenticationSection({
     </div>
   ) : (
     <div className="grid gap-3">
-      <div>
-        <p className="text-sm font-medium text-foreground">{gt`Account`}</p>
-        <p role="status" className="text-xs text-muted-foreground">
-          {accountDescription}
-        </p>
-      </div>
+      {active ? (
+        <div>
+          <p className="text-sm font-medium text-foreground">{gt`Account`}</p>
+          <p role="status" className="text-xs text-muted-foreground">
+            {accountDescription}
+          </p>
+        </div>
+      ) : null}
       {!active && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
