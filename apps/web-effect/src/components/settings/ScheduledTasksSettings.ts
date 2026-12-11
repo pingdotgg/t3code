@@ -24,11 +24,14 @@ import { TimestampFormat } from "@t3tools/contracts/settings";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import {
   AlarmClock,
+  ArrowRight,
   CalendarClock,
   Ellipsis,
+  FlaskConical,
   GitBranch,
   Inbox,
   MessageSquare,
+  Package,
   Pencil,
   Play,
   Trash2,
@@ -46,6 +49,7 @@ import {
   Input,
   Label,
   LucideIcon,
+  type LucideIconNode,
   Menu,
   PageEmptyState,
   PageEmptyTile,
@@ -150,6 +154,7 @@ export const ScheduledTasksSettingsMessage = UiSchema.TaggedEnum({
   ReceivedTimestampFormat: { timestampFormat: TimestampFormat },
   CompletedReadDeepLink: { taskId: Schema.NullOr(ScheduledTaskId) },
   PressedNewTask: {},
+  PressedUseTemplate: { index: Schema.Number },
   PressedEditTask: { id: ScheduledTaskId },
   PressedCancelEditor: {},
   RequestedCloseEditor: {},
@@ -457,6 +462,37 @@ const updateDraft = (
 ): ScheduledTasksSettingsModel =>
   model.draft === null ? model : { ...model, draft: f(model.draft), draftError: null };
 
+// apps/web's TASK_TEMPLATES: examples an empty page offers to start from.
+const TASK_TEMPLATES: ReadonlyArray<{
+  readonly icon: LucideIconNode;
+  readonly badge: string;
+  readonly title: string;
+  readonly description: string;
+  readonly draft: Partial<TaskDraft>;
+}> = [
+  {
+    icon: Package,
+    badge: msg("Daily at 02:00"),
+    title: msg("Nightly dependency check"),
+    description: msg("Update outdated dependencies and open a PR if tests pass."),
+    draft: { timeOfDay: "02:00", weekdays: [0, 1, 2, 3, 4, 5, 6] },
+  },
+  {
+    icon: Inbox,
+    badge: msg("Weekdays at 09:30"),
+    title: msg("Triage new issues"),
+    description: msg("Label and summarize issues opened since yesterday."),
+    draft: { timeOfDay: "09:30" },
+  },
+  {
+    icon: FlaskConical,
+    badge: msg("Every 6 hours"),
+    title: msg("Watch flaky tests"),
+    description: msg("Rerun the flaky suite and report tests that failed twice."),
+    draft: { scheduleMode: "interval", intervalMinutes: "360" },
+  },
+];
+
 const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   ...model,
   draft,
@@ -529,6 +565,20 @@ export const ScheduledTasksSettings = Html.component({
         $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
       PressedNewTask: ($) => $.set(editorFor($.model, newTaskDraft($.props.projects[0]))),
+      PressedUseTemplate: ($, { index }) => {
+        const template = TASK_TEMPLATES[index];
+        const project = $.props.projects[0];
+        if (template === undefined || project === undefined) return $.model;
+        const m = messagesFor($.reads.i18n.locale);
+        return $.set(
+          editorFor($.model, {
+            ...newTaskDraft(project),
+            ...template.draft,
+            title: m(template.title),
+            prompt: m(template.description),
+          }),
+        );
+      },
       PressedEditTask: ($, { id }) => {
         const task = $.model.tasks?.tasks.find((candidate) => candidate.id === id);
         return task ? $.set(editorFor($.model, taskToDraft(task))) : $.model;
@@ -2019,6 +2069,31 @@ export const ScheduledTasksSettings = Html.component({
                   ]
                 : tasks.tasks.map(taskRow),
         }),
+        tasks !== null && tasks.tasks.length === 0 && projects.length > 0
+          ? PageEmptyTiles(
+              h,
+              TASK_TEMPLATES.map((template, index) =>
+                h.div
+                  .key(template.title)
+                  .attr("data-task-template", String(index))
+                  .class("contents")
+                  .children(
+                    PageEmptyTile(h, {
+                      icon: LucideIcon(h, template.icon, { size: 14 }),
+                      title: m(template.title),
+                      description: m(template.description),
+                      aside: Badge(h, { variant: "secondary" }).children(m(template.badge)),
+                      action: Button(h, {
+                        size: "xs",
+                        variant: "ghost",
+                        onPress: ScheduledTasksSettingsMessage.PressedUseTemplate({ index }),
+                      }).children(m(msg("Use template")), LucideIcon(h, ArrowRight, { size: 14 })),
+                    }),
+                  ),
+              ),
+              { title: m(msg("Start from an example")), wide: true },
+            )
+          : null,
         tasks !== null && tasks.tasks.length === 0
           ? PageEmptyTiles(
               h,

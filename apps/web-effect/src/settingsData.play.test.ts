@@ -257,6 +257,22 @@ it.effect("archived threads unarchive and confirm before deleting", () =>
   ),
 );
 
+it.effect("an empty Scheduled tasks page starts a task from an example, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
+
+    yield* play.expect(Locator.text("Start from an example")).toExist();
+    yield* play.expect(Locator.text("Every 6 hours")).toExist();
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-task-template", "2"),
+        HtmlLocator.role("button", { name: "Use template" }),
+      ),
+    );
+    yield* play.expect(HtmlLocator.label("Name")).toHaveValue("Watch flaky tests");
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
 it.effect("scheduled tasks create, pause and run", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
