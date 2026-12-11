@@ -557,7 +557,6 @@ describe("Sidebar", () => {
       { environmentId: memoryEnvironmentId },
       serverConfig({
         environment: { capabilities: { peerLinks: true } },
-        settings: { linkedEnvironmentsEnabled: true },
       }),
     );
     assert.isTrue(offered(s));

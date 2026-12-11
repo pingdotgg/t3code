@@ -92,7 +92,6 @@ const makeTestLayer = (agents = SettingsAgentsApiFixtures.makeMemory()) =>
 const linksOfferedConfig = ServerConfigFixtures.makeMemory(
   ServerConfigFixtures.serverConfig({
     environment: { capabilities: { peerLinks: true }, platform: { machine: "server" } },
-    settings: { linkedEnvironmentsEnabled: true },
   }),
 );
 

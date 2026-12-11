@@ -44,7 +44,6 @@ function SectionLink(h: CoreFormH, section: string, label: string) {
 
 type BooleanServerKey =
   | "guestSharingEnabled"
-  | "linkedEnvironmentsEnabled"
   | "workflowsEnabled"
   | "promptSuggestionsEnabled"
   | "mcpGatewayEnabled"
@@ -158,25 +157,6 @@ function LabsSettingsView(
                 model.savingServer,
               ),
             }),
-        Settings.Row(h, {
-          id: "linked-environments-beta",
-          title: settingTitle("linked-environments-beta", m),
-          badge: layers("linkedEnvironmentsEnabled"),
-          disabled: unavailable,
-          description: InlineLinks(
-            m,
-            (slot) =>
-              msg`Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in ${{ connections: slot.connections }}. While off, nothing new starts over a link; running tasks finish.`,
-            { connections: SectionLink(h, "connections", m(msg("Connections"))) },
-          ),
-          control: ServerSwitch(
-            h,
-            server,
-            "linkedEnvironmentsEnabled",
-            m(msg("Linked environments")),
-            model.savingServer,
-          ),
-        }),
         Settings.Row(h, {
           id: "workflows-beta",
           title: settingTitle("workflows-beta", m),

@@ -538,6 +538,7 @@ const candidatesOf = (props: Props, model: Model) =>
       .map((machine) => ({
         ...machine,
         linked: props.linked?.includes(machine.environmentId) === true,
+        saved: null,
       })),
     new Set(
       Object.entries(model.mintable).flatMap(([id, mintable]) =>
