@@ -415,7 +415,7 @@ it.effect("a browser that withholds the picture still answers with what it read"
       expect(snapshot.content.map((content) => content.type)).not.toContain("image");
       expect(snapshot.content.at(-1)).toMatchObject({
         type: "text",
-        text: expect.stringContaining("not the visible tab"),
+        text: expect.stringContaining("No picture included"),
       });
     }),
   ).pipe(Effect.provide(layerTest)),
