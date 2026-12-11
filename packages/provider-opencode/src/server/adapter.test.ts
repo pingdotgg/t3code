@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Exercise HTTP authentication with the real SDK.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise HTTP authentication with the real SDK.
 import * as NodeHttp from "node:http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";

@@ -1,4 +1,5 @@
 import { sha1 } from "@noble/hashes/legacy";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 import type JSZip from "jszip";
@@ -645,7 +646,9 @@ export async function openEpub(archive: JSZip) {
           source,
         );
       if (!header) return "";
-      const declared = header[1]?.toLowerCase();
+      // Browsers sniff a generic data URL's bytes; Fontello's embedded font CSS relies on it.
+      const type = header[1]?.toLowerCase();
+      const declared = type && !GENERIC_MIME_TYPES.has(type) ? type : undefined;
       const legacy = embeddedLegacy[kind];
       const expectedMime =
         declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
@@ -914,7 +917,13 @@ export async function openEpub(archive: JSZip) {
       if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
       for (const key of attrs) {
         if (commonAttrs.includes(key)) continue;
-        const value = node.attrs[key];
+        const value =
+          key === "type" && tagName(node) === "source"
+            ? node.attrs.type?.replace(/^[^;]+/, (mime) => {
+                const name = mime.trim().toLowerCase();
+                return Object.hasOwn(legacyMedia, name) ? legacyMedia[name]! : mime;
+              })
+            : node.attrs[key];
         if (value === undefined) continue;
         result += attr(key, value.includes("url(") ? await cssUrls(value, base) : value);
       }

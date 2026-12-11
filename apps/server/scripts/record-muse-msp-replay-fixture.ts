@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the Muse SDK host is Promise-based: it owns a raw child process and force-kills it on a plain timer
 // The SDK's host factory is Promise-based and owns a raw child process, as production's does.
 import * as NodeChildProcess from "node:child_process";
 
