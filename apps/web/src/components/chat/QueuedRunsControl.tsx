@@ -286,7 +286,7 @@ export function QueuedRunsControl({
       )}`}
       data-thread-queue="true"
       // Anchors the sr-only live region; unanchored, it escapes the scroller and makes the chat column scroll.
-      className="relative flex w-full min-w-0 flex-col px-1 text-xs"
+      className="relative flex min-h-0 w-full min-w-0 flex-col px-1 text-xs"
     >
       <span className="sr-only" aria-live="polite">
         {gt`${plural(

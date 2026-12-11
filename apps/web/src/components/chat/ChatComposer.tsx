@@ -4501,7 +4501,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (isInsideRestingComposerControlScope(event.target)) return;
         composerMentionDragHandlers.onDrop(event);
       }}
-      className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
+      className="mx-auto flex min-h-0 w-full min-w-0 max-w-(--chat-content-max-width) flex-col"
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
@@ -4511,8 +4511,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
-      <ComposerBanner.Dock>
-        <ComposerBanner.Column>
+      <ComposerBanner.Dock className="min-h-0">
+        <ComposerBanner.Column className="min-h-0 self-stretch">
           <ComposerBannerStack items={shelfItems} />
           <ReadAloudBar />
           {showComposerTopDrawer ? (
@@ -4540,7 +4540,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
           {showQueue ? (
-            <ComposerBanner.Attachment ref={onQueueHostChange} data-chat-composer-queue="true" />
+            <ComposerBanner.Attachment
+              ref={onQueueHostChange}
+              data-chat-composer-queue="true"
+              className="flex min-h-0 flex-col"
+            />
           ) : null}
         </ComposerBanner.Column>
         <ComposerStashBadge
