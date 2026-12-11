@@ -3,10 +3,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  MessageId,
   PreviewTabId,
   ProviderInstanceId,
+  RunId,
+  ScheduledTaskId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type PreviewAutomationRequest,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,9 +26,11 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import { liveThreadShell, liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
@@ -42,9 +49,11 @@ const withPreviewScope = flow(
     issuedAt: 1,
   }),
   Effect.provide(
-    Layer.mergeAll(PreviewAutomationBroker.layer, liveThreadsLayer).pipe(
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
+    Layer.mergeAll(
+      PreviewAutomationBroker.layer,
+      liveThreadsLayer,
+      ServerSettings.ServerSettingsService.layerTest(),
+    ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   ),
 );
 
@@ -103,6 +112,214 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
   }).pipe(withPreviewScope),
+);
+
+const threadId = ThreadId.make("thread-1");
+const runId = RunId.make("run-1");
+const userMessageId = MessageId.make("message-1");
+
+/** A thread whose active run came from `origin`; a person started it unless `scheduledTaskId` is set. */
+const withThreadRun = (origin: {
+  readonly runtimeMode?: RuntimeMode;
+  readonly scheduledTaskId?: ScheduledTaskId;
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
+}) =>
+  flow(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, {
+      environmentId: EnvironmentId.make("environment-1"),
+      requestNamespace: "provider-session-1",
+      thread: {
+        threadId,
+        providerSessionId: "provider-session-1",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities: new Set(["preview"] as const),
+      issuedAt: 1,
+    }),
+    Effect.provide(
+      Layer.mergeAll(
+        PreviewAutomationBroker.layer,
+        ServerSettings.ServerSettingsService.layerTest(),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (id) =>
+            Effect.succeed({
+              ...liveThreadShell(id, {
+                activeRunId: runId,
+                runtimeMode: origin.runtimeMode ?? "approval-required",
+              }),
+              ...origin.shell,
+            }),
+          getThreadRecords: () => Effect.succeed({ runs: [{ id: runId, userMessageId }] } as never),
+          getMessagesById: () =>
+            Effect.succeed(
+              new Map([[userMessageId, { scheduledTaskId: origin.scheduledTaskId }]]) as never,
+            ),
+        }),
+      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
+  );
+
+/** Connects a host that records every request and answers it with an open tab. */
+const connectRecordingHost = Effect.fn(function* (
+  clientId: string,
+  options: PreviewAutomationBroker.PreviewAutomationConnectOptions = {},
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  const connected = yield* Deferred.make<void>();
+  const requests: PreviewAutomationRequest[] = [];
+  const events = yield* broker.connect({ clientId, environmentId: scope.environmentId }, options);
+  yield* Stream.runForEach(events, (event) => {
+    if (event.type === "connected") return Deferred.succeed(connected, undefined);
+    requests.push(event.request);
+    return broker.respond({
+      clientId,
+      connectionId: event.connectionId,
+      requestId: event.request.requestId,
+      ok: true,
+      result: {
+        available: true,
+        visible: false,
+        tabId: PreviewTabId.make(options.explicitOnly ? `ext:${clientId}` : "tab-1"),
+        url: "https://example.com/",
+        title: "Example",
+        loading: false,
+      },
+    });
+  }).pipe(Effect.forkScoped);
+  yield* Deferred.await(connected);
+  return requests;
+});
+
+const externalBrowser = (label: string) =>
+  ({
+    explicitOnly: true,
+    evictOnTimeout: false,
+    hostMeta: { label, browserName: "Chrome", os: "mac", loopbackShared: false, paused: false },
+  }) satisfies PreviewAutomationBroker.PreviewAutomationConnectOptions;
+
+const operations = (requests: ReadonlyArray<PreviewAutomationRequest>) =>
+  requests.map((request) => request.operation);
+
+const callTool = Effect.fn(function* (
+  name: "preview_open" | "preview_navigate" | "preview_status",
+  input: object,
+) {
+  const toolkit = yield* PreviewStandardToolkit.pipe(
+    Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+  );
+  const results = yield* toolkit
+    .handle(name, input as never)
+    .pipe(Stream.unwrap, Stream.runCollect);
+  return results.at(-1)?.result;
+});
+
+it.effect(
+  "preview_open uses the user's browser only when the choice is theirs or unambiguous",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const builtIn = yield* connectRecordingHost("client-1");
+      const chrome = yield* connectRecordingHost("chrome-mac", externalBrowser("Chrome on Mac"));
+      const work = yield* connectRecordingHost("chrome-work", externalBrowser("Chrome at work"));
+      const url = "https://example.com";
+
+      // A connected browser gets no agent work until the user prefers or picks it.
+      yield* callTool("preview_open", { url });
+      expect(operations(builtIn)).toEqual(["open"]);
+
+      yield* settings.updateSettings({ preferExternalBrowser: true });
+      const ambiguous = yield* callTool("preview_open", { url }).pipe(Effect.flip);
+      expect(ambiguous.message).toContain("chrome-mac");
+      expect(ambiguous.message).toContain("chrome-work");
+      expect([...operations(builtIn), ...operations(chrome), ...operations(work)]).toEqual([
+        "open",
+      ]);
+
+      // Picking one binds the thread, so later calls follow it without naming it again.
+      yield* callTool("preview_open", { url, browserHostId: "chrome-mac" });
+      yield* callTool("preview_navigate", { url: `${url}/next` });
+      expect(operations(chrome)).toEqual(["open", "navigate"]);
+      expect(yield* broker.getThreadBinding(threadId)).toBe("chrome-mac");
+
+      // "builtin" overrides both the binding and the preference.
+      yield* callTool("preview_open", { url, browserHostId: "builtin" });
+      expect(operations(builtIn)).toEqual(["open", "open"]);
+      expect(operations(chrome)).toEqual(["open", "navigate"]);
+      expect(yield* broker.getThreadBinding(threadId)).toBeNull();
+
+      // A thread bound to a browser that went away names it instead of quietly using built-in.
+      yield* broker.bindThread(threadId, "chrome-offline");
+      const offline = yield* callTool("preview_navigate", { url }).pipe(Effect.flip);
+      expect(offline.message).toContain("chrome-offline");
+      expect(operations(builtIn)).toEqual(["open", "open"]);
+      expect(work).toEqual([]);
+    }).pipe(withThreadRun({})),
+);
+
+it.effect.each([
+  {
+    caller: "a person in an approval-required thread",
+    runtimeMode: "approval-required",
+    allowed: true,
+    autoAllowOrigins: false,
+  },
+  {
+    caller: "a person in a full-access thread",
+    runtimeMode: "full-access",
+    allowed: true,
+    autoAllowOrigins: true,
+  },
+  { caller: "a scheduled run", scheduledTaskId: ScheduledTaskId.make("task-1"), allowed: false },
+  {
+    caller: "a peer-linked thread",
+    shell: { linkOrigin: { sessionId: "session-laptop", label: "Laptop" } },
+    allowed: false,
+  },
+  {
+    caller: "a workflow step",
+    shell: {
+      workflowRun: {
+        environmentId: EnvironmentId.make("environment-1"),
+        runId: "workflow-run-1",
+        workflow: "release",
+        step: "verify",
+      },
+    },
+    allowed: false,
+  },
+] as const)("external browser access for $caller", (row) =>
+  Effect.gen(function* () {
+    const builtIn = yield* connectRecordingHost("client-1");
+    const chrome = yield* connectRecordingHost("chrome-mac", externalBrowser("Chrome on Mac"));
+
+    const status = yield* callTool("preview_status", {});
+    const opened = yield* callTool("preview_open", {
+      url: "https://example.com",
+      browserHostId: "chrome-mac",
+    }).pipe(Effect.result);
+
+    if (row.allowed) {
+      expect(status).toMatchObject({ externalHosts: [{ clientId: "chrome-mac" }] });
+      expect(opened._tag).toBe("Success");
+      expect(operations(chrome)).toEqual(["open"]);
+      // Approval-required threads leave each new origin to the user; full access allows it.
+      expect(chrome[0]?.autoAllowOrigins).toBe(row.autoAllowOrigins);
+    } else {
+      expect(status).not.toHaveProperty("externalHosts");
+      expect(opened).toMatchObject({ _tag: "Failure", failure: { code: "capability_denied" } });
+      expect(chrome).toEqual([]);
+      expect(operations(builtIn)).not.toContain("open");
+    }
+  }).pipe(
+    withThreadRun({
+      ...("runtimeMode" in row ? { runtimeMode: row.runtimeMode } : {}),
+      ...("scheduledTaskId" in row ? { scheduledTaskId: row.scheduledTaskId } : {}),
+      ...("shell" in row ? { shell: row.shell } : {}),
+    }),
+  ),
 );
 
 describe("claimPreviewRecording", () => {
