@@ -101,6 +101,12 @@ it("reads inline HTML text run together and a Codex template as its card, as app
   ).toBe("Press Ctrl+C, then vp test.");
   expect(
     markdownPlainText(
+      "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
+      false,
+    ),
+  ).toBe("Note: run vp test. See docs.");
+  expect(
+    markdownPlainText(
       'See :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} and :codex-followup[**run** `vp test`]{prompt="Run the tests"}.\n\n::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/hello" display_name="Hello World" artifact_kind="document"}',
       false,
     ),

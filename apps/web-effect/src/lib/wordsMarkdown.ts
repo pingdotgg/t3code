@@ -415,6 +415,16 @@ const INLINE_PARENTS = new Set([
   "SAMP",
   "TT",
   "VAR",
+  // Inline raw HTML the chat unwraps to its text.
+  "U",
+  "MARK",
+  "SMALL",
+  "BIG",
+  "ABBR",
+  "CITE",
+  "DFN",
+  "FONT",
+  "TIME",
 ]);
 
 // apps/web's parseChatThreadLinkHref: a thread route on this page's origin, the configured
