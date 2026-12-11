@@ -6,7 +6,7 @@ import {
   type ProviderInstallState,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -207,7 +207,9 @@ describe("Antigravity setup", () => {
         provider: { ...provider, status: "ready", auth: { status: "authenticated" } },
       }),
     );
-    // The Account row and the open dialog both say so.
-    expect(screen.occurrences("Signed in.")).toBe(2);
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Signed in.")).toBeVisible();
+    await screen.click("Done");
+    await expect.element(dialog).not.toBeInTheDocument();
   });
 });

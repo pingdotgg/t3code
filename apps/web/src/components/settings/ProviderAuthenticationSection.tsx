@@ -118,7 +118,7 @@ export function ProviderAuthenticationSection({
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
-  const shownError = error ?? query.error ?? (active ? null : statusMessage);
+  const shownError = error ?? query.error ?? (pending ? null : statusMessage);
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
   const selectedMethodId = auth?.methods?.some((method) => method.id === methodId) ? methodId : "";
@@ -271,9 +271,11 @@ export function ProviderAuthenticationSection({
 
   const step = (
     <div className="grid gap-2">
-      <p role="status" className="text-sm text-muted-foreground">
-        {showSignedIn ? (email ?? accountDescription) : accountDescription}
-      </p>
+      {active || showSignedIn ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {showSignedIn ? (email ?? accountDescription) : accountDescription}
+        </p>
+      ) : null}
       {!active && !showSignedIn && hasMethodChoice ? (
         <label className="grid gap-1.5 text-sm text-foreground">
           <T>Sign-in method</T>
