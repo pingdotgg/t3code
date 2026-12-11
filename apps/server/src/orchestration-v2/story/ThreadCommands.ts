@@ -522,6 +522,14 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
+      readonly createdBy?: Extract<
+        OrchestrationV2Command,
+        { type: "runtime-request.respond" }
+      >["createdBy"];
+      readonly creationSource?: Extract<
+        OrchestrationV2Command,
+        { type: "runtime-request.respond" }
+      >["creationSource"];
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
