@@ -507,23 +507,20 @@ export const layer: Layer.Layer<
             });
       });
 
-      // Prepare ref checks and pre-rewind backups alongside provider rollback; both are read-only
-      // on the working tree and the workspace lease already prevents concurrent turns.
-      const prepareRestore =
-        restoreFiles &&
-        setAside === undefined &&
-        Object.hasOwn(checkpoints, "prepareRestore") &&
-        checkpoints.prepareRestore !== undefined
-          ? checkpoints.prepareRestore(restoreInput)
-          : undefined;
+      // Preparing leaves the working tree alone, so it runs alongside the provider's rollback. With
+      // a folder set aside, a session that fails to open puts it back over the new checkout.
       const [snapshot, preparedRestore] =
-        prepareRestore === undefined
-          ? [yield* providerRollback, undefined]
-          : yield* Effect.all([providerRollback, prepareRestore], { concurrency: 2 });
+        restoreFiles && setAside === undefined
+          ? yield* Effect.all([providerRollback, checkpoints.prepareRestore(restoreInput)], {
+              concurrency: 2,
+            })
+          : [yield* providerRollback, undefined];
       if (preparedRestore !== undefined) {
         yield* preparedRestore.apply;
       } else if (restoreFiles) {
-        yield* checkpoints.restore(restoreInput);
+        yield* Effect.scoped(
+          Effect.flatMap(checkpoints.prepareRestore(restoreInput), (prepared) => prepared.apply),
+        );
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.
       yield* threadCommands.withLock(

@@ -2433,7 +2433,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? yield* execute({
               operation,
               cwd: input.cwd,
-              args: ["config", "--null", "--get-regexp", "^core\\.(sparsecheckout|ignorecase)$"],
+              args: [
+                "config",
+                "--null",
+                "--get-regexp",
+                "^core\\.(sparsecheckout|ignorecase|excludesfile)$",
+              ],
               allowNonZeroExit: true,
             })
           : null;
@@ -2584,9 +2589,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         onSpawn,
       });
       let cleaned = yield* clean;
-      // Removing an untracked .gitignore exposes files it hid; truncated output may hide one too.
+      // Removing an untracked ignore file exposes the files it hid; truncated output may hide one.
+      // A core.excludesFile clean removed counts too, and without the config any removal might.
+      const excludesFile =
+        config === null
+          ? undefined
+          : CheckpointCaptureIndex.lastConfigValue(config.stdout, "core.excludesfile");
+      const home = (yield* HostProcess.Environment).HOME;
+      const excludesPath =
+        excludesFile?.startsWith("~/") && home !== undefined
+          ? path.join(home, excludesFile.slice(2))
+          : excludesFile;
+      const removedAnyIgnoreFile =
+        config === null ||
+        (excludesPath != null &&
+          (excludesPath === "" ||
+            !path.isAbsolute(excludesPath) ||
+            !(yield* fileSystem.exists(excludesPath).pipe(Effect.orElseSucceed(() => false)))));
       const mayHaveExposedFiles = (result: typeof cleaned) =>
-        result.stdoutTruncated || /^Removing (?:.*[\\/]|")?\.gitignore"?\r?$/im.test(result.stdout);
+        result.stdoutTruncated ||
+        (removedAnyIgnoreFile
+          ? /^Removing /m.test(result.stdout)
+          : /^Removing (?:.*[\\/]|")?\.gitignore"?\r?$/im.test(result.stdout));
       for (
         let pass = 1;
         pass < 4 && cleaned.exitCode === 0 && mayHaveExposedFiles(cleaned);
@@ -2638,6 +2662,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
       // The root is already restored, so a failing submodule must not hide that from the caller.
+      // A sparse checkout can leave .gitmodules out of the folder while its submodules stay.
       const [isRepoRoot, hasGitmodules] = yield* Effect.all(
         [
           fileSystem.exists(path.join(input.cwd, ".git")).pipe(Effect.orElseSucceed(() => false)),
@@ -2647,7 +2672,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ],
         { concurrency: 2 },
       );
-      if (!isRepoRoot || hasGitmodules) {
+      if (!isRepoRoot || hasGitmodules || config === null || sparseCheckout) {
         yield* listSubmodules(input.cwd).pipe(
           Effect.flatMap((submodules) =>
             Effect.forEach(

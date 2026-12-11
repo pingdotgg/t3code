@@ -74,7 +74,7 @@ it.effect.each(["waiting"])(
     const checkpointId = CheckpointId.make("checkpoint:rollback-non-ready");
     const scopeId = CheckpointScopeId.make("checkpoint-scope:rollback-non-ready");
     const providerInstanceId = ProviderInstanceId.make("provider_rollback_non_ready");
-    const restore = vi.fn(() => Effect.die("checkpoint restore must not run"));
+    const prepareRestore = vi.fn(() => Effect.die("checkpoint restore must not run"));
     const open = vi.fn(() => Effect.die("provider session open must not run"));
     const resolveRuntimePolicy = vi.fn(() => Effect.die("runtime policy resolution must not run"));
     const readEntered = Deferred.makeUnsafe<void>();
@@ -104,7 +104,7 @@ it.effect.each(["waiting"])(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
-            restore,
+            prepareRestore,
             discardRepositorySnapshots: () => Effect.void,
           }),
           Layer.mock(EventSink.EventSinkV2)({}),
@@ -173,7 +173,7 @@ it.effect.each(["waiting"])(
       assert.equal(error.cause, undefined);
       assert.equal(resolveRuntimePolicy.mock.calls.length, 0);
       assert.equal(open.mock.calls.length, 0);
-      assert.equal(restore.mock.calls.length, 0);
+      assert.equal(prepareRestore.mock.calls.length, 0);
     }).pipe(Effect.provide(testLayer));
   },
 );
@@ -284,12 +284,14 @@ it.effect.each([
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             discardRepositorySnapshots: () => Effect.void,
-            restore: () =>
-              Effect.gen(function* () {
-                assert.isTrue(
-                  yield* fileSystem.exists(path.join(worktreePath, ".git")).pipe(Effect.orDie),
-                );
-                calls.push("files");
+            prepareRestore: () =>
+              Effect.succeed({
+                apply: Effect.gen(function* () {
+                  assert.isTrue(
+                    yield* fileSystem.exists(path.join(worktreePath, ".git")).pipe(Effect.orDie),
+                  );
+                  calls.push("files");
+                }),
               }),
           }),
           Layer.mock(EventSink.EventSinkV2)({
@@ -520,11 +522,13 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               discardRepositorySnapshots: () => Effect.void,
-              restore: () =>
-                Deferred.succeed(restoreEntered, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseRestore)),
-                  Effect.andThen(Effect.sync(() => calls.push("files"))),
-                ),
+              prepareRestore: () =>
+                Effect.succeed({
+                  apply: Deferred.succeed(restoreEntered, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRestore)),
+                    Effect.andThen(Effect.sync(() => void calls.push("files"))),
+                  ),
+                }),
             }),
             Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
             IdAllocator.layer,
@@ -857,11 +861,13 @@ const seedRollbackHistory = Effect.gen(function* () {
         ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
-          restore: ({ targets }) =>
-            Effect.sync(() => {
-              restored.push(
-                ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
-              );
+          prepareRestore: ({ targets }) =>
+            Effect.succeed({
+              apply: Effect.sync(() => {
+                restored.push(
+                  ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
+                );
+              }),
             }),
           deleteStaleRefs: ({ checkpoints }) =>
             Effect.suspend(() => cleanupLock.wait).pipe(
@@ -1225,7 +1231,6 @@ it.effect.each([false, true])(
                     }),
                   };
                 }),
-              restore: () => Effect.die("restore must not be called when prepareRestore exists"),
               deleteStaleRefs: () => Effect.void,
               discardRepositorySnapshots: () => Effect.void,
             }),
@@ -1282,7 +1287,8 @@ it.effect.each([false, true])(
         yield* call;
         assert.equal(receivedLatestRef, latestRef);
         assert.isBelow(events.indexOf("rollbackThread"), events.indexOf("apply"));
-        assert.include(events, "finalizer");
+        // Closing the preparation scope first would delete the backups apply relies on.
+        assert.isBelow(events.indexOf("apply"), events.indexOf("finalizer"));
       }
     }),
 );

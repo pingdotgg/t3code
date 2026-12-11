@@ -271,20 +271,14 @@ export interface CheckpointServiceV2Shape {
     CheckpointServiceV2Error
   >;
   /**
-   * Checks every target snapshot and captures pre-rewind backups without mutating any folder.
-   * Unused backups are cleaned up when the scope closes.
+   * Restores a thread's folders together. Preparing checks every snapshot and backs up each
+   * folder without changing any, so it can run alongside the provider's rollback; `apply` then
+   * restores them, and one that fails puts back the ones already restored: a rewind changes all
+   * of them or none. Backups `apply` never used are removed when the scope closes.
    */
-  readonly prepareRestore?: (
+  readonly prepareRestore: (
     input: CheckpointRestoreInput,
   ) => Effect.Effect<PreparedCheckpointRestore, CheckpointServiceV2Error, Scope.Scope>;
-  /**
-   * Restores a thread's folders together. Every snapshot is checked before a folder changes and
-   * each folder is snapshotted first, so a restore that fails puts back the ones already
-   * restored: a rewind changes all of them or none.
-   */
-  readonly restore: (
-    input: CheckpointRestoreInput,
-  ) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly checkpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
@@ -899,7 +893,7 @@ export const layer: Layer.Layer<
         Effect.provideService(Path.Path, path),
       );
 
-    const prepareRestore: NonNullable<CheckpointServiceV2Shape["prepareRestore"]> = Effect.fn(
+    const prepareRestore: CheckpointServiceV2Shape["prepareRestore"] = Effect.fn(
       "CheckpointService.prepareRestore",
     )(function* (input) {
       type Target = (typeof input.targets)[number];
@@ -1151,8 +1145,13 @@ export const layer: Layer.Layer<
           Effect.ensuring(
             Effect.suspend(() => {
               cleanedUp = true;
+              // A kept ref this apply never reached still holds that folder's only earlier copy.
               return cleanupSnapshots(
-                snapshots.filter((snapshot) => !unrecovered.has(snapshot.checkpointRef)),
+                snapshots.filter(
+                  (snapshot) =>
+                    !unrecovered.has(snapshot.checkpointRef) &&
+                    (!snapshot.kept || touched.has(snapshot.checkpointRef)),
+                ),
                 applyConcurrency,
               );
             }),
@@ -1162,11 +1161,6 @@ export const layer: Layer.Layer<
 
       return { apply };
     });
-
-    const restore: CheckpointServiceV2Shape["restore"] = Effect.fn("CheckpointService.restore")(
-      (input) =>
-        Effect.scoped(prepareRestore(input).pipe(Effect.flatMap((prepared) => prepared.apply))),
-    );
 
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
       Effect.fn("CheckpointService.repositoryScopes")(
@@ -1452,7 +1446,6 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
       prepareRestore,
-      restore,
       deleteStaleRefs,
       discardRepositorySnapshots,
     } satisfies CheckpointServiceV2Shape);

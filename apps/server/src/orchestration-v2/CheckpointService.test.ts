@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointRef,
   CheckpointScopeId,
   NodeId,
   ProjectId,
@@ -32,6 +33,11 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+
+const restore = (
+  checkpoints: CheckpointService.CheckpointServiceV2Shape,
+  input: CheckpointService.CheckpointRestoreInput,
+) => Effect.scoped(Effect.flatMap(checkpoints.prepareRestore(input), (prepared) => prepared.apply));
 
 const layerNoTrackedFolders = Layer.merge(
   NodeServices.layer,
@@ -666,18 +672,16 @@ it.live(
         scopeId: scope.id,
         ordinalWithinScope: 0,
       }).pipe(Effect.provide(NodeCrypto.layer));
-      const failure = yield* checkpoints
-        .restore({
-          targets: [
-            {
-              scope,
-              checkpoint: { ordinalWithinScope: 0, ref: baselineRef, status: "ready" },
-              latestRef: turn1.ref,
-            },
-          ],
-          scopes: [scope],
-        })
-        .pipe(Effect.flip);
+      const failure = yield* restore(checkpoints, {
+        targets: [
+          {
+            scope,
+            checkpoint: { ordinalWithinScope: 0, ref: baselineRef, status: "ready" },
+            latestRef: turn1.ref,
+          },
+        ],
+        scopes: [scope],
+      }).pipe(Effect.flip);
       assert.strictEqual(failure._tag, "CheckpointRestoreError");
       // Pre-rewind recovery puts the user's edit back even when restoring a single folder.
       assert.strictEqual(
@@ -688,7 +692,7 @@ it.live(
       // Once the blocker is gone, rewinding succeeds and subsequent captures stay accurate.
       yield* fileSystem.remove(path.join(cwd, ".gitignore"), { force: true });
       yield* fileSystem.remove(path.join(cwd, "d"), { recursive: true, force: true });
-      yield* checkpoints.restore({
+      yield* restore(checkpoints, {
         targets: [
           {
             scope,
@@ -716,4 +720,66 @@ it.live(
       );
     }).pipe(Effect.scoped, Effect.provide(layerReal));
   },
+);
+
+it.effect("a failed rewind keeps an earlier pre-rewind ref of a folder it never reached", () =>
+  Effect.gen(function* () {
+    const scopeFor = (name: string, cwd: string): OrchestrationV2CheckpointScope => ({
+      id: CheckpointScopeId.make(`checkpoint-scope:${name}`),
+      threadId: ThreadId.make("thread:kept-pre-rewind"),
+      runId: RunId.make("run:kept-pre-rewind:1"),
+      nodeId: NodeId.make("node:kept-pre-rewind:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:kept-pre-rewind"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd,
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    });
+    // The child is not excluded from the parent's restore, so the two restore one after another.
+    const parent = scopeFor("parent", "/kept-pre-rewind/repo");
+    const child = scopeFor("child", "/kept-pre-rewind/repo/child");
+    const targetRef = CheckpointRef.make("refs/t3/kept-pre-rewind/target");
+    const deleted: Array<string> = [];
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            // Both folders still hold a pre-rewind ref an earlier failed rewind left.
+            hasCheckpointRef: () => Effect.succeed(true),
+            restoreCheckpoint: ({ cwd, checkpointRef }) =>
+              checkpointRef === targetRef
+                ? Effect.fail(
+                    new VcsProcessTimeoutError({
+                      operation: "test.restore",
+                      command: "git",
+                      cwd,
+                      timeoutMs: 1,
+                    }),
+                  )
+                : Effect.succeed(true),
+            deleteCheckpointRefs: ({ cwd }) => Effect.sync(() => void deleted.push(cwd)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2.pipe(
+      Effect.provide(layerTest),
+    );
+    const checkpoint = { ordinalWithinScope: 0, ref: targetRef, status: "ready" } as const;
+    const failure = yield* restore(checkpoints, {
+      targets: [
+        { scope: parent, checkpoint },
+        { scope: child, checkpoint },
+      ],
+      scopes: [parent],
+    }).pipe(Effect.flip);
+
+    assert.strictEqual(failure._tag, "CheckpointRestoreError");
+    assert.deepEqual(deleted, [parent.cwd]);
+  }),
 );
