@@ -2863,10 +2863,14 @@ describe("storage cleanup reports and local file policies", () => {
           Effect.provide(Settings.ServerSettingsService.layerTest()),
         );
         expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        expect(yield* canRestore(worktree.path, { repositoryPath: bare })).toBe(true);
         // A different clone's repository identity must not reuse an earlier clone's host record.
         const otherClone = `${root}/other-clone`;
         yield* command(root, ["clone", "--", fixture.repo, otherClone]);
         expect(yield* canRestore(worktree.path, { repositoryPath: otherClone })).toBe(false);
+        const otherBare = `${root}/other.git`;
+        yield* command(root, ["clone", "--bare", "--", fixture.repo, otherBare]);
+        expect(yield* canRestore(worktree.path, { repositoryPath: otherBare })).toBe(false);
 
         // Windows pnpm junctions can leave node_modules behind without .git; user files are still rejected.
         yield* fs.makeDirectory(path.join(worktree.path, "node_modules"), { recursive: true });
@@ -2910,7 +2914,9 @@ describe("storage cleanup reports and local file policies", () => {
 
         // A failing post-checkout hook keeps Git's checkout; recording ownership lets retry finish it.
         yield* command(primary, ["worktree", "remove", worktree.path]);
-        const hookPath = path.join(bare, "hooks", "post-checkout");
+        const hooksDir = path.join(bare, "hooks");
+        yield* command(primary, ["config", "core.hooksPath", hooksDir]);
+        const hookPath = path.join(hooksDir, "post-checkout");
         yield* fs.writeFileString(hookPath, "#!/bin/sh\nexit 1\n");
         yield* fs.chmod(hookPath, 0o755);
         const hookRestoreLayer = WorktreeRestore.layerThreadWorktreeRestore.pipe(
