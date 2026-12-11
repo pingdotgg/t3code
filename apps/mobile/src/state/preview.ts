@@ -5,6 +5,7 @@ import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/pre
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type {
   EnvironmentId,
+  ExternalBrowserStateSnapshot,
   PreviewEvent,
   PreviewListResult,
   PreviewSessionSnapshot,
@@ -228,4 +229,11 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
     refresh: query.refresh,
     retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
   };
+}
+
+/** Connected external browser hosts for an environment. */
+export function useExternalBrowserSnapshot(
+  environmentId: EnvironmentId | null,
+): ExternalBrowserStateSnapshot | null {
+  return useAtomValue(previewEnvironment.externalBrowserSnapshot(environmentId));
 }

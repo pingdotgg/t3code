@@ -171,6 +171,8 @@ export interface McpInvocationScope {
   readonly workflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
   readonly threadGroups?: boolean;
+  /** True while Settings → Computer is on here; `/mcp` reads it per request. Unset is off. */
+  readonly computerUse?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a T3 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -226,6 +228,15 @@ export const hiddenFromOutsideClients = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || scope.thread !== undefined;
+};
+
+/** Hidden from arbitrary outside MCP clients, and hidden when both Computer Use and Linked environments are off. */
+export const computerToolsEnabled = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (scope === undefined) return false;
+  const allowedCaller = scope.thread !== undefined || scope.client?.linked === true;
+  return allowedCaller && (scope.computerUse === true || scope.linkedEnvironments === true);
 };
 
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */

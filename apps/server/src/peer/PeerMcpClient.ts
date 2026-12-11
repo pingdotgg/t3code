@@ -59,7 +59,12 @@ const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
     Schema.Struct({
       content: Schema.Array(
-        Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+        Schema.Struct({
+          type: Schema.String,
+          text: Schema.optional(Schema.String),
+          data: Schema.optional(Schema.String),
+          mimeType: Schema.optional(Schema.String),
+        }),
       ),
       structuredContent: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
@@ -107,6 +112,28 @@ export const transportFailure = {
       code: "orchestration_error",
       message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
     }),
+};
+
+const mergeImagePartIntoJson = (
+  text: string,
+  imagePart: { readonly data?: string | undefined; readonly mimeType?: string | undefined },
+): string => {
+  if (typeof imagePart.data !== "string") return text;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const existingShot =
+      typeof parsed.screenshot === "object" && parsed.screenshot !== null
+        ? (parsed.screenshot as Record<string, unknown>)
+        : {};
+    parsed.screenshot = {
+      ...existingShot,
+      data: imagePart.data,
+      ...(imagePart.mimeType !== undefined ? { mimeType: imagePart.mimeType } : {}),
+    };
+    return JSON.stringify(parsed);
+  } catch {
+    return text;
+  }
 };
 
 /** The handshake's own transport failure, kept apart from one after the tool request left. */
@@ -362,7 +389,11 @@ const make = Effect.gen(function* () {
         );
       }
       const success = Schema.fromJsonString(input.success);
-      return yield* Schema.decodeEffect(success)(text).pipe(
+      const imagePart = body.result.content.find(
+        (part) => part.type === "image" && typeof part.data === "string",
+      );
+      const decodedText = imagePart !== undefined ? mergeImagePartIntoJson(text, imagePart) : text;
+      return yield* Schema.decodeEffect(success)(decodedText).pipe(
         Effect.map(Result.succeed),
         Effect.mapError(
           () =>

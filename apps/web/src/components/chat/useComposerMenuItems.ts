@@ -35,7 +35,9 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { useProjects, useServerConfigs, useVisibleThreadShells } from "~/state/entities";
+import { useComputerSnapshot } from "~/state/computer";
+import { useExternalBrowserSnapshot } from "~/state/externalBrowser";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -60,6 +62,12 @@ import {
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
+const COMPOSER_APP_RESULT_LIMIT = 8;
+const COMPOSER_APP_BROWSE_LIMIT = 16;
+const COMPOSER_APP_IDLE_LIMIT = 4;
+const COMPOSER_APP_PREFIX_RE = /^apps?(?::|\s|$)(.*)$/i;
+const KNOWN_BROWSER_APP_RE =
+  /\b(?:google\s*chrome|chromium|arc|brave|microsoft\s*edge|vivaldi|opera|dia|firefox|zen\s*browser|safari)\b/i;
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
@@ -128,6 +136,14 @@ export function useComposerMenuItems({
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
+  const serverConfigs = useServerConfigs();
+  const computerEnabled = serverConfigs.get(environmentId)?.settings.enableCua === true;
+  // Read apps synchronously from the warm computer snapshot so the `@` menu never shifts in two steps.
+  const computerSnapshot = useComputerSnapshot(computerEnabled ? environmentId : null);
+  const externalBrowserSnapshot = useExternalBrowserSnapshot(
+    isPathTrigger && computerEnabled ? environmentId : null,
+  );
+  const hasPairedExternalBrowser = externalBrowserSnapshot.hosts.length > 0;
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -213,7 +229,62 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const rawAppQuery = composerTrigger.query.trim();
+      const appPrefixMatch = COMPOSER_APP_PREFIX_RE.exec(rawAppQuery);
+      const isAppBrowseMode = appPrefixMatch !== null;
+      const appQuery = (appPrefixMatch ? appPrefixMatch[1]! : rawAppQuery).trim().toLowerCase();
+      const allApps = computerEnabled ? (computerSnapshot?.apps ?? []) : [];
+      const rankedApps = allApps
+        .filter((app) => {
+          if (appQuery.length === 0) return true;
+          return (
+            app.name.toLowerCase().includes(appQuery) ||
+            (app.bundleId?.toLowerCase().includes(appQuery) ?? false)
+          );
+        })
+        .toSorted((a, b) => {
+          const aName = a.name.toLowerCase();
+          const bName = b.name.toLowerCase();
+          if (appQuery.length > 0) {
+            const aExact = aName === appQuery ? 2 : aName.startsWith(appQuery) ? 1 : 0;
+            const bExact = bName === appQuery ? 2 : bName.startsWith(appQuery) ? 1 : 0;
+            if (aExact !== bExact) return bExact - aExact;
+          }
+          const aOpen = (a.windowCount ?? 0) > 0 ? 2 : a.running ? 1 : 0;
+          const bOpen = (b.windowCount ?? 0) > 0 ? 2 : b.running ? 1 : 0;
+          if (aOpen !== bOpen) return bOpen - aOpen;
+          return a.name.localeCompare(b.name);
+        });
+      const appLimit = isAppBrowseMode
+        ? COMPOSER_APP_BROWSE_LIMIT
+        : appQuery.length === 0
+          ? COMPOSER_APP_IDLE_LIMIT
+          : COMPOSER_APP_RESULT_LIMIT;
+      const matchedAppItems = rankedApps.slice(0, appLimit).map((app) => {
+        const isBrowser = KNOWN_BROWSER_APP_RE.test(app.name);
+        return {
+          id: `app:${app.bundleId ?? app.name}`,
+          type: "app" as const,
+          appName: app.name,
+          ...(app.bundleId !== undefined ? { bundleId: app.bundleId } : {}),
+          isBrowser,
+          label: app.name,
+          description:
+            isBrowser && hasPairedExternalBrowser
+              ? gt`Connected browser`
+              : app.running
+                ? gt`Running desktop app`
+                : gt`Desktop app`,
+        };
+      });
+      if (isAppBrowseMode && matchedAppItems.length > 0) {
+        return matchedAppItems;
+      }
+      const hasStrongAppMatch =
+        appQuery.length > 0 &&
+        rankedApps.some((app) => app.name.toLowerCase().startsWith(appQuery));
       return [
+        ...(hasStrongAppMatch ? matchedAppItems : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
@@ -237,6 +308,7 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
+        ...(!hasStrongAppMatch ? matchedAppItems : []),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,

@@ -129,6 +129,8 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
+import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
+import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
@@ -240,6 +242,10 @@ import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as CuaDriver from "./cua/CuaDriver.ts";
+import * as ComputerControlService from "./computer/ComputerControlService.ts";
+import * as SurfaceMediaHub from "./surface/SurfaceMediaHub.ts";
+import * as SurfacePolicy from "./surface/SurfacePolicy.ts";
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinary.ts";
@@ -341,6 +347,21 @@ const layerHostPowerMonitor = HostPowerMonitor.layer.pipe(
 // A fresh receiver layer would open a second reader on the desktop telemetry fd.
 const layerDesktopAppUpdate = DesktopAppUpdate.layer.pipe(
   Layer.provide(layerDesktopTelemetryReceiver),
+);
+
+// The environment's one Cua Driver host. It shares the receiver because the
+// desktop backend asks its Electron parent for the driver over that fd.
+const layerCuaDriver = CuaDriver.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(layerDesktopTelemetryReceiver),
+);
+
+const layerSurfaceCore = Layer.mergeAll(SurfacePolicy.layer, SurfaceMediaHub.layer);
+
+const layerComputerControl = ComputerControlService.layer.pipe(
+  Layer.provide(layerCuaDriver),
+  Layer.provide(layerSurfaceCore),
+  Layer.provide(layerServerSettings),
 );
 
 const layerBackground = BackgroundPolicy.layer.pipe(
@@ -587,6 +608,12 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewTunnel.layer),
   Layer.provideMerge(PreviewManager.layer),
   Layer.provideMerge(layerPortScanner),
+  Layer.provideMerge(
+    ExternalBrowserGateway.layer.pipe(
+      Layer.provideMerge(PreviewAutomationBroker.layer),
+      Layer.provide(layerSurfaceCore),
+    ),
+  ),
 );
 
 const layerDevice = DeviceService.layer.pipe(
@@ -773,6 +800,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
+  ExternalBrowserGateway.layerThreadReactor,
+  ComputerControlService.layerThreadReactor,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
@@ -858,6 +887,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
       CodexInstallation.CodexInstallation.layer,
       VendorCliInstallation.layer,
+      layerCuaDriver,
+      layerSurfaceCore,
+      layerComputerControl,
     ),
   ),
 );
@@ -958,8 +990,10 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
-    DeviceHubProxy.layer,
+    Layer.mergeAll(DeviceHubProxy.layer, SurfaceMediaHub.surfaceMediaRoutesLayer),
     ServerBrowserStream.routeLayer,
+    ExternalBrowserGateway.routeLayer,
+    ExternalBrowserInstaller.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
@@ -1043,7 +1077,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(layerServerSettings),
-  Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),

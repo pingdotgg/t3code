@@ -40,6 +40,7 @@ import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
+import { useExternalBrowserAnnotations } from "~/state/externalBrowser";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
@@ -341,6 +342,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { ComputerThreadBanner } from "./computer/ComputerThreadBanner";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -3538,6 +3540,12 @@ export default function ChatView(props: ChatViewProps) {
     void onSend(undefined, "auto", "foreground", { annotation, image });
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
+  useExternalBrowserAnnotations({
+    environmentId,
+    threadId: activeThread?.id ?? null,
+    draftTarget: composerDraftTarget,
+    onSendAnnotation: sendPreviewAnnotationStable,
+  });
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
@@ -4271,6 +4279,15 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {activeThreadRef !== null ? (
+                              <ComputerThreadBanner
+                                environmentId={environmentId}
+                                threadId={threadId}
+                                onOpenComputerPanel={() => {
+                                  useRightPanelStore.getState().open(activeThreadRef, "computer");
+                                }}
+                              />
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 canOperateThread={canOperateThread}
@@ -4716,6 +4733,13 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          {...(activeThreadRef !== null
+            ? {
+                onAddComputer: () => {
+                  useRightPanelStore.getState().open(activeThreadRef, "computer");
+                },
+              }
+            : {})}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

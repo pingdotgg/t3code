@@ -1800,6 +1800,16 @@ function OpenCommandPaletteDialog(props: {
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-computer",
+      searchTerms: ["computer", "desktop", "apps", "cua", "screen", "control", "panel"],
+      title: gt`Show Computer`,
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "computer");
+      },
+    });
   }
 
   if (activeThread !== null && canShareActiveThreadWithGuest) {

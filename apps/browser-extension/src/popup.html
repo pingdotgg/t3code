@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>T3 Code</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="128" height="128" fill="#000" />
+              <path
+                d="M33.4509 93V47.56H15.5309V37H64.3309V47.56H46.4109V93H33.4509ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z"
+                fill="#fff"
+              />
+            </svg>
+          </span>
+          <span class="brand-name">T3 Code</span>
+        </div>
+
+        <div class="header-right">
+          <div id="header-actions" class="header-actions hidden">
+            <button id="btn-pause" type="button" class="btn btn-xs btn-ghost">Pause</button>
+            <button id="btn-stop-all" type="button" class="btn btn-xs btn-ghost btn-ghost-danger">
+              Stop
+            </button>
+          </div>
+
+          <div id="profile-wrap" class="profile-wrap">
+            <button
+              id="btn-profile-orb"
+              type="button"
+              class="profile-orb"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="profile-menu"
+              title="T3 Connect"
+            ></button>
+            <div id="profile-menu" class="profile-menu hidden" role="menu"></div>
+          </div>
+        </div>
+      </header>
+
+      <main class="main">
+        <section id="approvals-section" class="section section-padded hidden">
+          <div id="approvals-list" class="stack"></div>
+        </section>
+
+        <section id="active-tab-section" class="section hidden">
+          <div class="section-label">This tab</div>
+          <div id="active-tab-card" class="list"></div>
+        </section>
+
+        <section id="quick-connect-section" class="section hidden">
+          <div id="quick-connect-label" class="section-label">Detected</div>
+          <div id="quick-connect-list" class="list"></div>
+        </section>
+
+        <section id="empty-section" class="section hidden">
+          <div class="empty-block">
+            <div class="empty-title">Connect to T3 Code</div>
+            <p class="empty-copy">
+              Sign in with T3 Connect, or open a T3 Code tab to pair locally.
+            </p>
+            <div class="empty-actions">
+              <button id="btn-empty-connect" type="button" class="btn btn-primary btn-full">
+                Sign in with T3 Connect
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section id="tabs-section" class="section hidden">
+          <div class="section-label">Agent tabs</div>
+          <div id="tabs-list" class="list"></div>
+        </section>
+
+        <section id="synced-section" class="section hidden">
+          <div class="section-label">Synced from other browsers</div>
+          <div id="synced-list" class="list"></div>
+        </section>
+
+        <section id="envs-section" class="section hidden">
+          <div class="section-label">Environments</div>
+          <div id="envs-list" class="list"></div>
+        </section>
+
+        <section id="connect-section" class="section hidden">
+          <div id="connect-card" class="list"></div>
+        </section>
+
+        <section id="manual-section" class="section section-padded hidden">
+          <div class="manual-box">
+            <div class="input-row">
+              <input
+                id="pair-input"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Paste pairing link…"
+              />
+              <button id="btn-pair" type="button" class="btn btn-primary">Pair</button>
+            </div>
+            <p id="pair-status" class="feedback hidden"></p>
+          </div>
+        </section>
+
+        <p id="global-feedback" class="feedback feedback-global hidden"></p>
+      </main>
+
+      <footer class="footer">
+        <label class="switch-row" for="opt-incognito">
+          <span class="switch">
+            <input id="opt-incognito" type="checkbox" />
+            <span class="switch-track"></span>
+          </span>
+          <span>Incognito</span>
+        </label>
+
+        <button id="btn-toggle-manual" type="button" class="link-btn">Pair link</button>
+      </footer>
+    </div>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

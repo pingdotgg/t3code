@@ -145,6 +145,9 @@ export async function reopenClosedView(
       }
       break;
     }
+    case "computer":
+      panels.open(ref, "computer");
+      break;
     case "device":
       if (surface.target) {
         panels.openDevice(ref, surface.target);

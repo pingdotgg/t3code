@@ -1,7 +1,9 @@
 import {
   AgentToolsListError,
+  ComputerControlError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  SurfaceError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -251,6 +253,10 @@ import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
+import * as ExternalBrowserGateway from "./preview/ExternalBrowserGateway.ts";
+import * as ComputerControlService from "./computer/ComputerControlService.ts";
+import * as SurfacePolicy from "./surface/SurfacePolicy.ts";
+import * as ExternalBrowserInstaller from "./preview/ExternalBrowserInstaller.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
@@ -1216,16 +1222,32 @@ const SPLIT_WS_RPC_PREFIXES = [
   "provider",
   "orchestration",
 ] as const;
+const SURFACE_WS_RPC_PREFIXES = [
+  "preview",
+  "externalBrowser",
+  "device",
+  "computer",
+  "surface",
+  "terminal",
+] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+type SurfaceWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof SURFACE_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+type OtherWsRpc = Exclude<ServerWsRpc, SplitWsRpc | SurfaceWsRpc>;
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isSurfaceWsRpc = (rpc: ServerWsRpc): rpc is SurfaceWsRpc =>
+  SURFACE_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is OtherWsRpc =>
+  !isSplitWsRpc(rpc) && !isSurfaceWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const SurfaceWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSurfaceWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -2130,6 +2152,33 @@ export const layerWsRpc = (
         threadManagement.getThreadShell,
       );
       const previewManager = yield* PreviewManager.PreviewManager;
+      const externalBrowserGateway = yield* ExternalBrowserGateway.ExternalBrowserGateway;
+      const computerControlOption = yield* Effect.serviceOption(
+        ComputerControlService.ComputerControlService,
+      );
+      const surfacePolicyOption = yield* Effect.serviceOption(SurfacePolicy.SurfacePolicyService);
+      const requireComputerControl = Effect.fromOption(computerControlOption).pipe(
+        Effect.mapError(
+          () =>
+            new ComputerControlError({
+              code: "unavailable",
+              detail: "Computer Control service is unavailable on this server.",
+            }),
+        ),
+      );
+      const requireSurfacePolicy = Effect.fromOption(surfacePolicyOption).pipe(
+        Effect.mapError(
+          () =>
+            new SurfaceError({
+              detail: "Surface Policy service is unavailable on this server.",
+            }),
+        ),
+      );
+      // Screencast leases belong to this socket and end with it.
+      const externalBrowserViewerId = yield* random.uuidV4();
+      yield* Effect.addFinalizer(() =>
+        externalBrowserGateway.releaseViewer(externalBrowserViewerId),
+      );
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -4363,7 +4412,62 @@ export const layerWsRpc = (
         [WS_METHODS.previewClearProfile]: (input) => serverBrowser.clearProfile(input.profileId),
         [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
         [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
+        [WS_METHODS.externalBrowserBindThread]: (input) => externalBrowserGateway.bindThread(input),
+        [WS_METHODS.externalBrowserResolveOriginApproval]: (input) =>
+          externalBrowserGateway.resolveOriginApproval(input),
+        [WS_METHODS.externalBrowserControl]: (input) => externalBrowserGateway.control(input),
+        [WS_METHODS.externalBrowserSetScreencast]: (input) =>
+          externalBrowserGateway.setScreencast(input, externalBrowserViewerId),
+        [WS_METHODS.externalBrowserInstall]: (input) =>
+          ExternalBrowserInstaller.installExtension(input.target),
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
+        [WS_METHODS.subscribeExternalBrowserEvents]: (_input) =>
+          externalBrowserGateway.events(externalBrowserViewerId),
+        [WS_METHODS.computerStatus]: (_input) =>
+          requireComputerControl.pipe(Effect.flatMap((service) => service.snapshotState)),
+        [WS_METHODS.computerInstall]: (input) =>
+          requireComputerControl.pipe(Effect.flatMap((service) => service.installDriver(input))),
+        [WS_METHODS.computerListApps]: (_input) =>
+          requireComputerControl.pipe(Effect.flatMap((service) => service.listApps)),
+        [WS_METHODS.computerControl]: (input) =>
+          requireComputerControl.pipe(Effect.flatMap((service) => service.control(input))),
+        [WS_METHODS.computerResolveApproval]: (input) =>
+          requireComputerControl.pipe(Effect.flatMap((service) => service.resolveApproval(input))),
+        [WS_METHODS.subscribeComputerEvents]: (_input) =>
+          Option.match(computerControlOption, {
+            onNone: () => Stream.empty,
+            onSome: (service) => service.events,
+          }),
+        [WS_METHODS.surfaceGrant]: (input) =>
+          requireSurfacePolicy.pipe(
+            Effect.flatMap((service) =>
+              Effect.gen(function* () {
+                const denied =
+                  input.surface === "browser"
+                    ? yield* service.checkHardDenyUrl(input.target)
+                    : SurfacePolicy.checkHardDeny({
+                        surface: input.surface,
+                        target: input.target,
+                        targetLabel: input.targetLabel,
+                      });
+                if (denied !== null) {
+                  return yield* new SurfaceError({ detail: denied });
+                }
+                return yield* service.grant({
+                  surface: input.surface,
+                  target: input.target,
+                  ...(input.targetLabel !== undefined ? { targetLabel: input.targetLabel } : {}),
+                  tier: input.tier,
+                  scope: "always",
+                });
+              }),
+            ),
+          ),
+        [WS_METHODS.surfaceRevokeGrant]: (input) =>
+          requireSurfacePolicy.pipe(
+            Effect.flatMap((service) => service.revoke(input.grantId)),
+            Effect.asVoid,
+          ),
         [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
           threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
@@ -4710,10 +4814,13 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const surfaceHandlers: Pick<typeof handlers, SurfaceWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<typeof handlers, OtherWsRpc["_tag"]> = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* SurfaceWsRpcGroup.toHandlers(surfaceHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
