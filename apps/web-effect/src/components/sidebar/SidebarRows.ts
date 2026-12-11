@@ -36,6 +36,7 @@ import {
   Undo2,
   Unplug,
   UserRound,
+  Ellipsis,
 } from "lucide";
 
 import {
@@ -1545,37 +1546,60 @@ export interface OutlineRow {
 export function GroupHeading(h: H, ctx: RowContext, heading: GroupHeadingEntry) {
   const { group, members, collapsed, active, section } = heading;
   const dot = collapsed ? resolveFolderDot(members) : null;
-  return h.li
-    .key(`heading:${heading.id}`)
-    .class("flex h-9 shrink-0 list-none items-center gap-1 pt-1")
-    .children(
-      PlainButton(h, {
-        onPress: SidebarMessage.ToggledThreadGroup({ section, groupId: group.id }),
-      })
-        .ref(TreeButtonRef.at(heading.id))
-        .attr("aria-expanded", collapsed ? "false" : "true")
-        .attr("data-sidebar-row", heading.id)
-        .on("keydown", treeKeyOf(heading.id), { preventDefault: true })
-        .class(
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
-        )
-        .children(
-          h.span
-            .class("inline-flex shrink-0 text-icon-muted", collapsed ? "-rotate-90" : "")
-            .children(LucideIcon(h, ChevronDown, { size: 12 })),
-          h.span.class("min-w-0 flex-1 truncate").attr("dir", "auto").children(group.name),
-          dot !== null &&
+  const menuOpen =
+    ctx.model.menu?.target === "group" &&
+    ctx.model.menu.groupId === group.id &&
+    ctx.model.menu.section === section;
+  return (
+    h.li
+      .key(`heading:${heading.id}`)
+      .class("group/heading flex h-9 shrink-0 list-none items-center gap-1 pt-1")
+      // apps/web: right click opens the heading's menu at the pointer.
+      .on(
+        "contextmenu",
+        ({ x, y }) => SidebarMessage.OpenedGroupMenu({ groupId: group.id, section, x, y }),
+        { preventDefault: true },
+      )
+      .children(
+        PlainButton(h, {
+          onPress: SidebarMessage.ToggledThreadGroup({ section, groupId: group.id }),
+        })
+          .ref(TreeButtonRef.at(heading.id))
+          .attr("aria-expanded", collapsed ? "false" : "true")
+          .attr("data-sidebar-row", heading.id)
+          .on("keydown", treeKeyOf(heading.id), { preventDefault: true })
+          .class(
+            "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            active
+              ? "text-sidebar-foreground"
+              : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          )
+          .children(
             h.span
-              .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
-              .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
-          h.span
-            .class("text-xs font-normal text-secondary-label tabular-nums")
-            .children(`${members.length}${heading.partial ? "+" : ""}`),
-        ),
-    );
+              .class("inline-flex shrink-0 text-icon-muted", collapsed ? "-rotate-90" : "")
+              .children(LucideIcon(h, ChevronDown, { size: 12 })),
+            h.span.class("min-w-0 flex-1 truncate").attr("dir", "auto").children(group.name),
+            dot !== null &&
+              h.span
+                .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
+                .children(h.span.class("sr-only").children(ctx.m(FOLDER_DOT_LABEL[dot]))),
+            h.span
+              .class("text-xs font-normal text-secondary-label tabular-nums")
+              .children(`${members.length}${heading.partial ? "+" : ""}`),
+          ),
+        Button(h, {
+          variant: "ghost-muted",
+          size: "icon-xs",
+          element: h.button.on("click", ({ x, y }) =>
+            SidebarMessage.OpenedGroupMenu({ groupId: group.id, section, x, y }),
+          ),
+        })
+          .attr("aria-label", ctx.m(msg`Group actions for ${{ name: group.name }}`))
+          .attr("aria-haspopup", "menu")
+          .attr("aria-expanded", menuOpen ? "true" : "false")
+          .children(LucideIcon(h, Ellipsis, { size: 16 })),
+      )
+  );
 }
 
 /** A drop zone that names the section a dragged row would land in. */

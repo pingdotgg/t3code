@@ -153,7 +153,7 @@ export function SidebarContextMenu(
 ) {
   const submenuIds = new Set(items.filter((item) => item.children).map((item) => item.id));
   return Menu.Root(h, {
-    key: `${menu.target}:${menu.target === "project" ? projectKey(menu.project) : menu.target === "draft" ? menu.draft : threadKey(menu.thread)}`,
+    key: `${menu.target}:${menu.target === "project" ? projectKey(menu.project) : menu.target === "draft" ? menu.draft : menu.target === "group" ? `${menu.section}:${menu.groupId}` : threadKey(menu.thread)}`,
     props: {
       open: true,
       items: kitItems(items),

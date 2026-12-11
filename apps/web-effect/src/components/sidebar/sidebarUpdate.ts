@@ -1,3 +1,6 @@
+import { nativeSidebarMenu } from "./sidebarNativeMenu.ts";
+import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { GroupHeading } from "./sidebarGroups.ts";
 import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { collapseKey, toggledCollapse } from "./sidebarGroups.ts";
@@ -11,7 +14,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { rememberSearchQuery } from "@t3tools/client-runtime/search-query-history";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   EnvironmentId,
   ProjectId,
@@ -63,6 +66,7 @@ import {
 import {
   buildBulkMenuItems,
   buildDraftMenuItems,
+  buildGroupHeadingMenuItems,
   buildProjectMenuItems,
   buildThreadMenuItems,
   currentSnoozePresets,
@@ -973,8 +977,125 @@ export const restoredDrafts = (rows: ReadonlyArray<UnsentDraft>, refused: number
     );
   });
 
+/** The heading a group menu names, with the group's rows in its section. */
+const headingOf = (ctx: Ctx, groupId: string, section: SidebarSection) =>
+  ctx.derived.entries[section].find(
+    (entry): entry is GroupHeading => entry._tag === "heading" && entry.group.id === groupId,
+  );
+
+function groupMenuItems(
+  ctx: Ctx,
+  heading: GroupHeading,
+  presets: ReadonlyArray<SnoozePreset>,
+): ReadonlyArray<SidebarMenuItem> {
+  const operable = heading.members.every(
+    (thread) => !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
+  );
+  const environments = new Set(heading.members.map((thread) => thread.ref.environmentId));
+  const seen = new Set<string>();
+  const destinations = heading.members.flatMap((thread) => {
+    const key = projectKey(thread.groupProject);
+    const project = ctx.derived.projectRowByKey.get(key);
+    if (seen.has(key) || project === undefined || project.archived === true) return [];
+    seen.add(key);
+    return [
+      {
+        key,
+        label: project.title,
+        detail: environments.size > 1 ? (thread.environmentLabel ?? null) : null,
+      },
+    ];
+  });
+  return buildGroupHeadingMenuItems(
+    {
+      section: heading.section,
+      destinations: operable ? destinations : [],
+      canEdit:
+        operable &&
+        heading.members.every((thread) =>
+          ctx.threadGroupEnvironments.includes(thread.ref.environmentId),
+        ),
+      canSettle: operable,
+      canPin: operable,
+      canSnooze: heading.members.every((thread) => canSnoozeNow(thread, ctx.derived.now)),
+      snoozePresets: presets,
+    },
+    ctx.m,
+  );
+}
+
+/** A group heading menu's item: every row the group lists in the section acts together. */
+const groupMenuAction = (heading: GroupHeading, menuItemId: string) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const refs = heading.members.map((thread) => thread.ref);
+    const each = (event: (thread: ScopedThreadRef) => SidebarEvents) =>
+      $.combine(closeAndEmit(...refs.map(event)));
+    if (menuItemId.startsWith("new-thread:")) {
+      const key = menuItemId.slice("new-thread:".length);
+      const project = ctx.derived.projectRowByKey.get(key);
+      return project === undefined
+        ? $.evolve({ menu: null })
+        : $.combine(closeAndEmit(SidebarEvents.RequestedCreateThread({ project: project.ref })));
+    }
+    if (menuItemId === "snooze:custom") {
+      return $.evolve({ menu: null, customSnooze: { threads: refs } });
+    }
+    if (menuItemId.startsWith("snooze:")) {
+      const until = pickPreset(ctx, menuItemId.slice("snooze:".length));
+      return until === null ? $.evolve({ menu: null }) : $.combine(snoozeThreadsUntil(refs, until));
+    }
+    switch (menuItemId) {
+      case "pin-group":
+        return each((thread) => SidebarEvents.RequestedTogglePinThread({ thread, pinned: true }));
+      case "unpin-group": {
+        // Every pinned member, beyond the rows listed here, or it brings the group back to Pinned.
+        const pinned = ctx.props.threads.filter(
+          (thread) => thread.group?.id === heading.group.id && thread.pinned === true,
+        );
+        return $.combine(
+          closeAndEmit(
+            ...pinned.map((thread) =>
+              SidebarEvents.RequestedTogglePinThread({ thread: thread.ref, pinned: false }),
+            ),
+          ),
+        );
+      }
+      case "settle-group":
+        return each((thread) => SidebarEvents.RequestedSettleThread({ thread }));
+      case "reopen-group":
+        return each((thread) => SidebarEvents.RequestedUnsettleThread({ thread }));
+      case "wake-group":
+        return each((thread) => SidebarEvents.RequestedUnsnoozeThread({ thread }));
+      case "rename-group":
+      case "ungroup-group":
+        return $.evolve({
+          menu: null,
+          groupDialog: {
+            kind: menuItemId === "rename-group" ? "rename" : "dissolve",
+            threads: [],
+            group: heading.group,
+            name: menuItemId === "rename-group" ? heading.group.name : "",
+          },
+        });
+      default:
+        return $.evolve({ menu: null });
+    }
+  });
+
+/** Opens a group heading's menu at `x`, `y`. */
+export const openedGroupMenu = (groupId: string, section: SidebarSection, x: number, y: number) =>
+  SidebarDef.update(($) => {
+    const menu = { target: "group" as const, groupId, section, x, y, submenu: null };
+    return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+  });
+
 export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<SidebarMenuItem> {
   const presets = currentSnoozePresets(new Date(ctx.derived.now), ctx.m);
+  if (menu.target === "group") {
+    const heading = headingOf(ctx, menu.groupId, menu.section);
+    return heading === undefined ? [] : groupMenuItems(ctx, heading, presets);
+  }
   if (menu.target === "draft") {
     const found = draftOf(ctx, menu.draft);
     if (found === undefined) return [];
@@ -1158,6 +1279,12 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
     }
     if (open.target === "project") return $.combine(projectMenuAction(open.project, menuItemId));
     if (open.target === "draft") return $.combine(draftMenuAction(open.draft, menuItemId));
+    if (open.target === "group") {
+      const heading = headingOf(ctx, open.groupId, open.section);
+      return heading === undefined
+        ? $.evolve({ menu: null })
+        : $.combine(groupMenuAction(heading, menuItemId));
+    }
     const refs = open.target === "bulk" ? $.model.selection : [open.thread];
     if (menuItemId === "group") {
       return $.evolve({

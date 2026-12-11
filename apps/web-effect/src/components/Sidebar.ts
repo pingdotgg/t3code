@@ -236,6 +236,7 @@ import {
   toggledShelf,
   toggledThreadGroup,
   submittedGroupDialog,
+  openedGroupMenu,
   listedGroups,
   unsentDraftProjectKey,
   messageSearchFailed,
@@ -1110,6 +1111,8 @@ export const SidebarNoDeps = SidebarDef.make({
       return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
     },
     RightClickedDraft: ($, { key, x, y }) => $.combine(openedDraftMenu(key, x, y)),
+    OpenedGroupMenu: ($, { groupId, section, x, y }) =>
+      $.combine(openedGroupMenu(groupId, section, x, y)),
     PressedDraftMenuKey: ($, { key }) =>
       $.combine(openedDraftMenu(key, sidebarWidthOf($.model, $.reads) - 24, 120)),
     // The native menu answers with a leaf, so the in-page menu's submenu step never runs.
@@ -2389,13 +2392,15 @@ export const SidebarNoDeps = SidebarDef.make({
               h,
               model.menu,
               menuItems,
-              model.menu.target === "project"
-                ? m(msg("Project actions"))
-                : model.menu.target === "bulk"
-                  ? m(msg("Selected threads"))
-                  : model.menu.target === "draft"
-                    ? m(msg("Unsent draft"))
-                    : m(msg("Thread actions")),
+              model.menu.target === "group"
+                ? m(msg("Group actions"))
+                : model.menu.target === "project"
+                  ? m(msg("Project actions"))
+                  : model.menu.target === "bulk"
+                    ? m(msg("Selected threads"))
+                    : model.menu.target === "draft"
+                      ? m(msg("Unsent draft"))
+                      : m(msg("Thread actions")),
             ),
           previewThread !== undefined || model.previewThread === null
             ? ThreadPreviewCard(

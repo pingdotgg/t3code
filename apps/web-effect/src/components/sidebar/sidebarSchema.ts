@@ -110,6 +110,13 @@ export const SidebarMenu = Schema.Union([
   Schema.Struct({ target: Schema.Literal("project"), project: ScopedProjectRef, ...MenuAnchor }),
   /** An unsent draft's menu, by its `UnsentDraft` key. */
   Schema.Struct({ target: Schema.Literal("draft"), draft: Schema.String, ...MenuAnchor }),
+  /** A thread group heading's menu, for the group's rows in `section`. */
+  Schema.Struct({
+    target: Schema.Literal("group"),
+    groupId: Schema.String,
+    section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
+    ...MenuAnchor,
+  }),
 ]);
 export type SidebarMenu = typeof SidebarMenu.Type;
 
@@ -393,6 +400,13 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PickedSearchHistory: { value: Schema.String },
   ToggledSnoozed: {},
   UpdatedGroupName: { value: Schema.String },
+  /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */
+  OpenedGroupMenu: {
+    groupId: Schema.String,
+    section: Schema.Literals(["pinned", "active", "working", "snoozed", "settled"]),
+    x: Schema.Number,
+    y: Schema.Number,
+  },
   /** The group dialog's submit; `group` joins that listed group instead of the typed name. */
   SubmittedGroupDialog: { group: Schema.optional(ThreadGroup) },
   ClosedGroupDialog: {},

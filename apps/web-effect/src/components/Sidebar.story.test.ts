@@ -620,6 +620,46 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  it("a group heading's menu settles, renames and ungroups its threads, as apps/web (#51000, #51169)", () => {
+    const group = { id: "g1", name: "Launch" };
+    const grouped = threads.slice(0, 2).map((row) => ({ ...row, group }));
+    const s = story({ ...props, threads: [...grouped, ...threads.slice(2)] }).loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({ settings: { threadGroupsEnabled: true } }),
+    );
+    const section = "active";
+    s.send(SidebarMessage.OpenedGroupMenu({ groupId: "g1", section, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "settle-group" }))
+      // In the order the group lists them.
+      .emitted(
+        SidebarEvents.RequestedSettleThread({ thread: grouped[1]!.ref }),
+        SidebarEvents.RequestedSettleThread({ thread: grouped[0]!.ref }),
+      );
+    s.send(SidebarMessage.OpenedGroupMenu({ groupId: "g1", section, x: 10, y: 10 })).send(
+      SidebarMessage.PressedMenuItem({ menuItemId: "rename-group" }),
+    );
+    assert.deepStrictEqual(s.model.groupDialog, {
+      kind: "rename",
+      threads: [],
+      group,
+      name: "Launch",
+    });
+    s.send(SidebarMessage.UpdatedGroupName({ value: "Ship" }))
+      .send(SidebarMessage.SubmittedGroupDialog({}))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: grouped.map((row) =>
+        SidebarOperation.SetThreadGroup({
+          thread: row.ref,
+          group: { id: "g1", name: "Ship" },
+          expectedGroup: group,
+        }),
+      ),
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
   it("a row listed for a message match opens find on it, as apps/web", () => {
     const results = {
       matches: [

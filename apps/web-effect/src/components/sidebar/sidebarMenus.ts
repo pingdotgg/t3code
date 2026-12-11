@@ -107,6 +107,115 @@ function groupMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Sideb
   ];
 }
 
+/** apps/web's SidebarThreadGroup heading menu. */
+export function buildGroupHeadingMenuItems(
+  state: {
+    readonly section: "pinned" | "active" | "working" | "snoozed" | "settled";
+    /** The projects a new thread in the group can start in, by `projectKey`. */
+    readonly destinations: ReadonlyArray<{
+      readonly key: string;
+      readonly label: string;
+      readonly detail: string | null;
+    }>;
+    readonly canEdit: boolean;
+    readonly canSettle: boolean;
+    readonly canPin: boolean;
+    readonly canSnooze: boolean;
+    readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+  },
+  resolve: M = mFallback,
+): ReadonlyArray<SidebarMenuItem> {
+  const { section, destinations } = state;
+  const settled = section === "settled";
+  const snoozed = section === "snoozed";
+  const label = resolve(msg("New thread in group"));
+  const only = destinations.length === 1 ? destinations[0] : undefined;
+  return [
+    destinations.length > 1
+      ? {
+          id: "new-thread",
+          label,
+          icon: "plus",
+          children: destinations.map((destination) => ({
+            id: `new-thread:${destination.key}`,
+            label: destination.label,
+            ...(destination.detail === null ? {} : { detail: destination.detail }),
+          })),
+        }
+      : {
+          id: only === undefined ? "new-thread" : `new-thread:${only.key}`,
+          label,
+          icon: "plus",
+          disabled: only === undefined,
+        },
+    // Pinning promotes snoozed and settled threads, so those sections do not offer it.
+    ...(settled || snoozed
+      ? []
+      : [
+          section === "pinned"
+            ? {
+                id: "unpin-group",
+                label: resolve(msg("Unpin group")),
+                icon: "pin-off" as const,
+                disabled: !state.canPin,
+                separatorBefore: true,
+              }
+            : {
+                id: "pin-group",
+                label: resolve(msg("Pin group")),
+                icon: "pin" as const,
+                disabled: !state.canPin,
+                separatorBefore: true,
+              },
+        ]),
+    {
+      id: settled ? "reopen-group" : "settle-group",
+      label: settled ? resolve(msg("Reopen group")) : resolve(msg("Settle group")),
+      icon: "check",
+      disabled: !state.canSettle,
+      separatorBefore: settled || snoozed,
+    },
+    snoozed
+      ? {
+          id: "wake-group",
+          label: resolve(msg("Wake group")),
+          icon: "clock",
+          disabled: !state.canSettle,
+        }
+      : {
+          id: "snooze-group",
+          label: resolve(msg("Snooze group")),
+          icon: "clock",
+          disabled: !state.canSettle || !state.canSnooze,
+          children: [
+            ...state.snoozePresets.map((preset) => ({
+              id: `snooze:${preset.id}`,
+              label: preset.label,
+              detail: preset.whenLabel,
+            })),
+            {
+              id: "snooze:custom",
+              label: resolve(msg("Custom…")),
+              separatorBefore: state.snoozePresets.length > 0,
+            },
+          ],
+        },
+    {
+      id: "rename-group",
+      label: resolve(msg("Rename group")),
+      icon: "pencil",
+      disabled: !state.canEdit,
+      separatorBefore: true,
+    },
+    {
+      id: "ungroup-group",
+      label: resolve(msg("Ungroup threads")),
+      icon: "ungroup",
+      disabled: !state.canEdit,
+    },
+  ];
+}
+
 export function currentSnoozePresets(
   now: Date,
   resolve: M = mFallback,
