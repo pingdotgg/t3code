@@ -210,7 +210,7 @@ export function useOpenChangeRequestLink(
       });
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
-        useDiffPanelStore.getState().byThreadKey,
+        useDiffPanelStore.getState(),
         resolvedThreadRef,
       );
       void readDiffPreview({
@@ -230,7 +230,7 @@ export function useOpenChangeRequestLink(
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(
-              useDiffPanelStore.getState().byThreadKey,
+              useDiffPanelStore.getState(),
               resolvedThreadRef,
             ) !== selection
           )

@@ -232,7 +232,7 @@ it.each([["github.com", "pull/9339/commits"]])(
       );
     });
     expect(
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState().byThreadKey, threadRef),
+      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef),
     ).toMatchObject({ kind: "commit", sha });
     expect(state.preview).toHaveBeenCalledExactlyOnceWith({
       environmentId,
