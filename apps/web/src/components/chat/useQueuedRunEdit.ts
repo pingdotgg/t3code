@@ -564,7 +564,6 @@ export function useQueuedRunEdit(input: {
     // The save's result decides the edit's fate, even if the run starts meanwhile.
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return;
-    setThreadError(editing.threadId, null);
     const draftBeforeSave = useComposerDraftStore.getState().getComposerDraft(draftTarget);
     const draftChanged = () =>
       appAtomRegistry.get(queuedRunEdits.atom)[editKey] !== editing ||
@@ -587,7 +586,8 @@ export function useQueuedRunEdit(input: {
     });
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
-    if (current && (error !== null || changedAfterSave)) {
+    // Once the edit has closed, there are no newer changes left to save again.
+    if (current || !changedAfterSave) {
       setThreadError(
         editing.threadId,
         changedAfterSave

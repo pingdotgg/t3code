@@ -627,20 +627,30 @@ describe("useQueuedRunEdit", () => {
     await act(() => setRuns(THREAD_A, "running"));
     await screen.rerender(view(THREAD_A, "running", hook));
   };
+  const cancel = ({ hook }: MidSave) => act(() => requireHook(hook).cancelEdit());
   it.each([
-    { during: "the run starts", editingRunId: null, threadPrompt: "", act: runStarts },
+    {
+      during: "the run starts",
+      editingRunId: null,
+      threadPrompt: "",
+      errors: [null],
+      act: runStarts,
+    },
     {
       during: "the user types more",
       editingRunId: RUN,
       threadPrompt: "",
-      error: "The earlier edit was saved. Review your newer changes and save again.",
+      errors: ["The earlier edit was saved. Review your newer changes and save again."],
       act: typeMore,
     },
+    { during: "the user cancels the edit", editingRunId: null, threadPrompt: "", act: cancel },
     {
-      during: "the user cancels the edit",
+      during: "the user cancels the edit and the save fails",
       editingRunId: null,
       threadPrompt: "",
-      act: ({ hook }: MidSave) => act(() => requireHook(hook).cancelEdit()),
+      reply: "Failure" as const,
+      errors: ["Could not save the edited queued message."],
+      act: cancel,
     },
     {
       during: "the user edits another queued message",
@@ -671,7 +681,7 @@ describe("useQueuedRunEdit", () => {
       { id: RUN, status: "queued" },
       { id: RUN_2, status: "queued" },
     ]);
-    let finishSave: (result: { readonly _tag: "Success" }) => void = () => {};
+    let finishSave: (result: { readonly _tag: "Success" | "Failure" }) => void = () => {};
     mocks.editQueuedRun.mockReturnValue(
       new Promise((resolve) => {
         finishSave = resolve;
@@ -686,13 +696,11 @@ describe("useQueuedRunEdit", () => {
     await vi.waitFor(() => expect(mocks.editQueuedRun).toHaveBeenCalledOnce());
     // The server applied the edit; the projection or the user moves on before its acknowledgement.
     await scenario.act({ hook, screen });
-    const callsBeforeReply = setThreadError.mock.calls.length;
-    finishSave({ _tag: "Success" });
+    finishSave({ _tag: scenario.reply ?? "Success" });
     await act(() => saved);
 
-    // Skips the clear the save makes when it starts.
-    expect(setThreadError.mock.calls.slice(callsBeforeReply)).toEqual(
-      scenario.error ? [[THREAD_A.threadId, scenario.error]] : [],
+    expect(setThreadError.mock.calls).toEqual(
+      (scenario.errors ?? []).map((error) => [THREAD_A.threadId, error]),
     );
     expect(requireHook(hook).editingRunId).toBe(scenario.editingRunId);
     expect(promptOf(THREAD_A)).toBe(scenario.threadPrompt);
