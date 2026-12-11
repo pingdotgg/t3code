@@ -40,7 +40,8 @@ export function SettingsScopeNotice({
   eligibleEnvironmentIds,
   inline = false,
 }: {
-  children: string;
+  /** A line above the choices; leave it out when the page already says what to pick. */
+  children?: string;
   /** Renders inside a section instead of as its own page. */
   inline?: boolean;
   target: "environment" | "all" | "project" | "checkout";
@@ -134,7 +135,7 @@ export function SettingsScopeNotice({
         className={cn(
           ITEM_ROW_CLASSNAME,
           target === "project" &&
-            "[content-visibility:auto] [contain-intrinsic-block-size:auto_60px]",
+            "[content-visibility:auto] [contain-intrinsic-block-size:auto_44px]",
         )}
       >
         <Button
@@ -158,10 +159,10 @@ export function SettingsScopeNotice({
         >
           <span className="flex min-w-0 flex-1 items-center gap-3 text-left">
             {choice.icon}
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-label">{choice.label}</span>
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="min-w-0 truncate text-label">{choice.label}</span>
               {choice.secondary?.length ? (
-                <span className="flex min-w-0 flex-col text-meta text-muted-foreground">
+                <span className="flex min-w-16 flex-1 gap-2 text-meta text-muted-foreground">
                   {choice.secondary.map((detail) => (
                     <SharedTooltipTrigger
                       key={detail}
@@ -182,9 +183,11 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <p role="status" className="px-3 text-body text-muted-foreground sm:px-4">
-        {children}
-      </p>
+      {children ? (
+        <p role="status" className="px-3 text-body text-muted-foreground sm:px-4">
+          {children}
+        </p>
+      ) : null}
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (

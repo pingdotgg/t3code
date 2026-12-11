@@ -10971,7 +10971,6 @@
     " do transkrypcji. W każdej chwili możesz wrócić do To urządzenie."
   ],
   "1409add0e5c69e07": "Użyj środowiska",
-  "4c038f36c3acf7ca": ["Metoda na ", ["environment"]],
   "f524249a7d244eac": "Transkrybuj na",
   "b9ae8ebd3b9b0fa2": "Audio zostaje na tym urządzeniu i jest tu transkrybowane.",
   "c632156df451dfc8": "Wcześniej wybrane środowisko",
@@ -10984,7 +10983,6 @@
     ["product"],
     " w Ustawieniach, aby używać wprowadzania głosowego."
   ],
-  "8826d571202a4a94": "Preferowana kolejność",
   "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
   "a8d3f1c412a28aa6": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " z ", ["count"]],
@@ -12707,7 +12705,6 @@
   "31bba4f1e8eedc76": "Synchronizowanie wiadomości…",
   "df4264a13829e7f0": "Ładowanie wiadomości…",
   "99176868269d7231": "Więcej",
-  "d45dc451f6f567a2": "Uporządkuj",
   "ed12ae36a17a12b7": [
     [
       "count",
@@ -15214,5 +15211,28 @@
   "a225a064cdcfc41a": ["Urządzenie nie zostało jeszcze zatwierdzone na ", ["target"], "."],
   "9a0dec0467a9d35e": ["Nie udało się połączyć z ", ["target"], "."],
   "308d0f4d21435be5": [["target"], " nie jest online w T3 Code."],
-  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania."
+  "8b02d3cdb4d6ac64": "Uruchom tam T3 Code, a następnie połącz się ponownie, aby połączyć bez kodu parowania.",
+  "875130258f1dc96e": [
+    "Nie udało się przesłać „",
+    ["name"],
+    "”. Sprawdź połączenie i spróbuj ponownie."
+  ],
+  "caba0d2991f8a230": "Zaawansowane",
+  "9915f362476c5c3d": ["Gotowy w ", ["environment"]],
+  "44393bcb4395f090": ["Zalecany dla języka ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modele",
+  "bc80ec6e30170e5f": "Transkrypcja na urządzeniu",
+  "5d91deb6e6c5cb88": "Gotowe",
+  "b4239818d2052662": "Niedostępne na tym urządzeniu",
+  "e88db7d860006478": "Modele, dostawcy chmury i mikrofony",
+  "514df1d43762b1f4": "Wybierz środowisko w sekcji Transkrybuj na, aby zarządzać jego modelami i dostawcą chmury.",
+  "5e35e364facce359": "Mikrofony",
+  "19263db00cd9f2e1": "Modele, dostawcy chmury, mikrofony i czytanie na głos",
+  "488fc9e2bd5323f0": ["Pobierz ", ["model"]],
+  "af3f008d527296eb": "Zatrzymaj wejście głosowe",
+  "c582e63ceef6b938": "Skrypt warunku (opcjonalnie)",
+  "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "41c31c6ea26aba37": "Organizuj",
+  "cdba86ce40c29852": "Przekaż"
 }

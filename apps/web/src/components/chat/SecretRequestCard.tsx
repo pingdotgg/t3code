@@ -226,7 +226,9 @@ function PendingSecretRequestForm(props: {
           </label>
         )}
         {item.reason.trim() ? (
-          <p className="min-w-0 text-body wrap-anywhere text-muted-foreground">{item.reason}</p>
+          <p className="min-w-0 text-body wrap-anywhere whitespace-pre-line text-muted-foreground">
+            {item.reason}
+          </p>
         ) : null}
         <p
           id={privacyId}
