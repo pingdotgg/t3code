@@ -296,6 +296,7 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
+import { useCommandPaletteSavedPromptsItem } from "./CommandPaletteSavedPromptItems";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import {
   isPickableProjectMember,
@@ -628,6 +629,9 @@ function OpenCommandPaletteDialog(props: {
     useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
   const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const savedPromptsItem = useCommandPaletteSavedPromptsItem(
+    activeCopyThreadOrDraft?.environmentId ?? primaryEnvironmentId,
+  );
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -1941,6 +1945,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (savedPromptsItem) actionItems.push(savedPromptsItem);
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
 

@@ -24,6 +24,7 @@ export type SettingsPath =
   | "/settings/voice"
   | "/settings/appearance"
   | "/settings/chat"
+  | "/settings/prompts"
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
@@ -109,6 +110,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
+  "/settings/prompts": msg("Prompts & closings"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
@@ -153,6 +155,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/general",
       "/settings/appearance",
       "/settings/chat",
+      "/settings/prompts",
       "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
@@ -1701,6 +1704,21 @@ const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "saved-prompts",
+    title: msg("Saved prompts"),
+    to: "/settings/prompts",
+    searchTerms: [msg("templates snippets reuse insert all profiles")],
+    environmentOnly: true,
+  },
+  {
+    id: "message-closings",
+    title: msg("Message closings"),
+    to: "/settings/prompts",
+    targetId: "message-closings",
+    searchTerms: [msg("signature footer sign off append end of message")],
+    environmentOnly: true,
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1719,6 +1737,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/voice": null,
   "/settings/appearance": null,
   "/settings/chat": null,
+  "/settings/prompts": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,
   "/settings/keybindings": null,

@@ -2209,6 +2209,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    promptLibraryLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:prompt-library:live",
+      tag: WS_METHODS.promptLibrarySubscribe,
+    }),
     archiveStatus: createEnvironmentRpcCommand(runtime, {
       label: "usage:archive-status",
       tag: WS_METHODS.usageArchiveStatus,
@@ -2581,6 +2585,12 @@ export function createServerEnvironmentAtoms<R, E>(
     signalProcess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:signal-process",
       tag: WS_METHODS.serverSignalProcess,
+    }),
+    updatePromptLibrary: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:prompt-library:update",
+      tag: WS_METHODS.promptLibraryUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
     }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",

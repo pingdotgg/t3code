@@ -495,6 +495,12 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  PromptLibrary,
+  PromptLibraryError,
+  PromptLibrarySubscribeInput,
+  PromptLibraryUpdateInput,
+} from "./promptLibrary.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -705,6 +711,9 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  promptLibrarySubscribe: "promptLibrary.subscribe",
+  promptLibraryUpdate: "promptLibrary.update",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2666,6 +2675,19 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsPromptLibrarySubscribeRpc = Rpc.make(WS_METHODS.promptLibrarySubscribe, {
+  payload: PromptLibrarySubscribeInput,
+  success: PromptLibrary,
+  error: Schema.Union([PromptLibraryError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsPromptLibraryUpdateRpc = Rpc.make(WS_METHODS.promptLibraryUpdate, {
+  payload: PromptLibraryUpdateInput,
+  success: PromptLibrary,
+  error: Schema.Union([PromptLibraryError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2863,6 +2885,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsPromptLibrarySubscribeRpc,
+  WsPromptLibraryUpdateRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

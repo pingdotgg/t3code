@@ -1029,6 +1029,8 @@ export function useComposerSend(input: ComposerSendInput) {
       threadContexts: composerThreadContexts,
       environmentContexts: composerEnvironmentContexts,
       replyTo,
+      // A slash command reaches the provider as written, so a closing would break it.
+      closing: trimmed.startsWith("/") ? null : sendCtx.messageClosing,
     });
     const {
       files: composerFilesSnapshot,

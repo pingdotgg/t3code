@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import {
   ArchiveIcon,
+  BookmarkIcon,
   FlaskConicalIcon,
   BotIcon,
   PlugIcon,
@@ -103,6 +104,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/chat": MessageSquareTextIcon,
+  "/settings/prompts": BookmarkIcon,
   "/settings/diffs": FileDiffIcon,
   "/settings/projects": PanelsTopLeftIcon,
   "/settings/keybindings": KeyboardIcon,
