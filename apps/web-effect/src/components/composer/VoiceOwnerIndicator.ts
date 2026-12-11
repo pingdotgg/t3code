@@ -14,6 +14,7 @@ import { AppRoute, DraftId } from "../../routes.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, Spinner, Tooltip } from "../../ui/index.ts";
+import { Toaster } from "../../ui/Toaster.ts";
 import {
   cleansUp,
   cleanUpTranscript,
@@ -114,24 +115,45 @@ class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
   );
 }
 
+/** A failed cleanup adds the transcript as it was and says so, as the composer's does. */
 class CleanUpDetachedVoice extends Command.Service<CleanUpDetachedVoice>()(
   "t3/VoiceOwnerIndicator/CleanUpDetachedVoice",
-  { args: { key: Schema.String, transcript: Schema.String }, success: Component.Noop },
+  {
+    args: { key: Schema.String, transcript: Schema.String, locale: Schema.String },
+    success: Component.Noop,
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const owners = yield* VoiceOwners;
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ key, transcript }) =>
+      const toaster = yield* Toaster;
+      return ({ key, transcript, locale }) =>
         Effect.gen(function* () {
           const saved = Option.getOrNull(yield* api.loadDraft(key));
           const draft = saved?.text ?? "";
-          const text = yield* cleanUpTranscript(api, core, transcript, {
-            text: draft,
-            selection: { start: draft.length, end: draft.length },
-          }).pipe(Effect.orElseSucceed(() => transcript));
-          yield* deliverDetached(owners, api, key, text);
+          const cleaned = yield* Effect.option(
+            cleanUpTranscript(api, core, transcript, {
+              text: draft,
+              selection: { start: draft.length, end: draft.length },
+            }),
+          );
+          yield* deliverDetached(
+            owners,
+            api,
+            key,
+            Option.getOrElse(cleaned, () => transcript),
+          );
+          if (Option.isNone(cleaned)) {
+            const m = messagesFor(locale);
+            yield* toaster.add({
+              id: "composer-voice-cleanup",
+              type: "warning",
+              title: m(msg("Transcript cleanup failed")),
+              description: m(msg("The original transcript was added.")),
+            });
+          }
           return Component.noop;
         });
     }),
@@ -267,7 +289,9 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
           ? $.run(CancelDetachedVoice.make({ key: $.model.owner.key }))
           : $.run(AskOwner.make({ key: $.model.owner.key, request: "cancel" })),
     StartedDetachedCleanUp: ($, { key, transcript }) =>
-      $.evolve({ transcript }).run(CleanUpDetachedVoice.make({ key, transcript })),
+      $.evolve({ transcript }).run(
+        CleanUpDetachedVoice.make({ key, transcript, locale: $.reads.i18n.locale }),
+      ),
   },
   subscriptions: () => [
     Subscription.make(

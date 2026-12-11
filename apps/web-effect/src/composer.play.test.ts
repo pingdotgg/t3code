@@ -63,6 +63,7 @@ import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
 import { THREAD_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import { Toast } from "./ui/index.ts";
+import { Toaster, ToasterRelay } from "./ui/Toaster.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
@@ -521,7 +522,7 @@ const TwoThreadComposers = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]));
 
 it.effect(
   "dictation keeps going in a thread switched away from, other mics wait, and the indicator stops it",
@@ -589,11 +590,12 @@ const DraftComposerPage = Html.component({
                     VoiceOwnerIndicator(h, { props: {} }),
                   ),
               }),
+              ToasterRelay(h, {}),
             ],
           }),
       }),
   })
-  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]));
 
 it.effect(
   "a new-thread draft's recording survives leaving its page, is taken back on return, and lands in its stored draft",
@@ -621,6 +623,45 @@ it.effect(
       const stored = yield* api.loadDraft("draft:draft-1");
       assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
     }).pipe(Effect.provide(composerLayers({ voice: { stop: Effect.succeed("hello world") } }))),
+);
+
+it.effect(
+  "a detached recording whose cleanup fails adds the raw transcript and says so in a toast",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const api = yield* ComposerApi.ComposerApi;
+      yield* chooseEnvironmentVoice;
+      yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      yield* play.expect(Locator.text("Transcript cleanup failed")).toExist();
+      yield* play.expect(indicator).toBeAbsent();
+      const stored = yield* api.loadDraft("draft:draft-1");
+      assert.strictEqual(Option.getOrNull(stored)?.text, "hello world");
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: {
+            stop: Effect.succeed("hello world"),
+            cleanUp: () =>
+              Effect.fail(
+                new ComposerApi.VoiceCaptureError({
+                  stage: "cleanup",
+                  cause: "cleanup down",
+                }),
+              ),
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect(
