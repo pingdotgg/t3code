@@ -145,7 +145,9 @@ const make = Effect.gen(function* () {
         );
       }
       const refresh = yield* projections.getCheckpointRefresh(input.threadId, input.runId);
-      const cwds = refresh.scopes.flatMap((scope) => (scope.hasCheckpointForRun ? [scope.cwd] : []));
+      const cwds = refresh.scopes.flatMap((scope) =>
+        scope.hasCheckpointForRun ? [scope.cwd] : [],
+      );
       if (cwds.length > 0) yield* observer.refreshRepositories({ threadId: input.threadId, cwds });
     }).pipe(Effect.catchCause(failStep("refresh-workspace")));
     yield* Effect.gen(function* () {
@@ -203,7 +205,6 @@ const make = Effect.gen(function* () {
   );
 
   return RunFinalizationService.of({ finalize, abandon });
-
 });
 
 export const layer = Layer.effect(RunFinalizationService, make);

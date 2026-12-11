@@ -65,6 +65,7 @@ const recordingSession = (
   ready: Effect.void,
   inboundFrames: Effect.succeed(0),
   probe: Effect.void,
+  awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 });
 
@@ -215,6 +216,7 @@ const makeListHarness = Effect.fn("makeListHarness")(function* () {
     ready: Effect.void,
     inboundFrames: Effect.succeed(0),
     probe: Effect.void,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   const supervisor = yield* makeSupervisor(session, {

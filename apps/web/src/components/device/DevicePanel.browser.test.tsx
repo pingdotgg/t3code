@@ -11,7 +11,7 @@ import type { RightPanelSurface } from "~/rightPanelStore";
 
 import { act, render } from "../../../test/render";
 
-import DeviceSidePanel from "~/panels/device/DeviceSidePanel";
+import DeviceSidePanel from "~/components/device/DevicePanel";
 import { PanelHostContext } from "~/panels/panelHost";
 
 function DevicePanel(props: {

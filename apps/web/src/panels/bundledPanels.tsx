@@ -14,7 +14,7 @@ const bundledPanels = createPanelRegistry([
     launcherKey: "D",
     unavailableHint: "Available for Git repositories.",
     unavailableReason: "Diff is only available for server threads in Git repositories.",
-    load: () => import("./diff/DiffSidePanel"),
+    load: () => import("~/components/DiffPanel"),
   },
   {
     id: "preview",
@@ -41,7 +41,7 @@ const bundledPanels = createPanelRegistry([
     launcherKey: "M",
     unavailableHint: "Available from a thread.",
     unavailableReason: "Devices are only available from a thread.",
-    load: () => import("./device/DeviceSidePanel"),
+    load: () => import("~/components/device/DevicePanel"),
   },
   {
     id: "pull-request",
@@ -71,7 +71,7 @@ const bundledPanels = createPanelRegistry([
     launcherKey: "F",
     unavailableHint: "Available when a project is open.",
     unavailableReason: "Files are only available when a project is open.",
-    load: () => import("./files/FilesSidePanel"),
+    load: () => import("~/components/files/FilePreviewPanel"),
   },
   {
     // One definition hosts every plugin view. Its launcher rows and tab titles come from the

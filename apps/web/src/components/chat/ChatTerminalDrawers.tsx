@@ -18,7 +18,7 @@ import {
 import {
   PersistentThreadTerminalDrawer,
   type PersistentTerminalLaunchContext,
-} from "~/panels/terminal/PersistentThreadTerminalDrawer";
+} from "~/components/PersistentThreadTerminals";
 
 interface ChatTerminalDrawersProps {
   readonly activeThreadKey: string | null;

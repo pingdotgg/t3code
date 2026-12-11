@@ -49,6 +49,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2TurnItem,
   type RunId,
   type ScopedThreadRef,
   type ServerSettings,
@@ -81,8 +82,8 @@ import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
+import { toolCallLines } from "@t3tools/client-runtime/work-log/item-detail";
 import {
-  expandedWorkRowCall,
   formatItemFullDetail,
   type ThreadFeedActivity,
   type WorkRowCopyRequest,
@@ -847,6 +848,22 @@ function EdgeFade(props: { readonly color: string; readonly direction: "up" | "d
       <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
     </Svg>
   );
+}
+
+/** The tool call a work row shows when expanded, or null when the row has no call lines. */
+function expandedWorkRowCall(
+  item: OrchestrationV2TurnItem,
+  isRead: boolean,
+): ReturnType<typeof toolCallLines> | null {
+  if (isRead) return null;
+  switch (item.type) {
+    case "command_execution":
+      return toolCallLines({ command: item.input });
+    case "dynamic_tool":
+      return toolCallLines({ args: item.input });
+    default:
+      return null;
+  }
 }
 
 function workLogRowKey(row: ThreadFeedActivity): string {

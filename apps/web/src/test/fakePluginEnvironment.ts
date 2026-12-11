@@ -77,6 +77,7 @@ export function makeFakePluginEnvironment(input: {
     ready: Effect.void,
     inboundFrames: Effect.succeed(0),
     probe: Effect.void,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({

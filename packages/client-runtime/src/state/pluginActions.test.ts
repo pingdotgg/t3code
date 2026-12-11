@@ -90,6 +90,7 @@ const makeSession = (
   inboundFrames: Effect.succeed(0),
   ready: Effect.void,
   probe: Effect.void,
+  awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 });
 

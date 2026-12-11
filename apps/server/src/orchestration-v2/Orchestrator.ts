@@ -18765,7 +18765,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // reduceRight takes the first id's lock first, so ancestors lock before descendants.
             cascadeIds.reduceRight(
               (locked, cascadeId) => threadDispatch.withLock(cascadeId, locked),
-              dispatchWithReceiptEffect(command, cascadeIds, undefined, undefined, options?.beforeCommit),
+              dispatchWithReceiptEffect(
+                command,
+                cascadeIds,
+                undefined,
+                undefined,
+                options?.beforeCommit,
+              ),
             ),
           ),
         ),
@@ -19417,7 +19423,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { ...task, cancelledRunId: cancelledRun.id, updatedAt: now }
                 : undefined;
             // The marker, Stop receipt and interrupt outbox commit together under both locks.
-            yield* dispatchWithReceiptEffect(command, [], undefined, cancelledTask);
+            yield* dispatchWithReceiptEffect(command, [], cancelledTask);
           }),
         );
         yield* finalizeAppOwnedSubagent(command.threadId).pipe(mapDispatchError(command));

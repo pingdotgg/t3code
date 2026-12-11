@@ -186,7 +186,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
-import FilePreviewPanel from "~/panels/files/FilesSidePanel";
+import FilePreviewPanel from "~/components/files/FilePreviewPanel";
 import { PanelHostContext } from "~/panels/panelHost";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");

@@ -168,7 +168,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
 vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
-import DiffSidePanel from "~/panels/diff/DiffSidePanel";
+import DiffSidePanel from "~/components/DiffPanel";
 import { PanelHostContext } from "~/panels/panelHost";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";

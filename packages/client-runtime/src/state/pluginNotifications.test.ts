@@ -79,6 +79,7 @@ const makeSession = Effect.fn("makeSession")(function* (
     ready: Effect.void,
     inboundFrames: Effect.succeed(0),
     probe: Effect.void,
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   return {

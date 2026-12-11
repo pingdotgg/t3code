@@ -726,7 +726,7 @@ export default function ChatView(props: ChatViewProps) {
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
     (row) => row.item.deferredWork?.deferredTurn === true,
   );
-  const threadHistoryControls = (() => {
+  const threadHistoryControls = ((): MessagesTimelineHistoryControls | undefined => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
@@ -758,7 +758,7 @@ export default function ChatView(props: ChatViewProps) {
           input: { threadId: routeThreadDetailRef.threadId, gapSeamItemId },
         }),
     };
-  })() as MessagesTimelineHistoryControls | undefined;
+  })();
   const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
   // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
   // separately.

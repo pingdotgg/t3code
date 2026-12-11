@@ -180,27 +180,25 @@ export interface RightPanelTabsProps {
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
-  onAddTerminal: () => void;
-  onAddDiff: () => void;
-  onAddFiles: () => void;
-  onAddPullRequest: () => void;
-  onAddPullRequests: () => void;
-  onAddDevice: () => void;
+  onAddTerminal?: (() => void) | undefined;
+  onAddDiff?: (() => void) | undefined;
+  onAddFiles?: (() => void) | undefined;
+  onAddPullRequest?: (() => void) | undefined;
+  onAddPullRequests?: (() => void) | undefined;
+  onAddDevice?: (() => void) | undefined;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  browserAvailable: boolean;
-  terminalAvailable: boolean;
-  diffAvailable: boolean;
-  filesAvailable: boolean;
-  pullRequestAvailable: boolean;
-  pullRequestsAvailable: boolean;
-  deviceAvailable: boolean;
+  browserAvailable?: boolean;
+  terminalAvailable?: boolean;
+  diffAvailable?: boolean;
+  filesAvailable?: boolean;
+  pullRequestAvailable?: boolean;
+  pullRequestsAvailable?: boolean;
+  deviceAvailable?: boolean;
   subagentsAvailable?: boolean;
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
-  /** Absent where side chats are not offered. */
-  onAddSideChat?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
@@ -564,8 +562,6 @@ function RightPanelEmptyState(props: {
               >
                 <button
                   type="button"
-                  onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
-                  onFocus={"onPreload" in action ? action.onPreload : undefined}
                   onClick={action.onClick}
                   className={cn(
                     "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm transition-colors group-hover:bg-accent/60",
@@ -1442,7 +1438,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
-        disabled: !props.browserAvailable || !menuPreviewTabId || !props.onDuplicateBrowser,
+        disabled:
+          props.browserAvailable === false || !menuPreviewTabId || !props.onDuplicateBrowser,
       });
       items.push({
         id: "toggle-mute",
@@ -1703,6 +1700,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         surface,
                         props.previewSessions,
                         props.terminalLabelsById,
+                        props.pluginViews,
                         messages,
                       )}
                       audio={tabAudioState(
@@ -1804,9 +1802,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         <SurfaceMenuItem
                           key={action.label}
                           available={action.available}
-                          disabledReason={action.disabledReason}
+                          disabledReason={action.unavailableReason}
                           shortcut={action.shortcut}
-                          {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
                           onClick={action.onClick}
                         >
                           <Icon />

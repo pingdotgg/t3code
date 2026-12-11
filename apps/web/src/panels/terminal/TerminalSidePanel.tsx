@@ -5,7 +5,7 @@ import { usePanelHost } from "../panelHost";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
-} from "./PersistentThreadTerminalDrawer";
+} from "~/components/PersistentThreadTerminals";
 
 export interface TerminalLaunchContext {
   threadId: ThreadId;

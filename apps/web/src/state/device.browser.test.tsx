@@ -12,7 +12,7 @@ import { page } from "vite-plus/test/browser";
 import { useEffect } from "react";
 
 import { act, render } from "../../test/render";
-import DeviceSidePanel from "../panels/device/DeviceSidePanel";
+import DeviceSidePanel from "../components/device/DevicePanel";
 import { PanelHostContext } from "../panels/panelHost";
 import {
   startAgentOpenedPreviews,

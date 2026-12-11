@@ -74,6 +74,7 @@ const makeEnvironment = Effect.fn("makeEnvironment")(function* (id: string, supp
       inboundFrames: Effect.succeed(0),
       ready: Effect.void,
       probe: Effect.void,
+      awaitingReply: Effect.succeed(false),
       closed: Effect.never,
     };
     return { session, push: (frame: ContributionStatusSnapshot) => Queue.offer(frames, frame) };
