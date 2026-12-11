@@ -1230,9 +1230,8 @@ export function ProviderInstanceCard({
       <div
         data-slot="settings-row"
         className={cn(
-          selected && "forced-colors:bg-[Highlight]!",
           "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
-          selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
+          selected ? "bg-foreground/[0.06] forced-colors:bg-[Highlight]" : "hover:bg-muted/25",
         )}
       >
         <div
