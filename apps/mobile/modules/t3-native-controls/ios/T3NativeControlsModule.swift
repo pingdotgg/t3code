@@ -59,6 +59,12 @@ public final class T3NativeControlsModule: Module {
       ViewName("ScrollEdgeBleed")
     }
 
+    // expo-clipboard parses HTML through NSAttributedString off the main thread, which can stall
+    // and then blank the pasteboard; the link's markup and plain text are known, so write both as is.
+    AsyncFunction("copyHtml") { (html: String, text: String) in
+      UIPasteboard.general.setItems([[UTType.html.identifier: html, UTType.utf8PlainText.identifier: text]])
+    }.runOnQueue(.main)
+
     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
 
     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in

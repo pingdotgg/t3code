@@ -13,13 +13,10 @@ interface PullRequestLink {
 
 /** Copies a link named by the title; the bare URL until the title is known. */
 export function copyPullRequestLink(pr: PullRequestLink) {
-  const target = `${sourceControlClients.get(pr.provider).changeRequest.singular} link`;
-  if (pr.title === null) copyTextWithHaptic(pr.url, { target });
-  else
-    copyTextWithHaptic(changeRequestTitleLinkHtml({ ...pr, title: pr.title }), {
-      target,
-      html: true,
-    });
+  copyTextWithHaptic(pr.url, {
+    target: `${sourceControlClients.get(pr.provider).changeRequest.singular} link`,
+    ...(pr.title === null ? {} : { html: changeRequestTitleLinkHtml({ ...pr, title: pr.title }) }),
+  });
 }
 
 // Absent from Android builds made before shareHtmlText existed; those fall back to React Native's Share.
