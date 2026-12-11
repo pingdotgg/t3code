@@ -1,4 +1,5 @@
 import {
+  type IssueTrackerKind,
   type PullRequestAction,
   type PullRequestActor,
   type PullRequestReviewVerdict,
@@ -43,6 +44,22 @@ export interface IssueLink {
   /** An equivalent binding scope when the provider allows another spelling in URLs. */
   readonly scopeAlias?: string;
   readonly key: string;
+}
+
+/** A standalone tracker's issue link keeps its workspace, because scope keys repeat across them. */
+export interface StandaloneIssueLink extends IssueLink {
+  readonly workspace: string;
+}
+
+/**
+ * How a client recognizes a standalone tracker's issue links without loading its server driver.
+ * Each tracker exports one from its `shared/issueUrl`, and the definitions package lists them.
+ */
+export interface StandaloneIssueLinkDefinition {
+  readonly tracker: IssueTrackerKind;
+  readonly parseIssueUrl: (url: URL) => StandaloneIssueLink | null;
+  /** A cheap pre-check, so text without such a link never asks for the bindings. */
+  readonly mayContainIssueUrl: (text: string) => boolean;
 }
 
 export interface ParsedChangeRequestUrl extends ChangeRequestLink {
@@ -301,9 +318,9 @@ export interface SourceControlDefinition {
   /**
    * The change request URL a `reference` autolink might name, such as a GitHub `#123` written
    * through the issue route. Only a candidate: the caller must read it as a change request
-   * before treating it as one.
+   * before treating it as one. `known` means the caller has resolved the link's provider.
    */
-  readonly changeRequestUrlFromReferenceAutolink: (url: URL) => string | null;
+  readonly changeRequestUrlFromReferenceAutolink: (url: URL, known: boolean) => string | null;
   /**
    * The actions this host can take on a change request, the same list its server provider
    * declares in `capabilities.actions`.
@@ -716,7 +733,8 @@ export interface SourceControlDefinitionRegistry {
   readonly findByChangeRequestUrl: (url: string) => SourceControlDefinition | undefined;
   readonly hostLabelForChangeRequestUrl: (url: string) => string;
   readonly isSameChangeRequest: (left: string, right: string) => boolean;
-  readonly changeRequestUrlFromReferenceAutolink: (url: string) => string | null;
+  /** Pass `kind` when the caller has resolved the link's provider on this host. */
+  readonly changeRequestUrlFromReferenceAutolink: (url: string, kind?: string) => string | null;
   /** The repository a page URL copied from a browser is in, such as a branch or file view. */
   readonly repositoryUrlFromPage: (url: string) => string | null;
   /**
@@ -916,11 +934,14 @@ export function makeSourceControlDefinitionRegistry(
         a.authority === b.authority
       );
     },
-    changeRequestUrlFromReferenceAutolink: (value) => {
+    changeRequestUrlFromReferenceAutolink: (value, kind) => {
       const url = httpUrl(value);
       if (url === null) return null;
+      if (kind !== undefined) {
+        return byKind.get(kind)?.changeRequestUrlFromReferenceAutolink(url, true) ?? null;
+      }
       for (const definition of claimOrder) {
-        const candidate = definition.changeRequestUrlFromReferenceAutolink(url);
+        const candidate = definition.changeRequestUrlFromReferenceAutolink(url, false);
         if (candidate !== null) return candidate;
       }
       return null;

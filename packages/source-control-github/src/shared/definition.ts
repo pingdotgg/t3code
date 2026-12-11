@@ -108,8 +108,8 @@ export const definition = defineSourceControl({
   repositoryUrlFromPage: (url) =>
     isGitHubHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
   // GitHub writes every bare reference through `/issues/`, including pull requests.
-  changeRequestUrlFromReferenceAutolink: (url) => {
-    const match = isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;
+  changeRequestUrlFromReferenceAutolink: (url, known) => {
+    const match = known || isGitHubHost(url.hostname) ? ISSUE_PATH.exec(url.pathname) : null;
     if (match?.[1] === undefined || match[2] === undefined) return null;
     const candidate = new URL(url);
     candidate.pathname = `/${match[1]}/pull/${match[2]}`;

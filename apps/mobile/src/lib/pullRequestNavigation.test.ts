@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { pullRequestCandidateForIssueLink } from "./pullRequestNavigation";
@@ -10,6 +10,7 @@ describe("pullRequestCandidateForIssueLink", () => {
     expect(
       pullRequestCandidateForIssueLink("https://github.com/acme/app/issues/12", {
         ...ref,
+        tracker: IssueTrackerKind.make("github"),
         key: "12",
       }),
     ).toEqual({
@@ -19,6 +20,7 @@ describe("pullRequestCandidateForIssueLink", () => {
     expect(
       pullRequestCandidateForIssueLink("https://gitlab.com/acme/app/-/issues/12", {
         ...ref,
+        tracker: IssueTrackerKind.make("gitlab"),
         host: "gitlab.com",
         key: "12",
       }),
@@ -26,6 +28,7 @@ describe("pullRequestCandidateForIssueLink", () => {
     expect(
       pullRequestCandidateForIssueLink("https://dev.azure.com/acme/app/_workitems/edit/12", {
         ...ref,
+        tracker: IssueTrackerKind.make("azure-devops"),
         host: "dev.azure.com",
         key: "12",
       }),
