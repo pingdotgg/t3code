@@ -271,8 +271,6 @@ function SheetSplitNavigator({
       setPopTargetKey(remaining.at(-1)?.key ?? null);
       const configs = inspectorStore.getSnapshot();
       if (routes.slice(-count).some((route) => configs.get(route.key)?.revealKey !== undefined)) {
-        // Set during the callback so the column closes alongside the back transition, not after it.
-        split.inspectorVisible = false;
         setInspectorVisibility(closeInspectorVisibility);
         return;
       }
