@@ -48,7 +48,6 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
     isPending: false,
   }),
 }));
-
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
 
 const secondary = EnvironmentId.make("secondary");

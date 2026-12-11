@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { checkOutput } from "./runOutput.ts";
 
 const open = { type: "object", properties: { verdict: { type: "string" } }, required: ["verdict"] };
 const closed = { ...open, additionalProperties: false };
@@ -16,10 +16,3 @@ it.effect("a closed schema turns down a key it does not name, and an open one ke
     assert.isTrue(Result.isSuccess(yield* checkOutput(closed, '{"verdict":"merge"}')));
   }),
 );
-
-it("a command its provider runs itself cannot be asked for a result", () => {
-  for (const text of ["/compact", "/goal Review the changes"]) {
-    assert.include(outputRequestProblem(open, { text }) ?? "", "command");
-  }
-  assert.isNull(outputRequestProblem(open, { text: "Review the changes" }));
-});

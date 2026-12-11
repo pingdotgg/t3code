@@ -33,6 +33,7 @@ import {
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
+  isLostTransportCause,
   request,
   requestGuarded,
   RpcPermissionGuard,
@@ -102,10 +103,14 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
   readonly refreshIntervalMs?: number;
-  readonly refreshTrigger?: (target: {
-    readonly environmentId: EnvironmentIdType;
-    readonly input: Input;
-  }) => Atom.Atom<unknown> | undefined;
+  /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
+  readonly refreshTrigger?: (
+    target: {
+      readonly environmentId: EnvironmentIdType;
+      readonly input: Input;
+    },
+    query: Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
+  ) => Atom.Atom<unknown> | undefined;
   readonly isFinal?: (value: A) => boolean;
   /**
    * Runs where each server answer lands, before readers see it, so derived records (summaries,
@@ -124,7 +129,7 @@ export type QueryAnswerHandler<Input, A> = (
 interface EnvironmentSubscriptionAtomOptions<Input, A, E, R> {
   readonly sensitiveInput?: boolean;
   readonly label: string;
-  readonly subscribe: (input: Input) => Stream.Stream<A, E, R>;
+  readonly subscribe: (input: Input, environmentId: EnvironmentIdType) => Stream.Stream<A, E, R>;
   readonly completeWhen?: (value: A) => boolean;
   readonly idleTtlMs?: number;
   /** Keeps a completed value this long after its last reader leaves, so reopening skips a resubscribe. */
@@ -397,10 +402,17 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
+/** The command may have been applied even though its reply was lost with the socket. */
+export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
+  return result._tag === "Failure" && isLostTransportCause(result.cause);
+}
+
 export function squashAtomCommandFailure(result: {
   readonly cause: Cause.Cause<unknown>;
 }): unknown {
-  return Cause.squash(result.cause);
+  const squashed = Cause.squash(result.cause);
+  // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
+  return typeof squashed === "string" ? new Error(squashed) : squashed;
 }
 
 export async function settleAsyncResult<A, E>(
@@ -575,9 +587,13 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
+        const cacheAtom = self.initialValueTarget ?? self;
+        const wasLive = get.registry.getNodes().has(cacheAtom);
         get.subscribe(self, (value) => get.setSelf(value));
         const changed =
-          readUnder.has(get.registry) && !Object.is(readUnder.get(get.registry), current);
+          wasLive &&
+          readUnder.has(get.registry) &&
+          !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
         if (changed && !isFinal(get.once(self))) get.refresh(self);
         return get.once(self);
@@ -848,16 +864,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                   environmentId: target.environmentId,
                   ...translatableMessage(
                     connectionState.phase === "offline"
-                      ? msg("Environment {environmentId} is offline.", {
-                          environmentId: target.environmentId,
-                        })
+                      ? msg`Environment ${{ environmentId: target.environmentId }} is offline.`
                       : connectionState.phase === "blocked"
-                        ? msg("Environment {environmentId} is blocked.", {
-                            environmentId: target.environmentId,
-                          })
-                        : msg("Environment {environmentId} is not connected.", {
-                            environmentId: target.environmentId,
-                          }),
+                        ? msg`Environment ${{ environmentId: target.environmentId }} is blocked.`
+                        : msg`Environment ${{ environmentId: target.environmentId }} is not connected.`,
                   ),
                 }),
               );
@@ -899,36 +909,41 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         });
       })
       .pipe(Atom.setIdleTTL(idleTtlMs));
-    const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
-      options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
-    const intervalQuery =
-      options.refreshIntervalMs === undefined
-        ? queryAtom
-        : queryAtom.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
-    const refreshTrigger = options.refreshTrigger?.(target);
-    return (
-      refreshTrigger === undefined
-        ? intervalQuery
-        : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal))
-    ).pipe(Atom.setIdleTTL(idleTtlMs));
+    return queryAtom;
   });
   type QueryAtom = ReturnType<typeof cacheFamily>;
-  const membersByCache = new WeakMap<QueryAtom, Map<string | undefined, QueryAtom>>();
+  const entriesByCache = new WeakMap<
+    QueryAtom,
+    { readonly active: QueryAtom; readonly members: Map<string | undefined, QueryAtom> }
+  >();
   return (target, mountScope) => {
     const key = environmentRpcKey(target);
     const cache = cacheFamily(key);
-    let members = membersByCache.get(cache);
-    if (members === undefined) {
-      members = new Map();
-      membersByCache.set(cache, members);
+    let entry = entriesByCache.get(cache);
+    if (entry === undefined) {
+      const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
+        options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
+      // Interval and trigger wrappers stay outside the cache TTL so unmounted queries stop
+      // polling and drop their subscription to `cache` immediately while `cache` stays warm.
+      const intervalQuery =
+        options.refreshIntervalMs === undefined
+          ? cache
+          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+      const refreshTrigger = options.refreshTrigger?.(target, cache);
+      const active =
+        refreshTrigger === undefined
+          ? intervalQuery
+          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+      entry = { active, members: new Map() };
+      entriesByCache.set(cache, entry);
     }
-    const existing = members.get(mountScope);
+    const existing = entry.members.get(mountScope);
     if (existing !== undefined) return existing;
-    const member = cache.pipe(
+    const member = entry.active.pipe(
       revalidateOnMount(options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}${mountScope === undefined ? "" : `:${mountScope}`}`),
     );
-    members.set(mountScope, member);
+    entry.members.set(mountScope, member);
     return member;
   };
 }
@@ -939,7 +954,7 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     Input,
     A,
     E,
-    EnvironmentSupervisor.EnvironmentSupervisor | R
+    EnvironmentSupervisor.EnvironmentSupervisor | AtomRegistry.AtomRegistry | R
   >,
 ) {
   const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
@@ -952,7 +967,10 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     return runtime
       .atom(
         Stream.suspend(() =>
-          followStreamInEnvironment(target.environmentId, options.subscribe(target.input)),
+          followStreamInEnvironment(
+            target.environmentId,
+            options.subscribe(target.input, target.environmentId),
+          ),
         ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
       )
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));
@@ -1146,6 +1164,7 @@ export function createEnvironmentRpcCommand<
         readonly input: NoInfer<Input>;
       },
       registry: AtomRegistry.AtomRegistry,
+      exit: Exit.Exit<EnvironmentRpcSuccess<TTag>, unknown>,
     ) => Effect.Effect<void, never, R>;
   },
 ) {
@@ -1176,7 +1195,7 @@ export function createEnvironmentRpcCommand<
         Effect.tap(
           (result) => options.onSuccess?.(target, registry, result, started) ?? Effect.void,
         ),
-        Effect.ensuring(options.onSettled?.(target, registry) ?? Effect.void),
+        Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
       );
     },
   });

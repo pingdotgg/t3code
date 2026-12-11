@@ -25,12 +25,15 @@ class PcmReplayTest {
     override suspend fun write(buffer: ByteArray, count: Int) {
       bytes.write(buffer, 0, count)
     }
+
     override fun finish() {
       ended.complete(Unit)
     }
+
     override fun verifyConsumed() {
       requireCompleteAudio(!unread) { "Unread audio." }
     }
+
     override fun close() {
       closed = true
     }

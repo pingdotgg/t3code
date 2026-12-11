@@ -47,19 +47,22 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   var selectedColor: UIColor = .systemBlue { didSet { tabBar.tintColor = selectedColor } }
   var compact = false {
     didSet {
-      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -76) : 0
+      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -74) : 0
       tabBar.setNeedsLayout()
     }
   }
   var showsCompose = false {
     didSet {
       composeButton.isHidden = !showsCompose
-      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -76) : 0
+      tabBarTrailing.constant = showsCompose ? (compact ? -64 : -74) : 0
       setNeedsLayout()
       // JS moves this view's edge by the same amount, so the bar keeps its frame and won't lay
       // itself out; compose is placed only from that layout.
       tabBar.setNeedsLayout()
     }
+  }
+  var composeLabel = "" {
+    didSet { composeButton.accessibilityLabel = composeLabel }
   }
   var appearance = "light" {
     didSet { overrideUserInterfaceStyle = appearance == "dark" ? .dark : .light }
@@ -84,7 +87,6 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
     // UIKit's floating row changes with window geometry. Follow its laid-out items
     // instead of estimating their position from a second set of safe-area updates.
     tabBar.onContentLayout = { [weak self] frame in self?.layoutCompose(alongside: frame) }
-    composeButton.accessibilityLabel = "New chat"
     composeButton.addAction(UIAction { [weak self] _ in self?.onCompose() }, for: .touchUpInside)
     composeButton.isHidden = true
     addSubview(composeButton)
@@ -109,9 +111,15 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
   private func prepareItems() {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
-    let labels = ["threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "usage": "Usage", "settings": "Settings"]
+    let labels = [
+      "threads": "Chats", "pullRequests": "PRs", "issues": "Issues", "workflows": "Workflows",
+      "usage": "Usage", "settings": "Settings",
+    ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
-    let symbols = ["threads": "text.bubble", "usage": "chart.bar.xaxis", "settings": "gearshape"]
+    let symbols = [
+      "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
+      "usage": "chart.bar.xaxis", "settings": "gearshape",
+    ]
     for (tab, label) in labels {
       let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)

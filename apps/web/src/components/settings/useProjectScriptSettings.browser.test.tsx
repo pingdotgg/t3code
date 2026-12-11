@@ -5,7 +5,10 @@ import {
   ProjectId,
   type ProjectScript,
   type ResolvedKeybindingsConfig,
+  type ServerSettings,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -89,6 +92,7 @@ function Probe(props: {
 async function renderSettings(
   keybindings: ResolvedKeybindingsConfig,
   scope: "project" | "environment" = "project",
+  scripts: readonly ProjectScript[] = [lint],
 ) {
   let settings: ProjectScriptSettings | undefined;
   const screen = await render(
@@ -98,12 +102,10 @@ async function renderSettings(
           environmentId,
           settings: {
             ...DEFAULT_SERVER_SETTINGS,
-            defaultProjectScripts: scope === "environment" ? [lint] : [],
+            defaultProjectScripts: scope === "environment" ? scripts : [],
           },
           keybindings,
-          ...(scope === "project"
-            ? { project: { id: ProjectId.make("project"), scripts: [lint] } }
-            : {}),
+          ...(scope === "project" ? { project: { id: ProjectId.make("project"), scripts } } : {}),
         },
       ]}
       onResult={(next) => (settings = next)}
@@ -157,6 +159,49 @@ describe("useProjectScriptSettings", () => {
       });
       expect(commands.removeKeybinding).not.toHaveBeenCalled();
       expect(commands.upsertKeybinding).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["delete", "reset"] as const)(
+    "removes the shortcut once when %s clears the action from every checkout",
+    async (change) => {
+      setup();
+      const checkouts = [ProjectId.make("checkout-a"), ProjectId.make("checkout-b")];
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: Object.fromEntries(
+          checkouts.map((id) => [id, { defaultProjectScripts: [lint] }]),
+        ),
+      };
+      let saved: ServerSettings = settings;
+      commands.updateSettings.mockImplementation(
+        async ({ input }: { input: { patch: ServerSettingsPatch } }) =>
+          AsyncResult.success((saved = applyServerSettingsPatch(saved, input.patch))),
+      );
+      let hook: ProjectScriptSettings | undefined;
+      await using _screen = await render(
+        <Probe
+          targets={checkouts.map((id) => ({
+            environmentId,
+            settings,
+            keybindings: lintBinding,
+            project: { id, scripts: [] },
+          }))}
+          onResult={(next) => (hook = next)}
+        />,
+      );
+
+      await act(async () => {
+        await (change === "delete"
+          ? hook!.persist((current) => current.filter(({ id }) => id !== lint.id), lint.id, null)
+          : hook!.persist(() => null));
+      });
+
+      expect(commands.updateSettings).toHaveBeenCalledTimes(2);
+      expect(commands.removeKeybinding).toHaveBeenCalledExactlyOnceWith({
+        environmentId,
+        input: expect.objectContaining({ command: "script.lint.run" }),
+      });
     },
   );
 });

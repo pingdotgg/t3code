@@ -10,6 +10,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { withoutParentSpan } from "../serverActivation.ts";
+
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
 // While another write waits, a shared transaction stops taking jobs after this long.
@@ -164,8 +166,8 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   const pending = new Set<Job>();
   let closed = false;
   let servings = 0;
-  // Writes in `barrier` that have not finished; they wait on the batch or the writer it holds.
-  let waitingWriters = 0;
+  // The snapshots each unfinished `barrier` write waits on.
+  const waitingWrites = new Set<ReadonlySet<Job>>();
   const shutdown = Effect.gen(function* () {
     closed = true;
     yield* Queue.shutdown(wake);
@@ -319,10 +321,18 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           taken = 0;
           const startedAt = yield* Clock.monotonicTimeNanos;
           for (const { job, superseded } of units) {
+            // Cutting only helps a write that needs none of the units still to run.
             if (
               taken > 0 &&
-              waitingWriters > 0 &&
-              (yield* Clock.monotonicTimeNanos) - startedAt >= MAX_HOLD_NANOS
+              waitingWrites.size > 0 &&
+              (yield* Clock.monotonicTimeNanos) - startedAt >= MAX_HOLD_NANOS &&
+              Array.from(waitingWrites).some((jobs) =>
+                units
+                  .slice(taken)
+                  .every(
+                    (unit) => !jobs.has(unit.job) && !unit.superseded.some((j) => jobs.has(j)),
+                  ),
+              )
             )
               return;
             taken++;
@@ -381,7 +391,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         let units = batch.units;
         while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
       }),
-    ).pipe(Effect.ensuring(shutdown), Effect.forkScoped);
+    ).pipe(Effect.ensuring(shutdown), withoutParentSpan, Effect.forkScoped);
   }
   /**
    * Runs `effect` after queued snapshots for `threadIds` commit; omitted, after every queued
@@ -393,20 +403,23 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   ) {
     if (closed) return yield* Effect.interrupt;
     if (!enabled || (yield* CurrentWorker) === (yield* Effect.fiberId)) return yield* effect;
+    const jobs: ReadonlySet<Job> = new Set(
+      Array.from(pending).filter(
+        (job) => threadIds === undefined || threadIds.includes(job.threadId),
+      ),
+    );
     return yield* Effect.uninterruptibleMask((restore) => {
-      waitingWriters++;
+      waitingWrites.add(jobs);
       return restore(
         Effect.gen(function* () {
-          for (const job of Array.from(pending)) {
-            if (threadIds === undefined || threadIds.includes(job.threadId)) yield* job.settled;
-          }
+          for (const job of jobs) yield* job.settled;
           if (closed) return yield* Effect.interrupt;
           return yield* effect;
         }),
       ).pipe(
         Effect.ensuring(
           Effect.sync(() => {
-            waitingWriters--;
+            waitingWrites.delete(jobs);
           }),
         ),
       );
@@ -416,9 +429,13 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     source: Stream.Stream<A, E, R>,
     process: (event: A) => Effect.Effect<void, E2, R2>,
     after: Effect.Effect<boolean, E2, R2>,
-    canBatch: Effect.Effect<boolean, never, R2> = Effect.succeed(true),
+    /** A snapshot that does not batch runs in order like a control, outside the shared commit. */
+    canBatch:
+      | Effect.Effect<boolean, never, R2>
+      | ((event: A) => Effect.Effect<boolean, never, R2>) = Effect.succeed(true),
     priority?: StreamPriority,
   ) {
+    const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
     if (!enabled)
       return yield* source.pipe(
         Stream.mapEffect((event) => process(event).pipe(Effect.andThen(after))),
@@ -450,7 +467,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           let reply: Effect.Effect<boolean, E | E2 | CommitBatchError, R2>;
           let check = false;
           const snapshot =
-            signal._tag === "Event" && isSnapshot(signal.event) && (yield* canBatch)
+            signal._tag === "Event" && isSnapshot(signal.event) && (yield* batches(signal.event))
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {
