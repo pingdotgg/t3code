@@ -734,7 +734,12 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
     yield* Stream.mergeAll(
       [antigravity.changes, codex.changes, fx.changes].map((changes) =>
         changes.pipe(
-          Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
+          Stream.changesWith(
+            (a, b) =>
+              a.installedVersion === b.installedVersion &&
+              a.executablePath === b.executablePath &&
+              a.source === b.source,
+          ),
           Stream.drop(1),
         ),
       ),
@@ -860,7 +865,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       AntigravityInstallation.AntigravityInstallation.layer.pipe(
         Layer.provide(layerServerSettings),
       ),
-      CodexInstallation.CodexInstallation.layer,
+      CodexInstallation.CodexInstallation.layer.pipe(Layer.provide(layerServerSettings)),
       Layer.effect(FxManagedInstallation, FxInstallation.FxInstallation).pipe(
         Layer.provideMerge(
           FxInstallation.FxInstallation.layer.pipe(Layer.provide(layerServerSettings)),

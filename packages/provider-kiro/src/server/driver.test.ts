@@ -411,6 +411,9 @@ describe("KiroDriver", () => {
           "stored-instance-key",
           "host-inherited-key",
         ]);
+        yield* storedInstance.auth!.logout(Effect.die("Unexpected shared logout"), Effect.void);
+        assert.strictEqual(storedStore.removes(), 1);
+        assert.deepEqual(whoamiApiKeys.slice(4), ["ignored-by-stored"]);
         assert.strictEqual(hostEnv.KIRO_API_KEY, "host-inherited-key");
       }).pipe(
         Effect.scoped,
@@ -708,7 +711,14 @@ describe("KiroAuth", () => {
             )
           : Effect.void;
       });
-      const started = yield* auth.controller.start(owner, stopSessions, "kiro-api-key");
+      const started = yield* auth.controller.start(
+        owner,
+        Effect.die("Unexpected shared stop"),
+        "kiro-api-key",
+        undefined,
+        undefined,
+        stopSessions,
+      );
       assert.strictEqual(started.phase, "waiting");
       assert.isNotNull(started.flowId);
       assert.isNotNull(started.interaction);
@@ -755,7 +765,10 @@ describe("KiroAuth", () => {
         spawned = true;
         return Effect.succeed(makeCliHandle({ code: 0 }));
       });
-      const store = makeMemoryCredentials({ failRemove: true });
+      const store = makeMemoryCredentials({
+        failRemove: true,
+        initial: encoder.encode(JSON.stringify({ kiroApiKey: "saved" })),
+      });
       const auth = yield* makeKiroAuth({
         instanceId,
         binaryPath: "kiro-cli",
@@ -986,7 +999,10 @@ describe("KiroAuth", () => {
     () =>
       Effect.gen(function* () {
         const spawner = ChildProcessSpawner.make(() => Effect.succeed(makeCliHandle({ code: 0 })));
-        const store = makeMemoryCredentials({ failRemove: true });
+        const store = makeMemoryCredentials({
+          failRemove: true,
+          initial: encoder.encode(JSON.stringify({ kiroApiKey: "saved" })),
+        });
         const auth = yield* makeKiroAuth({
           instanceId,
           binaryPath: "kiro-cli",

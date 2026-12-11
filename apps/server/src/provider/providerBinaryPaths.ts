@@ -4,6 +4,9 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Schema from "effect/Schema";
 
 export const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
@@ -23,4 +26,30 @@ export const providerBinaryPaths = Effect.fn("providerBinaryPaths")(function* (
     if (resolved && resolved !== binary) paths.push(resolved);
   }
   return paths;
+});
+
+// Custom executables bypass the managed runtime lease, even when they point into a managed release.
+export const makeProtectedReleases = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return Effect.fn("providerBinaryPaths.protectedReleases")(function* (directory: string) {
+    const { providerInstances } = yield* settings.getSettings;
+    const paths = yield* providerBinaryPaths(providerInstances).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+    const root = yield* fs.realPath(directory);
+    const releases = new Set<string>();
+    for (const binary of paths) {
+      const real = yield* fs
+        .realPath(binary)
+        .pipe(Effect.orElseSucceed(() => path.resolve(binary)));
+      for (const relative of [path.relative(directory, binary), path.relative(root, real)]) {
+        const [release] = relative.split(path.sep);
+        if (release) releases.add(release);
+      }
+    }
+    return releases;
+  });
 });

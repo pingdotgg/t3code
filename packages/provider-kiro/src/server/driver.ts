@@ -259,8 +259,8 @@ export const KiroDriver: ProviderDriver<KiroSettings, KiroDriverEnv> = {
           storedCredentials = stored;
         }),
       onAuthenticated: refreshAfterAuthChange,
-      onNativeAuthenticated: refreshSharedAfterNativeAuthChange,
-      onSignedOut: refreshSharedAfterNativeAuthChange,
+      onNativeAuthChanged: refreshSharedAfterNativeAuthChange,
+      onSignedOut: refreshAfterAuthChange,
     });
 
     return {
