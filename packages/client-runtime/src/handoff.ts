@@ -31,6 +31,14 @@ export function resolvePendingHandoff(
   // `/clear` armed a fresh session for the next message.
   freshSession = false,
 ): HandoffEndpoints | null {
+  return pendingHandoffTo(pendingHandoffSource(projection, freshSession), selection, providers);
+}
+
+/** The model a pending handoff would leave: the latest started run's, or null when none would. */
+export function pendingHandoffSource(
+  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+  freshSession = false,
+): ModelSelection | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (freshSession || !projection?.visibleTurnItems.length) return null;
@@ -58,7 +66,16 @@ export function resolvePendingHandoff(
       run.status !== "rolled_back" &&
       (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
   )?.modelSelection;
-  if (from === undefined || selection == null) return null;
+  return from ?? null;
+}
+
+/** The handoff a send with `selection` makes from `from`, or null when it continues in place. */
+export function pendingHandoffTo(
+  from: ModelSelection | null,
+  selection: ModelSelection | null | undefined,
+  providers: ReadonlyArray<ServerProvider>,
+): HandoffEndpoints | null {
+  if (from === null || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
   const needsHandoff =

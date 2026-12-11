@@ -16,7 +16,11 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { resolveHandoffEndpoints, resolveModelSwitchChange } from "@t3tools/client-runtime/handoff";
+import {
+  pendingHandoffSource,
+  resolveHandoffEndpoints,
+  resolveModelSwitchChange,
+} from "@t3tools/client-runtime/handoff";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
@@ -866,6 +870,13 @@ export const ThreadMeta = Schema.Struct({
   canResume: Schema.Boolean,
   /** A move to another machine is under way. */
   handoffActive: Schema.Boolean,
+  /**
+   * The model a send on another provider would hand the context off from (apps/web's pending
+   * handoff), null when nothing would be handed off.
+   */
+  pendingHandoffSource: Schema.optional(
+    Schema.NullOr(Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String })),
+  ),
   /**
    * apps/web's model picker lock: a started thread that can't switch providers keeps its own
    * (null while it can switch).
@@ -3664,6 +3675,7 @@ export function projectThreadSnapshot(
       resumableRunId,
       canResume: canResumeThread(projection, resumableRunId, queueHeld),
       handoffActive: !threadCanStartHandoff(projection.thread.handoff),
+      pendingHandoffSource: handoffSourceOf(projection),
       lockedProvider:
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
@@ -3694,6 +3706,11 @@ export function projectThreadSnapshot(
     },
   };
 }
+
+const handoffSourceOf = (projection: OrchestrationV2ThreadProjection) => {
+  const source = pendingHandoffSource(projection);
+  return source === null ? null : { instanceId: source.instanceId, model: source.model };
+};
 
 /** apps/web ChatView's workflowOpeningParentId, with the script message it opens on. */
 const workflowOpeningOf = (projection: OrchestrationV2ThreadProjection) => {

@@ -126,6 +126,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     model: Schema.String,
     options: Schema.optional(Schema.Array(ModelOptionSelection)),
   },
+  ChangedComposerFreshSession: { armed: Schema.Boolean },
   /** The thread took the draft's model pick, which the draft then lets go of. */
   AppliedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
   /** The thread refused the pick; the draft keeps it for the next message to carry. */

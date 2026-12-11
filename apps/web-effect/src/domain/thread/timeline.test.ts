@@ -1163,3 +1163,19 @@ it("lists a rewound turn's file edits, whose diff the panel closes (#51487)", ()
   assert.deepStrictEqual(rewound("completed"), []);
   assert.deepStrictEqual(rewound("rolled_back"), ["edit-1"]);
 });
+
+it("names the model a pending handoff leaves, and none while a /clear fresh run starts", () => {
+  // apps/web resolvePendingHandoff: the latest started run's model, until a fresh run waits.
+  assert.deepStrictEqual(projectThreadSnapshot(projection).meta.pendingHandoffSource, {
+    instanceId: "devReplay",
+    model: "showcase",
+  });
+  const fresh = {
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user"),
+      run("run-2", 2, "queued", "msg-queued", { freshContext: true }),
+    ],
+  };
+  assert.isNull(projectThreadSnapshot(fresh).meta.pendingHandoffSource);
+});

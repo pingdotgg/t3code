@@ -1326,6 +1326,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   FailedSendCommand: { message: Schema.String },
   /** `/side` started this side chat; its thread opens it in the right panel, as apps/web. */
   StartedSideChat: { threadId: ThreadId },
+  /** `/clear` armed, or the composer let go of, a fresh session for the next message. */
+  ChangedFreshSession: { armed: Schema.Boolean },
   SubmittedPrompt: {
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),

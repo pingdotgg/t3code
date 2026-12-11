@@ -181,6 +181,7 @@ import { AttachmentImage } from "./AttachmentImage.ts";
 import { previewAnnotationTargetText } from "../preview/previewAnnotation.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts";
+import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import { McpSignIn } from "./McpSignIn.ts";
 import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./RequestCards.ts";
 import { HandoffRequestCard } from "./ThreadHandoff.ts";
@@ -188,6 +189,7 @@ import { ThreadIcons } from "./threadIcons.ts";
 import {
   assistantShowsMeta,
   dividerModelText,
+  type DividerModel,
   formatWorkspaceRelativePath,
   ThreadRow,
   type ContextChip,
@@ -4242,24 +4244,12 @@ function renderDivider(
     row.models === undefined ? null : dividerModelText(row.models, props.modelNames ?? {});
   const label = row.models?.kind === "switch" && modelText !== null ? modelText : m(row.label);
   const detail = row.models?.kind === "handoff" && modelText !== null ? modelText : row.detail;
-  const content = [
-    h.span
-      .class(
-        "inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap align-baseline font-medium",
-      )
-      .children(
-        row.icon !== "none" &&
-          h.span
-            .class("flex size-3 shrink-0 self-center")
-            .children(LucideIcon(h, DIVIDER_ICONS[row.icon], { size: 12 })),
-        label,
-      ),
-    detail.length > 0 &&
-      h.span
-        .class("ml-1.5 min-w-0 whitespace-pre-wrap opacity-70 wrap-anywhere")
-        .children(row.detailSeparator === false ? m(detail) : `·\u00a0${detail}`),
-  ];
-  const rule = () => h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70");
+  const content = dividerContent(
+    h,
+    row.icon,
+    label,
+    detail.length === 0 ? "" : row.detailSeparator === false ? m(detail) : `·\u00a0${detail}`,
+  );
   return h.div
     .attr("data-timeline-row", "divider")
     .class(
@@ -4267,7 +4257,7 @@ function renderDivider(
       row.failed === true ? "text-destructive" : "text-muted-foreground",
     )
     .children(
-      rule(),
+      dividerRule(h),
       row.threadId !== null && !props.readOnly
         ? PlainButton(h, {
             onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.threadId }),
@@ -4278,7 +4268,64 @@ function renderDivider(
             )
             .children(...content)
         : h.span.class("min-w-0 rounded-full px-2 py-1 text-center").children(...content),
-      rule(),
+      dividerRule(h),
+    );
+}
+
+const dividerRule = <Msg>(h: Html.H<Msg>) =>
+  h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70");
+
+function dividerContent<Msg>(
+  h: Html.H<Msg>,
+  icon: Extract<ThreadRow, { _tag: "Divider" }>["icon"],
+  label: string,
+  detail: string,
+) {
+  return [
+    h.span
+      .class(
+        "inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap align-baseline font-medium",
+      )
+      .children(
+        icon !== "none" &&
+          h.span
+            .class("flex size-3 shrink-0 self-center")
+            .children(LucideIcon(h, DIVIDER_ICONS[icon], { size: 12 })),
+        label,
+      ),
+    detail.length > 0 &&
+      h.span.class("ml-1.5 min-w-0 whitespace-pre-wrap opacity-70 wrap-anywhere").children(detail),
+  ];
+}
+
+/** apps/web HandoffRow `pending`: the handoff the next message makes, after the timeline's rows. */
+export function pendingHandoffDivider<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  endpoints: HandoffEndpoints,
+  modelNames: Readonly<Record<string, string>>,
+) {
+  const endpoint = (value: {
+    readonly instanceId: string;
+    readonly model?: string | undefined;
+  }): DividerModel => ({
+    model: value.model?.trim() ?? "",
+    instanceId: value.instanceId,
+    effort: "",
+  });
+  const text = dividerModelText(
+    { kind: "handoff", from: endpoints.from.map(endpoint), to: endpoint(endpoints.to) },
+    modelNames,
+  );
+  return h.div
+    .attr("data-timeline-row", "pending-handoff")
+    .class("flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground")
+    .children(
+      dividerRule(h),
+      h.span
+        .class("min-w-0 rounded-full px-2 py-1 text-center")
+        .children(...dividerContent(h, "handoff", m(msg("Context handoff pending")), text)),
+      dividerRule(h),
     );
 }
 

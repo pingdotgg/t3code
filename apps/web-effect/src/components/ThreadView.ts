@@ -38,6 +38,7 @@ import {
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
+import { pendingHandoffTo } from "@t3tools/client-runtime/handoff";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import * as Clock from "effect/Clock";
@@ -216,6 +217,7 @@ import {
   ThreadTimeline,
   type ThreadTimelineEvents,
 } from "./thread/ThreadTimeline.ts";
+import { pendingHandoffDivider } from "./thread/TimelineRow.ts";
 import { ThreadNow, ThreadSyncStatus } from "./thread/ThreadNow.ts";
 import {
   closedFind,
@@ -615,6 +617,8 @@ export const ThreadViewModel = Schema.Struct({
    * takes it. A pick of another provider instance waits for the next message.
    */
   heldModel: Schema.NullOr(DraftModelPick),
+  /** The composer's `/clear` armed a fresh session, which nothing is handed off to. */
+  freshSessionArmed: Schema.Boolean,
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -2186,6 +2190,7 @@ const ThreadViewBase = Html.component({
         workspaceCheck: null,
         workspaceCheckNonce: 0,
         heldModel: draftPickOf(draftKeyOf($.props)).model ?? null,
+        freshSessionArmed: false,
         sideChatStarting: false,
       });
       return step;
@@ -2811,6 +2816,7 @@ const ThreadViewBase = Html.component({
           ? step.run(SetThreadModel.make({ threadId: $.props.threadId, provider, model }))
           : step;
       },
+      ChangedComposerFreshSession: ($, { armed }) => $.evolve({ freshSessionArmed: armed }),
       AppliedComposerModel: ($, { provider, model }) =>
         $.model.heldModel?.provider !== provider || $.model.heldModel.model !== model
           ? $
@@ -3797,7 +3803,35 @@ const ThreadViewBase = Html.component({
         key: "thread-sync-status",
         props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
       });
+      // apps/web's pending handoff: the composer's model, on a provider that can't continue the
+      // conversation in place, takes it over with the next message; `/clear` hands nothing off.
+      const handoffProviders = serverConfig?.providers ?? [];
+      const handoffSource = model.freshSessionArmed ? null : (meta?.pendingHandoffSource ?? null);
+      const handoffTarget = {
+        instanceId: heldModel?.provider ?? unstartedModel?.provider ?? detail?.provider,
+        model: heldModel?.model ?? unstartedModel?.model ?? detail?.model,
+      };
+      const pendingHandoff =
+        handoffSource === null ||
+        handoffTarget.instanceId === undefined ||
+        handoffTarget.model === undefined ||
+        !handoffProviders.some(
+          (provider) =>
+            provider.instanceId === handoffTarget.instanceId &&
+            provider.enabled &&
+            provider.availability !== "unavailable",
+        )
+          ? null
+          : pendingHandoffTo(
+              handoffSource,
+              { instanceId: handoffTarget.instanceId, model: handoffTarget.model },
+              handoffProviders,
+            );
       const footer = [
+        pendingHandoff !== null &&
+          h.div
+            .key("pending-handoff")
+            .children(pendingHandoffDivider(h, m, pendingHandoff, modelNamesOf(serverConfig))),
         ThreadNow(h, {
           key: "thread-now",
           props: {
@@ -4527,6 +4561,10 @@ const ThreadViewBase = Html.component({
                                   ...(event.options === undefined
                                     ? {}
                                     : { options: event.options }),
+                                });
+                              case "ChangedFreshSession":
+                                return ThreadViewMessage.ChangedComposerFreshSession({
+                                  armed: event.armed,
                                 });
                               case "SelectedInteractionMode":
                                 return ThreadViewMessage.SelectedComposerInteractionMode({

@@ -6120,7 +6120,9 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
         case "model":
           return step.evolve({ panel: "model", modelQuery: "" });
         case "clear":
-          return step.evolve({ freshSession: true });
+          return step
+            .evolve({ freshSession: true })
+            .emit(ComposerEvents.ChangedFreshSession({ armed: true }));
       }
     }
   }
@@ -6996,7 +6998,9 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const previews = $.model.previews;
   const textOnly = attachments.length === 0;
   if (textOnly && /^\/clear\s*$/i.test(text) && viewOf($).catalog?.freshContextSupported) {
-    return writeDraft($, "", 0).evolve({ freshSession: true });
+    return writeDraft($, "", 0)
+      .evolve({ freshSession: true })
+      .emit(ComposerEvents.ChangedFreshSession({ armed: true }));
   }
   if (isUsageLimitsCommand(text) && usageLimitsOffered($)) {
     return usageLimitsAvailable($)
@@ -7018,7 +7022,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const waitFor = held
     ? $.model.pending.map((entry) => ({ id: entry.id, type: entry.type, replaces: entry.replaces }))
     : [];
-  const cleared = writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
+  const clearedDraft = writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
     .evolve({
       attachments: [],
       previews: {},
@@ -7041,6 +7045,9 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       ...typingStopped($.model),
     })
     .run(...Object.values($.model.fullImages).map((url) => RevokePreview.make({ url })));
+  const cleared = $.model.freshSession
+    ? clearedDraft.emit(ComposerEvents.ChangedFreshSession({ armed: false }))
+    : clearedDraft;
   const key = storageKeyOf($.props);
   const clearStored =
     key === null ? [] : [PersistDraft.make({ key, draft: storedDraft("", [], {}, {}) })];
@@ -9309,7 +9316,8 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     SucceededStartSideChat: ($, { threadId }) =>
       $.emit(ComposerEvents.StartedSideChat({ threadId })),
-    CancelledFreshSession: ($) => $.evolve({ freshSession: false }),
+    CancelledFreshSession: ($) =>
+      $.evolve({ freshSession: false }).emit(ComposerEvents.ChangedFreshSession({ armed: false })),
     ToggledKeepFullHistory: ($) => $.evolve({ keepFullHistory: (keep) => !keep }),
     ReceivedPromptSuggestion: ($, { text }) => $.evolve({ suggestion: text }),
     DismissedPromptSuggestion: ($) => {
