@@ -290,3 +290,30 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect("t3_mcp_server_update refuses a header name that is not an HTTP token", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        name: "exa",
+        server: {
+          url: "https://mcp.exa.ai/mcp",
+          headers: { '"x-api-key"': "${EXA_API_KEY}" },
+        },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: () => Effect.die("must not save"),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
