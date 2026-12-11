@@ -37,6 +37,8 @@ import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
+const CODE_COPY_FAILED = Symbol();
+
 interface SignInDialogSession {
   readonly changingAccount: boolean;
   readonly previousFlowId: string | null;
@@ -66,7 +68,8 @@ export function ProviderAuthenticationSection({
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, commands);
   const [methodId, setMethodId] = useState("");
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | typeof CODE_COPY_FAILED | null>(null);
+  const codeCopyAttempt = useRef(0);
   const [pending, setPending] = useState(false);
   const [session, setSession] = useState<SignInDialogSession | null>(null);
   const pendingRef = useRef(false);
@@ -119,7 +122,10 @@ export function ProviderAuthenticationSection({
             ? gt`Connect on ${{ environment: environmentLabel }} to load models.`
             : gt`Sign in on ${{ environment: environmentLabel }}.`;
   const statusMessage = auth?.phase === "failed" ? auth.message : null;
-  const shownError = error ?? query.error ?? (active ? null : statusMessage);
+  const shownError =
+    error === CODE_COPY_FAILED
+      ? gt`Could not copy the sign-in code.`
+      : (error ?? query.error ?? (active ? null : statusMessage));
   const disabled = readOnly || pending || query.error !== null || isDiscovering;
   const hasMethodChoice = (auth?.methods?.length ?? 0) > 1;
   const selectedMethodId = auth?.methods?.some((method) => method.id === methodId) ? methodId : "";
@@ -257,14 +263,19 @@ export function ProviderAuthenticationSection({
   }
 
   function copyUserCode(code: string) {
-    const copyError = gt`Could not copy the sign-in code.`;
+    const attempt = ++codeCopyAttempt.current;
     void writeTextToClipboard(code, {
       target: "Sign-in code",
       unavailableMessage: msg("Clipboard API is unavailable while copying Sign-in code."),
       failureMessage: msg("Failed to copy Sign-in code to the clipboard."),
     }).then(
-      () => setError((current) => (current === copyError ? null : current)),
-      () => setError(copyError),
+      () => {
+        if (attempt === codeCopyAttempt.current)
+          setError((current) => (current === CODE_COPY_FAILED ? null : current));
+      },
+      () => {
+        if (attempt === codeCopyAttempt.current) setError(CODE_COPY_FAILED);
+      },
     );
   }
 
@@ -302,13 +313,7 @@ export function ProviderAuthenticationSection({
         <ExternalLinkIcon aria-hidden />
         <T>Open browser</T>
       </Button>
-      <Button
-        aria-label={gt`Copy sign-in link`}
-        size="sm"
-        variant="outline"
-        disabled={disabled}
-        onClick={() => copySignInLink(url)}
-      >
+      <Button size="sm" variant="outline" disabled={disabled} onClick={() => copySignInLink(url)}>
         <CopyIcon aria-hidden />
         <T>Copy link</T>
       </Button>
@@ -645,8 +650,8 @@ export function ProviderAuthenticationSection({
                 {step}
                 {shownError ? (
                   <Alert variant="error">
-                    <AlertDescription className="[overflow-wrap:anywhere]">
-                      {shownError}
+                    <AlertDescription>
+                      <span className="[overflow-wrap:anywhere]">{shownError}</span>
                     </AlertDescription>
                   </Alert>
                 ) : null}
