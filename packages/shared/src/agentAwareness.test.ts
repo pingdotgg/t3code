@@ -248,6 +248,23 @@ describe("projectThreadAwarenessV2", () => {
     ).toMatchObject({ phase });
   });
 
+  it("leaves a completed run held only by a pull request watch out of widgets", () => {
+    const watch = {
+      taskId: "pull-request-watch:github.com/o/r#1",
+      kind: "monitor",
+      awaited: true,
+    } as const;
+    const tests = { taskId: "tests", kind: "command", awaited: true } as const;
+    const project_ = (pendingBackgroundTasks: ReadonlyArray<typeof watch | typeof tests>) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({ status: "completed", pendingBackgroundTasks }),
+      });
+    expect(project_([watch])).toBeNull();
+    expect(project_([watch, tests])).toMatchObject({ phase: "running" });
+  });
+
   it("reports an async question as input while the run keeps working", () => {
     const input = {
       environmentId: "env-1" as EnvironmentId,

@@ -12,6 +12,7 @@ import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
   monitorHoldsWakeCompletion,
+  onlyPullRequestWatchHolds,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
 export type AgentAwarenessPhase =
@@ -209,6 +210,8 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
+      // A thread held only by a PR watch is waiting on outside progress, not working; the app lists it under Waiting.
+      if (onlyPullRequestWatchHolds(thread.pendingBackgroundTasks ?? [])) return null;
       return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
         monitorHoldsWakeCompletion(thread)
         ? "running"
