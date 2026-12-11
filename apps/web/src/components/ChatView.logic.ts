@@ -604,6 +604,22 @@ export function resolveComposerProviderSelection(input: {
   };
 }
 
+export function resolveProviderStatusBannerSnapshot(input: {
+  entries: ReadonlyArray<ProviderInstanceEntry>;
+  selectedProviderEntry: ProviderInstanceEntry | undefined;
+  unavailableProviderInstanceId: ProviderInstanceId | null | undefined;
+}): ServerProvider | null {
+  if (input.selectedProviderEntry) return input.selectedProviderEntry.snapshot;
+  if (input.unavailableProviderInstanceId == null) return null;
+  const unavailable = input.entries.find(
+    (entry) =>
+      entry.instanceId === input.unavailableProviderInstanceId &&
+      entry.enabled &&
+      !entry.isAvailable,
+  );
+  return unavailable?.snapshot ?? null;
+}
+
 export function getAntigravitySendBlockReason(
   provider:
     | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">

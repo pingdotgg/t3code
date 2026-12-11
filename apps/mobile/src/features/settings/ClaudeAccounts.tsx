@@ -77,15 +77,20 @@ export function ClaudeAccount({
   const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
   const configDir = claudeConfigDir(instance);
   const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? gt`Turned off`
-    : provider.auth.status === "authenticated"
-      ? gt`Signed in`
-      : provider.auth.status === "unauthenticated"
-        ? gt`Not signed in`
-        : !provider.installed
-          ? gt`Not installed`
-          : null;
+  const isUnavailable = provider.availability === "unavailable" && provider.status !== "disabled";
+  const status = isUnavailable
+    ? provider.status === "warning"
+      ? gt`Checking status`
+      : gt({ context: "provider status" })`Unavailable`
+    : !provider.enabled
+      ? gt`Turned off`
+      : provider.auth.status === "authenticated"
+        ? gt`Signed in`
+        : provider.auth.status === "unauthenticated"
+          ? gt`Not signed in`
+          : !provider.installed
+            ? gt`Not installed`
+            : null;
   const removable =
     provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
     !isManagedSettingPath(
@@ -131,6 +136,11 @@ export function ClaudeAccount({
           <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
             {[status, configDir || gt`Default config folder`].filter(Boolean).join(" · ")}
           </Text>
+          {isUnavailable && provider.unavailableReason ? (
+            <Text selectable textRole="footnote" className="text-foreground-muted">
+              {provider.unavailableReason}
+            </Text>
+          ) : null}
         </View>
         {editing ? null : (
           <Menu

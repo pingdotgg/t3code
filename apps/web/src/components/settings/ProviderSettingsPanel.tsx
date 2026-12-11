@@ -1424,7 +1424,9 @@ function ProviderInstanceRow({
             displayName={driverOption?.label ?? "Antigravity"}
             managedRuntime
           />
-        ) : mode === "editor" && codexSetupMode === "managed" ? (
+        ) : mode === "editor" &&
+          codexSetupMode === "managed" &&
+          liveProvider?.availability !== "unavailable" ? (
           <CodexSetupSection
             environmentId={environmentId}
             instanceId={instanceId}

@@ -540,6 +540,11 @@ function providerConstraints(
   if (provider === undefined) return constraints;
   if (!isProviderAvailable(provider)) {
     constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
+    if (provider.status === "disabled") {
+      constraints.push("Provider instance is disabled.");
+    }
+    // Unavailable snapshots contain placeholders for installation, health, and auth.
+    return constraints;
   }
   if (!provider.enabled) {
     constraints.push("Provider instance is disabled.");
@@ -3076,7 +3081,9 @@ const make = Effect.gen(function* () {
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+            enabledForCaller(provider)
+              ? provider
+              : { ...provider, enabled: false, status: "disabled" },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
           const isFavorite = (model: ServerProviderModel) =>

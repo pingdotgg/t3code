@@ -34,9 +34,12 @@ export function welcomeAgentState(
   provider: ServerProvider,
   settings: ComputerSettings | null | undefined,
 ) {
-  if (!isProviderAvailable(provider)) return "attention";
   if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
     return "disabled";
+  }
+  if (!isProviderAvailable(provider)) {
+    if (provider.status === "disabled") return "disabled";
+    return provider.status === "warning" ? "checking" : "attention";
   }
   const state = getOnboardingProviderState(provider);
   if (state === "ready" && provider.compatibilityAdvisory?.status === "broken") return "attention";
