@@ -2540,7 +2540,8 @@ export const make = Effect.gen(function* () {
         cwd,
         headSelector,
         state: "open",
-        limit: probe.limit,
+        // Filtering by base happens after the host's limit, so one result can hide the match.
+        limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 

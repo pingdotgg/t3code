@@ -3756,6 +3756,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ]);
 
       // An open PR into another base is not the one asked for: a new PR opens, the old is untouched.
+      // A host without its own probe reads one PR by default, which could hide the match.
       const intoDevelop = {
         ...open,
         number: 8,
@@ -3764,7 +3765,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       };
       const otherBaseActions: Array<PullRequestActionInput> = [];
       const otherBase = yield* makeManager({
-        providerScenario: { prListSequence: [[open], [open, intoDevelop]] },
+        providerScenario: { prListSequence: [[open], [open, intoDevelop]], headBranchProbe: null },
         pullRequests: {
           runAction: (action) => Effect.sync(() => void otherBaseActions.push(action)),
         },
@@ -3780,6 +3781,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       ).toMatchObject({ status: "created", number: 8, baseBranch: "develop" });
       expect(created(otherBase.providerCalls)).toMatchObject([{ baseRefName: "develop" }]);
+      expect(otherBase.providerCalls).toContainEqual({
+        operation: "listChangeRequests",
+        headSelector: "feature/unpushed",
+        state: "open",
+        limit: 20,
+      });
       expect(otherBaseActions).toEqual([]);
 
       // A draft of a PR the host does not list yet is still an opened PR, with the reason.
