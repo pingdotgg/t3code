@@ -6,6 +6,7 @@ import {
   unicodeWhitespace,
 } from "micromark-util-character";
 import type { Construct, Extension, Tokenizer } from "micromark-util-types";
+import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
@@ -15,6 +16,7 @@ import {
   type CodexArtifactTemplate,
 } from "./codexArtifactTemplates.ts";
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
+import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 
 const COLON = 58;
 const DASH = 45;
@@ -276,7 +278,12 @@ function attachCodexDirectives(this: Processor) {
 
 export const remarkCodexDirectives = attachCodexDirectives;
 
-const directiveParser = unified().use(remarkParse).use(remarkCodexDirectives).freeze();
+const directiveParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkEndAutolinksAtScriptPunctuation)
+  .use(remarkCodexDirectives)
+  .freeze();
 
 function parseCodexMarkdown(markdown: string): MarkdownAstNode {
   return directiveParser.runSync(directiveParser.parse(markdown), {

@@ -103,6 +103,19 @@ describe("native Markdown adapters", () => {
     ).toBe("- Prepare print version\n- Review **document**");
   });
 
+  it("renders citations where chat does: footnote continuations, after script punctuation", () => {
+    const citation = ':codex-file-citation{path="src/app.ts" line_range_start="12"}';
+    const link = "[app.ts](<src/app.ts#L12>)";
+    expect(renderCodexInlineDirectivesAsMarkdown(`[^1]: Summary\n\n    Updated ${citation}.`)).toBe(
+      `[^1]: Summary\n\n    Updated ${link}.`,
+    );
+    expect(renderCodexInlineDirectivesAsMarkdown(`参考 https://example.com。${citation}`)).toBe(
+      `参考 https://example.com。${link}`,
+    );
+    const code = `[^1]: Summary\n\n        code ${citation}`;
+    expect(renderCodexInlineDirectivesAsMarkdown(code)).toBe(code);
+  });
+
   it("splits artifact cards from surrounding native Markdown", () => {
     expect(splitCodexArtifactTemplateMarkdown(`Before\n\n${ARTIFACT_TEMPLATE}\n\nAfter`)).toEqual([
       { kind: "markdown", markdown: "Before\n\n", sourceOffset: 0 },
