@@ -17,6 +17,7 @@ import {
   resolveAutomaticModel,
 } from "../../services/SettingsDataApi.ts";
 import { scopeProjectKey } from "./CoreScopeSentence.ts";
+import { PendingPatches } from "./dataServerSettings.ts";
 import {
   buildDataProjectGroups,
   type DataProjectGroup,
@@ -60,6 +61,8 @@ export const ProjectsSettingsModel = Schema.Struct({
   models: Schema.Array(DataModelOption),
   /** The environment's settings; the page's project defaults are overrides inside them. */
   settings: Schema.NullOr(DataServerSettings),
+  /** Project-default writes the server has not answered, shown over each settings it sends. */
+  pendingPatches: PendingPatches,
   grouping: Grouping,
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   nameDraft: Schema.NullOr(Schema.String),
@@ -73,7 +76,11 @@ export const ProjectsSettingsModel = Schema.Struct({
   followMembers: Schema.Array(ProjectId),
   /** Checkouts whose removal is waiting on the confirm dialog. */
   confirming: ConfirmDialog.State(
-    Schema.Struct({ projects: Schema.Array(ScopedProjectRef), leftGroup: Schema.Boolean }),
+    Schema.Struct({
+      projects: Schema.Array(ScopedProjectRef),
+      kept: Schema.NullOr(ScopedProjectRef),
+      leftGroup: Schema.Boolean,
+    }),
   ),
 });
 export type ProjectsSettingsModel = typeof ProjectsSettingsModel.Type;

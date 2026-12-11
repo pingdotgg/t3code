@@ -22,7 +22,12 @@ import {
 } from "../../services/SettingsDataApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as Environments from "../../services/Environments.ts";
-import { dataSettingsSubscription } from "./dataServerSettings.ts";
+import {
+  dataSettingsSubscription,
+  PendingPatches,
+  settledWrite,
+  withPendingPatches,
+} from "./dataServerSettings.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import {
   clampRetentionDays,
@@ -66,6 +71,7 @@ type RetentionKey = typeof RetentionKey.Type;
 
 export const WorktreesSettingsModel = Schema.Struct({
   settings: Schema.NullOr(DataServerSettings),
+  pendingPatches: PendingPatches,
   error: Schema.NullOr(Schema.String),
   drafts: Schema.Record(Schema.String, Schema.String),
   retentionDrafts: Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
@@ -249,6 +255,7 @@ const withPatch = (model: WorktreesSettingsModel, patch: DataSettingsPatch) => (
   ...model,
   error: null,
   settings: model.settings ? applyDataSettingsPatch(model.settings, patch) : null,
+  pendingPatches: [...model.pendingPatches, patch],
 });
 
 export const WorktreesSettings = Html.component({
@@ -262,6 +269,7 @@ export const WorktreesSettings = Html.component({
     init: ($) =>
       $.set({
         settings: null,
+        pendingPatches: [],
         error: null,
         drafts: {},
         retentionDrafts: {},
@@ -291,7 +299,11 @@ export const WorktreesSettings = Html.component({
         ),
       ),
     update: {
-      ReceivedSettings: ($, { settings }) => $.evolve({ settings, settingsUnreachable: false }),
+      ReceivedSettings: ($, { settings }) =>
+        $.evolve({
+          settings: withPendingPatches(settings, $.model.pendingPatches),
+          settingsUnreachable: false,
+        }),
       ReceivedProjectCleanupSupport: ($, { supported }) =>
         $.evolve({ projectCleanupSupported: supported }),
       ReceivedWorktreesDirectorySupport: ($, { supported }) =>
@@ -324,9 +336,13 @@ export const WorktreesSettings = Html.component({
           (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
           () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         ),
-      SucceededUpdateDataSettings: ($, { settings }) => $.evolve({ settings }),
+      SucceededUpdateDataSettings: ($, { settings }) =>
+        $.evolve(settledWrite(settings, $.model.pendingPatches)),
       FailedUpdateDataSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
+        $.evolve({
+          error: messagesFor($.reads.i18n.locale)(message),
+          pendingPatches: (patches) => patches.slice(1),
+        }),
       ToggledAdvanced: ($, { fold }) =>
         $.evolve({
           openFolds: (open) =>

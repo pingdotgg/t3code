@@ -24,6 +24,28 @@ export const dataSettingsSubscription = <M>(
     ),
   );
 
+/**
+ * A section's settings writes the server has not answered, oldest first. The writes queue, so each
+ * reply answers the oldest; the rest stay shown over it, so a quick second change never snaps
+ * back while the first one's reply lands.
+ */
+export const PendingPatches = Schema.Array(SettingsDataApi.DataSettingsPatch);
+
+/** Settings the server sent, with `pending` writes still shown over them. */
+export const withPendingPatches = (
+  settings: SettingsDataApi.DataServerSettings,
+  pending: ReadonlyArray<SettingsDataApi.DataSettingsPatch>,
+) => pending.reduce(SettingsDataApi.applyDataSettingsPatch, settings);
+
+/** The model fields after the server answered the oldest pending write with `settings`. */
+export const settledWrite = (
+  settings: SettingsDataApi.DataServerSettings,
+  pending: ReadonlyArray<SettingsDataApi.DataSettingsPatch>,
+) => {
+  const pendingPatches = pending.slice(1);
+  return { settings: withPendingPatches(settings, pendingPatches), pendingPatches };
+};
+
 /** The arguments of a section's archive snapshot; `fresh` refetches it after the section's own change. */
 export const ArchiveSnapshotArgs = {
   environmentId: Schema.NullOr(EnvironmentId),

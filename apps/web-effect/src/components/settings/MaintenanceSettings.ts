@@ -12,7 +12,12 @@ import {
   DataSettingsPatch,
   DEFAULT_DATA_SETTINGS,
 } from "../../services/SettingsDataApi.ts";
-import { dataSettingsSubscription } from "./dataServerSettings.ts";
+import {
+  dataSettingsSubscription,
+  PendingPatches,
+  settledWrite,
+  withPendingPatches,
+} from "./dataServerSettings.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { DataStorageCleanup } from "./DataStorageCleanup.ts";
 import { Icons } from "../Icons.ts";
@@ -46,6 +51,7 @@ import * as Effect from "effect/Effect";
 
 export const MaintenanceSettingsModel = Schema.Struct({
   settings: Schema.NullOr(DataServerSettings),
+  pendingPatches: PendingPatches,
   error: Schema.NullOr(Schema.String),
   advancedOpen: Schema.Boolean,
   intervalDrafts: Schema.Record(Schema.String, Schema.String),
@@ -216,6 +222,7 @@ const withPatch = (model: MaintenanceSettingsModel, patch: DataSettingsPatch) =>
   ...model,
   error: null,
   settings: model.settings ? applyDataSettingsPatch(model.settings, patch) : null,
+  pendingPatches: [...model.pendingPatches, patch],
 });
 
 export const MaintenanceSettings = Html.component({
@@ -229,12 +236,14 @@ export const MaintenanceSettings = Html.component({
     init: ($) =>
       $.set({
         settings: null,
+        pendingPatches: [],
         error: null,
         advancedOpen: false,
         intervalDrafts: {},
       }),
     update: {
-      ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
+      ReceivedSettings: ($, { settings }) =>
+        $.evolve({ settings: withPendingPatches(settings, $.model.pendingPatches) }),
       FailedSettings: ($, { message }) =>
         $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ChangedSetting: ($, { patch }) =>
@@ -255,9 +264,13 @@ export const MaintenanceSettings = Html.component({
           (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
           () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         ),
-      SucceededUpdateDataSettings: ($, { settings }) => $.evolve({ settings }),
+      SucceededUpdateDataSettings: ($, { settings }) =>
+        $.evolve(settledWrite(settings, $.model.pendingPatches)),
       FailedUpdateDataSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
+        $.evolve({
+          error: messagesFor($.reads.i18n.locale)(message),
+          pendingPatches: (patches) => patches.slice(1),
+        }),
       ToggledAdvancedBackground: ($) => $.evolve({ advancedOpen: (open) => !open }),
       OpenedAdvancedBackground: ($) => $.evolve({ advancedOpen: true }),
       ClosedAdvancedBackground: ($) => $.evolve({ advancedOpen: false }),

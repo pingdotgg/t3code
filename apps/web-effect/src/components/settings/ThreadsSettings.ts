@@ -15,7 +15,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { dataSettingsSubscription } from "./dataServerSettings.ts";
+import {
+  dataSettingsSubscription,
+  PendingPatches,
+  settledWrite,
+  withPendingPatches,
+} from "./dataServerSettings.ts";
 import { DataModelPicker, type DataModelOptionValue } from "./DataModelPicker.ts";
 import {
   ENVIRONMENT_WIDE_NOTE,
@@ -68,6 +73,7 @@ type ModelSlot = typeof ModelSlot.Type;
 
 export const ThreadsSettingsModel = Schema.Struct({
   settings: Schema.NullOr(SettingsDataApi.DataServerSettings),
+  pendingPatches: PendingPatches,
   error: Schema.NullOr(Schema.String),
   drafts: Schema.Record(Schema.String, Schema.String),
   snooze: SnoozeRows,
@@ -316,6 +322,7 @@ const changeSettings = (
   settings: $.model.settings
     ? SettingsDataApi.applyDataSettingsPatch($.model.settings, patch)
     : null,
+  pendingPatches: [...$.model.pendingPatches, patch],
 });
 
 /** The model after an edit to the snooze rows; the caller writes `presets`. */
@@ -332,6 +339,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
   init: ($) =>
     $.set({
       settings: null,
+      pendingPatches: [],
       error: null,
       drafts: {},
       snooze: EMPTY_SNOOZE_ROWS,
@@ -345,7 +353,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
     ReceivedSettings: ($, { settings }) =>
       $.evolve({
-        settings,
+        settings: withPendingPatches(settings, $.model.pendingPatches),
         snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date()),
       }),
     FailedSettings: ($, { message }) =>
@@ -362,12 +370,13 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
           ),
     SucceededUpdateDataSettings: ($, { settings }) =>
       $.evolve({
-        settings,
+        ...settledWrite(settings, $.model.pendingPatches),
         snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date()),
       }),
     FailedUpdateDataSettings: ($, { message }) =>
       $.evolve({
         error: messagesFor($.reads.i18n.locale)(message),
+        pendingPatches: (patches) => patches.slice(1),
         snooze: (rows) =>
           $.model.settings
             ? adoptSnoozeRows(rows, $.model.settings.snoozePresets, new Date())

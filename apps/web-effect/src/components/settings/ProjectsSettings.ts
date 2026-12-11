@@ -28,6 +28,8 @@ import {
   archiveSnapshotArgs,
   cachedArchiveSnapshot,
   dataSettingsSubscription,
+  settledWrite,
+  withPendingPatches,
 } from "./dataServerSettings.ts";
 import {
   DEFAULT_GROUPING,
@@ -318,6 +320,7 @@ const updateProjectSettings = ($: ProjectsStep, patch: SettingsDataApi.DataSetti
   if (settings === null || "refused" in scoped) return $.model;
   return $.evolve({
     settings: SettingsDataApi.applyDataSettingsPatch(settings, scoped.patch),
+    pendingPatches: [...$.model.pendingPatches, scoped.patch],
     error: null,
   }).run(
     UpdateDataSettings.make({ patch: scoped.patch }).pipe(
@@ -351,6 +354,7 @@ export const ProjectsSettings = Html.component({
         archive: null,
         models: [],
         settings: null,
+        pendingPatches: [],
         grouping: DEFAULT_GROUPING,
         favicons: {},
         nameDraft: null,
@@ -370,10 +374,15 @@ export const ProjectsSettings = Html.component({
       SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
       FailedFetchProviderModels: ($) => $.model,
       CompletedFetchFavicons: ($, { favicons }) => $.evolve({ favicons }),
-      ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
-      SucceededUpdateDataSettings: ($, { settings }) => $.evolve({ settings }),
+      ReceivedSettings: ($, { settings }) =>
+        $.evolve({ settings: withPendingPatches(settings, $.model.pendingPatches) }),
+      SucceededUpdateDataSettings: ($, { settings }) =>
+        $.evolve(settledWrite(settings, $.model.pendingPatches)),
       FailedUpdateDataSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
+        $.evolve({
+          error: messagesFor($.reads.i18n.locale)(message),
+          pendingPatches: (patches) => patches.slice(1),
+        }),
       ReceivedGrouping: ($, { grouping }) => $.evolve({ grouping }),
       PressedProjectGroup: ($, { scopeKey }) =>
         $.evolve({ nameDraft: null, dialog: "none", error: null, followMembers: [] }).run(

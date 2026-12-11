@@ -5,7 +5,9 @@ import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -145,6 +147,43 @@ it.effect("threads settings toggle, reset and commit server settings", () =>
     assert.strictEqual(settings.addProjectBaseDirectory, "~/code");
     assert.strictEqual(settings.defaultModelSelection?.model, "claude-haiku");
     assert.strictEqual(settings.snoozePresets.length, 5);
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("a second quick toggle stays on while the first one's save answers", () =>
+  Effect.gen(function* () {
+    const gates = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    let saves = 0;
+    const GatedSaves = Layer.effect(
+      SettingsDataApi.SettingsDataApi,
+      Effect.map(Effect.service(SettingsDataApi.SettingsDataApi), (api) =>
+        SettingsDataApi.SettingsDataApi.of({
+          ...api,
+          updateSettings: (patch) => {
+            const gate = gates[saves++];
+            return gate === undefined
+              ? api.updateSettings(patch)
+              : Effect.andThen(Deferred.await(gate), api.updateSettings(patch));
+          },
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
+      const resume = (checked: boolean) =>
+        HtmlLocator.role("switch", { name: "Resume after usage limits", checked });
+      const autoSettle = (checked: boolean) =>
+        HtmlLocator.role("switch", { name: "Auto-settle inactive threads", checked });
+      yield* play.expect(resume(false)).toExist();
+      const settleBefore = (yield* currentSettings).sidebarAutoSettleAfterDays !== null;
+      yield* play.click(resume(false));
+      yield* play.click(autoSettle(settleBefore));
+      for (const gate of gates) {
+        yield* Deferred.succeed(gate, undefined);
+        yield* play.expect(resume(true)).toExist();
+        yield* play.expect(autoSettle(!settleBefore)).toExist();
+      }
+    }).pipe(Effect.provide(GatedSaves));
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
