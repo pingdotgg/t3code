@@ -182,6 +182,7 @@ describe("extractTerminalLinks", () => {
     ["https://example.com/wiki/Dune_(2021)", "https://example.com/wiki/Dune_(2021)"],
     ["[(https://example.com/docs).]", "https://example.com/docs"],
     ["(note: (./src/app.ts).)", "./src/app.ts"],
+    ["[https://example.com/a)b(c).]", "https://example.com/a)b(c)"],
   ])("trims only unbalanced closing delimiters from %s", (raw, text) => {
     const line = `see ${raw}`;
     const start = line.indexOf(text);
