@@ -309,25 +309,57 @@ describe("rankPlacementProfile", () => {
     expect(usableHours(midnight, day, { start: 22, end: 6 }, utc)).toBe(8);
   });
 
-  it("starts the next thread elsewhere when the running ones would fill the session window", () => {
-    const decision = rank({
-      entries: [
-        { selection: david, enabled: true },
-        { selection: one, enabled: true },
-      ],
-      accounts: [
-        account("claude-david.json", david.model, windows(50, 20)),
-        account("claude-1.json", one.model, windows(10, 20)),
-      ],
-      load: (selection) =>
-        selection.model === david.model
-          ? { running: 2, burnPerThreadPerHour: 6 }
-          : { running: 0, burnPerThreadPerHour: 6 },
-    });
-    // 50% + 6%/h × 3 threads × 3 h = 104%.
-    expect(decision.next).toEqual(one);
-    expect(decision.ranked[1]).toMatchObject({ selection: david, state: "full" });
-    expect(decision.ranked[1]?.predictedSessionPercent).toBeCloseTo(104);
+  it("starts the next thread elsewhere only when the running ones reach the switch point within the hour", () => {
+    const rankAt = (davidSession: number) =>
+      rank({
+        entries: [
+          { selection: david, enabled: true },
+          { selection: one, enabled: true },
+        ],
+        accounts: [
+          account("claude-david.json", david.model, windows(davidSession, 20)),
+          account("claude-1.json", one.model, windows(10, 20)),
+        ],
+        load: (selection) =>
+          selection.model === david.model
+            ? { running: 2, burnPerThreadPerHour: 6 }
+            : { running: 0, burnPerThreadPerHour: 6 },
+      });
+    // 6%/h × 3 threads: 80% reaches 95% in 50 min; 50% only by the reset, 2.5 h away.
+    const soon = rankAt(80);
+    expect(soon.next).toEqual(one);
+    expect(soon.ranked[1]).toMatchObject({ selection: david, state: "full" });
+    expect(soon.ranked[1]?.runwayMinutes).toBeCloseTo(50);
+    expect(rankAt(50).next).toEqual(david);
+  });
+
+  it("paces a pool by its members, not by the member it fills now", () => {
+    const pool = (session: number): ServerProviderUsageWindow[] => [
+      {
+        id: "primary",
+        kind: "session",
+        label: "Session",
+        usedPercent: session,
+        resetsAt: hours(700),
+        windowDurationMins: 0,
+      },
+      { id: "secondary", kind: "monthly", label: "Monthly", usedPercent: 19 },
+    ];
+    const rankAt = (session: number) =>
+      rank({
+        entries: [
+          { selection: david, enabled: true },
+          { selection: one, enabled: true },
+        ],
+        accounts: [
+          account("claude-david.json", david.model, pool(session)),
+          account("claude-1.json", one.model, windows(10, 20)),
+        ],
+        load: () => ({ running: 3, burnPerThreadPerHour: 10 }),
+      });
+    expect(rankAt(97).ranked[0]).toMatchObject({ selection: david, state: "ok" });
+    expect(rankAt(97).next).toEqual(david);
+    expect(rankAt(100).next).toEqual(one);
   });
 
   it("falls back to a full account rather than none", () => {
@@ -471,23 +503,27 @@ describe("placementMoveTarget", () => {
     expect(placementMoveTarget(decision, alex)?.reason).toContain("not part of");
   });
   it("plans a move only onto an account that lasts with the moved work", () => {
-    const planned = rank({
-      entries: [
-        { selection: david, enabled: true },
-        { selection: one, enabled: true },
-        { selection: alex, enabled: true },
-      ],
-      accounts: [
-        account("claude-david.json", david.model, windows(96, 50)),
-        // 5% of the week left lasts 50 minutes at the moved work's 6% per hour.
-        account("claude-1.json", one.model, windows(10, 95, 40)),
-        account("claude-alex.json", alex.model, windows(10, 20)),
-      ],
-      load: () => ({ running: 0, modelPace: { session: 20, weekly: 6 } }),
+    const planned = (withAlex: boolean) =>
+      rank({
+        entries: [
+          { selection: david, enabled: true },
+          { selection: one, enabled: true },
+          ...(withAlex ? [{ selection: alex, enabled: true }] : []),
+        ],
+        accounts: [
+          account("claude-david.json", david.model, windows(96, 50)),
+          // 5% of the week left lasts 50 minutes at the moved work's 6% per hour.
+          account("claude-1.json", one.model, windows(10, 95, 40)),
+          account("claude-alex.json", alex.model, windows(10, 20)),
+        ],
+        load: () => ({ running: 0, modelPace: { session: 20, weekly: 6 } }),
+      });
+    expect(placementMoveTarget(planned(true), david, { planned: true })).toMatchObject({
+      to: alex,
     });
-    expect(placementMoveTarget(planned, david, { planned: true })).toMatchObject({ to: alex });
+    expect(placementMoveTarget(planned(false), david, { planned: true })).toBeNull();
     // A thread that already hit its limit takes any account that runs.
-    expect(placementMoveTarget(planned, david)).toMatchObject({ to: one });
+    expect(placementMoveTarget(planned(false), david)).toMatchObject({ to: one });
   });
 });
 
@@ -533,7 +569,7 @@ describe("placementReturnTarget", () => {
         { selection: david, enabled: true },
       ],
       accounts: [
-        account("claude-alex.json", alex.model, windows(50, 20)),
+        account("claude-alex.json", alex.model, windows(70, 20)),
         account("claude-david.json", david.model, windows(10, 20)),
       ],
       load: (selection) =>

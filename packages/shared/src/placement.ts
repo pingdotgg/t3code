@@ -54,9 +54,10 @@ export interface PlacementEntryDecision {
   readonly acceptsNewWork?: boolean;
   /** Local ranking may compact in place before an intentional limit. */
   readonly compactBeforeLimit?: string;
-  /** Session percent this account is expected to reach by its reset with one more thread. */
-  readonly predictedSessionPercent?: number;
-  /** Minutes until a window runs out with one more thread, at the pace placement expects. */
+  /**
+   * Minutes until the session reaches the switch point or the weekly window runs out with one
+   * more thread, at the pace placement expects.
+   */
   readonly runwayMinutes?: number;
 }
 
@@ -285,6 +286,15 @@ export interface PlacementRankInput {
   readonly projectId?: ProjectId | null;
 }
 
+/**
+ * A session window placement paces against. A pool reports the member it fills now as a
+ * zero-length session window: the pool moves to its next member at that member's limit, so the
+ * window only tells when the whole pool is spent.
+ */
+export function isPlacementSession(window: ServerProviderUsageWindow) {
+  return window.kind === "session" && window.windowDurationMins !== 0;
+}
+
 interface Reading {
   readonly usedPercent: number;
   readonly resetsAt?: string;
@@ -440,16 +450,21 @@ const resetsWithinWait = (window: { readonly resetsAt?: string | undefined }, no
   return Number.isFinite(reset) && reset - now <= PLACEMENT_LIMIT_WAIT_MS;
 };
 
-const minutesToLimit = (used: number, percentPerHour: number) =>
-  percentPerHour > 0 ? (Math.max(0, 100 - used) / percentPerHour) * 60 : undefined;
+const minutesToLimit = (used: number, percentPerHour: number, limit = 100) =>
+  percentPerHour > 0 ? (Math.max(0, limit - used) / percentPerHour) * 60 : undefined;
 
 /** How long an account must last with a moved thread added before placement moves one onto it. */
 const PLACEMENT_MOVE_RUNWAY_MINUTES = 60;
 
-/** Minutes until the window runs out at this pace, or undefined when it resets first. */
-function runwayOf(window: Reading | undefined, percentPerHour: number | undefined, now: number) {
+/** Minutes until the window reaches `limit` at this pace, or undefined when it resets first. */
+function runwayOf(
+  window: Reading | undefined,
+  percentPerHour: number | undefined,
+  now: number,
+  limit = 100,
+) {
   if (window === undefined || percentPerHour === undefined) return undefined;
-  const minutes = minutesToLimit(window.usedPercent, percentPerHour);
+  const minutes = minutesToLimit(window.usedPercent, percentPerHour, limit);
   const reset = window.resetsAt === undefined ? NaN : Date.parse(window.resetsAt);
   return minutes === undefined || (Number.isFinite(reset) && now + minutes * 60_000 >= reset)
     ? undefined
@@ -508,10 +523,7 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
   if (blocked !== null) return { ...base, state: "unavailable", reason: `Skipped: ${blocked}.` };
 
   const windows = placementWindows(selection, input.providers, input.sources, input.now) ?? [];
-  const session = worst(
-    windows.filter((window) => window.kind === "session"),
-    input.now,
-  );
+  const session = worst(windows.filter(isPlacementSession), input.now);
   const weekly = worst(
     windows.filter((window) => window.kind === "weekly"),
     input.now,
@@ -563,16 +575,6 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     };
   }
 
-  let predictedSessionPercent: number | undefined;
-  if (session !== undefined && load.burnPerThreadPerHour !== undefined) {
-    const reset = session.resetsAt === undefined ? NaN : Date.parse(session.resetsAt);
-    const hoursLeft = Number.isFinite(reset)
-      ? Math.min(SESSION_HOURS, Math.max(0, (reset - input.now) / HOUR))
-      : SESSION_HOURS;
-    predictedSessionPercent =
-      session.usedPercent + load.burnPerThreadPerHour * (load.running + 1) * hoursLeft;
-  }
-
   // One more thread at the account's own pace, or at the pace of the work moving onto it.
   const sessionPace = load.burnPerThreadPerHour ?? load.modelPace?.session;
   const weeklyPace =
@@ -583,7 +585,12 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
       : undefined);
   const threads = load.running + 1;
   const runways = [
-    runwayOf(session, sessionPace === undefined ? undefined : sessionPace * threads, input.now),
+    runwayOf(
+      session,
+      sessionPace === undefined ? undefined : sessionPace * threads,
+      input.now,
+      input.policy.switchAtPercent,
+    ),
     runwayOf(weekly, weeklyPace === undefined ? undefined : weeklyPace * threads, input.now),
   ].filter((minutes) => minutes !== undefined);
   const runwayMinutes = runways.length === 0 ? undefined : Math.min(...runways);
@@ -596,17 +603,15 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     ...(preempt !== null || (session?.usedPercent ?? 0) >= input.policy.switchAtPercent
       ? { acceptsNewWork: false }
       : {}),
-    ...(predictedSessionPercent === undefined ? {} : { predictedSessionPercent }),
     ...(weeklySlackSessions === undefined ? {} : { weeklySlackSessions }),
   };
-  if (
-    predictedSessionPercent !== undefined &&
-    predictedSessionPercent > input.policy.switchAtPercent
-  ) {
+  // A window that only fills before it resets keeps the profile order; one that fills within the
+  // move runway would just send the thread on again.
+  if (runwayMinutes !== undefined && runwayMinutes < PLACEMENT_MOVE_RUNWAY_MINUTES) {
     return {
       ...decision,
       state: "full",
-      reason: `${load.running} running thread${load.running === 1 ? "" : "s"} plus one more would reach about ${percent(predictedSessionPercent)} of the session window before it resets.`,
+      reason: `${load.running} running thread${load.running === 1 ? "" : "s"} plus one more would reach a limit in about ${Math.max(1, Math.round(runwayMinutes))} min.`,
     };
   }
   if (
