@@ -53,6 +53,7 @@ export const ExternalBrowserOriginApproval = Schema.Struct({
 export type ExternalBrowserOriginApproval = typeof ExternalBrowserOriginApproval.Type;
 
 export const ExternalBrowserHostSummary = Schema.Struct({
+  /** Given by the environment, and the same for as long as the browser stays paired. */
   clientId: PreviewAutomationClientId,
   /** The paired session serving this browser; revoking it disconnects the browser. */
   sessionId: TrimmedNonEmptyString,
@@ -116,7 +117,10 @@ export class ExternalBrowserHostNotConnectedError extends Schema.TaggedError<Ext
 export const ExternalBrowserWsHelloMessage = Schema.Struct({
   type: Schema.Literal("hello"),
   protocolVersion: Schema.Int,
-  /** Chosen by the browser and kept across reconnects, so thread bindings keep naming it. */
+  /**
+   * Chosen by the browser and kept across reconnects. The environment derives the host's
+   * `clientId` from it and the paired session, so thread bindings keep naming that browser.
+   */
   clientId: PreviewAutomationClientId,
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   browserName: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),

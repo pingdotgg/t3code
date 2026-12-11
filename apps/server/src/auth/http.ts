@@ -23,7 +23,11 @@ import {
   EnvironmentAuthenticatedPrincipal,
   mcpClientScopes,
 } from "@t3tools/contracts";
-import type { AuthEnvironmentScope, DpopFailureReason } from "@t3tools/contracts";
+import type {
+  AuthEnvironmentScope,
+  AuthWebSocketTicketUse,
+  DpopFailureReason,
+} from "@t3tools/contracts";
 import { parseOAuthScope } from "@t3tools/shared/oauthScope";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
@@ -173,10 +177,13 @@ export function failEnvironmentNotFound(reason: EnvironmentResourceNotFoundReaso
  */
 export const authenticateMediaRequest =
   /* Request instrumentation already owns the span; keep this helper in that context. */
-  Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
+  Effect.fnUntraced(function* (
+    requiredScope: AuthEnvironmentScope,
+    use: AuthWebSocketTicketUse = "media",
+  ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "media").pipe(
+    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, use).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
           if (EnvironmentAuth.isServerAuthCredentialError(error)) {

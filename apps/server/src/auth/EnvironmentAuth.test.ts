@@ -969,7 +969,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const host = "192.168.1.50:3773";
         const socketUrl = `http://${host}/ws`;
         const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-        const upgrade = (ticket: string, use: "rpc" | "media", proof?: string) =>
+        const upgrade = (ticket: string, use: "rpc" | "media" | "browser-host", proof?: string) =>
           serverAuth.authenticateWebSocketUpgrade(
             {
               method: "GET",
@@ -1013,6 +1013,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         );
         const mediaOnRpc = yield* Effect.flip(upgrade(Redacted.value(media.ticket), "rpc"));
         expect(mediaOnRpc._tag).toBe("ServerAuthInvalidCredentialError");
+
+        // A browser host's socket carries the user's signed-in browser, so its ticket is bound too.
+        const browserHost = yield* serverAuth.issueWebSocketTicket(session, {
+          use: "browser-host",
+        });
+        const unproven = yield* Effect.flip(
+          upgrade(Redacted.value(browserHost.ticket), "browser-host"),
+        );
+        expect(unproven._tag).toBe("ServerAuthInvalidCredentialError");
+        const mediaOnBrowserHost = yield* Effect.flip(
+          upgrade(Redacted.value(media.ticket), "browser-host"),
+        );
+        expect(mediaOnBrowserHost._tag).toBe("ServerAuthInvalidCredentialError");
 
         // Clients that predate ticket binding still connect with the unbound ticket they mint.
         const legacy = yield* serverAuth.issueWebSocketTicket(session);
