@@ -34,6 +34,10 @@ on:
 permissions:
   contents: read
 
+# Official builds only: forks and source builds leave the "what's new" sheet off.
+env:
+  EXPO_PUBLIC_WHATS_NEW_URL: https://t3.codes/whats-new.json
+
 jobs:
   # ARM-only, without release lint (see the production profile in eas.json),
   # with Gradle, ccache, and pnpm state on a sticky disk.

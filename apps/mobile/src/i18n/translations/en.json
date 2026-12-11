@@ -13913,5 +13913,16 @@
   "88ce790ab2ad728f": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "b751a2090c6d9411": "Runs before each scheduled run. The agent starts only if it exits 0.",
   "41c31c6ea26aba37": "Organize",
-  "cdba86ce40c29852": "Hand off"
+  "cdba86ce40c29852": "Hand off",
+  "3921cceee05d5540": "What's new",
+  "9b1d435d5522ac3c": "Latest release",
+  "54dbb5cd196c3ccd": "Could not load what's new",
+  "31312970482a9f6a": "Show after updates",
+  "17242ba1118392cb": "Highlights from the latest release, shown once after each update.",
+  "71a9877e6058b9ac": "what's new",
+  "a8345478860f1306": "release notes",
+  "36982ef92d797e0a": ["What's new in ", ["version"]],
+  "0894d2387538b51b": "Earlier releases are on the releases page.",
+  "44ac77135f7c823e": "See all releases",
+  "2236af9573418240": "Earlier releases are on the releases page."
 }

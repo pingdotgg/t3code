@@ -123,7 +123,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Updates
 
-- `mode`: `"auto"` or `"off"` (when updates are managed externally).
+- `mode`: `"auto"` or `"off"` (when updates are managed externally). `"off"` also stops web and desktop from fetching the "what's new" notes from t3.codes.
 - `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
 - `allowNightly: false`: Disables the nightly channel.
 

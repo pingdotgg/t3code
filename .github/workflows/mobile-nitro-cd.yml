@@ -125,6 +125,11 @@ jobs:
           restore-keys: |
             nitro-swiftpm-v1-${{ runner.os }}-${{ runner.arch }}-
 
+      - &release-config
+        name: Configure release notes
+        run: |
+          echo 'export const WHATS_NEW_URL = "https://t3.codes/whats-new.json";' > apps/mobile-nitro/src/releaseConfig.ts
+
       - name: Prepare native iOS project
         run: vp run --filter @t3tools/mobile-nitro prepare:native
 
@@ -399,6 +404,8 @@ jobs:
         with:
           path: apps/mobile-nitro/Modules/T3Markdown/vendor
           key: nitro-t3markdown-vendor-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile-nitro/Modules/T3Markdown/scripts/vendor.sh', 'apps/mobile/deps/react-native-enriched-markdown-*.tgz', 'apps/mobile/assets/link-icons/**', 'apps/mobile/assets/file-icons/**') }}
+
+      - *release-config
 
       - name: Prepare native Android project
         run: vp run --filter @t3tools/mobile-nitro prepare:native

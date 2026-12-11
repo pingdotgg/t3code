@@ -14124,5 +14124,16 @@
   "88ce790ab2ad728f": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "3921cceee05d5540": "Novidades",
+  "9b1d435d5522ac3c": "Versão mais recente",
+  "54dbb5cd196c3ccd": "Não foi possível carregar as novidades",
+  "31312970482a9f6a": "Mostrar após atualizações",
+  "17242ba1118392cb": "Os destaques da versão mais recente, exibidos uma vez após cada atualização.",
+  "71a9877e6058b9ac": "novidades",
+  "a8345478860f1306": "notas da versão",
+  "36982ef92d797e0a": ["Novidades da ", ["version"]],
+  "0894d2387538b51b": "As versões anteriores estão na página de versões.",
+  "44ac77135f7c823e": "Ver todas as versões",
+  "2236af9573418240": "As versões anteriores estão na página de versões."
 }

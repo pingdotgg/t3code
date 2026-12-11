@@ -6,6 +6,7 @@ import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { WHATS_NEW_URL } from "../../releaseConfig.ts";
 import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import {
   NAVIGATION_TAB_SETTINGS_LABELS,
@@ -484,6 +485,12 @@ function settingsSections(input: {
           title: m(msg("About")),
           terms: [
             msg({ context: "settings search keyword" })`version`,
+            ...(WHATS_NEW_URL
+              ? [
+                  msg({ context: "settings search keyword" })`what's new`,
+                  msg({ context: "settings search keyword" })`release notes`,
+                ]
+              : []),
             msg({ context: "settings search keyword" })`client storage`,
             msg({ context: "settings search keyword" })`cache`,
             msg({ context: "settings search keyword" })`diagnostics`,

@@ -292,6 +292,10 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  /** apps/mobile's "what's new" state: the app version and newest manifest entry last shown. */
+  whatsNewLastSeenAppVersion: Schema.NullOr(Schema.String),
+  whatsNewLastSeenEntry: Schema.NullOr(Schema.String),
+  whatsNewAfterUpdates: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -338,6 +342,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   liveActivitiesEnabled: true,
   streamingHapticsEnabled: false,
   usageLimitsShowUsed: false,
+  whatsNewLastSeenAppVersion: null,
+  whatsNewLastSeenEntry: null,
+  whatsNewAfterUpdates: true,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -525,6 +532,21 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.Boolean,
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    whatsNewLastSeenAppVersion: fieldOr(
+      Schema.NullOr(Schema.String),
+      record.whatsNewLastSeenAppVersion,
+      DEFAULT_PREFERENCES.whatsNewLastSeenAppVersion,
+    ),
+    whatsNewLastSeenEntry: fieldOr(
+      Schema.NullOr(Schema.String),
+      record.whatsNewLastSeenEntry,
+      DEFAULT_PREFERENCES.whatsNewLastSeenEntry,
+    ),
+    whatsNewAfterUpdates: fieldOr(
+      Schema.Boolean,
+      record.whatsNewAfterUpdates,
+      DEFAULT_PREFERENCES.whatsNewAfterUpdates,
     ),
   };
 }

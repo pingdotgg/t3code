@@ -13982,5 +13982,16 @@
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
   "41c31c6ea26aba37": "Organisera",
-  "cdba86ce40c29852": "Lämna över"
+  "cdba86ce40c29852": "Lämna över",
+  "3921cceee05d5540": "Nyheter",
+  "9b1d435d5522ac3c": "Senaste versionen",
+  "54dbb5cd196c3ccd": "Det gick inte att läsa in nyheterna",
+  "31312970482a9f6a": "Visa efter uppdateringar",
+  "17242ba1118392cb": "Höjdpunkter från den senaste versionen, visas en gång efter varje uppdatering.",
+  "71a9877e6058b9ac": "nyheter",
+  "a8345478860f1306": "versionsinformation",
+  "36982ef92d797e0a": ["Nytt i ", ["version"]],
+  "0894d2387538b51b": "Tidigare versioner finns på versionssidan.",
+  "44ac77135f7c823e": "Visa alla versioner",
+  "2236af9573418240": "Tidigare versioner finns på versionssidan."
 }

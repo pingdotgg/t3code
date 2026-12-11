@@ -44,6 +44,7 @@ import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
+import { installWhatsNew } from "./features/settings/whatsNew.tsx";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
@@ -155,10 +156,12 @@ export function App() {
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
+    const stopWhatsNew = installWhatsNew();
     return () => {
       stopShortcuts();
       stopShares();
       stopSplitSync();
+      stopWhatsNew();
     };
   }, []);
 

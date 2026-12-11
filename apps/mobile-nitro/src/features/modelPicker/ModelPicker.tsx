@@ -19,7 +19,6 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
-import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
@@ -77,6 +76,7 @@ import {
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon } from "./ProviderIcon.tsx";
+import { presentSheet } from "../../ui/uikit.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -1093,8 +1093,6 @@ function ModelPickerContent() {
   );
 }
 
-let native: T3UIKit | undefined;
-const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 const confirmModelSheet = () => sheetActions?.current.confirm();
@@ -1115,7 +1113,7 @@ function presentModelSheet(target: PickerTarget): void {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     mNow(msg("Model")),
     mNow(msg("Find a model")),

@@ -1,4 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT } from "gt-react-native";
+import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
@@ -17,7 +19,12 @@ import {
   registerHiddenUpdateTap,
   runAppUpdateCheck,
 } from "../updates/app-updates";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { WHATS_NEW_URL } from "../updates/releaseConfig";
+import { openLatestWhatsNew } from "../updates/whatsNew";
 import { SettingsRow } from "./components/SettingsRow";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 
@@ -35,6 +42,7 @@ export function SettingsAboutRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <AppSettingsSection />
+        {WHATS_NEW_URL === null ? null : <WhatsNewSettingsSection />}
       </ScrollView>
     </SettingsScreen>
   );
@@ -149,6 +157,39 @@ function AppSettingsSection() {
       ) : (
         versionRow
       )}
+    </SettingsSection>
+  );
+}
+
+function WhatsNewSettingsSection() {
+  const gt = useGT();
+  const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
+  const afterUpdates = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.whatsNewAfterUpdates !== false
+    : true;
+  const unavailable = gt`Could not load what's new`;
+  return (
+    <SettingsSection title={gt`What's new`}>
+      <SettingsRow
+        icon="star.fill"
+        label={gt`Latest release`}
+        onPress={() => {
+          void openLatestWhatsNew().then((opened) => {
+            if (!opened) Dialog.alert(unavailable);
+          });
+        }}
+      />
+      <SettingsSwitchRow
+        label={gt`Show after updates`}
+        subtitle={gt`Highlights from the latest release, shown once after each update.`}
+        value={afterUpdates}
+        disabled={!preferencesReady}
+        onValueChange={(value) => {
+          void savePreferences({ whatsNewAfterUpdates: value });
+        }}
+      />
     </SettingsSection>
   );
 }

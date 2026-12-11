@@ -14148,5 +14148,16 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "3921cceee05d5540": "Novedades",
+  "9b1d435d5522ac3c": "Última versión",
+  "54dbb5cd196c3ccd": "No se pudieron cargar las novedades",
+  "31312970482a9f6a": "Mostrar después de actualizar",
+  "17242ba1118392cb": "Lo más destacado de la última versión, que se muestra una vez después de cada actualización.",
+  "71a9877e6058b9ac": "novedades",
+  "a8345478860f1306": "notas de la versión",
+  "36982ef92d797e0a": ["Novedades de ", ["version"]],
+  "0894d2387538b51b": "Las versiones anteriores están en la página de versiones.",
+  "44ac77135f7c823e": "Ver todas las versiones",
+  "2236af9573418240": "Las versiones anteriores están en la página de versiones."
 }

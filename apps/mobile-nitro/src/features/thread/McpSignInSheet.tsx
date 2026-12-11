@@ -31,7 +31,7 @@ import { threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { impactHaptic } from "../../ui/uikit.ts";
+import { impactHaptic, presentSheet } from "../../ui/uikit.ts";
 import { RequestError, RequestField } from "./RequestCards.tsx";
 
 interface McpSignInTarget {
@@ -97,7 +97,7 @@ function openMcpSignInSheet(target: SheetTarget) {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     mNow(msg`Sign in to ${{ server: target.target.server }}`),
     "",

@@ -64,6 +64,7 @@ import {
   RequestOutcome,
   RequestTitle,
 } from "./RequestCards.tsx";
+import { presentSheet } from "../../ui/uikit.ts";
 
 /** apps/mobile's LINK_ACCESS_CHOICES: read-only, then the runtime modes. */
 export const LINK_ACCESS_CHOICES: ReadonlyArray<{
@@ -245,7 +246,7 @@ function openLinkRequestSheet(target: SheetTarget) {
     picksMachine(target.item) || target.item.url === undefined
       ? mNow(msg("Link a machine"))
       : mNow(msg`Link ${{ targetName: linkDestination(target.item.url) }}`);
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     title,
     "",

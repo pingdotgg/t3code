@@ -14178,5 +14178,16 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "41c31c6ea26aba37": "Organisieren",
-  "cdba86ce40c29852": "Übergeben"
+  "cdba86ce40c29852": "Übergeben",
+  "3921cceee05d5540": "Neuigkeiten",
+  "9b1d435d5522ac3c": "Neueste Version",
+  "54dbb5cd196c3ccd": "Neuigkeiten konnten nicht geladen werden",
+  "31312970482a9f6a": "Nach Updates anzeigen",
+  "17242ba1118392cb": "Highlights der neuesten Version, einmal nach jedem Update angezeigt.",
+  "71a9877e6058b9ac": "neuigkeiten",
+  "a8345478860f1306": "versionshinweise",
+  "36982ef92d797e0a": ["Neu in ", ["version"]],
+  "0894d2387538b51b": "Ältere Versionen findest du auf der Release-Seite.",
+  "44ac77135f7c823e": "Alle Versionen ansehen",
+  "2236af9573418240": "Ältere Versionen findest du auf der Release-Seite."
 }

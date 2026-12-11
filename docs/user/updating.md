@@ -17,6 +17,10 @@ In the desktop app, change **Settings → About → Update track** to switch con
 - Moving a background service to an older Stable release requires running `t3 update --channel stable --allow-downgrade` on that host.
 - A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
 
+## See what's new
+
+After an update, T3 Code shows a short note and the highlights of the release once, when you are not in the middle of a turn. Reopen it from **Settings → About → What's new** (on mobile, **Latest release**), or turn off **Show after updates** there. Official builds only; an administrator who turns updates off also turns this off.
+
 ## Continue threads after restarts
 
 **Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once T3 Code starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.

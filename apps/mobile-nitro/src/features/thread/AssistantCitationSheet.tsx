@@ -25,7 +25,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, copyText } from "../../ui/uikit.ts";
+import { alert, copyText, presentSheet } from "../../ui/uikit.ts";
 import {
   assistantCitationDraftWithinLimit,
   extractQuotablePassages,
@@ -86,7 +86,7 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
       sheet,
     );
   }
-  uikit().presentSheet(
+  presentSheet(
     sheet,
     title,
     "",
