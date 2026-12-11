@@ -76,6 +76,11 @@
   "d203713c8ff65b1e": "PR",
   "307416b42698c471": "Ärenden",
   "9549028c19657d3b": "Arbetsflöde",
+  "875130258f1dc96e": [
+    "Det gick inte att ladda upp ”",
+    ["name"],
+    "”. Kontrollera anslutningen och försök igen."
+  ],
   "f080d6e3b4b5fd44": ["Ta bort bilagor tills det finns högst ", ["max"], "."],
   "35325225704f953e": "Försök igen eller ta bort den misslyckade bilagan",
   "3b7e9f240a52a34f": "Servern stöder inte bilduppladdning.",
@@ -2390,8 +2395,6 @@
   "7649181bd2173f19": "Automatisk",
   "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
-  "1c1929d5704758d3": "Länkade miljöer",
-  "c7bf5f50c9f01bd4": "Låt agenter på en dator arbeta på dina andra datorer, och deras på den. Aktivera det på varje dator. När det är av startar inget nytt via en länk; pågående uppgifter slutförs.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "6bcab932555ed08c": "Rapporter skickas till T3-teamet. En rapport du ber om visas för dig först i ett kort med en översikt över de senaste omgångarna. Slå på Ta med konversationen där för att lägga till meddelandena från de omgångar rapporten gäller.",
@@ -2455,6 +2458,7 @@
   ],
   "63b1d0d5fac389c6": "Liveaktiviteter är inte tillgängliga",
   "afe11ecd36dac56f": "Kunde inte aktivera uppdateringar av agentaktivitet.",
+  "d54834c9ff78cc32": "Kunde inte stänga av uppdateringar av agentaktivitet.",
   "8550992440d452e9": "Liveuppdateringar från agenter",
   "6d63f6013a39f986": "Pågående agentaktivitet",
   "776b65760a83bf16": "Uppdateringar av liveaktiviteter",
@@ -3136,7 +3140,6 @@
   "a30f97d7f85ecb99": "Selected",
   "de8c535b20542f32": "Glöm",
   "c067130b3f0daf9d": ["Glöm ", ["title"]],
-  "4c038f36c3acf7ca": ["Metod på ", ["environment"]],
   "7fd64dbb5d3ef423": "Molnleverantör",
   "bd9f90b23eb90dc2": "Använd din egen API-nyckel",
   "f524249a7d244eac": "Transkribera på",
@@ -3154,7 +3157,18 @@
     " i Inställningar för att använda röstinmatning."
   ],
   "71ed2e273170fb9a": "Tillåt mikrofonåtkomst",
-  "8826d571202a4a94": "Föredragen ordning",
+  "caba0d2991f8a230": "Avancerat",
+  "9915f362476c5c3d": ["Redo på ", ["environment"]],
+  "44393bcb4395f090": ["Rekommenderas för ", ["language"], " · ", ["size"]],
+  "245c4473a9c5c88f": "Modeller",
+  "bc80ec6e30170e5f": "Transkribering på enheten",
+  "5d91deb6e6c5cb88": "Redo",
+  "b4239818d2052662": "Inte tillgängligt på den här enheten",
+  "e88db7d860006478": "Modeller, molnleverantörer och mikrofoner",
+  "514df1d43762b1f4": "Välj en miljö under Transkribera på för att hantera dess modeller och molnleverantör.",
+  "5e35e364facce359": "Mikrofoner",
+  "19263db00cd9f2e1": "Modeller, molnleverantörer, mikrofoner och uppläsning",
+  "488fc9e2bd5323f0": ["Ladda ned ", ["model"]],
   "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
   "4e85a11ace639888": "Detect connected microphones",
   "9eb02ae37e08e478": [
@@ -3447,6 +3461,7 @@
   "13f7bdd4cffdd47c": "Modellen är inte tillgänglig. Öppna modellinställningarna.",
   "d718fdf33b5ef28a": "Ditt nästa meddelande startar en ny session. Agenten ser inte tidigare meddelanden i tråden.",
   "4fd2650e76e97386": "Transkriberar",
+  "771962ef67527f6f": "Mellanslag för att använda",
   "59d08d0655f9c685": "Den här anslutningen kan inte styra uppgiften. Du kan fortfarande redigera ditt utkast.",
   "0fd616f271df36e3": "öppen",
   "d373676784a91203": "stängd",
@@ -3570,6 +3585,11 @@
   "46537f0d9f731ba8": "Kunde inte öppna inloggningssidan.",
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "08ace06c89b1257e": "Slutför inloggningen",
+  "702686f194689cec": "Fråga inte igen",
+  "688280f8a1e75025": "Stäng av",
+  "6a8ce5846e51d3bd": ["Stäng av ", ["server"], " för agenter i T3 Code"],
+  "2f534072153fe558": "Avstängd",
+  "a10f79215faceff5": [["preview"], ", avstängd"],
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Den här anslutningen kan inte läsa värdens filer. Parkoppla igen med en ny länk för att visa den.",
   "bd07c6957afd1119": "Kunde inte läsa in underagentens arbete.",
@@ -3645,7 +3665,6 @@
   "dbdf2bf688ab29ef": "Stoppa",
   "82da957e7e4f0b27": "Kunde inte stoppa arbetsflödet",
   "00dc6c25d399e444": "Kunde inte stoppa agenten",
-  "db457aeeb32629cc": "Inga agenter i den här omgången.",
   "c0ba1ec68e4e3faf": "Kommando",
   "56a4f42d7088ad75": "Övervakare",
   "51501c6c2d5a471e": "Bakgrundsuppgift",
@@ -7276,6 +7295,7 @@
   "52b4d993806cfd39": ["Den här webbläsaren kan inte avkoda ", ["codec"], "."],
   "76db937530aeb1a3": ["Videoavkodare: ", ["message"]],
   "9689a1f05388dacc": "Den här webbläsaren kan inte spela upp enhetens WebRTC-ström.",
+  "fb333d76045b519b": "Den här enheten är inte längre tillgänglig. Öppna den igen för att fortsätta.",
   "a39d28427152ff07": "Den här Device Hub tillhandahåller inga fasta skärmflöden för Duo.",
   "f87190afbed03e8a": "Enhetsströmmen slutade ta emot video. Återansluter…",
   "734a300760368b8c": ["Den här webbläsaren kan inte avkoda enhetens ", ["codec"], "-ström."],
@@ -8199,7 +8219,6 @@
   "8596c2ed86e11334": "Ogiltigt svar från talströmmen.",
   "f821e2d5a7b9f13b": "Röstanslutningen stängdes. Spela in igen.",
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
-  "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
@@ -10000,6 +10019,7 @@
   "69643c4709fff61e": [["hours"], " h ", ["minutes"], " min ", ["seconds"], " s"],
   "49be54dbb30869ff": [["hours"], " h ", ["seconds"], " s"],
   "a0617ef433010e57": "PR",
+  "c58b93a7d1fc5b54": "Ärende",
   "bbb46141e6b2842e": "ID eller länk",
   "b6696b946a92478c": [["name"], " (installation, när klar)"],
   "28876a1af0f91aaf": [["name"], " (installation)"],
@@ -12019,6 +12039,8 @@
   "0a70d902051d79b2": "Rensa modellsökningen",
   "e72fc91d7b66d8a9": "Inga modeller matchar",
   "855412abbed9880e": "Inga transkriberingsmodeller",
+  "45ec8af7ad5160ba": "Det gick inte att läsa in transkriberingsmodeller",
+  "7ee572efc5170f66": [["environment"], " returnerade inte sin modellista."],
   "bdd86981622f76e5": "Prova ett annat namn eller språk.",
   "53a5d4ef64195bf9": [["environment"], " har inga modeller att lista."],
   "dc16fc958b82f0b8": [
@@ -12102,6 +12124,9 @@
   "5e1c8b8b6c8dc95c": "föredragen mikrofon",
   "344f18b7e0c9de55": "mikrofonordning",
   "854d61dc6458ad00": "bluetooth",
+  "4caa6ffee1092bb4": "läs upp",
+  "546215171deda60b": "text till tal",
+  "2146c98fa97a90de": "talleverantör",
   "dc845cca193227bc": "fästa projekt",
   "4152826c1131416d": "översättning",
   "ecda66e1e997fa4d": "engelska",
@@ -12516,7 +12541,6 @@
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": ["Öppnar en skrivskyddad vy av den här agentens tråd på ", ["label"]],
-  "4c0433f2ec281a32": "Inga agenter i den här omgången.",
   "9f8dd2a1ed8088ef": ["Ändra ordning på ", ["title"]],
   "dc00611d101531f3": "Flytta upp och Flytta ned ändrar ordning inom avsnittet. Andra åtgärder flyttar mellan avsnitt.",
   "667bf02685203ecc": "Stäng ordna trådar",
@@ -12679,6 +12703,8 @@
       }
     ]
   ],
+  "de533f3b7a625f7b": "Modellen är inte tillgänglig",
+  "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
   "eb063890f20c2cbb": "Katalog",
   "a146ee1d9ef69ff7": "Hantera dolda modeller",
   "645c4ef157beeaf7": "Kunde inte uppdatera modeller",
@@ -12686,11 +12712,13 @@
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
   "cd31d4062208981f": "Alla leverantörer",
   "fd0e3dabf28f6c06": "Trådinställningar",
-  "172840d0f1bef435": "Stäng trådinställningar",
+  "92482884b20a2264": "Avbryt trådinställningar",
   "686ff5c5493e3e5b": "Modellfilter",
   "056a7d2d40da10d3": "Endast favoriter",
   "c1899370994a56c8": "Leverantör",
   "3810eda57e4cf9bb": "Visa äldre modeller",
+  "6981a79a41fb2188": "Spara",
+  "58ca2fa0558f5710": "Klar",
   "44e006e05711cd76": "Alternativ",
   "7e1628e78b2e4870": "Alternativ",
   "33b3a991b631fde5": ["Öppna sidochatten ", ["title"]],
@@ -13141,6 +13169,7 @@
   "e530f384a0d19632": "Avbryt diktering",
   "f03e8cc5b9869a42": "Avsluta diktering",
   "27462e1470f4846e": "Förbereder röstinmatning",
+  "af3f008d527296eb": "Stoppa röstinmatning",
   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
   "7b24d6356be51736": "Starta diktering",
   "28e0e9951a3121ab": [["status"], ", dikterar till ", ["destination"]],
@@ -13435,6 +13464,8 @@
   "60886391b6fa0380": "Nyckeln i begäran matchar inte. Avvisa den.",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
+  "af6b4f3907152a1f": "Håll en dators relaterade trådar samlade i trådlistan, med trådar från andra projekt och datorer. Dess agenter kan läsa och ändra grupper. Slå på det för varje dator. Skapa och redigera grupper på webben eller datorn.",
+  "2f50aa20dc2b1bf0": "Trådgrupper",
   "d8869422c5aa73ba": "enkelt sidofält",
   "389e6062b31e2e28": "gruppera per projekt",
   "d9de4536f5f3e2f0": "projektmappar",
@@ -13452,6 +13483,73 @@
   "f505b62311ba6476": "Andra miljöer",
   "3b4b7b3a42fdd919": ["Lossa ", ["title"]],
   "d026e4c5624bd14c": ["Fäst ", ["title"]],
+  "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
+  "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
+  "2c0262f6931c8c4d": ["T3 Code på ", ["host"], " tog inte emot den här enhetens inloggning"],
+  "96b19540d3b0d48b": "T3 Connect avvisade den här enhetens inloggningsbevis",
+  "133b5b6c6db541b9": ["T3 Code på ", ["host"], " avvisade den här enhetens inloggningsbevis"],
+  "99764ff16fb386f2": ["Den här enheten har inte behörighet att komma åt ", ["host"]],
+  "f121312ffb55e385": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Försök igen, eller logga ut från T3 Connect och logga in igen."
+  ],
+  "296de0abdaad2844": [
+    "Den här enhetens session på ",
+    ["host"],
+    " har gått ut. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "055014fc8f5555d6": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Försök igen, eller godkänn den här enheten igen på ",
+    ["host"],
+    "."
+  ],
+  "f74bda2f439dc17e": [
+    "Den här enhetens åtkomst till ",
+    ["host"],
+    " har återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "16c7db717f07a9cc": [
+    "Kontrollera om en omvänd proxy framför ",
+    ["host"],
+    " tar bort Authorization-huvudet, eller parkoppla den här enheten igen med en ny parkopplingslänk från ",
+    ["host"],
+    "."
+  ],
+  "2e7dc4607c528a79": "Försök igen. Om det fortsätter att misslyckas, logga ut från T3 Connect och logga in igen.",
+  "f6b8265f592c9ff9": [
+    "Försök igen. Om det fortsätter att misslyckas, kontrollera eventuella proxys mellan den här enheten och ",
+    ["host"],
+    ", eller parkoppla den här enheten igen."
+  ],
+  "cfce15ec99663778": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Försök igen, eller logga ut från T3 Connect och logga in igen."
+  ],
+  "be9c037310085460": [
+    "Den här enhetens inloggning till ",
+    ["host"],
+    " ger inte den åtkomst som krävs. Parkoppla den igen med en parkopplingslänk från ",
+    ["host"],
+    " som ger de behörigheter som behövs."
+  ],
+  "a424fe10a4cfed9d": [
+    "T3 Code på ",
+    ["host"],
+    " godtog inte den här enhetens inloggning. Försök igen, eller logga ut från T3 Connect och logga in igen."
+  ],
+  "57b997ea239b01eb": "Miljön tog inte emot några autentiseringsuppgifter för den här begäran.",
+  "4e35f20768655e8d": "Miljösessionen har gått ut.",
+  "3db2fe8775c0c11c": "Miljösessionen har återkallats.",
+  "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
+  "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "efe351f7ec99eea8": "Det gick inte att läsa upp det här svaret.",
   "15dd6ee655517763": "Det gick inte att återuppta uppläsningen.",
   "a64fc1719e73c34e": "Läs upp härifrån",
@@ -13747,5 +13845,141 @@
   "56ef974c72b05473": "Ta foto",
   "b3e9819921187846": "Det gick inte att öppna kameran.",
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
-  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar."
+  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
+  "9cbfb8fc9be6b579": ["Bevakar pull requests ", ["references"]],
+  "8aa9ad39cfb09049": "Reläet begränsar uppdateringar av agentaktivitet från den här miljön.",
+  "a00650204a67f954": "Bara en adress som T3 Connect hittat kan parkopplas direkt.",
+  "3706b4712aa54731": "Anslut till den här miljön innan du parkopplar direkt.",
+  "19ec7f443ee94399": "Uppdatera T3 Code i den här miljön för att parkoppla direkt.",
+  "2f27f3ecb9bf8c15": ["Miljön kunde inte utfärda en parkopplingskod: ", ["cause"]],
+  "fdf05ae83a79abfe": "Den här miljön är inte längre sparad.",
+  "515cd49a93147b17": "Den här enheten kunde inte signera parkopplingsbegäran.",
+  "e0714695efb14842": "hittades automatiskt",
+  "ef47854ab3206640": "Parkopplar…",
+  "38d7dab5d4d934bd": "Parkoppla direkt",
+  "4d46008614db6682": "Anslut till den här miljön via T3 Connect innan du parkopplar direkt.",
+  "392aee0f679754d8": "Du loggade ut från T3 Connect under parkopplingen.",
+  "7277ba8fdbec9bf4": "parkopplad direkt",
+  "e5b172ccc7d67441": "Parkopplad direkt",
+  "58e50732a57c3e94": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
+  "5a6ecd53c23f1ef1": [["address"], " · parkopplad direkt"],
+  "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
+  "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
+  "20102b1884591f73": "Inga agenter än",
+  "c3a48b9bbe9004ae": "Visa förbrukad användning",
+  "9fb5b0ab2b41bf4d": "Fyll gränsstaplarna från 0 % till 100 % använt i stället för att tömma den återstående kvoten.",
+  "5b846858b8f65524": [
+    {
+      "t": "Text",
+      "i": 1,
+      "c": [
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "använt"
+  ],
+  "e888395725d21116": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "% använt"
+  ],
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", ", ["used"], " % använt"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    ["timeLeft"],
+    " % av fönstret kvar"
+  ],
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " återställningskredit sparad"],
+        "other": [["credits"], " återställningskrediter sparade"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", ",
+    ["used"],
+    " % använt, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " återställningskredit sparad"],
+        "other": [["credits"], " återställningskrediter sparade"]
+      }
+    ]
+  ],
+  "1eeeba74738311e6": "visa förbrukad användning",
+  "772245fdd12318ab": "användningsstaplar",
+  "71c594e13438765f": "stapelriktning",
+  "24c14f913d529100": "använt",
+  "5850f79d2878dffd": "kvar",
+  "60c30249e2f08911": "kvot",
+  "d3763974939986f2": "procent",
+  "0f31682a17c49180": [["used"], " % använt"],
+  "c7f781342da64658": ["Jämn takt: ", ["elapsed"], " % använt vid det här laget"],
+  "7a394a97cf7b831e": "använt",
+  "e38451cf750023a4": [
+    "Jämn takt: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " % använt vid det här laget"
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " körs"], "other": [["count"], " körs"] }]
+  ],
+  "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
+  "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
+  "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
+  "375a5129f8602c27": [["target"], " är avstängd i den här appen."],
+  "99cddd640ca89e9f": "Slå på den för att länka utan parkopplingskod.",
+  "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
+  "a225a064cdcfc41a": [["target"], " har inte godkänt den här enheten än."],
+  "9a0dec0467a9d35e": ["Kunde inte ansluta till ", ["target"], "."],
+  "308d0f4d21435be5": [["target"], " är inte online i T3 Code."],
+  "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
+  "c582e63ceef6b938": "Kontrollskript (valfritt)",
+  "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
 }

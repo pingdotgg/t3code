@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises Git tag discovery against temporary repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises Git tag discovery against temporary repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

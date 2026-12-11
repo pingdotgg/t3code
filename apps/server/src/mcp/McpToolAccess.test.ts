@@ -181,7 +181,7 @@ export const refusedAtCompileTime = () => {
   new McpToolAccess.Declaration(unchecked); // oxlint-disable-line eslint/no-new -- This type-contract test checks direct construction.
   // @ts-expect-error a handlers layer built outside McpToolAccess
   McpToolAccess.HandlersLayer.make(Layer.empty);
-  // @effect-diagnostics-next-line anyUnknownInErrorContext:off
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- never-called compile-time probe; the registration's inferred error type is irrelevant
   McpHttpServer.toolkitRegistration(
     ProbeToolkit,
     // @ts-expect-error a handlers layer that skipped `McpToolAccess.toLayer`
@@ -433,6 +433,46 @@ it.effect.each([
     Effect.map((outcome) => expect(outcome).toBe(expected)),
     Effect.provide(linkedProbeServer),
   ),
+);
+
+// A full-access caller elsewhere, sending through a link approved for auto.
+it.effect(
+  "a refused thread write names the link's access when it, not the caller, set the limit",
+  () =>
+    Effect.gen(function* () {
+      const autoLink = clientCaller("auto");
+      const scope: McpInvocationContext.McpInvocationScope = {
+        ...autoLink,
+        client: {
+          ...autoLink.client!,
+          linked: true,
+          narrowedTo: { runtimeMode: "full-access", interactionMode: "default" },
+        },
+      };
+      const { content } = yield* McpServer.McpServer.pipe(
+        Effect.flatMap((server) =>
+          server.callTool({
+            name: "writes_threads",
+            arguments: { threadId: fullAccessThreadId },
+          }),
+        ),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+      );
+      const text = content.map((part) => (part.type === "text" ? part.text : "")).join("");
+
+      expect(text).toContain("runtime_mode_escalation_denied");
+      expect(text).not.toContain("this caller's auto/default limit");
+      expect(text).toMatch(/link[^.]*\bauto\b/i);
+    }).pipe(
+      Effect.provide(
+        probeServer(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+          }),
+        ),
+      ),
+    ),
 );
 
 it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Intercepts the spawn electron-updater requires natively.
+// oxlint-disable effecttsgo/node-builtin-import -- Intercepts the spawn electron-updater requires natively.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
