@@ -13,7 +13,11 @@ import {
   PULL_REQUEST_CHECK_LOG_DEFAULT_TAIL_LINES,
   type PullRequestCheckStatus,
 } from "@t3tools/contracts";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  normalizeTerminalOutput,
+  TERMINAL_PALETTES,
+  terminalOutputSpans,
+} from "@t3tools/shared/terminalOutput";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useRef, useState } from "react";
@@ -111,7 +115,12 @@ export function PullRequestCheckLogsScreen({
   const status = checkStatus(currentCheck, m);
   const spans = useMemo(
     () =>
-      logText.length > 0 ? terminalOutputSpans(logText, TERMINAL_PALETTES[themeAppearance]) : [],
+      logText.length > 0
+        ? terminalOutputSpans(
+            normalizeTerminalOutput(logText).text,
+            TERMINAL_PALETTES[themeAppearance],
+          )
+        : [],
     [logText, themeAppearance],
   );
 

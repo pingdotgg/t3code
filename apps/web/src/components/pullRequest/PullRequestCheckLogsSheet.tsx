@@ -11,7 +11,11 @@ import {
   type ScopedThreadRef,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
-import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
+import {
+  normalizeTerminalOutput,
+  TERMINAL_PALETTES,
+  terminalOutputSpans,
+} from "@t3tools/shared/terminalOutput";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, RefreshCwIcon, RotateCwIcon } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
@@ -130,7 +134,9 @@ export function PullRequestCheckLogsSheet({
 
   // Parse after all hooks to preserve the text/theme compiler cache.
   const spans =
-    logText.length > 0 ? terminalOutputSpans(logText, TERMINAL_PALETTES[resolvedTheme]) : [];
+    logText.length > 0
+      ? terminalOutputSpans(normalizeTerminalOutput(logText).text, TERMINAL_PALETTES[resolvedTheme])
+      : [];
   const showRerun =
     !superseded &&
     canRerun &&
