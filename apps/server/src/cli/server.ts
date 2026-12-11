@@ -37,31 +37,19 @@ const runServerCommand = Effect.fnUntraced(function* (
   const { runServer } = yield* Effect.promise(() => import("../server.ts"));
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const {
-    stagehandBrowser: stagehandOverride,
-    experimentalChromePath: chromePathOverride,
-    ...resolvedConfig
-  } = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
-  const { stagehandBrowser, experimentalChromePath } = yield* Effect.gen(function* () {
-    const settings = yield* ServerSettings.readServerSettingsFromDisk;
-    const { lockedPaths } = (yield* ManagedPolicy.ManagedPolicy).settings;
-    const stagehandBrowser = lockedPaths.includes("enableStagehandBrowser")
-      ? settings.enableStagehandBrowser
-      : (stagehandOverride ?? settings.enableStagehandBrowser);
-    const savedPath = stagehandBrowser ? settings.stagehandBrowserExecutablePath : null;
-    const experimentalChromePath = lockedPaths.includes("stagehandBrowserExecutablePath")
-      ? savedPath
-      : (chromePathOverride ?? savedPath);
-    return { stagehandBrowser, experimentalChromePath };
-  }).pipe(
+  const resolvedConfig = yield* resolveServerConfig(flags, logLevel, {
+    ...options,
+    selectAutomaticPort,
+  });
+  const settings = yield* ServerSettings.readServerSettingsFromDisk.pipe(
     Effect.provide(
       ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(resolvedConfig))),
     ),
   );
   const config = {
     ...resolvedConfig,
-    stagehandBrowser,
-    ...(experimentalChromePath === null ? {} : { experimentalChromePath }),
+    stagehandBrowser: settings.enableStagehandBrowser,
+    stagehandBrowserExecutablePath: settings.stagehandBrowserExecutablePath,
   };
   const run = Effect.raceFirst(
     runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
