@@ -1,3 +1,94 @@
+diff --git a/android/src/main/java/expo/modules/ui/ExpoUIModule.kt b/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
+index 48a0fd7c9d3741b600a400373462809aac731b8c..870d1aaec9dcc943f09a10a1de18a0d1c39ebf81 100644
+--- a/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
++++ b/android/src/main/java/expo/modules/ui/ExpoUIModule.kt
+@@ -241,9 +241,10 @@ class ExpoUIModule : Module() {
+       val expand by AsyncFunction()
+       val partialExpand by AsyncFunction()
+       val onDismissRequest by Event<Unit>()
++      val onBackPress by Event<Unit>()
+ 
+       Content { props ->
+-        ModalBottomSheetContent(props, hide, expand, partialExpand) { onDismissRequest(Unit) }
++        ModalBottomSheetContent(props, hide, expand, partialExpand, { onBackPress(Unit) }) { onDismissRequest(Unit) }
+       }
+     }
+ 
+diff --git a/android/src/main/java/expo/modules/ui/ModalBottomSheetView.kt b/android/src/main/java/expo/modules/ui/ModalBottomSheetView.kt
+index 9ca09321e7068ced9a490fdd06dac7a2d8ec3949..6fe30ae59165b82597b2463edf9d9c8a04b44282 100644
+--- a/android/src/main/java/expo/modules/ui/ModalBottomSheetView.kt
++++ b/android/src/main/java/expo/modules/ui/ModalBottomSheetView.kt
+@@ -8,6 +8,8 @@ import android.content.Context
+ import android.graphics.Color
+ import android.view.KeyEvent
+ import android.view.inputmethod.InputMethodManager
++import androidx.activity.ComponentDialog
++import androidx.activity.OnBackPressedCallback
+ import androidx.compose.material3.BottomSheetDefaults
+ import androidx.compose.material3.ExperimentalMaterial3Api
+ import androidx.compose.material3.MaterialTheme
+@@ -18,6 +20,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.SideEffect
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberUpdatedState
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.graphics.Color as ComposeColor
+ import androidx.compose.ui.graphics.luminance
+@@ -49,6 +54,7 @@ data class ModalBottomSheetViewProps(
+   val scrimColor: Color? = null,
+   val showDragHandle: Boolean = true,
+   val sheetGesturesEnabled: Boolean = true,
++  val interceptBackPress: Boolean = false,
+   val properties: ModalBottomSheetPropertiesRecord = ModalBottomSheetPropertiesRecord(),
+   val modifiers: ModifierList = emptyList()
+ ) : ComposeProps
+@@ -94,12 +100,35 @@ private fun ForwardKeyEventsToActivity(activity: Activity?) {
+   }
+ }
+ 
++/**
++ * Lets JS take back presses, for example to leave a submenu inside the sheet. Material3 hides the
++ * sheet before it calls onDismissRequest, so that callback is too late. A callback added to the
++ * sheet's dialog after Material3's own runs first, for both the back key and the back gesture.
++ */
++@Composable
++private fun InterceptBackPress(enabled: Boolean, onBackPress: () -> Unit) {
++  val dialog = (LocalView.current.parent as? DialogWindowProvider)?.window?.callback as? ComponentDialog
++    ?: return
++  val latest = rememberUpdatedState(onBackPress)
++  val callback = remember {
++    object : OnBackPressedCallback(enabled) {
++      override fun handleOnBackPressed() = latest.value()
++    }
++  }
++  SideEffect { callback.isEnabled = enabled }
++  DisposableEffect(dialog) {
++    dialog.onBackPressedDispatcher.addCallback(callback)
++    onDispose { callback.remove() }
++  }
++}
++
+ @Composable
+ fun FunctionalComposableScope.ModalBottomSheetContent(
+   props: ModalBottomSheetViewProps,
+   hide: AsyncFunctionHandle<Unit>,
+   expand: AsyncFunctionHandle<Unit>,
+   partialExpand: AsyncFunctionHandle<Unit>,
++  onBackPress: () -> Unit,
+   onDismissRequest: () -> Unit
+ ) {
+   val sheetState = rememberModalBottomSheetState(props.skipPartiallyExpanded)
+@@ -177,6 +206,7 @@ fun FunctionalComposableScope.ModalBottomSheetContent(
+     modifier = ModifierRegistry.applyModifiers(props.modifiers, appContext, composableScope, globalEventDispatcher)
+   ) {
+     ForwardKeyEventsToActivity(appContext.currentActivity)
++    InterceptBackPress(props.interceptBackPress, onBackPress)
+     Children(UIComposableScope(), filter = { !isSlotView(it) })
+   }
+ 
 diff --git a/android/src/main/java/expo/modules/ui/RNHostView.kt b/android/src/main/java/expo/modules/ui/RNHostView.kt
 index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80eb914ba80 100644
 --- a/android/src/main/java/expo/modules/ui/RNHostView.kt
@@ -23,3 +114,23 @@ index d1fe94a23ebcbbde6ed629bb7e566d0b6a0f6714..39408ccc4c1f726dde655b17987ac80e
    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
    override fun stopNestedScroll() = childHelper.stopNestedScroll()
+diff --git a/build/jetpack-compose/ModalBottomSheet/index.d.ts b/build/jetpack-compose/ModalBottomSheet/index.d.ts
+index 6d3806c8213034310a304287da1e609453d30243..c4f0887456a2d65ee98d1564415f9bf1f1e92d40 100644
+--- a/build/jetpack-compose/ModalBottomSheet/index.d.ts
++++ b/build/jetpack-compose/ModalBottomSheet/index.d.ts
+@@ -78,6 +78,15 @@ export interface ModalBottomSheetProps {
+      * @default true
+      */
+     sheetGesturesEnabled?: boolean;
++    /**
++     * Sends back presses to `onBackPress` instead of dismissing the sheet.
++     * @default false
++     */
++    interceptBackPress?: boolean;
++    /**
++     * Called for a back press while `interceptBackPress` is true.
++     */
++    onBackPress?: () => void;
+     /**
+      * Properties for the modal window behavior.
+      */
