@@ -785,14 +785,17 @@ describe("thread action permissions", () => {
     ).toEqual(["/worktrees/thread"]);
   });
 
-  it("offers the worktree when only a sibling folder or another environment holds a project", async () => {
+  it("keeps a bulk-approved worktree that a thread joins while an earlier one is removed", async () => {
     seedWorktreeThread();
-    addRootThread("sibling", "/worktrees/thread-2");
-    state.projects.push(
-      { environmentId: secondary, workspaceRoot: "/worktrees" },
-      { environmentId: secondary, workspaceRoot: "/worktrees/thread-2" },
-      { environmentId: primary, workspaceRoot: "/worktrees/thread" },
-    );
-    await expectWorktreeDelete("removed");
+    const otherRef = addRootThread("other", "/worktrees/other");
+    state.afterRequest = (action) => {
+      if (action === "removeWorktree") addRootThread("newcomer", "/worktrees/other");
+    };
+    await useThreadActions().confirmThreadDeletion([target, otherRef], () => "Delete?");
+    expect(
+      state.requests.flatMap(({ action, input }) =>
+        action === "removeWorktree" ? [(input as { path?: string }).path] : [],
+      ),
+    ).toEqual(["/worktrees/thread"]);
   });
 });

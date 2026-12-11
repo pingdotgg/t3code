@@ -1267,15 +1267,14 @@ export function useThreadActions() {
       },
     });
     if (!choice.checked || deletion.deletedThreadKeys.size === 0) return deletion;
-    const unused = await Promise.all(
-      worktrees.map((worktree) => approvedWorktreeUnused(worktree, removedKeys)),
-    );
     // Git locks the repository while it removes a worktree, so these go one at a time,
     // deepest paths first so removing an outer worktree never breaks removing a nested one.
+    // Each is rechecked just before its removal, as a thread may join it while earlier ones go.
     const refreshes = new Map<string, WorktreeCandidate>();
-    for (const worktree of worktrees
-      .filter((_, index) => unused[index])
-      .toSorted((a, b) => b.worktreePath.length - a.worktreePath.length)) {
+    for (const worktree of worktrees.toSorted(
+      (a, b) => b.worktreePath.length - a.worktreePath.length,
+    )) {
+      if (!(await approvedWorktreeUnused(worktree, removedKeys))) continue;
       if (await removeApprovedWorktree(worktree)) {
         refreshes.set(`${worktree.environmentId}\0${worktree.cwd}`, worktree);
       }
