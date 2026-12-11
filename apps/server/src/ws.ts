@@ -4219,7 +4219,7 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.vcsPull]: (input) =>
-          gitWorkflow.pullCurrentBranch(input.cwd).pipe(
+          gitWorkflow.pullCurrentBranch(input.cwd, input.expectedBranch).pipe(
             Effect.matchCauseEffect({
               onFailure: (cause) => Effect.failCause(cause),
               onSuccess: (result) =>

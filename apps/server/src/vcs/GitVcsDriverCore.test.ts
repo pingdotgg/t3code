@@ -1280,6 +1280,23 @@ describe("pullCurrentBranch", () => {
     ).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("a confirmed pull cannot follow a switch to a same-tip branch", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const before = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["switch", "-c", "other"]);
+      yield* git(cwd, ["branch", `--set-upstream-to=origin/${initialBranch}`]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd, initialBranch));
+      assert.include(error.detail, "no longer checked out");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
+      yield* driver.pullCurrentBranch(cwd, "other");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), before);
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
@@ -5594,8 +5611,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.deepEqual(status.workingTree.files, [
           { path: "café notes.md", insertions: 1, deletions: 0 },
-          { path: "src/new.ts", insertions: 1, deletions: 0 },
-          { path: "src/old.ts", insertions: 0, deletions: 0 },
+          { path: "src/new.ts", insertions: 1, deletions: 0, staging: "mixed" },
+          { path: "src/old.ts", insertions: 0, deletions: 0, staging: "staged" },
         ]);
         yield* driver.commit(cwd, "Commit selection", "", {
           stage: { filePaths: status.workingTree.files.map((file) => file.path) },

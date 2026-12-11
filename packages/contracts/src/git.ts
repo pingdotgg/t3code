@@ -131,6 +131,7 @@ export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
 export const VcsPullInput = Schema.Struct({
   cwd: NonBlankString,
+  expectedBranch: Schema.optionalKey(GitRefName),
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
 
@@ -143,17 +144,22 @@ export const GitGetCommitFilesInput = Schema.Struct({
   includePatch: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("staged")])),
 });
 export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
-export const GitCommitFiles = Schema.Array(
-  Schema.Struct({
-    path: GitFilePath,
-    version: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
-    /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
-    replacesStaged: Schema.optionalKey(Schema.Boolean),
-  }),
-);
+const GitCommitFile = Schema.Struct({
+  path: GitFilePath,
+  version: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
+  replacesStaged: Schema.optionalKey(Schema.Boolean),
+});
+export const GitCommitFiles = Schema.Array(GitCommitFile);
 export type GitCommitFiles = typeof GitCommitFiles.Type;
 export const GitGetCommitFilesResult = Schema.Struct({
-  files: GitCommitFiles,
+  files: Schema.Array(
+    Schema.Struct({
+      ...GitCommitFile.fields,
+      insertions: Schema.optionalKey(NonNegativeInt),
+      deletions: Schema.optionalKey(NonNegativeInt),
+    }),
+  ),
   patch: Schema.optionalKey(Schema.String),
   truncated: Schema.optionalKey(Schema.Boolean),
 });
@@ -285,6 +291,8 @@ const VcsStatusLocalShape = {
         deletions: NonNegativeInt,
         /** There is a staged patch but no net working-tree patch for this path. */
         indexOnly: Schema.optionalKey(Schema.Boolean),
+        /** Whether this staged path also has unstaged edits on disk. */
+        staging: Schema.optionalKey(Schema.Literals(["staged", "mixed"])),
       }),
     ),
     filesOmitted: Schema.optional(Schema.Boolean),

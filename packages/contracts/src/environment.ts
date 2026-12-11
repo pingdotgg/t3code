@@ -175,6 +175,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Checks expectedToolOverrides before replacing a thread's tool settings. */
   threadToolOverridePreconditions: Schema.optionalKey(Schema.Boolean),
   commitFileVersions: Schema.optionalKey(Schema.Boolean),
+  branchGuardedPull: Schema.optionalKey(Schema.Boolean),
   directoryWatch: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),

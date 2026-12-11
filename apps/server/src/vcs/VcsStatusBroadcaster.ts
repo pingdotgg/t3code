@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Filter filenames before queuing or statting unrelated entries.
+import * as NodeFS from "node:fs";
 
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -13,6 +15,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -32,6 +36,7 @@ import type {
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { isNetworkPath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -314,7 +319,17 @@ function workingTreeFilesDigest(
   files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
 ): string {
   return NodeCrypto.createHash("sha256")
-    .update(JSON.stringify(files.map((file) => [file.path, file.insertions, file.deletions])))
+    .update(
+      JSON.stringify(
+        files.map((file) => [
+          file.path,
+          file.insertions,
+          file.deletions,
+          file.indexOnly,
+          file.staging,
+        ]),
+      ),
+    )
     .digest("hex")
     .slice(0, 32);
 }
@@ -391,7 +406,8 @@ export const make = Effect.gen(function* () {
   const broadcasterScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
   );
-  const detailedSubscribers = new Map<string, number>();
+  type Tree = VcsStatusLocalResult["workingTree"];
+  const detailedSubscribers = new Map<string, Queue.Queue<Tree>>();
   const branches = new Map<
     string,
     {
@@ -546,6 +562,8 @@ export const make = Effect.gen(function* () {
           retainCachedStatus(cache, cwd, { local: nextLocal, remote }),
         ] as const;
       });
+      const updates = detailedSubscribers.get(cwd);
+      if (updates) Queue.offerUnsafe(updates, local.workingTree);
       yield* publishBranch(cwd, local, observation);
       if (options?.publish && remoteCleared) {
         yield* publishChange(cwd, { _tag: "remoteUpdated", remote: null });
@@ -1495,23 +1513,92 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // A shell can restore a staged path on disk without writing HEAD or the index. Editors also
+  // replace files by rename, so share one nonrecursive parent watch across the paths in each folder.
+  const watchStagedPaths = (root: string, paths: readonly string[]) =>
+    Stream.callback<void>(
+      (events) =>
+        Effect.gen(function* () {
+          const folders = new Map<string, Set<string>>();
+          for (const name of paths) {
+            const folder = path.dirname(path.join(root, name));
+            const relative = path.relative(root, folder);
+            if (
+              path.isAbsolute(relative) ||
+              relative.split(path.sep).some((part) => part === ".." || part === ".git")
+            )
+              continue;
+            const entries = folders.get(folder) ?? new Set<string>();
+            entries.add(path.basename(name));
+            folders.set(folder, entries);
+          }
+          yield* Effect.forEach(
+            folders,
+            ([folder, entries]) =>
+              Effect.gen(function* () {
+                if ((yield* fs.realPath(folder)) !== folder) return;
+                yield* Effect.acquireRelease(
+                  Effect.try({
+                    try: () => {
+                      const watcher = NodeFS.watch(folder, (_, entry) => {
+                        if (entry === null || entries.has(entry))
+                          Queue.offerUnsafe(events, undefined);
+                      });
+                      watcher.on("error", () => watcher.close());
+                      return watcher;
+                    },
+                    catch: () => "WatchUnavailable" as const,
+                  }),
+                  (watcher) => Effect.sync(() => watcher.close()),
+                );
+              }).pipe(Effect.ignore),
+            { concurrency: 8, discard: true },
+          );
+          // A file could have changed between the status read and opening the watches.
+          Queue.offerUnsafe(events, undefined);
+        }),
+      { bufferSize: 1, strategy: "sliding" },
+    );
+
+  const detailedStatus = yield* RcMap.make({
+    lookup: Effect.fnUntraced(function* (cwd: string) {
+      const updates = yield* Queue.sliding<Tree>(1);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => detailedSubscribers.set(cwd, updates)),
+        () =>
+          Effect.sync(() => detailedSubscribers.delete(cwd)).pipe(
+            Effect.andThen(trimCachedStatuses),
+          ),
+      );
+      yield* Stream.fromQueue(updates).pipe(
+        Stream.map((tree) => ({
+          root: tree.rootPath ?? cwd,
+          paths: tree.stagedDigest
+            ? tree.files.filter((file) => file.indexOnly || file.staging).map((file) => file.path)
+            : [],
+        })),
+        Stream.changesWith(
+          (a, b) =>
+            a.root === b.root &&
+            a.paths.length === b.paths.length &&
+            a.paths.every((p, i) => p === b.paths[i]),
+        ),
+        Stream.switchMap(({ root, paths }) =>
+          paths.length && !isNetworkPath(root) ? watchStagedPaths(root, paths) : Stream.empty,
+        ),
+        Stream.debounce("100 millis"),
+        Stream.runForEach(() => refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }))),
+        Effect.forkScoped,
+      );
+      return yield* Ref.make(true);
+    }),
+  });
+
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        const firstSubscriber = yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const previous = detailedSubscribers.get(cwd) ?? 0;
-            detailedSubscribers.set(cwd, previous + 1);
-            return previous === 0;
-          }),
-          () =>
-            Effect.sync(() => {
-              const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining === 0) detailedSubscribers.delete(cwd);
-              else detailedSubscribers.set(cwd, remaining);
-            }).pipe(Effect.andThen(trimCachedStatuses)),
-        );
+        const firstSubscriber = yield* Ref.getAndSet(yield* RcMap.get(detailedStatus, cwd), false);
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
         const subscription = yield* PubSub.subscribe(changesPubSub);
         // Watch before reading so a checkout in between still publishes.

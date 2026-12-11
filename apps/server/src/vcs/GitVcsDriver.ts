@@ -16,6 +16,7 @@ import { ChildProcessSpawner } from "effect/process";
 import {
   GitCommandError,
   type GitCommitFiles,
+  type GitGetCommitFilesResult,
   type GitGetCommitFilesInput,
   type GitRunStackedActionInput,
   VcsCheckpointStorageError,
@@ -132,7 +133,7 @@ export interface GitRemoteStatusDetails {
 }
 
 export interface GitPreparedCommitContext {
-  readonly files?: GitCommitFiles;
+  readonly files?: GitGetCommitFilesResult["files"];
   readonly truncated?: boolean;
   stagedSummary: string;
   stagedPatch: string;
@@ -557,7 +558,10 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: (
+      cwd: string,
+      expectedBranch?: string,
+    ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

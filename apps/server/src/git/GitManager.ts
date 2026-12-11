@@ -4943,7 +4943,12 @@ export const make = Effect.gen(function* () {
           pr,
         });
         const toast = indexSyncFailed
-          ? { ...completionToast, description: COMMIT_INDEX_SYNC_FAILED_DESCRIPTION }
+          ? {
+              ...completionToast,
+              description: selection.stagedOnly
+                ? "Check the staged changes before committing again. A hook or another Git command may have changed the selected files."
+                : COMMIT_INDEX_SYNC_FAILED_DESCRIPTION,
+            }
           : completionToast;
 
         const result = {
