@@ -43,6 +43,7 @@ import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
+  asKnownContextRecord,
   isResponseContextRecord,
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
@@ -97,6 +98,7 @@ export interface QueuedMessageStashMove {
  */
 export function useComposerStash(input: {
   readonly environmentId: EnvironmentId;
+  readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly readAttachmentDraft: () => Pick<ComposerThreadDraftState, "images" | "files">;
@@ -137,6 +139,7 @@ export function useComposerStash(input: {
 }) {
   const {
     environmentId,
+    linkedEnvironments,
     composerDraftTarget,
     promptRef,
     readAttachmentDraft,
@@ -238,6 +241,24 @@ export function useComposerStash(input: {
         type: "error",
         title: m(msg("Stashed files belong to another environment")),
         description: m(msg("Restore this prompt in the environment that received its files.")),
+      });
+      return;
+    }
+    // Restoring drops a thread this machine cannot read, so keep the entry for one that can.
+    if (
+      menuEntry.records?.some((candidate) => {
+        const record = asKnownContextRecord(candidate);
+        return (
+          record?.kind === "thread" &&
+          record.environmentId !== environmentId &&
+          !linkedEnvironments.has(record.environmentId)
+        );
+      })
+    ) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("Stashed thread mentions belong to another environment")),
+        description: m(msg("Restore this prompt in an environment that can read those threads.")),
       });
       return;
     }

@@ -221,6 +221,13 @@ const decodeInvokeRecord = safely((payload): InvokeRecord | undefined => {
   };
 });
 
+/** Whether a protobuf `PLANNER_RESPONSE` step payload contains tool calls; `undefined` if unreadable. */
+export const antigravityPlannerStepHasToolCalls = safely((payload): boolean | undefined => {
+  const planner = message(payload, STEP_PLANNER_RESPONSE);
+  if (planner === undefined) return undefined;
+  return messages(planner, PLANNER_TOOL_CALLS).length > 0;
+});
+
 const plannerInvokeCallIds = safely((payload): ReadonlyArray<string> => {
   const planner = message(payload, STEP_PLANNER_RESPONSE);
   if (planner === undefined) return [];
@@ -1197,6 +1204,7 @@ const decodeChildMessage = Schema.decodeUnknownOption(
     Schema.Struct({
       sender: Schema.String,
       timestamp: Schema.optional(Schema.String),
+      priority: Schema.optional(Schema.String),
       content: Schema.optional(Schema.String),
       sourceMetadata: Schema.optional(
         Schema.Struct({
@@ -1333,9 +1341,27 @@ const messageTime = (message: ChildMessage, missing: number) => {
   return Number.isNaN(time) ? missing : time;
 };
 
-/** Latest report per child in the parent's inbox; an undated report counts as the latest. */
-async function readLastReportTimes(profileRoot: string, rootSessionId: string) {
+// agy writes one of these to the parent when a server restart or the user's Stop ends every
+// subagent and background task. It leaves the stopped children's records ALIVE.
+const STOP_NOTICE_REASONS = [
+  "stopped due to server restart",
+  "stopped due to user force cancellation",
+] as const;
+
+// A child's idle report quotes its last response, so only a notice that names no child counts.
+const isStopNotice = (message: ChildMessage) =>
+  message.sender === "system" &&
+  message.sourceMetadata?.conversationId === undefined &&
+  (message.content ?? "").startsWith("[Notice]") &&
+  STOP_NOTICE_REASONS.some((reason) => message.content?.includes(reason));
+
+/**
+ * Latest report per child in the parent's inbox (an undated report counts as the latest), and
+ * when agy last told the parent that it stopped all of its subagents.
+ */
+async function readParentInbox(profileRoot: string, rootSessionId: string) {
   const reported = new Map<string | undefined, number>();
+  let stoppedAt: number | undefined;
   await forEachInboxMessage(profileRoot, rootSessionId, (message) => {
     // A child that ends its turn without send_message is reported by the runtime's
     // "has gone idle" notice, which names the child only in its metadata.
@@ -1343,9 +1369,13 @@ async function readLastReportTimes(profileRoot: string, rootSessionId: string) {
       message.sender === "system" ? message.sourceMetadata?.conversationId : message.sender;
     const time = messageTime(message, Number.POSITIVE_INFINITY);
     reported.set(childId, Math.max(reported.get(childId) ?? Number.NEGATIVE_INFINITY, time));
+    const noticeAt = isStopNotice(message) ? messageTime(message, Number.NaN) : Number.NaN;
+    if (!Number.isNaN(noticeAt)) stoppedAt = Math.max(stoppedAt ?? noticeAt, noticeAt);
   });
-  return reported;
+  return { reported, stoppedAt };
 }
+
+type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
 
 /** A reported child is at work again once the parent writes to it (e.g. `send_message`) after its report. */
 function instructedSinceReport(
@@ -1549,6 +1579,67 @@ function isWakingSystemStep(step: TranscriptStep | undefined): step is Transcrip
   );
 }
 
+async function scanUnreadWakingInbox(
+  profileRoot: string,
+  sessionId: string,
+  options?: {
+    readonly ignoredMessageIds?: ReadonlySet<string> | undefined;
+    readonly stopOnFirst?: boolean | undefined;
+  },
+): Promise<{ readonly unread: ReadonlySet<string>; readonly complete: boolean }> {
+  const unread = new Set<string>();
+  const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  if (inbox === undefined) return { unread, complete: true };
+  const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
+  if (entries === undefined) return { unread, complete: false };
+  const messageNames = entries.filter((name) => name.endsWith(".json") && name !== "read.json");
+  if (messageNames.length === 0) return { unread, complete: true };
+  if (messageNames.length > MAX_INBOX_DIRECTORY_FILES) return { unread, complete: false };
+  let readReceipts: Readonly<Record<string, boolean>> = {};
+  if (entries.includes("read.json")) {
+    const rawReceipts = await readManagedChildFile(inbox.path, "read.json");
+    if (rawReceipts === undefined) return { unread, complete: false };
+    const decodedReceipts = decodeReadReceipts(rawReceipts);
+    if (Option.isNone(decodedReceipts)) return { unread, complete: false };
+    readReceipts = decodedReceipts.value;
+  }
+  const unreadNames = messageNames.filter((name) => {
+    const fileId = name.slice(0, -5);
+    return readReceipts[fileId] !== true && !options?.ignoredMessageIds?.has(fileId);
+  });
+  if (unreadNames.length === 0) return { unread, complete: true };
+  if (unreadNames.length > MAX_MESSAGE_FILES) return { unread, complete: false };
+  let complete = true;
+  for (const name of unreadNames) {
+    const fileId = name.slice(0, -5);
+    const raw = await readManagedChildFile(inbox.path, name);
+    const decoded = raw === undefined ? Option.none() : decodeInboxPriorityMessage(raw);
+    if (Option.isNone(decoded)) {
+      complete = false;
+      continue;
+    }
+    if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
+    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) {
+      unread.add(fileId);
+      if (options?.stopOnFirst) return { unread, complete };
+    }
+  }
+  return { unread, complete };
+}
+
+/** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
+async function readUnreadWakingInboxMessage(
+  profileRoot: string,
+  sessionId: string,
+): Promise<boolean | undefined> {
+  const { unread, complete } = await scanUnreadWakingInbox(profileRoot, sessionId, {
+    stopOnFirst: true,
+  });
+  if (unread.size > 0) return true;
+  return complete ? false : undefined;
+}
+
 async function readUnreadWakingInboxIds(
   profileRoot: string,
   sessionId: string,
@@ -1557,40 +1648,7 @@ async function readUnreadWakingInboxIds(
     readonly stopOnFirst?: boolean | undefined;
   },
 ): Promise<ReadonlySet<string>> {
-  const unread = new Set<string>();
-  const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
-  if (inbox === undefined) return unread;
-  const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
-  if (entries === undefined) return unread;
-  const messageNames = entries.filter((name) => name.endsWith(".json") && name !== "read.json");
-  if (messageNames.length === 0 || messageNames.length > MAX_INBOX_DIRECTORY_FILES) return unread;
-  let readReceipts: Readonly<Record<string, boolean>> = {};
-  if (entries.includes("read.json")) {
-    const rawReceipts = await readManagedChildFile(inbox.path, "read.json");
-    if (rawReceipts === undefined) return unread;
-    const decodedReceipts = decodeReadReceipts(rawReceipts);
-    if (Option.isNone(decodedReceipts)) return unread;
-    readReceipts = decodedReceipts.value;
-  }
-  const unreadNames = messageNames.filter((name) => {
-    const fileId = name.slice(0, -5);
-    return readReceipts[fileId] !== true && !options?.ignoredMessageIds?.has(fileId);
-  });
-  if (unreadNames.length === 0 || unreadNames.length > MAX_MESSAGE_FILES) return unread;
-  for (const name of unreadNames) {
-    const fileId = name.slice(0, -5);
-    const raw = await readManagedChildFile(inbox.path, name);
-    if (raw === undefined) continue;
-    const decoded = decodeInboxPriorityMessage(raw);
-    if (Option.isNone(decoded)) continue;
-    if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
-    if (decoded.value.priority === HIGH_PRIORITY_MESSAGE) {
-      unread.add(fileId);
-      if (options?.stopOnFirst) return unread;
-    }
-  }
-  return unread;
+  return (await scanUnreadWakingInbox(profileRoot, sessionId, options)).unread;
 }
 
 async function readLastTranscriptLine(
@@ -1632,6 +1690,43 @@ async function readLastTranscriptLine(
   } finally {
     await handle.close();
   }
+}
+
+/**
+ * agy keeps a stopped child ALIVE and resumes it only on a waking message, whatever its last step.
+ * So a child is stopped when its newest step predates the stop notice and nothing woke it since.
+ * `created_at` has whole seconds: a step in the notice's second, or an unreadable record, stays at work.
+ */
+async function stoppedByNotice(
+  profileRoot: string,
+  childId: string,
+  childInbox: ReadonlyArray<ChildMessage>,
+  stoppedAt: number | undefined,
+): Promise<boolean> {
+  if (stoppedAt === undefined) return false;
+  const stoppedSecond = Math.floor(stoppedAt / 1000) * 1000;
+  // A low-priority notice (e.g. its killed task's report) arrives after the stop without waking it.
+  const wokenSince = childInbox.some(
+    (message) =>
+      message.priority !== LOW_PRIORITY_MESSAGE &&
+      messageTime(message, Number.POSITIVE_INFINITY) >= stoppedSecond,
+  );
+  if (wokenSince) return false;
+  const lastStep = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
+  if (lastStep === undefined || stepAt === undefined) return false;
+  if (DateTime.toEpochMillis(stepAt) >= stoppedSecond) return false;
+  const unreadWake = await readUnreadWakingInboxMessage(profileRoot, childId).catch(
+    () => undefined,
+  );
+  if (unreadWake !== false) return false;
+  // A wake dequeued between the two reads leaves no unread message but appends a step.
+  const stepAfterInbox = await readLastTranscriptLine(profileRoot, childId).catch(() => undefined);
+  return (
+    stepAfterInbox?.step_index === lastStep.step_index &&
+    stepAfterInbox.type === lastStep.type &&
+    stepAfterInbox.status === lastStep.status
+  );
 }
 
 /**
@@ -1811,17 +1906,17 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
       for (const convId of detachedChildIds ?? []) {
         childIds.add(convId);
       }
-      let reported: ReadonlyMap<string | undefined, number> | null | undefined;
-      const getReported = async (): Promise<ReadonlyMap<string | undefined, number> | null> => {
-        if (reported === undefined) {
+      let parent: ParentInbox | null | undefined;
+      const getParent = async (): Promise<ParentInbox | null> => {
+        if (parent === undefined) {
           try {
-            reported = await readLastReportTimes(profileRoot, input.rootSessionId);
+            parent = await readParentInbox(profileRoot, input.rootSessionId);
           } catch {
             // Fail closed for classic children without discarding confirmed roster matches.
-            reported = null;
+            parent = null;
           }
         }
-        return reported;
+        return parent;
       };
       const taskIdsByChildSessionId = new Map<string, Array<string>>();
       if (input.childSessionIds !== undefined) {
@@ -1848,15 +1943,25 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         // Swarm workers report board notices into the coordinator inbox while still active;
         // live roster state in members.json takes precedence over historical inbox entries.
         if (swarmMember === undefined) {
-          const reportedAt = await getReported();
-          if (reportedAt === null) continue;
-          if (reportedAt.has(childId)) {
+          const parentInbox = await getParent();
+          if (parentInbox === null) continue;
+          const { reported, stoppedAt } = parentInbox;
+          if (reported.has(childId)) {
             try {
               childMessages = await readInbox(profileRoot, childId);
             } catch {
               continue;
             }
-            if (!instructedSinceReport(reportedAt, childId, childMessages, input.rootSessionId)) {
+            if (!instructedSinceReport(reported, childId, childMessages, input.rootSessionId)) {
+              continue;
+            }
+          }
+          if (stoppedAt !== undefined) {
+            childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
+            if (
+              childMessages !== undefined &&
+              (await stoppedByNotice(profileRoot, childId, childMessages, stoppedAt))
+            ) {
               continue;
             }
           }
@@ -1915,14 +2020,17 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
     if (profileRoot === undefined) return children;
     const childIds = await listDetachedChildIds(profileRoot, input.rootSessionId);
     if (childIds === undefined || childIds.length === 0) return children;
-    let reported: ReadonlyMap<string | undefined, number> | undefined;
+    let parent: ParentInbox | undefined;
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
-      reported ??= await readLastReportTimes(profileRoot, input.rootSessionId);
+      parent ??= await readParentInbox(profileRoot, input.rootSessionId);
       const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
       if (childInbox === undefined) continue;
-      if (!instructedSinceReport(reported, childId, childInbox, input.rootSessionId)) continue;
+      if (!instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId)) {
+        continue;
+      }
+      if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;
       const launchMessage = childInbox.find(
         (message) => detachedLaunchCall(message, input.rootSessionId)?.name === "invoke_subagent",
       );
