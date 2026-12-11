@@ -111,6 +111,11 @@ const LIST_ITEM_SCOPE = new Set(
   ),
 );
 
+// What a new ruby base or annotation container, or else a new reading or bracket, closes.
+const RUBY_PARTS = new Set(["rb", "rp", "rt", "rtc"]);
+const RUBY_READINGS = new Set(["rb", "rp", "rt"]);
+const isRuby = (node: Root | Element) => node.type === "element" && node.tagName === "ruby";
+
 // Where implicit cell and row closing stops, so a table inside a cell keeps its own.
 const TABLE_SCOPE = new Set(["table", "tbody", "thead", "tfoot", "tr"]);
 const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"]);
@@ -275,6 +280,11 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         if (TABLE_SECTIONS.has(openTag)) stack.length = index;
         if (TABLE_SECTIONS.has(openTag) || openTag === "table") break;
       }
+    }
+    // A ruby base, reading or bracket ends the open one inside its ruby, as an HTML parser does.
+    if (!inSvg && RUBY_PARTS.has(tagName) && stack.some(isRuby)) {
+      const parts = tagName === "rb" || tagName === "rtc" ? RUBY_PARTS : RUBY_READINGS;
+      while (parts.has((stack.at(-1) as Element).tagName)) stack.pop();
     }
     if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
       const paragraph = openParagraph(stack);
