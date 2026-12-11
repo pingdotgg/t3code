@@ -343,25 +343,21 @@ describe("attachment max edge", () => {
     },
   );
 
-  it.each([false, true])(
-    "attaches a small PNG only if it decodes: %s",
-    async (decodes) => {
-      const { decode } = stubDecoder({ width: 800, height: 600 });
-      if (!decodes)
-        decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
-      const original = new File([new Uint8Array(pngHeader(800, 600))], "shot.png", {
-        type: "image/png",
-      });
+  it.each([false, true])("attaches a small PNG only if it decodes: %s", async (decodes) => {
+    const { decode } = stubDecoder({ width: 800, height: 600 });
+    if (!decodes) decode.mockRejectedValueOnce(new Error("The source image could not be decoded."));
+    const original = new File([new Uint8Array(pngHeader(800, 600))], "shot.png", {
+      type: "image/png",
+    });
 
-      const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
 
-      expect(result).toEqual(
-        decodes
-          ? { ok: true, file: original, recompressed: false }
-          : { ok: false, reason: "unreadable" },
-      );
-    },
-  );
+    expect(result).toEqual(
+      decodes
+        ? { ok: true, file: original, recompressed: false }
+        : { ok: false, reason: "unreadable" },
+    );
+  });
 });
 
 describe("snapshot coordinates after compression", () => {
