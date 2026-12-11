@@ -89,6 +89,9 @@ const decodePnpmModulesManifest = Schema.decodeUnknownEffect(
     virtualStoreDir: Schema.optional(Schema.String),
   }),
 );
+const decodeGitCommitSha = Schema.decodeUnknownOption(
+  Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i)),
+);
 
 class PnpmModulesManifestParseError extends Schema.TaggedError<PnpmModulesManifestParseError>()(
   "PnpmModulesManifestParseError",
@@ -355,12 +358,12 @@ const make = Effect.gen(function* () {
     mergeCommitSha: string | undefined,
     defaultCommitSha: string,
   ) {
-    if (mergeCommitSha === undefined || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(mergeCommitSha))
-      return false;
+    const commitSha = decodeGitCommitSha(mergeCommitSha);
+    if (Option.isNone(commitSha)) return false;
     const ancestry = yield* git.execute({
       operation: "StorageCleanup.mergeCommitOnDefault",
       cwd,
-      args: ["merge-base", "--is-ancestor", mergeCommitSha, defaultCommitSha],
+      args: ["merge-base", "--is-ancestor", commitSha.value, defaultCommitSha],
       allowNonZeroExit: true,
     });
     return ancestry.exitCode === 0;
