@@ -23862,5 +23862,8 @@
   "d9c113009355e02f": "Move to new sandbox",
   "d2c769def099a596": "Choose sandbox profile",
   "2d1a29d4b46f4576": "Add project…",
-  "3c5ace0dc3d6b24a": "Continue on another machine…"
+  "3c5ace0dc3d6b24a": "Continue on another machine…",
+  "48991bc51e471953": "Pega la URL de redirección",
+  "a52ac8ccc8ecce75": "No se pudo completar el inicio de sesión automáticamente. Abre el enlace y pega aquí la URL de redirección.",
+  "a7aa7cc8ea64b579": "No se pudo completar el inicio de sesión automáticamente. Pega la URL de redirección abajo."
 }

@@ -7,11 +7,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
+import { ChildProcessSpawner } from "effect/process";
 
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
@@ -21,6 +24,7 @@ import {
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
+import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
@@ -368,6 +372,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const disabled = yield* serverEnvironment.getDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
+  it.effect("detects Linux container environments as cloud while keeping WSL and DMI desktop", () =>
+    Effect.gen(function* () {
+      const probe = (options: {
+        readonly osrelease?: string;
+        readonly chassisType?: string;
+        readonly existsPaths?: ReadonlyArray<string>;
+      }) => {
+        const files = new Map<string, string>();
+        if (options.osrelease !== undefined) {
+          files.set("/proc/sys/kernel/osrelease", options.osrelease);
+        }
+        if (options.chassisType !== undefined) {
+          files.set("/sys/class/dmi/id/chassis_type", options.chassisType);
+        }
+        const existsSet = new Set(options.existsPaths ?? []);
+        return detectServerEnvironmentMachineKind().pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({
+                exists: (path) => Effect.succeed(existsSet.has(path)),
+                readFileString: (path) => {
+                  const content = files.get(path);
+                  return content !== undefined
+                    ? Effect.succeed(content)
+                    : Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "NotFound",
+                          module: "FileSystem",
+                          method: "readFileString",
+                        }),
+                      );
+                },
+              }),
+              ProcessRunner.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(
+                    ChildProcessSpawner.ChildProcessSpawner,
+                    ChildProcessSpawner.make(() => Effect.die("unused")),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      };
+
+      expect(yield* probe({ existsPaths: ["/.dockerenv"], chassisType: "3" })).toBe("cloud");
+      expect(yield* probe({ existsPaths: ["/run/.containerenv"] })).toBe("cloud");
+      expect(
+        yield* probe({
+          osrelease: "6.6.87.2-microsoft-standard-WSL2",
+          existsPaths: ["/.dockerenv"],
+        }),
+      ).toBe("linux");
+      expect(yield* probe({ chassisType: "3" })).toBe("desktop");
     }),
   );
 });

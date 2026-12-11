@@ -413,12 +413,23 @@ function catalogEntryProfiles(entry: ConnectionCatalogEntry) {
   );
 }
 
+export function catalogEntrySshHosts(entry: ConnectionCatalogEntry): ReadonlyArray<string> {
+  const hosts: string[] = [];
+  for (const profile of catalogEntryProfiles(entry)) {
+    if (profile._tag !== "SshConnectionProfile") continue;
+    for (const candidate of [profile.target.alias, profile.target.hostname]) {
+      const normalized = candidate.trim().replace(/\.nowake$/, "");
+      if (normalized.length > 0 && !hosts.includes(normalized)) {
+        hosts.push(normalized);
+      }
+    }
+  }
+  return hosts;
+}
+
 function catalogEntryHasSshHost(entry: ConnectionCatalogEntry, sshHost: string): boolean {
-  return catalogEntryProfiles(entry).some(
-    (profile) =>
-      profile._tag === "SshConnectionProfile" &&
-      (profile.target.alias === sshHost || profile.target.hostname === sshHost),
-  );
+  const normalized = sshHost.trim().replace(/\.nowake$/, "");
+  return normalized.length > 0 && catalogEntrySshHosts(entry).includes(normalized);
 }
 
 function normalizeOrigin(url: string): string {
@@ -438,42 +449,74 @@ function catalogEntryHasHttpOrigin(entry: ConnectionCatalogEntry, httpBaseUrl: s
   );
 }
 
+/** Extracts `<name>` from a catalog label prefixed with `sbx <name>` or `sbx-<name>`. */
+function extractSandboxNameFromLabel(label: string): string | null {
+  const match = /^sbx(?:\s+|-)(.+)$/i.exec(label.trim());
+  const name = match?.[1]?.trim();
+  return name && name.length > 0 ? name : null;
+}
+
+/** All catalog labels that identify a sandbox (`<name>`, `sbx <name>`, `sbx-<name>`, SSH host, Tailscale host). */
+export function sandboxLabelsForEntry(
+  sandbox: Pick<SandboxEntry, "name" | "sshHost"> & {
+    readonly profile?: string | null | undefined;
+  },
+): ReadonlySet<string> {
+  const labels = new Set<string>([sandbox.name, `sbx ${sandbox.name}`, `sbx-${sandbox.name}`]);
+  const sshHost = sandbox.sshHost?.trim().replace(/\.nowake$/, "");
+  if (sshHost && sshHost.length > 0) {
+    labels.add(sshHost);
+  }
+  const profile = sandbox.profile?.trim();
+  if (profile && profile.length > 0) {
+    labels.add(`${profile}-${sandbox.name}`);
+  }
+  return labels;
+}
+
+/** All trimmed non-empty target and profile labels associated with a catalog entry. */
+export function catalogEntryLabels(entry: ConnectionCatalogEntry): ReadonlyArray<string> {
+  const labels = new Set<string>();
+  const targetLabel = entry.target.label.trim();
+  if (targetLabel.length > 0) {
+    labels.add(targetLabel);
+  }
+  for (const profile of catalogEntryProfiles(entry)) {
+    const profileLabel = profile.label.trim();
+    if (profileLabel.length > 0) {
+      labels.add(profileLabel);
+    }
+  }
+  return [...labels];
+}
+
 /**
  * Extracts the `sbxctl` sandbox name from a catalog entry when it represents a sandbox
- * (`sbx-<name>` SSH target or `sbx <name>` label). Primary connections and regular remote
- * hosts return `null`.
+ * (`sbx-<name>` SSH target, `sbx <name>` label, or `sbx-<name>` label). Primary connections
+ * and regular remote hosts return `null`.
  */
 export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry): string | null {
   if (entry.target._tag === "PrimaryConnectionTarget") {
     return null;
   }
 
+  for (const host of catalogEntrySshHosts(entry)) {
+    if (host.startsWith("sbx-") && host.length > 4) {
+      return host.slice(4);
+    }
+  }
+
   for (const profile of catalogEntryProfiles(entry)) {
-    if (profile._tag === "SshConnectionProfile") {
-      if (profile.target.alias.startsWith("sbx-") && profile.target.alias.length > 4) {
-        return profile.target.alias.slice(4);
-      }
-      if (profile.target.hostname.startsWith("sbx-") && profile.target.hostname.length > 4) {
-        return profile.target.hostname.slice(4);
-      }
-    }
-    if (profile.label.startsWith("sbx ")) {
-      const trimmed = profile.label.slice(4).trim();
-      if (trimmed.length > 0) return trimmed;
-    }
+    const extracted = extractSandboxNameFromLabel(profile.label);
+    if (extracted !== null) return extracted;
   }
 
-  if (entry.target.label.startsWith("sbx ")) {
-    const trimmed = entry.target.label.slice(4).trim();
-    if (trimmed.length > 0) return trimmed;
-  }
-
-  return null;
+  return extractSandboxNameFromLabel(entry.target.label);
 }
 
 /**
- * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target
- * or `sbx <name>` label). Primary local connections are never treated as sandboxes.
+ * Heuristic check for catalog connections created for `sbxctl` sandboxes (`sbx-<name>` SSH target,
+ * `sbx <name>` label, or `sbx-<name>` label). Primary local connections are never treated as sandboxes.
  */
 export function isSandboxCatalogEntry(entry: ConnectionCatalogEntry): boolean {
   return extractSandboxNameFromCatalogEntry(entry) !== null;
@@ -483,10 +526,17 @@ export function findMatchingSandboxEnvironmentIds(input: {
   readonly sandboxName: string;
   readonly sshHost?: string | null;
   readonly s3EnvironmentId?: string | null;
+  readonly profile?: string | null;
+  readonly persistedSandboxNames?: ReadonlyMap<EnvironmentId, string>;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly hostEnvironmentId?: EnvironmentId | null;
 }): EnvironmentId[] {
   const expectedSshHost = input.sshHost?.trim() || `sbx-${input.sandboxName}`;
+  const expectedLabels = sandboxLabelsForEntry({
+    name: input.sandboxName,
+    sshHost: input.sshHost ?? null,
+    profile: input.profile ?? null,
+  });
   const matched: EnvironmentId[] = [];
   for (const [environmentId, entry] of input.catalogEntries) {
     if (environmentId === input.hostEnvironmentId) continue;
@@ -495,8 +545,16 @@ export function findMatchingSandboxEnvironmentIds(input: {
       matched.push(environmentId);
       continue;
     }
+    if (input.persistedSandboxNames?.get(environmentId) === input.sandboxName) {
+      matched.push(environmentId);
+      continue;
+    }
     const extractedName = extractSandboxNameFromCatalogEntry(entry);
-    if (extractedName === input.sandboxName || catalogEntryHasSshHost(entry, expectedSshHost)) {
+    if (
+      extractedName === input.sandboxName ||
+      catalogEntryHasSshHost(entry, expectedSshHost) ||
+      catalogEntryLabels(entry).some((label) => expectedLabels.has(label))
+    ) {
       matched.push(environmentId);
     }
   }
@@ -511,11 +569,12 @@ export function selectDisconnectedConnectableSandboxes<
   T extends Pick<
     SandboxEntry,
     "name" | "sshHost" | "hasSshPlugin" | "hasT3Plugin" | "hasS3Plugin" | "s3EnvironmentId"
-  >,
+  > & { readonly profile?: string | null | undefined },
 >(input: {
   readonly sandboxes: ReadonlyArray<T>;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly hostEnvironmentId?: EnvironmentId | null;
+  readonly persistedSandboxNames?: ReadonlyMap<EnvironmentId, string>;
 }): T[] {
   return input.sandboxes.filter(
     (sandbox) =>
@@ -524,6 +583,10 @@ export function selectDisconnectedConnectableSandboxes<
         sandboxName: sandbox.name,
         sshHost: sandbox.sshHost ?? null,
         s3EnvironmentId: sandbox.s3EnvironmentId ?? null,
+        profile: sandbox.profile ?? null,
+        ...(input.persistedSandboxNames
+          ? { persistedSandboxNames: input.persistedSandboxNames }
+          : {}),
         catalogEntries: input.catalogEntries,
         hostEnvironmentId: input.hostEnvironmentId ?? null,
       }).length === 0,
@@ -532,7 +595,9 @@ export function selectDisconnectedConnectableSandboxes<
 
 /** The saved connection that reaches a sandbox: by S3 Connect environment ID, SSH host, then label. */
 export function matchSandboxConnectedEnvironment(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
+  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly profile?: string | null | undefined;
+  },
   entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
 ): EnvironmentId | null {
   if (sandbox.s3EnvironmentId) {
@@ -552,18 +617,11 @@ export function matchSandboxConnectedEnvironment(
       return environmentId;
     }
   }
+  const expectedLabels = sandboxLabelsForEntry(sandbox);
   for (const [environmentId, entry] of entries) {
     if (!entry.enabled || entry.unsupportedReason !== undefined) continue;
     if (entry.target._tag === "PrimaryConnectionTarget") continue;
-    const expectedPairedLabel = `sbx ${sandbox.name}`;
-    if (entry.target.label === sandbox.name || entry.target.label === expectedPairedLabel) {
-      return environmentId;
-    }
-    if (
-      Option.isSome(entry.profile) &&
-      (entry.profile.value.label === sandbox.name ||
-        entry.profile.value.label === expectedPairedLabel)
-    ) {
+    if (catalogEntryLabels(entry).some((label) => expectedLabels.has(label))) {
       return environmentId;
     }
   }
@@ -576,7 +634,9 @@ export function matchSandboxConnectedEnvironment(
  * fallbacks.
  */
 export function findSandboxEntryForEnvironment<
-  T extends Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
+  T extends Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly profile?: string | null | undefined;
+  },
 >(input: {
   readonly environmentId: EnvironmentId;
   readonly sandboxes: ReadonlyArray<T>;
@@ -599,6 +659,7 @@ export function findSandboxEntryForEnvironment<
   }
   const knownName = input.knownSandboxName?.trim() || null;
   const extractedName = entry ? extractSandboxNameFromCatalogEntry(entry) : null;
+  const entryLabels = entry ? catalogEntryLabels(entry) : [];
   for (const candidate of input.sandboxes) {
     if (
       (knownName !== null && candidate.name === knownName) ||
@@ -612,20 +673,39 @@ export function findSandboxEntryForEnvironment<
     ) {
       return candidate;
     }
+    if (entryLabels.length > 0) {
+      const candidateLabels = sandboxLabelsForEntry(candidate);
+      if (entryLabels.some((label) => candidateLabels.has(label))) {
+        return candidate;
+      }
+    }
   }
   return null;
 }
 
 /**
  * Collects all catalog environment IDs (including disabled relay entries with a matching
- * `s3EnvironmentId`) that correspond to the provided sandboxes.
+ * `s3EnvironmentId`, persisted sandbox names, or matching labels) that correspond to the provided
+ * sandboxes.
  */
 export function collectMatchedSandboxEnvironmentIds(input: {
-  readonly sandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">>;
+  readonly sandboxes: ReadonlyArray<
+    Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+      readonly profile?: string | null | undefined;
+    }
+  >;
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly hostEnvironmentId?: EnvironmentId | null;
+  readonly persistedSandboxNames?: ReadonlyMap<EnvironmentId, string>;
 }): EnvironmentId[] {
   const matched = new Set<EnvironmentId>();
+  const liveNames = new Set(input.sandboxes.map((sandbox) => sandbox.name));
+  const liveLabels = new Set<string>();
+  for (const sandbox of input.sandboxes) {
+    for (const label of sandboxLabelsForEntry(sandbox)) {
+      liveLabels.add(label);
+    }
+  }
   for (const sandbox of input.sandboxes) {
     if (sandbox.s3EnvironmentId) {
       const s3EnvId = sandbox.s3EnvironmentId as EnvironmentId;
@@ -645,6 +725,18 @@ export function collectMatchedSandboxEnvironmentIds(input: {
       input.catalogEntries.get(connectedId)?.target._tag !== "PrimaryConnectionTarget"
     ) {
       matched.add(connectedId);
+    }
+  }
+  for (const [environmentId, entry] of input.catalogEntries) {
+    if (environmentId === input.hostEnvironmentId) continue;
+    if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    const persistedName = input.persistedSandboxNames?.get(environmentId)?.trim();
+    if (persistedName && liveNames.has(persistedName)) {
+      matched.add(environmentId);
+      continue;
+    }
+    if (catalogEntryLabels(entry).some((label) => liveLabels.has(label))) {
+      matched.add(environmentId);
     }
   }
   return [...matched];
@@ -686,7 +778,7 @@ export function findCatalogEnvironmentForSandboxConnection(input: {
 export function formatSandboxDisplayLabel(label: string | null | undefined): string | null {
   const trimmed = label?.trim();
   if (!trimmed) return null;
-  const stripped = trimmed.replace(/^sbx\s+/i, "").trim();
+  const stripped = trimmed.replace(/^sbx(?:\s+|-)/i, "").trim();
   return stripped.length > 0 ? stripped : trimmed;
 }
 

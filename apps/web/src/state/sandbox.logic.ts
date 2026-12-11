@@ -23,6 +23,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
+  catalogEntryLabels,
+  catalogEntrySshHosts,
   collectMatchedSandboxEnvironmentIds,
   extractSandboxNameFromCatalogEntry,
   findMatchingSandboxEnvironmentIds,
@@ -36,6 +38,7 @@ import {
   partitionSandboxesByStatus,
   partitionT3Sandboxes,
   resolveSandboxSleepState,
+  sandboxLabelsForEntry,
   selectDisconnectedConnectableSandboxes,
   shouldRefreshSandboxStatusOnDisconnect,
   summarizeSandboxUsage,
@@ -106,9 +109,15 @@ function projectRepoIdentifier(project: EnvironmentProject): string | null {
 
 export function findDeletedSandboxEnvironmentIds(input: {
   readonly catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
-  readonly liveSandboxes: ReadonlyArray<Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">>;
+  readonly liveSandboxes: ReadonlyArray<
+    Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+      readonly profile?: string | null | undefined;
+    }
+  >;
   readonly hostEnvironmentId?: EnvironmentId | null;
   readonly persistedSandboxIds?: ReadonlySet<EnvironmentId>;
+  readonly persistedSandboxNames?: ReadonlyMap<EnvironmentId, string>;
+  readonly activeEnvironmentIds?: ReadonlySet<EnvironmentId>;
 }): EnvironmentId[] {
   const liveNames = new Set(input.liveSandboxes.map((sandbox) => sandbox.name));
   const liveSshHosts = new Set(
@@ -119,19 +128,33 @@ export function findDeletedSandboxEnvironmentIds(input: {
       sandbox.s3EnvironmentId ? [sandbox.s3EnvironmentId as EnvironmentId] : [],
     ),
   );
+  const liveLabels = new Set<string>();
+  for (const sandbox of input.liveSandboxes) {
+    for (const label of sandboxLabelsForEntry(sandbox)) {
+      liveLabels.add(label);
+    }
+  }
   const deleted: EnvironmentId[] = [];
   for (const [environmentId, entry] of input.catalogEntries) {
     if (environmentId === input.hostEnvironmentId) continue;
     if (entry.target._tag === "PrimaryConnectionTarget") continue;
+    if (input.activeEnvironmentIds?.has(environmentId)) continue;
     const extractedName = extractSandboxNameFromCatalogEntry(entry);
+    const persistedName = input.persistedSandboxNames?.get(environmentId)?.trim() || null;
     const isPersistedSandbox = input.persistedSandboxIds?.has(environmentId) === true;
-    if (extractedName === null && !isPersistedSandbox) continue;
-    const sandboxName =
-      extractedName ?? (isPersistedSandbox ? formatSandboxDisplayLabel(entry.target.label) : null);
+    if (extractedName === null && !isPersistedSandbox && persistedName === null) continue;
+    const candidateNames = new Set<string>();
+    if (persistedName !== null) candidateNames.add(persistedName);
+    if (extractedName !== null) candidateNames.add(extractedName);
+    if (isPersistedSandbox) {
+      const formattedLabel = formatSandboxDisplayLabel(entry.target.label);
+      if (formattedLabel !== null) candidateNames.add(formattedLabel);
+    }
     const isLive =
       liveEnvironmentIds.has(environmentId) ||
-      (sandboxName !== null &&
-        (liveNames.has(sandboxName) || liveSshHosts.has(`sbx-${sandboxName}`)));
+      [...candidateNames].some((name) => liveNames.has(name) || liveSshHosts.has(`sbx-${name}`)) ||
+      catalogEntryLabels(entry).some((label) => liveLabels.has(label)) ||
+      catalogEntrySshHosts(entry).some((host) => liveSshHosts.has(host));
     if (!isLive) {
       deleted.push(environmentId);
     }
@@ -382,8 +405,15 @@ export function resolveDraftSandboxIndicator(input: {
     };
   }
   if (sandboxTarget?.mode === "existing") {
-    const label = formatSandboxDisplayLabel(sandboxTarget.sandboxName);
-    const sleepState = (label ? sleepStateBySandboxName?.get(label) : undefined) ?? null;
+    const rawName = sandboxTarget.sandboxName?.trim() || null;
+    const hasExactName = rawName !== null && sleepStateBySandboxName?.has(rawName) === true;
+    const label = hasExactName ? rawName : formatSandboxDisplayLabel(rawName);
+    const sleepState =
+      (hasExactName
+        ? sleepStateBySandboxName?.get(rawName)
+        : label
+          ? sleepStateBySandboxName?.get(label)
+          : undefined) ?? null;
     return {
       isSandbox: true,
       label,
@@ -391,10 +421,16 @@ export function resolveDraftSandboxIndicator(input: {
     };
   }
   if (isSandboxEnvironment) {
-    const label = formatSandboxDisplayLabel(environmentLabel);
+    const rawLabel = environmentLabel?.trim() || null;
+    const hasExactLabel = rawLabel !== null && sleepStateBySandboxName?.has(rawLabel) === true;
+    const label = hasExactLabel ? rawLabel : formatSandboxDisplayLabel(rawLabel);
     const sleepState =
       (environmentId ? sleepStateByEnvironmentId?.get(environmentId) : undefined) ??
-      (label ? sleepStateBySandboxName?.get(label) : undefined) ??
+      (hasExactLabel
+        ? sleepStateBySandboxName?.get(rawLabel)
+        : label
+          ? sleepStateBySandboxName?.get(label)
+          : undefined) ??
       null;
     return {
       isSandbox: true,

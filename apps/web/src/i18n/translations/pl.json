@@ -25493,5 +25493,8 @@
   "d9c113009355e02f": "Move to new sandbox",
   "d2c769def099a596": "Choose sandbox profile",
   "2d1a29d4b46f4576": "Add project…",
-  "3c5ace0dc3d6b24a": "Continue on another machine…"
+  "3c5ace0dc3d6b24a": "Continue on another machine…",
+  "48991bc51e471953": "Wklej adres URL przekierowania",
+  "a52ac8ccc8ecce75": "Nie udało się automatycznie dokończyć logowania. Otwórz link i wklej tutaj adres URL przekierowania.",
+  "a7aa7cc8ea64b579": "Nie udało się automatycznie dokończyć logowania. Wklej poniżej adres URL przekierowania."
 }

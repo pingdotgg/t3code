@@ -99,6 +99,11 @@ const readOptionalFile = Effect.fn("readOptionalFile")(function* (path: string) 
   );
 });
 
+const pathExists = Effect.fn("pathExists")(function* (path: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  return yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
+});
+
 const runProbe = Effect.fn("runMachineProbe")(function* (input: {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
@@ -131,15 +136,21 @@ const detectDarwinMachineKind = Effect.fn("detectDarwinMachineKind")(function* (
 });
 
 const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () {
-  const [kernelRelease, chassisType, sysVendor, productName] = yield* Effect.all([
-    readOptionalFile(KERNEL_RELEASE_PATH),
-    readOptionalFile(`${DMI_ROOT}/chassis_type`),
-    readOptionalFile(`${DMI_ROOT}/sys_vendor`),
-    readOptionalFile(`${DMI_ROOT}/product_name`),
-  ]);
+  const [kernelRelease, chassisType, sysVendor, productName, hasDockerEnv, hasContainerEnv] =
+    yield* Effect.all([
+      readOptionalFile(KERNEL_RELEASE_PATH),
+      readOptionalFile(`${DMI_ROOT}/chassis_type`),
+      readOptionalFile(`${DMI_ROOT}/sys_vendor`),
+      readOptionalFile(`${DMI_ROOT}/product_name`),
+      pathExists("/.dockerenv"),
+      pathExists("/run/.containerenv"),
+    ]);
   // Check WSL first; WSL 2 presents as a Hyper-V VM in DMI.
   if (kernelRelease?.toLowerCase().includes("microsoft")) {
     return "linux";
+  }
+  if (hasDockerEnv || hasContainerEnv) {
+    return "cloud";
   }
   return machineKindFromDmi({ chassisType, sysVendor, productName });
 });

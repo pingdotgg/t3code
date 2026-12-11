@@ -25343,5 +25343,8 @@
   "d9c113009355e02f": "Move to new sandbox",
   "d2c769def099a596": "Choose sandbox profile",
   "2d1a29d4b46f4576": "Add project…",
-  "3c5ace0dc3d6b24a": "Continue on another machine…"
+  "3c5ace0dc3d6b24a": "Continue on another machine…",
+  "48991bc51e471953": "Вставьте URL перенаправления",
+  "a52ac8ccc8ecce75": "Не удалось автоматически завершить вход. Откройте ссылку и вставьте сюда URL перенаправления.",
+  "a7aa7cc8ea64b579": "Не удалось автоматически завершить вход. Вставьте URL перенаправления ниже."
 }

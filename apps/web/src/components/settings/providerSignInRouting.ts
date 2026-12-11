@@ -1,23 +1,118 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ExecutionEnvironmentDescriptor,
+  ExecutionEnvironmentPlatformOs,
+} from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
+import { browserClientOs } from "../../connection/clientMetadata";
+import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { isSandboxEnvironmentId } from "../../state/sandbox";
+import { serverEnvironment } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 
-/**
- * Whether the server runs on this client's machine. An SSH tunnel also gives a loopback URL, but
- * only for the forwarded API port, so the provider's callback port on the remote stays unreachable.
- */
-export const isLocalConnection = (connection: PreparedConnection | null) =>
-  connection !== null &&
-  connection.target._tag !== "SshConnectionTarget" &&
-  isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
+function detectClientEnvironmentOs(): ExecutionEnvironmentPlatformOs | null {
+  if (typeof window !== "undefined" && window.desktopBridge?.getClientPlatform) {
+    switch (window.desktopBridge.getClientPlatform()) {
+      case "darwin":
+        return "darwin";
+      case "win32":
+        return "windows";
+      case "linux":
+        return "linux";
+      default:
+        return null;
+    }
+  }
+  if (typeof navigator !== "undefined") {
+    const clientOs = browserClientOs({
+      userAgent: navigator.userAgent,
+      platform: navigator.platform,
+      maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    });
+    switch (clientOs) {
+      case "macOS":
+        return "darwin";
+      case "Windows":
+        return "windows";
+      case "Linux":
+        return "linux";
+      case "unknown":
+        return null;
+      default:
+        return "unknown";
+    }
+  }
+  return null;
+}
 
-const isLocalEnvironment = (environmentId: EnvironmentId) =>
-  isLocalConnection(readPreparedConnection(environmentId));
+/**
+ * Whether the server runs on this client's machine. An SSH tunnel, relay, or port-forwarded
+ * sandbox can still present a loopback URL while the provider's OAuth callback port on the remote
+ * stays unreachable from the user's browser.
+ */
+export function isLocalConnection(
+  connection: PreparedConnection | null,
+  options?: {
+    readonly descriptor?: Pick<ExecutionEnvironmentDescriptor, "platform"> | null;
+    readonly clientOs?: ExecutionEnvironmentPlatformOs | null;
+    readonly isSandbox?: boolean;
+    readonly isDesktopPrimary?: boolean;
+  },
+): boolean {
+  if (connection === null) return false;
+  if (
+    connection.target._tag === "SshConnectionTarget" ||
+    connection.target._tag === "RelayConnectionTarget"
+  ) {
+    return false;
+  }
+  if (options?.isSandbox === true) return false;
+  let hostname: string;
+  try {
+    hostname = new URL(connection.httpBaseUrl).hostname;
+  } catch {
+    return false;
+  }
+  if (!isLoopbackHost(hostname)) return false;
+  if (isDesktopLocalConnectionTarget(connection.target)) return true;
+  if (
+    connection.target._tag === "PrimaryConnectionTarget" &&
+    (options?.isDesktopPrimary ??
+      (typeof window !== "undefined" && window.desktopBridge !== undefined))
+  ) {
+    return true;
+  }
+  const descriptor = options?.descriptor ?? connection.descriptor ?? null;
+  if (descriptor?.platform.machine === "cloud") return false;
+  const clientOs = options?.clientOs !== undefined ? options.clientOs : detectClientEnvironmentOs();
+  if (
+    descriptor !== null &&
+    descriptor.platform.os !== "unknown" &&
+    clientOs !== null &&
+    descriptor.platform.os !== clientOs
+  ) {
+    return false;
+  }
+  return true;
+}
+
+const isLocalEnvironment = (environmentId: EnvironmentId) => {
+  const connection = readPreparedConnection(environmentId);
+  const descriptor =
+    connection?.descriptor ??
+    (typeof serverEnvironment.configValueAtom === "function"
+      ? (appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment ?? null)
+      : null);
+  return isLocalConnection(connection, {
+    descriptor,
+    isSandbox: isSandboxEnvironmentId(environmentId),
+  });
+};
 
 /**
  * Where a provider's sign-in should send its callback: `server` when this client runs on the

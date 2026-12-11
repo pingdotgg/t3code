@@ -1,7 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Native loopback helper uses a bounded Node listener with AbortController cleanup.
 import * as Schema from "effect/Schema";
 import * as NodeHttp from "node:http";
-import { codexAuthorizationRequest, codexCallbackUrl } from "@t3tools/shared/codexAuthHandoff";
+import {
+  codexAuthorizationRequest,
+  codexCallbackUrl,
+  codexCliAuthorizationRequest,
+} from "@t3tools/shared/codexAuthHandoff";
+import { oauthCallbackUrl } from "./oauthCallback.ts";
 
 export class CodexAuthCallbackError extends Schema.TaggedError<CodexAuthCallbackError>()(
   "CodexAuthCallbackError",
@@ -12,10 +17,18 @@ export class CodexAuthCallbackError extends Schema.TaggedError<CodexAuthCallback
   }
 }
 
+function parseCallbackAuthorizationRequest(authorizationUrl: string) {
+  try {
+    return { ...codexAuthorizationRequest(authorizationUrl), kind: "managed" as const };
+  } catch {
+    return { ...codexCliAuthorizationRequest(authorizationUrl), kind: "cli" as const };
+  }
+}
+
 const listeners = new Map<string, AbortController>();
 
 export function cancelCodexAuthCallback(authorizationUrl: string) {
-  const { state } = codexAuthorizationRequest(authorizationUrl);
+  const { state } = parseCallbackAuthorizationRequest(authorizationUrl);
   listeners.get(state)?.abort();
 }
 
@@ -26,7 +39,7 @@ export async function receiveCodexAuthCallback(
   destination?: (callbackUrl: string) => string,
   signal?: AbortSignal,
 ) {
-  const request = codexAuthorizationRequest(authorizationUrl);
+  const request = parseCallbackAuthorizationRequest(authorizationUrl);
   if (listeners.has(request.state))
     throw new Error("This sign-in is already open on this computer.");
   const abort = new AbortController();
@@ -39,10 +52,11 @@ export async function receiveCodexAuthCallback(
   const server = NodeHttp.createServer((incoming, response) => {
     try {
       if (incoming.method !== "GET") throw new Error("method");
-      const url = codexCallbackUrl(
-        new URL(incoming.url ?? "/", request.redirectUri).toString(),
-        request.redirectUri,
-        request.state,
+      const rawUrl = new URL(incoming.url ?? "/", request.redirectUri).toString();
+      const url = (
+        request.kind === "managed"
+          ? codexCallbackUrl(rawUrl, request.redirectUri, request.state)
+          : oauthCallbackUrl(rawUrl, request.redirectUri, request.state)
       ).toString();
       const returnUrl = destination?.(url);
       response.setHeader("cache-control", "no-store");

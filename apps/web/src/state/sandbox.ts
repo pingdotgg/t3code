@@ -538,11 +538,13 @@ export function readSandboxEnvironmentIds(
             }),
           ),
         );
+  const persistedSandboxNames = appAtomRegistry.get(persistedSandboxNamesAtom);
   const matchedSandboxEnvironmentIds = statusData
     ? collectMatchedSandboxEnvironmentIds({
         sandboxes: statusData.sandboxes,
         catalogEntries,
         hostEnvironmentId,
+        persistedSandboxNames,
       })
     : undefined;
   return collectSandboxEnvironmentIds({
@@ -597,11 +599,13 @@ const sandboxEnvironmentIdsAtomFamily = Atom.family(
                 }),
               ),
             );
+      const persistedSandboxNames = get(persistedSandboxNamesAtom);
       const matchedSandboxEnvironmentIds = statusData
         ? collectMatchedSandboxEnvironmentIds({
             sandboxes: statusData.sandboxes,
             catalogEntries,
             hostEnvironmentId,
+            persistedSandboxNames,
           })
         : undefined;
       const next: ReadonlySet<EnvironmentId> = collectSandboxEnvironmentIds({
@@ -713,20 +717,21 @@ export const sandboxEnvironment = {
           Effect.sync(() => {
             const entries = appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries;
             const hostEnvironmentId = readSandboxHostEnvironmentId();
+            const persistedSandboxNames = appAtomRegistry.get(persistedSandboxNamesAtom);
             const matchedIds = collectMatchedSandboxEnvironmentIds({
               sandboxes: result.sandboxes,
               catalogEntries: entries,
               hostEnvironmentId,
+              persistedSandboxNames,
             });
             if (matchedIds.length > 0) {
-              const persistedNames = appAtomRegistry.get(persistedSandboxNamesAtom);
               const matchedNames: Array<readonly [EnvironmentId, string]> = [];
               for (const id of matchedIds) {
                 const matched = findSandboxEntryForEnvironment({
                   environmentId: id,
                   sandboxes: result.sandboxes,
                   catalogEntries: entries,
-                  knownSandboxName: persistedNames.get(id),
+                  knownSandboxName: persistedSandboxNames.get(id),
                 });
                 if (matched) {
                   matchedNames.push([id, matched.name]);
@@ -739,11 +744,23 @@ export const sandboxEnvironment = {
               pruneDeletedSandboxIds(matchedIds);
             }
             if (result.available && result.error === null) {
+              const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+              const activeEnvironmentIds = new Set<EnvironmentId>();
+              for (const [id, presentation] of presentations) {
+                if (
+                  presentation.connection.phase === "connected" ||
+                  presentation.connection.phase === "connecting"
+                ) {
+                  activeEnvironmentIds.add(id);
+                }
+              }
               const deletedIds = findDeletedSandboxEnvironmentIds({
                 catalogEntries: entries,
                 liveSandboxes: result.sandboxes,
                 hostEnvironmentId,
                 persistedSandboxIds: appAtomRegistry.get(persistedSandboxIdsAtom),
+                persistedSandboxNames,
+                activeEnvironmentIds,
               });
               const forgettableIds = filterForgettableDeletedSandboxIds(deletedIds, entries);
               const forgettableSet = new Set(forgettableIds);
@@ -811,6 +828,8 @@ export const sandboxEnvironment = {
           sandboxName: target.input.name,
           sshHost: removedSandbox?.sshHost ?? null,
           s3EnvironmentId: removedSandbox?.s3EnvironmentId ?? null,
+          profile: removedSandbox?.profile ?? target.input.profile ?? null,
+          persistedSandboxNames: registry.get(persistedSandboxNamesAtom),
           catalogEntries: entries,
           hostEnvironmentId: target.environmentId,
         });
@@ -2198,7 +2217,12 @@ export async function tryReuseConnectedSandboxWorkspace(input: {
       : input.sshHost;
   const s3EnvironmentId = input.s3EnvironmentId ?? cachedSandbox?.s3EnvironmentId ?? null;
   let environmentId = matchSandboxConnectedEnvironment(
-    { name: input.sandboxName, sshHost, s3EnvironmentId },
+    {
+      name: input.sandboxName,
+      sshHost,
+      s3EnvironmentId,
+      profile: cachedSandbox?.profile ?? null,
+    },
     catalogEntries,
   );
   if (environmentId === null) {

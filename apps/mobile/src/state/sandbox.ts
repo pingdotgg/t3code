@@ -1150,7 +1150,9 @@ export function findLiveSandboxWorkspace(
 
 /** The saved environment that reaches a sandbox: the one remembered for it, else one that matches. */
 export function findSandboxEnvironmentId(input: {
-  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">;
+  readonly sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly profile?: string | null | undefined;
+  };
   readonly entries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>;
   readonly sandboxEnvironments: Readonly<Record<string, string>>;
 }): EnvironmentId | null {
@@ -1164,7 +1166,9 @@ export function findSandboxEnvironmentId(input: {
 }
 
 function sandboxConnectedEnvironmentId(
-  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId">,
+  sandbox: Pick<SandboxEntry, "name" | "sshHost" | "s3EnvironmentId"> & {
+    readonly profile?: string | null | undefined;
+  },
 ): EnvironmentId | null {
   return findSandboxEnvironmentId({
     sandbox,

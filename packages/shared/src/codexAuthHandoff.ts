@@ -24,6 +24,12 @@ const decodeHandoff = Schema.decodeUnknownSync(Schema.fromJsonString(CodexAuthHa
 const encodeDelivery = Schema.encodeSync(Schema.fromJsonString(Delivery));
 const decodeDelivery = Schema.decodeUnknownSync(Schema.fromJsonString(Delivery));
 
+function singleQueryParam(url: URL, key: string, message: string): string {
+  const values = url.searchParams.getAll(key);
+  if (values.length !== 1 || !values[0]) throw new Error(message);
+  return values[0];
+}
+
 export function codexAuthorizationRequest(value: string) {
   const url = new URL(value);
   if (
@@ -35,11 +41,7 @@ export function codexAuthorizationRequest(value: string) {
     url.hash
   )
     throw new Error("Invalid ChatGPT sign-in request.");
-  const single = (key: string) => {
-    const values = url.searchParams.getAll(key);
-    if (values.length !== 1 || !values[0]) throw new Error("Invalid ChatGPT sign-in request.");
-    return values[0];
-  };
+  const single = (key: string) => singleQueryParam(url, key, "Invalid ChatGPT sign-in request.");
   const redirectUri = single("redirect_uri");
   const redirect = new URL(redirectUri);
   const state = single("state");
@@ -54,6 +56,45 @@ export function codexAuthorizationRequest(value: string) {
   )
     throw new Error("Invalid ChatGPT sign-in request.");
   return { authorizationUrl: url.toString(), redirectUri, state };
+}
+
+export function codexCliAuthorizationRequest(value: string) {
+  const url = new URL(value);
+  if (
+    value.length > 16_384 ||
+    url.origin !== "https://auth.openai.com" ||
+    url.pathname !== "/oauth/authorize" ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    throw new Error("Invalid Codex sign-in request.");
+  const single = (key: string) => singleQueryParam(url, key, "Invalid Codex sign-in request.");
+  const redirectUri = single("redirect_uri");
+  const redirect = new URL(redirectUri);
+  const port = Number(redirect.port);
+  const state = single("state");
+  if (
+    !/^http:\/\/(?:127\.0\.0\.1|localhost):[1-9]\d{0,4}\/auth\/callback$/u.test(redirectUri) ||
+    !Number.isInteger(port) ||
+    port < 1024 ||
+    port > 65_535 ||
+    !/^[\w-]{16,512}$/u.test(state) ||
+    single("response_type") !== "code" ||
+    single("code_challenge_method") !== "S256" ||
+    !/^[\w-]{43}$/u.test(single("code_challenge")) ||
+    !/^app_[\w-]+$/u.test(single("client_id"))
+  )
+    throw new Error("Invalid Codex sign-in request.");
+  return { authorizationUrl: url.toString(), redirectUri, state };
+}
+
+export function parseCodexCliAuthorizationRequest(value: string) {
+  try {
+    return codexCliAuthorizationRequest(value);
+  } catch {
+    return null;
+  }
 }
 
 export function codexCallbackUrl(value: string, redirectUri: string, state: string) {

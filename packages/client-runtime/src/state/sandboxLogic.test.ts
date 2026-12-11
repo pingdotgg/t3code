@@ -15,8 +15,12 @@ import {
 } from "../connection/model.ts";
 import {
   collectMatchedSandboxEnvironmentIds,
+  extractSandboxNameFromCatalogEntry,
   findCatalogEnvironmentForSandboxConnection,
+  findMatchingSandboxEnvironmentIds,
   findSandboxEntryForEnvironment,
+  formatSandboxDisplayLabel,
+  isSandboxCatalogEntry,
   isSandboxCreatedByT3,
   isSandboxOwnedByUser,
   matchSandboxConnectedEnvironment,
@@ -588,5 +592,59 @@ describe("owner matching, local-user-first ranking, status partitioning, and usa
       { profile: "dev", awake: 1, asleep: 0, total: 1 },
       { profile: "gpu", awake: 0, asleep: 1, total: 1 },
     ]);
+  });
+});
+
+describe("sbx naming scheme matching", () => {
+  it("matches sbx-<name>, <profile>-<name>, and sandboxes whose name begins with sbx-", () => {
+    const hyphenPaired = pairedEntry("sbx-api-fix", "http://127.0.0.1:4123/");
+    expect(isSandboxCatalogEntry(hyphenPaired)).toBe(true);
+    expect(extractSandboxNameFromCatalogEntry(hyphenPaired)).toBe("api-fix");
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "api-fix", sshHost: null },
+        new Map([[pairedEnv, hyphenPaired]]),
+      ),
+    ).toBe(pairedEnv);
+
+    const tailscaleEntry = relayEntry("s3dev-api-fix");
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "api-fix", sshHost: null, profile: "s3dev" },
+        new Map([[relayEnv, tailscaleEntry]]),
+      ),
+    ).toBe(relayEnv);
+
+    const prefixedBare = pairedEntry("sbx-infra-a1b2", "http://127.0.0.1:4124/");
+    const prefixedSshLabel = pairedEntry("sbx-sbx-infra-a1b2", "http://127.0.0.1:4125/");
+    const prefixedSsh = sshEntry("sbx-sbx-infra-a1b2", "sbx-sbx-infra-a1b2");
+    expect(extractSandboxNameFromCatalogEntry(prefixedSsh)).toBe("sbx-infra-a1b2");
+    expect(extractSandboxNameFromCatalogEntry(prefixedSshLabel)).toBe("sbx-infra-a1b2");
+    expect(
+      matchSandboxConnectedEnvironment(
+        { name: "sbx-infra-a1b2", sshHost: null },
+        new Map([[pairedEnv, prefixedBare]]),
+      ),
+    ).toBe(pairedEnv);
+    expect(
+      findMatchingSandboxEnvironmentIds({
+        sandboxName: "sbx-infra-a1b2",
+        catalogEntries: new Map([[pairedEnv, prefixedBare]]),
+      }),
+    ).toEqual([pairedEnv]);
+    expect(
+      findSandboxEntryForEnvironment({
+        environmentId: pairedEnv,
+        sandboxes: [{ name: "sbx-infra-a1b2", sshHost: null, s3EnvironmentId: null }],
+        catalogEntries: new Map([[pairedEnv, prefixedBare]]),
+      })?.name,
+    ).toBe("sbx-infra-a1b2");
+    expect(
+      collectMatchedSandboxEnvironmentIds({
+        sandboxes: [{ name: "sbx-infra-a1b2", sshHost: null, s3EnvironmentId: null }],
+        catalogEntries: new Map([[pairedEnv, prefixedBare]]),
+      }),
+    ).toEqual([pairedEnv]);
+    expect(formatSandboxDisplayLabel("sbx-sbx-infra-a1b2")).toBe("sbx-infra-a1b2");
   });
 });
