@@ -160,33 +160,35 @@ describe("closeNonPrivateNetworkConnections", () => {
   );
 });
 
-const tailscaleStatusSpawner = ChildProcessSpawner.make(() =>
-  Effect.succeed(
-    ChildProcessSpawner.makeHandle({
-      pid: ChildProcessSpawner.ProcessId(1),
-      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-      exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-      isRunning: Effect.succeed(false),
-      kill: () => Effect.void,
-      unref: Effect.succeed(Effect.void),
-      stdin: Sink.drain,
-      stdout: Stream.make(
-        new TextEncoder().encode(
-          `{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.100.100.100"]}}`,
-        ),
-      ),
-      stderr: Stream.empty,
-      all: Stream.empty,
-      getInputFd: () => Sink.drain,
-      getOutputFd: () => Stream.empty,
-    }),
-  ),
+const tailscaleSpawner = (stdout: string, code = 0) =>
+  ChildProcessSpawner.make(() =>
+    Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(stdout)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    ),
+  );
+
+const tailscaleStatusSpawner = tailscaleSpawner(
+  `{"BackendState":"Running","Self":{"DNSName":"desktop.tail.ts.net.","TailscaleIPs":["100.100.100.100"]}}`,
 );
 
 describe("headlessServeOutput", () => {
   const output = (
     serviceManaged: boolean,
     config: Partial<ServerConfig.ServerConfig["Service"]> = {},
+    spawner = tailscaleStatusSpawner,
   ) =>
     Effect.gen(function* () {
       let issued = 0;
@@ -207,7 +209,7 @@ describe("headlessServeOutput", () => {
             Layer.mock(HttpServer.HttpServer)({
               address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
             }),
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, tailscaleStatusSpawner),
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Layer.effect(
               ServerConfig.ServerConfig,
               Effect.map(ServerConfig.ServerConfig, (base) => ({ ...base, ...config })),
@@ -260,5 +262,21 @@ describe("headlessServeOutput", () => {
       expect(pairingUrl).toBe("https://desktop.tail.ts.net:8443/pair#token=FIXTURECODE1");
       expect(text).not.toContain("plain HTTP");
     }),
+  );
+
+  it.effect.each([false, true])(
+    "prints no loopback link when the Tailscale Serve address cannot be read (service: %s)",
+    (serviceManaged) =>
+      Effect.gen(function* () {
+        const { text, issued } = yield* output(
+          serviceManaged,
+          { tailscaleServeEnabled: true },
+          tailscaleSpawner("", 1),
+        );
+        expect(issued).toBe(0);
+        expect(text).not.toContain("127.0.0.1");
+        expect(text).not.toContain("Pairing URL");
+        expect(text).toContain("t3 pair --tailscale");
+      }),
   );
 });

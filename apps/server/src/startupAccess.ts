@@ -290,11 +290,12 @@ const resolveTailscaleServeOrigin = (servePort: number) =>
     Effect.orElseSucceed(() => undefined),
   );
 
+// With Serve on, a device pairs only through it: when its address is unknown there is no link to
+// hand out, never a loopback one.
 const resolveServeConnectionString = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   if (serverConfig.tailscaleServeEnabled) {
-    const origin = yield* resolveTailscaleServeOrigin(serverConfig.tailscaleServePort);
-    if (origin !== undefined) return origin;
+    return yield* resolveTailscaleServeOrigin(serverConfig.tailscaleServePort);
   }
   const httpServer = yield* HttpServer.HttpServer;
   const platform = yield* HostProcess.Platform;
@@ -305,9 +306,10 @@ const resolveServeConnectionString = Effect.gen(function* () {
   );
 });
 
-const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* () {
+const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(function* (
+  connectionString: string,
+) {
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const connectionString = yield* resolveServeConnectionString;
   const issued = yield* serverAuth.issueStartupPairingCredential();
 
   return {
@@ -324,12 +326,21 @@ const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessInfo")(f
 export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (options: {
   readonly serviceManaged: boolean;
 }) {
+  const connectionString = yield* resolveServeConnectionString;
+  if (connectionString === undefined) {
+    return [
+      "T3 Code server is ready.",
+      "The Tailscale Serve address could not be read, so no pairing link is shown.",
+      "Run `t3 pair --tailscale` on this machine to connect a device.",
+      "",
+    ].join("\n");
+  }
   if (!options.serviceManaged) {
-    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo());
+    return formatHeadlessServeOutput(yield* issueHeadlessServeAccessInfo(connectionString));
   }
   return [
     "T3 Code server is ready.",
-    `Connection string: ${yield* resolveServeConnectionString}`,
+    `Connection string: ${connectionString}`,
     "Run `t3 pair` on this machine to connect a device.",
     "",
   ].join("\n");
