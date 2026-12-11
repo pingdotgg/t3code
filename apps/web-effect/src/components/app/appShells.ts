@@ -56,6 +56,8 @@ export interface AppSettings {
   readonly notificationMode: ClientSettings["notificationMode"];
   /** The `screenReaderWindowTitle` client setting: the title leads with the thread's status. */
   readonly screenReaderWindowTitle: boolean;
+  /** The Labs folder sidebar, whose New always opens the picker. */
+  readonly folderSidebar: boolean;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -64,6 +66,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   inAppNotifications: false,
   notificationMode: "off",
   screenReaderWindowTitle: false,
+  folderSidebar: false,
 };
 
 const settingsCache = new WeakMap<ClientSettings, AppSettings>();
@@ -83,6 +86,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     inAppNotifications: settings.inAppNotificationsEnabled,
     notificationMode: settings.notificationMode,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
+    folderSidebar: settings.boringSidebarEnabled,
   };
   settingsCache.set(settings, value);
   return value;

@@ -10,7 +10,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { parseUiState } from "../../lib/appsWebUiState.ts";
 import { firstInProjectOrder, groupProjects } from "../../lib/projectGroups.ts";
 import type { ProjectItem } from "../../model.ts";
-import { folderExpanded, inProjectOrder, scopeKeysOf, scopeRefsOf } from "./appsWebSidebar.ts";
+import {
+  folderExpanded,
+  inProjectOrder,
+  scopedNewThreadProject,
+  scopeKeysOf,
+  scopeRefsOf,
+} from "./appsWebSidebar.ts";
 import { sidebarProjectOf } from "./sidebarLogic.ts";
 
 const identity = Schema.decodeSync(RepositoryIdentity)({
@@ -38,6 +44,29 @@ const rows = groupProjects(
 ).projects.map(sidebarProjectOf);
 const app = rows.find((row) => row.id === "app")!;
 const notes = rows.find((row) => row.id === "notes")!;
+
+describe("New with the sidebar filtered", () => {
+  it("starts in the one filtered project, in the viewed thread's member, as apps/web (#51778)", () => {
+    const appKey = app.layoutKeys!.project;
+    const newIn = (scopeKeys: ReadonlyArray<string>, viewed: ProjectItem | null) =>
+      scopedNewThreadProject({
+        scopeKeys,
+        projects: rows,
+        viewed:
+          viewed === null ? null : { environmentId: viewed.environmentId, projectId: viewed.id },
+      });
+    const buildBox = project("build-box", "app-2", "/srv/app", true);
+    assert.deepStrictEqual(newIn([appKey], null), app.ref);
+    assert.deepStrictEqual(newIn([appKey], buildBox), {
+      environmentId: buildBox.environmentId,
+      projectId: buildBox.id,
+    });
+    // A thread in another project, two filtered projects, or none: the picker decides.
+    assert.deepStrictEqual(newIn([appKey], project("notes-env", "notes", "/repo/notes")), app.ref);
+    assert.isNull(newIn([appKey, notes.layoutKeys!.project], null));
+    assert.isNull(newIn([], null));
+  });
+});
 
 describe("the sidebar's keys in apps/web's UI state", () => {
   it("are apps/web's: the group key, then each member's physical and pre-v1 path keys", () => {

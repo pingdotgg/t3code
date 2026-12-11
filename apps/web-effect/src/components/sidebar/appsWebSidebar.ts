@@ -1,6 +1,7 @@
 import type { ScopedProjectRef } from "@t3tools/contracts";
 
 import { LEGACY_PROJECT_EXPANSION_DEFAULT_KEY } from "../../lib/appsWebUiState.ts";
+import { type ProjectItem, projectRefOf } from "../../model.ts";
 import type { SidebarProject } from "./sidebarLogic.ts";
 
 // The sidebar's folders, filter and manual order live in apps/web's UI state, under the keys
@@ -44,7 +45,35 @@ export const scopeRefsOf = (
   });
 
 /**
- * `projects` in apps/web's manual order: its orderItemsByPreferredIds over each project's
+ * apps/web's resolveScopedNewThreadProjectRef: with the filter on one open project, New starts
+ * there, in the viewed thread's member of it, else the group's own; null leaves the picker.
+ */
+export const scopedNewThreadProject = (input: {
+  readonly scopeKeys: ReadonlyArray<string>;
+  readonly projects: ReadonlyArray<
+    Pick<ProjectItem, "id" | "environmentId" | "archived" | "layoutKeys" | "groupMembers">
+  >;
+  readonly viewed: ScopedProjectRef | null;
+}): ScopedProjectRef | null => {
+  const scoped = input.projects.filter(
+    (project) =>
+      project.archived !== true &&
+      project.layoutKeys !== undefined &&
+      input.scopeKeys.includes(project.layoutKeys.project),
+  );
+  const [group, ...others] = scoped;
+  if (group === undefined || others.length > 0) return null;
+  const members = group.groupMembers ?? [projectRefOf(group)];
+  const memberAt = (ref: ScopedProjectRef) => members.find((member) => sameRef(member, ref));
+  return (
+    (input.viewed === null ? undefined : memberAt(input.viewed)) ??
+    memberAt(projectRefOf(group)) ??
+    null
+  );
+};
+
+/**
+ * `projects` in apps/web's manual order:its orderItemsByPreferredIds over each project's
  * getProjectOrderKey (or pre-v1 path key), a group placed by its first member. Projects the
  * order never names follow, as they came.
  */

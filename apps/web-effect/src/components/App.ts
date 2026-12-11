@@ -70,6 +70,8 @@ import {
 } from "./app/appCommands.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
 import { draftComposerKey } from "./newThread/draftSession.ts";
+import { scopedNewThreadProject } from "./sidebar/appsWebSidebar.ts";
+import { readUiState } from "../lib/appsWebUiState.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
@@ -246,6 +248,29 @@ const unlistedThread = (model: AppState) => {
       Stream.map((thread) => AppMessage.ReceivedUnlistedThread({ thread })),
     ),
   );
+};
+
+/**
+ * apps/web's New with the sidebar filtered to one project: a new thread there, in the member
+ * the thread or draft on screen is in. Null when the filter names no single project.
+ */
+const scopedNewThreadRoute = (model: AppState) => {
+  if (model.folderSidebar) return null;
+  const active = activeThreadOf(model);
+  const item = active === null ? null : threadContextOf(model, active).item;
+  const primaryId = Option.getOrNull(primaryEnvironmentOf(model));
+  const project = scopedNewThreadProject({
+    scopeKeys: readUiState().sidebarProjectScopeKeys,
+    projects: groupedShells(model.shells, model.projectGrouping, primaryId).groups.projects,
+    viewed: routeProjectOf(
+      model.route,
+      item === null ? null : { environmentId: item.environmentId, projectId: item.projectId },
+      primaryId,
+    ),
+  });
+  return project === null
+    ? null
+    : AppRoute.NewThread({ search: { env: project.environmentId, project: project.projectId } });
 };
 
 class MoveWorkspaceFocus extends Command.Service<MoveWorkspaceFocus>()("t3/MoveWorkspaceFocus", {
@@ -1434,13 +1459,18 @@ export const AppNoDeps = Html.component({
             return find === null ? $ : $.evolve(ask($.model, find));
           }
           case "chat.new": {
-            // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
-            // one open group, or none at all, needs no picker.
+            const state = stateOf($.model, $.queries);
+            const scoped = scopedNewThreadRoute(state);
+            if (scoped !== null) {
+              return $.run(Router.push(AppRoute, scoped).pipe(Command.asNoop));
+            }
             const groups = groupedShells(
-              stateOf($.model, $.queries).shells,
-              stateOf($.model, $.queries).projectGrouping,
+              state.shells,
+              state.projectGrouping,
               Option.getOrNull(primaryEnvironmentOf($.model)),
             ).groups.projects;
+            // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
+            // one open group, or none at all, needs no picker.
             const open = groups.filter((project) => project.archived !== true).length;
             if (open === 1 || groups.length === 0) {
               return $.run(Router.push(AppRoute, AppRoute.NewThread()).pipe(Command.asNoop));
@@ -1589,6 +1619,8 @@ export const AppNoDeps = Html.component({
       },
       RequestedNavigateWorkspace: ($, { target }) => {
         if (target === "new") {
+          const scoped = scopedNewThreadRoute(stateOf($.model, $.queries));
+          if (scoped !== null) return $.run(Router.push(AppRoute, scoped).pipe(Command.asNoop));
           return $.evolve({
             commandPaletteOpen: true,
             paletteOpened: true,
