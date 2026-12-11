@@ -364,6 +364,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 onError={() => {
                   setFailedImageSrc(item.src);
                   setEditing(false);
+                  setEditStatus({ dirty: false, saving: false });
                 }}
                 overlay={
                   editTarget ? (
