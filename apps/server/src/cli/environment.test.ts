@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the filesystem boundary.
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
