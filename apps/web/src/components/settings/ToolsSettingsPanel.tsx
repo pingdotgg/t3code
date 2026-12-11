@@ -826,7 +826,7 @@ function AgentMcpServerRows({
     <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
       <Button
         size="sm"
-        variant="outline"
+        variant="secondary"
         aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
         disabled={!canSwitch}
         onClick={() =>

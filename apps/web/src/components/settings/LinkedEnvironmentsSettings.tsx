@@ -676,7 +676,7 @@ export function LinkEnvironmentDialog({
                   spellCheck={false}
                 />
                 {machine !== null && pairing.kind === "manual" && pairing.denied ? (
-                  <span className="block text-xs text-muted-foreground">
+                  <span className="block text-meta text-muted-foreground">
                     <T>
                       Your session on <Var>{machine.label}</Var> cannot create pairing codes.
                     </T>

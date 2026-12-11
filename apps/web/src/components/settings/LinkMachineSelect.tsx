@@ -77,7 +77,7 @@ export function LinkPairingWait({
             <Button
               type="button"
               size="xs"
-              variant="outline"
+              variant="secondary"
               disabled={disabled}
               onClick={() => void reconnect()}
             >
