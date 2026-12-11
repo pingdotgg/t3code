@@ -214,6 +214,11 @@ function menuAuthor(author: string | undefined): string | undefined {
   return author !== undefined && authorKey(author) === "me" ? "me" : author;
 }
 
+/** Two different typed authors apply as either one, which the menu's single author cannot show. */
+export function typedAuthorsConflict(typed: PullRequestListFilters): boolean {
+  return "author" in typed && typed.author === undefined;
+}
+
 export function pullRequestMenuFilters(
   typed: PullRequestListFilters,
   menuFilters: PullRequestListFilters,

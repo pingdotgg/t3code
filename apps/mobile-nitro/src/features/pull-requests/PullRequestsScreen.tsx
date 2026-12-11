@@ -13,6 +13,7 @@ import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
   pullRequestMenuFilters,
+  typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
 import { msg } from "gt-i18n";
 import {
@@ -281,6 +282,7 @@ export function PullRequestsScreen() {
       ...controls,
       filters: pullRequestMenuFilters(parsePullRequestQuery(query).filters, controls.filters),
     },
+    hidesAuthor: typedAuthorsConflict(parsePullRequestQuery(query).filters),
     onChange: (next, reset) => {
       const update = applyPullRequestFilterChange(query, controls.filters, next.filters, reset);
       void listControls.setControls(environmentId, { ...next, filters: update.filters });

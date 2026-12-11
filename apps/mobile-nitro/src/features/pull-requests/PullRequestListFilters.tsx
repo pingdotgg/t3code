@@ -71,6 +71,8 @@ export function usePullRequestListFilters(props: {
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
+  /** Typed authors the menu cannot show still apply, so Reset stays available to clear them. */
+  readonly hidesAuthor: boolean;
   /** `reset` also clears what the menu cannot show, like a hidden stored author. */
   readonly onChange: (value: PullRequestListControls, reset?: boolean) => void;
   readonly authors: readonly string[];
@@ -227,7 +229,7 @@ export function usePullRequestListFilters(props: {
       value.sort,
     ),
     // A disabled item is not expressible here, so Reset only appears when it would change something.
-    ...(count > 0 || value.sort !== "updated"
+    ...(count > 0 || props.hidesAuthor || value.sort !== "updated"
       ? [{ id: id("reset", ""), title: m(msg("Reset filters")), group: "", on: false }]
       : []),
   ];
