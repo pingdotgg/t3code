@@ -157,10 +157,9 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "run_not_found";
 
 /**
- * The last reply `runId` gave on a thread there, which is its result, read whole unless
- * `maxChars` caps it. A failed run prefers its error from the activity view over an earlier
- * reply, without taking another run's. Led by a note when its provider reported running
- * another model than it asked for.
+ * `runId`'s last reply on a thread there, or `fallbackRunId`'s when it left none, read whole
+ * unless `maxChars` caps it. A failed run prefers its own error over an earlier reply. Led by a note
+ * when its provider reported running another model than it asked for.
  */
 export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(function* (
   forwarding: PeerForwarding.PeerForwarding["Service"],
@@ -172,17 +171,20 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
     readonly probeSuccess?: boolean;
     /** Reads and returns at most this many characters of the reply. */
     readonly maxChars?: number;
+    readonly fallbackRunId?: RunId;
   } = {},
 ) {
-  const { failed = false, probeSuccess = true, maxChars = Infinity } = options;
+  const { failed = false, probeSuccess = true, maxChars = Infinity, fallbackRunId } = options;
   const pageChars = Math.min(maxChars, 20_000);
   let reply: OrchestratorMcpThreadTimelineItem | undefined;
   let error: OrchestratorMcpThreadTimelineItem | undefined;
+  let fallback: OrchestratorMcpThreadTimelineItem | undefined;
   // Linked peers read newest first without a cursor, so this scan runs forward. It starts
   // after position 0, the message that started the thread, which no run's reply can precede;
   // older peers refuse -1.
   let afterPosition = 0;
   let run: OrchestratorMcpThreadRun | undefined;
+  let fallbackRun: OrchestratorMcpThreadRun | undefined;
   let remainingItems = 0;
   let tailProbed = false;
   while (true) {
@@ -201,6 +203,16 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
       read.items.findLast(
         (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
       ) ?? reply;
+    if (fallbackRunId !== undefined) {
+      fallbackRun ??= read.recentRuns.find((candidate) => candidate.runId === fallbackRunId);
+      fallback =
+        read.items.findLast(
+          (item) =>
+            item.type === "assistant_message" &&
+            item.runId === fallbackRunId &&
+            (item.text ?? "").trim() !== "",
+        ) ?? fallback;
+    }
     if (failed) {
       error =
         read.items.findLast(
@@ -232,6 +244,10 @@ export const readLinkedReply = Effect.fn("RemoteDelegation.readLinkedReply")(fun
     remainingItems = read.thread.itemCount - afterPosition - 1;
   }
   reply = error ?? reply;
+  if (fallback !== undefined && (reply?.text ?? "").trim() === "") {
+    reply = fallback;
+    run = fallbackRun;
+  }
   const executedModel = run?.executedModel ?? undefined;
   if (reply === undefined) return { text: undefined, executedModel };
   let text = reply.text ?? "";

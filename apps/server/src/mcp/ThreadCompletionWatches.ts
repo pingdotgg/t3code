@@ -23,6 +23,7 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
+  subagentStopNotice,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -730,25 +731,28 @@ const make = Effect.gen(function* () {
     const runStatus = runOutcome(run);
     const resultStatus = runOutcome(resultRun);
     if (!isTerminal(runStatus) || !isTerminal(resultStatus)) return { state: "running" } as const;
-    const recordsOf = (runIds: ReadonlyArray<RunId>, roles?: ReadonlyArray<"assistant">) =>
+    const recordsOf = (runId: RunId) =>
       threads.getThreadRecords(row.threadId, ["messages", "turnItems", "providerTurns"], {
-        ...(roles === undefined ? {} : { messageRoles: roles }),
-        messageRunIds: runIds,
-        turnItemRunIds: runIds,
+        messageRoles: ["assistant"],
+        messageRunIds: [runId],
+        turnItemRunIds: [runId],
         turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
       });
-    let result = withAnswer
-      ? subagentResultForRun(yield* recordsOf([resultRun.id], ["assistant"]), resultRun)
-      : undefined;
-    // A silent later run of the watched work, such as a checks wake, reports what the work
-    // said before it: only runs from the watched run through it, never earlier ones.
-    if (result?.messageId === null && result.turnItemId === null && resultRun.id !== run.id) {
-      const { runs } = yield* threads.getThreadRecords(row.threadId, ["runs"]);
-      const work = runs.filter(
-        (each) => each.ordinal >= run.ordinal && each.ordinal <= resultRun.ordinal,
-      );
-      const records = yield* recordsOf(work.map((each) => each.id));
-      result = subagentResultForRun({ ...records, runs: work }, resultRun);
+    const records = withAnswer ? yield* recordsOf(resultRun.id) : undefined;
+    let result = records && subagentResultForRun(records, resultRun);
+    // A silent later run of the watched work, such as a checks wake, reports what the watched
+    // run said. Only that run: a send between them is other work.
+    if (
+      records !== undefined &&
+      result?.messageId === null &&
+      result.turnItemId === null &&
+      resultRun.id !== run.id &&
+      resultRun.status === "completed" &&
+      run.status === "completed" &&
+      subagentStopNotice(records, resultRun) === undefined
+    ) {
+      const own = subagentResultForRun(yield* recordsOf(run.id), run);
+      if (own.messageId !== null || own.turnItemId !== null) result = own;
     }
     return {
       state: "settled",
@@ -831,6 +835,12 @@ const make = Effect.gen(function* () {
             failed: settled.resultRun.status === "failed",
             probeSuccess: settled.resultRun.status === "completed",
             maxChars: ANSWER_CHARS + 1,
+            // As here: a silent completed follow-up reports what the watched run said.
+            ...(settled.resultRun.status === "completed" &&
+            settled.run.status === "completed" &&
+            settled.resultRun.id !== settled.run.id
+              ? { fallbackRunId: settled.run.id }
+              : {}),
           })
         : undefined;
       const pullRequests = (read.thread.pullRequests ?? []).map(
