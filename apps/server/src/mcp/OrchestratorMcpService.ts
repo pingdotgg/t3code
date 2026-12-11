@@ -354,27 +354,17 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
 const FULL_CATALOG_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent", "muse"]);
 const LISTED_MODEL_LIMIT = 8;
 
-/**
- * A thread created with no model starts like one the user starts: on the new-thread default,
- * when it runs on that default's instance and the instance still lists the model.
- */
+/** A thread created with no model starts like one the user starts: on the new-thread default. */
 function withNewThreadDefault(
   target: OrchestratorMcpTarget | undefined,
   selection: ModelSelection | null,
-  providers: ReadonlyArray<ServerProvider>,
 ): OrchestratorMcpTarget | undefined {
   if (
     selection === null ||
     target?.model !== undefined ||
     target?.driverKind !== undefined ||
     target?.environmentId !== undefined ||
-    (target?.providerInstanceId !== undefined &&
-      target.providerInstanceId !== selection.instanceId) ||
-    !providers.some(
-      (provider) =>
-        provider.instanceId === selection.instanceId &&
-        provider.models.some((model) => model.slug === selection.model),
-    )
+    (target?.providerInstanceId !== undefined && target.providerInstanceId !== selection.instanceId)
   ) {
     return target;
   }
@@ -390,13 +380,8 @@ function withNewThreadDefault(
             ]),
           ).values(),
         ];
-  return {
-    ...target,
-    providerInstanceId: selection.instanceId,
-    model: selection.model,
-    // An empty list clears inherited options, so pass one only when it carries values or the caller cleared them.
-    ...(options.length > 0 || requested?.length === 0 ? { options } : {}),
-  };
+  // Always passed: an empty list clears the caller's options, so an unset default effort stays unset.
+  return { ...target, providerInstanceId: selection.instanceId, model: selection.model, options };
 }
 
 /**
@@ -1578,9 +1563,12 @@ const make = Effect.gen(function* () {
       );
     return selection;
   });
-  /** The model a thread the user starts in this project gets: the project default, else the global one. */
+  /**
+   * The model a thread the user starts in this project gets: the project default, else the global
+   * one, skipping a default whose model is gone or whose instance this project disabled.
+   */
   const newThreadDefaultSelection = Effect.fn("OrchestratorMcpService.newThreadDefaultSelection")(
-    function* (projectId: ProjectId) {
+    function* (projectId: ProjectId, providers: ReadonlyArray<ServerProvider>) {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
@@ -1588,7 +1576,22 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrNull),
         Effect.orElseSucceed(() => null),
       );
-      return resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection;
+      const candidates = [
+        resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection,
+        settings.defaultModelSelection,
+      ];
+      return (
+        candidates.find(
+          (selection) =>
+            selection != null &&
+            resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
+            providers.some(
+              (provider) =>
+                provider.instanceId === selection.instanceId &&
+                provider.models.some((model) => model.slug === selection.model),
+            ),
+        ) ?? null
+      );
     },
   );
   const secretRequests = yield* SecretRequests.SecretRequests;
@@ -3639,7 +3642,7 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
-        const projectDefault = yield* newThreadDefaultSelection(parent.thread.projectId);
+        const projectDefault = yield* newThreadDefaultSelection(parent.thread.projectId, providers);
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
@@ -3661,16 +3664,15 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const requestTarget =
-                committedThread === null
-                  ? request.target
-                  : {
-                      ...request.target,
-                      providerInstanceId: committedThread.modelSelection.instanceId,
-                    };
               const target = yield* resolveTargetRechecking({
                 parent,
-                target: withNewThreadDefault(requestTarget, projectDefault, providers),
+                target:
+                  committedThread === null
+                    ? withNewThreadDefault(request.target, projectDefault)
+                    : {
+                        ...request.target,
+                        providerInstanceId: committedThread.modelSelection.instanceId,
+                      },
                 providers,
                 cwd,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,

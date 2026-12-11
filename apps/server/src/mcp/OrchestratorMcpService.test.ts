@@ -2898,6 +2898,29 @@ describe("OrchestratorMcpService provider resolution", () => {
           });
           assert.equal(defaulted.threads[0]?.providerInstanceId, altInstanceId);
           assert.equal(defaulted.threads[0]?.model, "gpt-5.5");
+          if (parentEnabled) {
+            // A default on an instance this project disabled is skipped, not forced on the call.
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: {
+                  providerInstances: {
+                    [codexInstanceId]: { enabled: true },
+                    [altInstanceId]: { enabled: false },
+                  },
+                },
+              },
+            });
+            const skipped = yield* service.createThreads(scope, {
+              threads: [{ prompt: "Skip the disabled default." }],
+              clientRequestId: "disabled-default",
+            });
+            assert.equal(skipped.threads[0]?.providerInstanceId, codexInstanceId);
+            yield* settings.updateSettings({
+              projectSettingsOverrides: {
+                [projectId]: { providerInstances: { [codexInstanceId]: { enabled: true } } },
+              },
+            });
+          }
 
           yield* settings.updateSettings({
             projectSettingsOverrides: {
