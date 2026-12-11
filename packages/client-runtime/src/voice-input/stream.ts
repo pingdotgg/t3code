@@ -3,7 +3,6 @@ import { msg } from "gt-i18n";
 import { translatableError } from "../errors/translatable.ts";
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
-  SPEECH_STREAM_MAX_QUEUED_BYTES,
   SpeechStreamEvent,
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
@@ -33,9 +32,7 @@ export function openSpeechStream(input: {
   // A capture failure can precede stop(), when nobody is awaiting the final result yet.
   void final.catch(() => undefined);
   let queue: Uint8Array<ArrayBuffer>[] = [];
-  let queuedBytes = 0;
   const inFlight: number[] = [];
-  let inFlightBytes = 0;
   let finishing = false;
   let finishSent = false;
   let closed = false;
@@ -46,7 +43,6 @@ export function openSpeechStream(input: {
     clearTimeout(timer);
     input.signal.removeEventListener("abort", abort);
     queue = [];
-    queuedBytes = 0;
   };
   const fail = (error: Error, notify = true) => {
     if (closed) return;
@@ -70,8 +66,6 @@ export function openSpeechStream(input: {
     while (inFlight.length < 2 && queue.length) {
       const chunk = queue.shift()!;
       inFlight.push(chunk.byteLength);
-      inFlightBytes += chunk.byteLength;
-      queuedBytes -= chunk.byteLength;
       socket.send(chunk);
       armTimeout();
     }
@@ -101,7 +95,7 @@ export function openSpeechStream(input: {
           if (!inFlight.length || message.revision < revision)
             throw translatableError(msg("Unexpected speech stream response."));
           revision = message.revision;
-          inFlightBytes -= inFlight.shift()!;
+          inFlight.shift();
           clearTimeout(timer);
           if (message.text) input.onText(message.text);
           pump();
@@ -136,10 +130,6 @@ export function openSpeechStream(input: {
     feed: (pcm: Float32Array) => {
       if (closed || finishing) return;
       const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-      if (queuedBytes + inFlightBytes + bytes.byteLength > SPEECH_STREAM_MAX_QUEUED_BYTES) {
-        fail(translatableError(msg("Voice recordings are limited to five minutes.")));
-        return;
-      }
       let offset = 0;
       while (offset < bytes.length) {
         const tail = queue.at(-1);
@@ -150,13 +140,11 @@ export function openSpeechStream(input: {
           merged.set(tail);
           merged.set(bytes.subarray(offset, offset + appended), tail.byteLength);
           queue[queue.length - 1] = merged;
-          queuedBytes += appended;
           offset += appended;
           continue;
         }
         const chunk = bytes.slice(offset, offset + SPEECH_STREAM_MAX_CHUNK_BYTES);
         queue.push(chunk);
-        queuedBytes += chunk.byteLength;
         offset += chunk.byteLength;
       }
       try {

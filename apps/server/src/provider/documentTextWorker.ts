@@ -56,13 +56,16 @@ const PPTX_DRAWING_PROPERTIES = new Map([
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
+const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
+const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
+const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
 type TextPart =
   | string
@@ -374,6 +377,7 @@ function xml(
   const root: XmlNode = { name: "root", attrs: {}, children: [] };
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
+  const epubBranches = extension === ".epub" ? new WeakMap<XmlNode, XmlNode>() : undefined;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -522,6 +526,22 @@ function xml(
     openTags.pop();
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    if (epubBranches && ["switch", "case", "default"].includes(node.name)) {
+      if (namespaceOf(tag.name, [...stack, node]) === EPUB_OPS_NS) {
+        if (node.name === "switch") {
+          const branch = epubBranches.get(node);
+          const visible = branch && node.children.includes(branch) ? branch : undefined;
+          node.children = visible?.children ?? [];
+          node.hasText = visible?.hasText === true;
+        } else if (parent.name === "switch" && epubBranches.get(parent)?.name !== "case") {
+          const required = tag.attributes["required-namespace"]?.trim();
+          const supported = required === MATHML_NS || required === SVG_NS;
+          if (node.name === "default" && !epubBranches.has(parent)) epubBranches.set(parent, node);
+          if (node.name === "case" && supported && !tag.attributes["required-modules"]?.trim())
+            epubBranches.set(parent, node);
+        }
+      }
+    }
     // SpreadsheetML cell values are simple text, even when CDATA splits the parser callbacks.
     if (xlsx && node.name === "v" && node.children.length > 1) {
       node.children = [node.children.filter((child) => typeof child === "string").join("")];
@@ -693,7 +713,12 @@ function xml(
           ["root", "sld", "AlternateContent", "Choice", "Fallback"].includes(ancestor.name),
         )) ||
       (extension === ".odp" &&
-        node.name === "page-thumbnail" &&
+        (node.name === "page-thumbnail" ||
+          (node.name === "frame" &&
+            namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+            ODP_NOTES_PLACEHOLDERS.has(
+              odfAttribute(tag.attributes, "class", [...stack, node], ODF_PRESENTATION_NS) ?? "",
+            ))) &&
         stack.some((ancestor) => ancestor.name === "notes")) ||
       // Drawings anchored in a cell, even inline in its text, are not cell data.
       (extension === ".ods" &&
@@ -801,11 +826,12 @@ function xml(
       );
     }
   };
+  const ignoreIndentation = extension === ".docx" || extension === ".pptx";
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
-    // WordprocessingML text lives in <w:t>; whitespace between other elements is only indentation.
-    if (extension === ".docx" && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
+    // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
+    if (ignoreIndentation && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };

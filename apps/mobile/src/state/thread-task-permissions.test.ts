@@ -158,9 +158,11 @@ vi.mock("@effect/atom-react", async () => {
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
 vi.mock("./entities", () => ({
-  useServerConfigs: () =>
-    new Map(state.serverConfig ? [[EnvironmentId.make("secondary"), state.serverConfig]] : []),
+  useEnvironmentServerConfig: (environmentId: EnvironmentId | null) =>
+    environmentId === EnvironmentId.make("secondary") ? state.serverConfig : null,
 }));
+vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
+vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),

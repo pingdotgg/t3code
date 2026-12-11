@@ -6,6 +6,8 @@ import * as session from "../state/session";
 import {
   environmentContextRecord,
   environmentContextReference,
+  reviewCommentContextRecord,
+  terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -450,7 +452,7 @@ describe("waitForRevertedMessage", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it("restores the rewound message's thread and machine mentions beside the existing draft", async () => {
+  it("restores the rewound message's mentions, terminal excerpts and review comments beside the existing draft", async () => {
     const { state, projection } = projectionAtom();
     vi.spyOn(session, "readPreparedConnection").mockReturnValue({
       httpBaseUrl: "http://localhost",
@@ -464,11 +466,34 @@ describe("waitForRevertedMessage", () => {
     const drafted = thread("drafted-thread", "Drafted thread");
     const mentioned = thread("referenced-thread", "Other thread");
     const machine = environmentContextRecord(EnvironmentId.make("env-2"), "Build box");
+    const excerpt = terminalContextRecord({
+      id: "excerpt",
+      threadId: threadRef.threadId,
+      createdAt: "2026-03-29T00:00:00.000Z",
+      terminalId: "default",
+      terminalLabel: "Terminal 1",
+      lineStart: 2,
+      lineEnd: 3,
+      text: "build failed\nmissing dependency",
+    });
+    const review = reviewCommentContextRecord({
+      id: "review",
+      sectionId: "working-tree",
+      sectionTitle: "Working tree",
+      filePath: "notes.txt",
+      startIndex: 1,
+      endIndex: 1,
+      rangeLabel: "L2",
+      text: "Verify the release date.",
+      diff: "+New release note",
+    });
     useComposerDraftStore.getState().addThreadContexts(threadRef, [drafted]);
     const draftPrompt = useComposerDraftStore.getState().getComposerDraft(threadRef)!.prompt;
     const sentPrompt = ensureInlineContextReferences("Review", [
       threadContextReference(mentioned),
       environmentContextReference(machine),
+      { kind: "terminal", contextId: excerpt.contextId, label: excerpt.label },
+      { kind: "review-comment", contextId: review.contextId, label: review.label },
     ]).trim();
 
     const result = await rewindToMessage({
@@ -480,7 +505,7 @@ describe("waitForRevertedMessage", () => {
         createdAt: "2026-03-29T00:00:10.000Z",
         updatedAt: "2026-03-29T00:00:10.000Z",
         text: sentPrompt,
-        context: { version: 1, records: [mentioned, machine] },
+        context: { version: 1, records: [mentioned, machine, excerpt, review] },
       },
       environmentId: threadRef.environmentId,
       routeThreadRef: threadRef,
@@ -516,6 +541,8 @@ describe("waitForRevertedMessage", () => {
       prompt,
       threadContexts: [drafted, mentioned],
       environmentContexts: [machine],
+      terminalContexts: [{ id: "excerpt", terminalId: "default", text: excerpt.text }],
+      reviewComments: [{ id: "review", filePath: "notes.txt", text: review.text }],
     });
   });
 
@@ -1079,6 +1106,54 @@ describe("deriveProactiveSubagentsKey", () => {
         ],
       }),
     ).toEqual({ key: "thread:grandchild-active,wf-1", activeKey: "thread:grandchild-active,wf-1" });
+  });
+
+  it("groups follow-ups with their child's spawn record so they do not look like new subagents", () => {
+    const childThreadId = ThreadId.make("child-1");
+    const remoteChild = {
+      environmentId: EnvironmentId.make("env-remote"),
+      threadId: ThreadId.make("remote-thread"),
+      label: "Remote",
+    };
+    const spawned = deriveProactiveSubagentsKey({
+      subagents: [
+        { id: NodeId.make("task-1"), childThreadId, status: "completed", workflow: undefined },
+        {
+          id: NodeId.make("remote-1"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+      ],
+      childSubagentShells: [],
+    });
+    const followedUp = deriveProactiveSubagentsKey({
+      subagents: [
+        { id: NodeId.make("task-1"), childThreadId, status: "completed", workflow: undefined },
+        { id: NodeId.make("task-2"), childThreadId, status: "running", workflow: undefined },
+        {
+          id: NodeId.make("remote-1"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+        {
+          id: NodeId.make("remote-2"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+      ],
+      childSubagentShells: [],
+    });
+    expect(spawned.key).toBe("remote-1|remote:env-remote:remote-thread,task-1|thread:child-1");
+    expect(followedUp).toEqual({
+      key: "remote-1|remote-2|remote:env-remote:remote-thread,task-1|task-2|thread:child-1",
+      activeKey: "task-1|task-2|thread:child-1",
+    });
   });
 });
 
