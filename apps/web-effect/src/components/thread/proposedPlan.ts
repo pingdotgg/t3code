@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   displayedPlanMarkdown,
   proposedPlanTitle,
@@ -43,14 +44,29 @@ export function collapsedPlanPreview(planMarkdown: string, maxLines: number, res
   return preview.join("\n");
 }
 
+// Leaves room for ".md" and a browser's " (1)" within a 255-byte file name limit.
+const MAX_PLAN_FILE_SEGMENT_BYTES = 240;
+
+function truncateUtf8(input: string, maxBytes: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const char of input) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+    if (bytes > maxBytes) break;
+    end += char.length;
+  }
+  return input.slice(0, end);
+}
+
 /** apps/web buildProposedPlanMarkdownFilename. */
 export function planFileName(markdown: string): string {
-  const slug = (proposedPlanTitle(markdown) ?? "plan")
-    .toLowerCase()
-    .replace(/[`'".,!?()[\]{}]+/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return `${slug || "plan"}.md`;
+  const slug = foldSearchText(proposedPlanTitle(markdown) ?? "plan")
+    .replace(/[`'".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/^-+/, "");
+  const sanitized = truncateUtf8(slug, MAX_PLAN_FILE_SEGMENT_BYTES).replace(/-+$/, "");
+  return `${sanitized || "plan"}.md`;
 }
 
 /** apps/web normalizePlanMarkdownForExport. */
