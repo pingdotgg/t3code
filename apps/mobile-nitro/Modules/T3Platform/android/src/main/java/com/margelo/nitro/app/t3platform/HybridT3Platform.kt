@@ -299,6 +299,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
+  override fun copyLink(url: String, html: String) {
+    mainHandler.post {
+      val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      manager?.setPrimaryClip(ClipData.newHtmlText("T3 Code", url, html))
+    }
+  }
+
   override fun pastedText(): Promise<String?> =
     Promise.async {
       val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

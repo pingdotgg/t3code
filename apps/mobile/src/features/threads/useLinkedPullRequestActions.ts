@@ -19,18 +19,17 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { AuthOrchestrationOperateScope, type ThreadPullRequestLink } from "@t3tools/contracts";
-import * as Clipboard from "expo-clipboard";
 import { useGT, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
-import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import type { EnvironmentRuntimeState } from "../../state/remote-runtime-types";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { copyPullRequestTitleLink, copyPullRequestUrl } from "../pull-requests/pullRequestLink";
 
 type MenuAction = MenuProps["actions"][number];
 
@@ -183,7 +182,8 @@ export function useLinkedPullRequestActions(input: {
     const open = link.snapshot === null || link.snapshot.state === "open";
     const watching = link.watch !== undefined;
     return [
-      { id: "copy", title: gt`Copy link`, image: "link" },
+      ...(link.snapshot === null ? [] : [{ id: "copy", title: gt`Copy link`, image: "link" }]),
+      { id: "copy-url", title: gt`Copy URL`, image: "doc.on.doc" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
       ...((watching ? canWatch : canStartWatch) && open
         ? [
@@ -208,10 +208,10 @@ export function useLinkedPullRequestActions(input: {
   };
 
   const onMenuAction = (link: ThreadPullRequestLink, action: string) => {
-    if (action === "copy") {
-      notifyClipboardWriteStart();
-      void Clipboard.setStringAsync(link.url);
-    } else if (action === "browser")
+    if (action === "copy" && link.snapshot !== null)
+      copyPullRequestTitleLink({ ...link, title: link.snapshot.title });
+    else if (action === "copy-url") copyPullRequestUrl(link);
+    else if (action === "browser")
       void tryOpenExternalUrl(link.url, "pull-request").then((opened) => {
         if (!opened) {
           const term = changeRequestTermKind(

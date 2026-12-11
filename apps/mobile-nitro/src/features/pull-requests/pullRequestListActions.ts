@@ -1,3 +1,4 @@
+import { changeRequestTitleLinkHtml } from "@t3tools/client-runtime/change-request-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -7,12 +8,12 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 import { selectSplitDetail, type SplitRole } from "../../navigation/splitView.ts";
-import { openUrl } from "../../platform/native.ts";
+import { copyLink, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, forgeEnvironmentsAtom, pullRequests } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import type { MenuEntry } from "../../ui/ContextMenu.tsx";
-import { confirmAlert, copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, shareUrl, showAlert } from "../../ui/uikit.ts";
 import {
   changeRequestTerm,
   changeRequestTermKind,
@@ -90,8 +91,8 @@ export function pullRequestRowMenu(
             },
           ]
         : []),
-    { id: "share", title: resolve(msg("Share…")), systemImage: "square.and.arrow.up" },
     { id: "copy", title: resolve(msg("Copy link")), systemImage: "link" },
+    { id: "share", title: resolve(msg("Share…")), systemImage: "square.and.arrow.up" },
     {
       id: "provider",
       title: resolve(msg`Open on ${{ provider: sourceControlClients.get(entry.provider).label }}`),
@@ -184,7 +185,7 @@ export function selectPullRequestRowAction(
       void act(navigation, entry, id, splitRole);
       return;
     case "copy":
-      copyText(entry.url);
+      copyLink(entry.url, changeRequestTitleLinkHtml(entry));
       return;
     case "share":
       shareUrl(entry.url);
