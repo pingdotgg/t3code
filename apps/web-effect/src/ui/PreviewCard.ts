@@ -20,6 +20,7 @@ import {
 } from "./HoverGroup.ts";
 import { HoverIntent, TrackHoverIntent, attrSelector } from "./hoverIntent.ts";
 import { ANCHOR_HIDDEN, POSITIONER_SLOT, mergeClasses, withStyle } from "./internal.ts";
+import { popupClass } from "./Tooltip.ts";
 
 // apps/web's preview-card.tsx look over ui-kit's `PreviewCard`, which opens on hover or focus of
 // its trigger link. Draw the link with `previewCard.trigger({ element: h.a... })`.
@@ -310,5 +311,37 @@ export const Content = <M, C extends View.Children<M>>(
                 ),
             )
             .children(options.children),
+        ),
+    ) ?? null;
+
+/**
+ * A tooltip's look on a card anchored to a node the app doesn't draw, such as a link in rendered
+ * markdown, which can't take a tooltip's trigger part.
+ */
+export const TooltipContent = <M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  previewCard: Pick<PreviewCardParts, "portal" | "positioner" | "popup">,
+  options: { readonly children: C },
+) =>
+  previewCard
+    .portal(h.div)
+    ?.children(
+      previewCard
+        .positioner(
+          h.div
+            .attr("data-slot", POSITIONER_SLOT)
+            .class(
+              mergeClasses("pointer-events-none z-[140] max-w-(--available-width)", ANCHOR_HIDDEN),
+            ),
+        )
+        .children(
+          previewCard
+            .popup(h.div.attr("data-slot", "tooltip-popup").class(popupClass("default")))
+            .children(
+              h.div
+                .attr("data-slot", "tooltip-viewport")
+                .class("min-w-0 px-2 py-1")
+                .children(options.children),
+            ),
         ),
     ) ?? null;

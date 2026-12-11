@@ -15,6 +15,7 @@ import { CircleCheck, CircleX, MessageSquare } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import type { ShellState } from "../../model.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { LinkUrlTooltip } from "../../lib/markdown/linkUrlTooltip.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { GetPullRequestActivity } from "../../queries/GetPullRequestActivity.ts";
 import { GetPullRequestPreview } from "../../queries/GetPullRequestPreview.ts";
@@ -148,7 +149,7 @@ const Props = Schema.Struct({
 /**
  * apps/web's PullRequestLinkPreview: a pull request link's hover card, with its repository,
  * number, state and title, or the comment or commit the link names. It shows once the host
- * answers, and only for a pull request one of the environment's projects can read.
+ * answers; a pull request no project can read, or whose preview failed, shows the link's URL.
  */
 const PullRequestLinkCardBase = Html.component({
   name: "PullRequestLinkCard",
@@ -193,7 +194,20 @@ const PullRequestLinkCardBase = Html.component({
   },
   view: (h) => {
     const preview = Option.getOrNull(AsyncResult.value(h.queries.preview));
-    if (preview === null) return h.span.attr("hidden", "");
+    if (preview === null) {
+      const shell = Option.getOrNull(AsyncResult.value(h.queries.shell));
+      // apps/web: a link no project can read, or whose preview failed, shows its URL instead.
+      const unreadable =
+        AsyncResult.isFailure(h.queries.preview) ||
+        (shell !== null && targetOf(h.props, shell) === null);
+      return unreadable
+        ? LinkUrlTooltip(h, {
+            url: h.props.url,
+            anchorId: h.props.anchorId,
+            onClose: Message.RequestedClose(),
+          })
+        : h.span.attr("hidden", "");
+    }
     const m = messagesFor(h.reads.i18n.locale);
     const activity = Option.getOrNull(AsyncResult.value(h.queries.activity));
     const subject = activity === null ? null : pullRequestLinkSubject(h.props.url, activity);

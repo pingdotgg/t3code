@@ -36,7 +36,7 @@ const Host = Html.component({
               ChatMarkdown(h, {
                 props: {
                   markdown:
-                    "See [the port](https://github.com/pingdotgg/t3code/pull/142) and [Theo's note](https://github.com/pingdotgg/t3code/pull/142#issuecomment-1).",
+                    "See [the port](https://github.com/pingdotgg/t3code/pull/142) and [Theo's note](https://github.com/pingdotgg/t3code/pull/142#issuecomment-1), [the docs](https://effect.website/docs) and [a lost one](https://github.com/pingdotgg/t3code/pull/999).",
                   theme: "dark",
                   className: "t3-words-markdown t3-chat-markdown",
                   findText: false,
@@ -52,6 +52,8 @@ const Host = Html.component({
 
 const cardText = () =>
   document.querySelector("[data-slot='preview-card-popup']")?.textContent ?? null;
+const tooltipText = () =>
+  document.querySelector("[data-slot='tooltip-popup']")?.textContent ?? null;
 
 it.live("resting on a pull request link shows its card, as apps/web's PullRequestLinkPreview", () =>
   Effect.scoped(
@@ -71,6 +73,41 @@ it.live("resting on a pull request link shows its card, as apps/web's PullReques
 
       yield* Effect.promise(() => userEvent.hover(container.querySelector("p") ?? container));
       yield* Effect.promise(() => expect.poll(cardText, { timeout: 5_000 }).toBeNull());
+    }),
+  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+);
+
+it.live("other links, and a pull request link whose preview fails, show their URL", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (container) => Effect.sync(() => container.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(Host, {}, container));
+      const link = (text: string) =>
+        [...container.querySelectorAll("a")].find((a) => a.textContent === text) ?? null;
+      const outside = () => container.querySelector("p") ?? container;
+      yield* Effect.promise(() =>
+        expect.poll(() => link("the docs"), { timeout: 20_000 }).not.toBeNull(),
+      );
+
+      yield* Effect.promise(() => userEvent.hover(link("the docs") ?? container));
+      yield* Effect.promise(() =>
+        expect.poll(tooltipText, { timeout: 20_000 }).toBe("https://effect.website/docs"),
+      );
+      yield* Effect.promise(() => userEvent.hover(outside()));
+      yield* Effect.promise(() => expect.poll(tooltipText, { timeout: 5_000 }).toBeNull());
+
+      yield* Effect.promise(() => userEvent.hover(link("a lost one") ?? container));
+      yield* Effect.promise(() =>
+        expect
+          .poll(tooltipText, { timeout: 20_000 })
+          .toBe("https://github.com/pingdotgg/t3code/pull/999"),
+      );
+      expect(cardText()).toBeNull();
+      yield* Effect.promise(() => userEvent.hover(outside()));
+      yield* Effect.promise(() => expect.poll(tooltipText, { timeout: 5_000 }).toBeNull());
     }),
   ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
 );

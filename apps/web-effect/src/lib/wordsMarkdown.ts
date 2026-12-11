@@ -102,6 +102,7 @@ import {
 } from "./markdown/codexDirectives.ts";
 import { groupChipPunctuation } from "./markdown/chipPunctuation.ts";
 import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
+import { LinkUrlTooltip } from "./markdown/linkUrlTooltip.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -1679,16 +1680,23 @@ type DrawEvent =
   | { readonly _tag: "loopbackLink"; readonly url: string }
   | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
   | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string }
-  | { readonly _tag: "linkHover"; readonly url: string; readonly anchorId: string }
+  | {
+      readonly _tag: "linkHover";
+      readonly url: string;
+      readonly anchorId: string;
+      readonly pullRequest: boolean;
+    }
   | { readonly _tag: "linkLeave" };
 
-// apps/web's PullRequestLinkPreview trigger delays.
+// apps/web's PullRequestLinkPreview trigger delays; other links show their URL as its shared
+// tooltip does.
 const LINK_CARD_OPEN_DELAY_MS = 350;
+const LINK_TOOLTIP_OPEN_DELAY_MS = 600;
 const LINK_CARD_CLOSE_DELAY = "120 millis";
 let linkCardAnchorSeq = 0;
 
-/** A link whose card shows a pull request; reference autolinks name it by `#123`. */
-const pullRequestLinkOf = (target: EventTarget | null) => {
+/** An external link, and whether its card shows a pull request; reference autolinks name it by `#123`. */
+const externalLinkOf = (target: EventTarget | null) => {
   const link =
     target instanceof Element
       ? target.closest<HTMLAnchorElement>("a[target='_blank'][href]")
@@ -1699,8 +1707,8 @@ const pullRequestLinkOf = (target: EventTarget | null) => {
       ? sourceControlClients.changeRequestUrlFromReferenceAutolink(link.href)
       : link.href;
   return url !== null && sourceControlClients.parseChangeRequestUrl(url) !== null
-    ? { link, url }
-    : null;
+    ? { link, url, pullRequest: true }
+    : { link, url: link.href, pullRequest: false };
 };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
@@ -1897,20 +1905,22 @@ const DrawChatMarkdown = Mount.makeStream(
             ...pointOf(event),
           });
         });
-        // apps/web's PullRequestLinkPreview: resting on a pull request link opens its card.
+        // apps/web's PullRequestLinkPreview: resting on a pull request link opens its card, and
+        // on another link shows its URL.
         let hoveredLink: HTMLAnchorElement | null = null;
         let openTimer: ReturnType<typeof setTimeout> | undefined;
         const enterLink = (event: Event) => {
-          const found = pullRequestLinkOf(event.target);
+          const found = externalLinkOf(event.target);
           if (found === null || found.link === hoveredLink) return;
           if (hoveredLink !== null) offer({ _tag: "linkLeave" });
           hoveredLink = found.link;
-          if (found.link.id === "") found.link.id = `t3-pull-request-link-${++linkCardAnchorSeq}`;
+          if (found.link.id === "") found.link.id = `t3-markdown-link-${++linkCardAnchorSeq}`;
           const anchorId = found.link.id;
+          const { url, pullRequest } = found;
           clearTimeout(openTimer);
           openTimer = setTimeout(
-            () => offer({ _tag: "linkHover", url: found.url, anchorId }),
-            LINK_CARD_OPEN_DELAY_MS,
+            () => offer({ _tag: "linkHover", url, anchorId, pullRequest }),
+            pullRequest ? LINK_CARD_OPEN_DELAY_MS : LINK_TOOLTIP_OPEN_DELAY_MS,
           );
         };
         const leaveLink = (event: Event) => {
@@ -2041,8 +2051,8 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery, hosts: Schema.Array(Schema.NullOr(HostImageSchema)) },
   PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
-  HoveredPullRequestLink: { url: Schema.String, anchorId: Schema.String },
-  LeftPullRequestLink: {},
+  HoveredLink: { url: Schema.String, anchorId: Schema.String, pullRequest: Schema.Boolean },
+  LeftLink: {},
   EnteredLinkCard: {},
   LeftLinkCard: {},
   ElapsedLinkCardClose: {},
@@ -2410,8 +2420,13 @@ export const ChatMarkdown = Html.component({
     copied: Schema.NullOr(Schema.String),
     fileMenu: Schema.NullOr(FileChipTarget),
     images: ImageUrls,
-    /** The pull request link whose hover card shows, and whether the pointer is on it or the card. */
-    linkCard: Schema.NullOr(Schema.Struct({ url: Schema.String, anchorId: Schema.String })),
+    /**
+     * The link whose hover card or URL tooltip shows, and whether the pointer is on it or the card.
+     * Only a pull request link (`pullRequest`) has a card.
+     */
+    linkCard: Schema.NullOr(
+      Schema.Struct({ url: Schema.String, anchorId: Schema.String, pullRequest: Schema.Boolean }),
+    ),
     overLink: Schema.Boolean,
     overLinkCard: Schema.Boolean,
   }),
@@ -2434,12 +2449,17 @@ export const ChatMarkdown = Html.component({
       overLinkCard: false,
     }),
     update: {
-      HoveredPullRequestLink: ($, { url, anchorId }) =>
-        $.props.environmentId === undefined
-          ? $
-          : $.evolve({ linkCard: () => ({ url, anchorId }), overLink: () => true }),
-      LeftPullRequestLink: ($) =>
-        $.evolve({ overLink: () => false }).run(WaitBeforeLinkCardClose.make({})),
+      HoveredLink: ($, { url, anchorId, pullRequest }) =>
+        $.evolve({
+          // Without an environment no host can say what the pull request is: its URL shows.
+          linkCard: () => ({
+            url,
+            anchorId,
+            pullRequest: pullRequest && $.props.environmentId !== undefined,
+          }),
+          overLink: () => true,
+        }),
+      LeftLink: ($) => $.evolve({ overLink: () => false }).run(WaitBeforeLinkCardClose.make({})),
       EnteredLinkCard: ($) => $.evolve({ overLinkCard: () => true }),
       LeftLinkCard: ($) =>
         $.evolve({ overLinkCard: () => false }).run(WaitBeforeLinkCardClose.make({})),
@@ -2720,12 +2740,13 @@ export const ChatMarkdown = Html.component({
                     anchorId: event.anchorId,
                   });
                 case "linkHover":
-                  return ChatMarkdownMessage.HoveredPullRequestLink({
+                  return ChatMarkdownMessage.HoveredLink({
                     url: event.url,
                     anchorId: event.anchorId,
+                    pullRequest: event.pullRequest,
                   });
                 case "linkLeave":
-                  return ChatMarkdownMessage.LeftPullRequestLink();
+                  return ChatMarkdownMessage.LeftLink();
                 case "task":
                   return ChatMarkdownMessage.ToggledTaskCheckbox({
                     markerOffset: event.markerOffset,
@@ -2752,6 +2773,14 @@ export const ChatMarkdown = Html.component({
       return h.div.class("contents").children(
         body,
         linkCard !== null &&
+          !linkCard.pullRequest &&
+          LinkUrlTooltip(h, {
+            url: linkCard.url,
+            anchorId: linkCard.anchorId,
+            onClose: ChatMarkdownMessage.ClosedLinkCard(),
+          }),
+        linkCard !== null &&
+          linkCard.pullRequest &&
           props.environmentId !== undefined &&
           LazyPullRequestLinkCard(h, {
             key: `link-card:${linkCard.anchorId}`,

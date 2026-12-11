@@ -56,6 +56,14 @@ const POPUP_VARIANTS: Record<TooltipVariant, string> = {
   code: "border bg-popover not-dark:bg-clip-padding shadow-md/5 max-w-120 wrap-anywhere text-left font-mono text-[11px] leading-relaxed",
 };
 
+/** The tooltip popup's look, which `PreviewCard.TooltipContent` shares. */
+export const popupClass = (variant: TooltipVariant) =>
+  mergeClasses(
+    POPUP_TYPE_RESET,
+    "pointer-events-auto relative flex origin-(--transform-origin) rounded-md text-xs text-popover-foreground transition-[scale,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] starting:scale-98 starting:opacity-0 data-closed:scale-98 data-closed:opacity-0 data-instant:duration-0",
+    POPUP_VARIANTS[variant],
+  );
+
 /** apps/web's TooltipPath: a path label that wraps at its directory separators, not mid-name. */
 export const Path = <M>(h: Html.H<M>, path: string) =>
   h.span
@@ -103,12 +111,7 @@ export const Content = <M, C extends View.Children<M>>(
               h.div
                 .attr("data-slot", "tooltip-popup")
                 .class(
-                  mergeClasses(
-                    POPUP_TYPE_RESET,
-                    "pointer-events-auto relative flex origin-(--transform-origin) rounded-md text-xs text-popover-foreground transition-[scale,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] starting:scale-98 starting:opacity-0 data-closed:scale-98 data-closed:opacity-0 data-instant:duration-0",
-                    POPUP_VARIANTS[options.variant ?? "default"],
-                    options.popupClass ?? "",
-                  ),
+                  mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""),
                 ),
             )
             .children(
