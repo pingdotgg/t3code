@@ -96,6 +96,7 @@ import {
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
 import { isMacPlatform } from "../../lib/utils";
+import { CloseToTraySetting } from "./CloseToTraySetting";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
@@ -1159,6 +1160,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        {isElectron ? <CloseToTraySetting /> : null}
         {isElectron ? (
           <SettingsRow
             {...setting("quit-confirmation")}

@@ -34,6 +34,8 @@ const CustomFrontend = Schema.Union([
 export type CustomFrontend = typeof CustomFrontend.Type;
 
 export interface DesktopSettings {
+  // Windows/Linux: the window close button hides to the system tray instead of quitting.
+  readonly closeToTray: boolean;
   readonly customFrontend: CustomFrontend | null;
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
@@ -76,6 +78,7 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
 } as const;
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+  closeToTray: false,
   customFrontend: null,
   localEnvironmentEnabled: true,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
@@ -104,6 +107,7 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 
 const DesktopSettingsDocument = Schema.Struct({
+  closeToTray: optionalReadableKey(Schema.Boolean),
   customFrontend: optionalReadableKey(CustomFrontend),
   localEnvironmentEnabled: optionalReadableKey(Schema.Boolean),
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
@@ -162,6 +166,9 @@ export class DesktopAppSettings extends Context.Service<
   {
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
+    readonly setCloseToTray: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setCustomFrontend: (
       frontend: CustomFrontend | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -237,6 +244,7 @@ function normalizeDesktopSettingsDocument(
     (parsed.wslBackendEnabled === undefined && parsed.wslMode === "wsl");
 
   return {
+    closeToTray: parsed.closeToTray === true,
     customFrontend: parsed.customFrontend ?? null,
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
@@ -262,6 +270,7 @@ function toDesktopSettingsDocument(
 ): DesktopSettingsDocument {
   const document: Mutable<DesktopSettingsDocument> = {};
 
+  if (settings.closeToTray !== defaults.closeToTray) document.closeToTray = settings.closeToTray;
   if (settings.customFrontend) document.customFrontend = settings.customFrontend;
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
@@ -390,6 +399,10 @@ function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSetting
         ...settings,
         wslOnly: enabled,
       };
+}
+
+function setCloseToTray(settings: DesktopSettings, enabled: boolean): DesktopSettings {
+  return settings.closeToTray === enabled ? settings : { ...settings, closeToTray: enabled };
 }
 
 function setLocalEnvironmentEnabled(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -611,6 +624,11 @@ export const make = Effect.gen(function* () {
     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
       persist((settings) => ({ ...settings, customFrontend })),
     ),
+    setCloseToTray: Effect.fn("desktop.settings.setCloseToTray")(function* (enabled) {
+      yield* Effect.annotateCurrentSpan({ enabled });
+
+      return yield* persist((settings) => setCloseToTray(settings, enabled));
+    }),
     setLocalEnvironmentEnabled: Effect.fn("desktop.settings.setLocalEnvironmentEnabled")(
       function* (enabled) {
         yield* Effect.annotateCurrentSpan({ enabled });
@@ -679,6 +697,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setCustomFrontend: Effect.fn("DesktopAppSettings.setCustomFrontend")((customFrontend) =>
           update((settings) => ({ ...settings, customFrontend })),
         ),
+        setCloseToTray: Effect.fn("DesktopAppSettings.setCloseToTray")(function (enabled) {
+          return update((settings) => setCloseToTray(settings, enabled));
+        }),
         setLocalEnvironmentEnabled: Effect.fn("DesktopAppSettings.setLocalEnvironmentEnabled")(
           function (enabled) {
             return update((settings) => setLocalEnvironmentEnabled(settings, enabled));

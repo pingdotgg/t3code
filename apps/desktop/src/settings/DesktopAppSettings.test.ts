@@ -115,6 +115,20 @@ describe("DesktopSettings", () => {
       ),
   );
 
+  it.effect("persists the close to tray preference", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        assert.isFalse((yield* settings.get).closeToTray);
+        assert.isTrue((yield* settings.setCloseToTray(true)).changed);
+        assert.isFalse((yield* settings.setCloseToTray(true)).changed);
+        assert.isTrue((yield* settings.load).closeToTray);
+        yield* settings.setCloseToTray(false);
+        assert.isFalse((yield* settings.load).closeToTray);
+      }),
+    ),
+  );
+
   it.effect("restores only the selected frontend and forgets its trust when reset", () =>
     withSettings(
       Effect.gen(function* () {
@@ -250,6 +264,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          closeToTray: false,
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
@@ -280,6 +295,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          closeToTray: false,
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
