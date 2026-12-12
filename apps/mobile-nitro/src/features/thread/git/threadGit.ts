@@ -378,21 +378,15 @@ export async function withChosenPushRemote<Input extends GitActionRequestInput>(
   return { ...input, pushRemote, ...(expectedBranch ? { expectedBranch } : {}) };
 }
 
+/**
+ * Runs `input` as given. Callers ask for the push remote (withChosenPushRemote) first, while the
+ * screen they run from can still present the chooser, and only then return to the thread.
+ */
 export async function runThreadGitAction(
   target: ThreadGitTarget,
-  requestedInput: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
+  input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
   navigation: Navigation,
 ): Promise<GitRunStackedActionResult | null> {
-  const input = await withChosenPushRemote(
-    requestedInput,
-    AsyncResult.getOrElse(
-      appAtomRegistry.get(
-        vcsEnvironment.status({ environmentId: target.environmentId, input: { cwd: target.cwd } }),
-      ),
-      () => null,
-    ),
-  );
-  if (!input) return null;
   return mutate(
     target,
     "run_change_request",
@@ -568,8 +562,10 @@ export async function runThreadGitActionWithPrompt(
     });
     return;
   }
+  const chosen = await withChosenPushRemote(input, git.status);
+  if (chosen === null) return;
   returnToThread(navigation, git.target);
-  await runThreadGitAction(git.target, input, navigation);
+  await runThreadGitAction(git.target, chosen, navigation);
 }
 
 /**
@@ -584,25 +580,20 @@ export async function continueDefaultBranchAction(
   expectedBranch?: string,
 ) {
   if (featureBranch ? !git.canChangeBranch : !git.canWrite) return;
-  returnToThread(navigation, git.target);
-  if (!featureBranch) {
-    await runThreadGitAction(
-      git.target,
-      { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
-      navigation,
-    );
-    return;
-  }
-  if (action === "commit_push" || action === "commit_push_pr") {
-    await runThreadGitAction(git.target, { action, featureBranch: true }, navigation);
-    return;
-  }
-  // Ask where the new branch pushes before creating it, so cancelling leaves the checkout as is.
+  // Ask where to push while GitConfirm is still up to present the chooser, and before a feature
+  // branch exists. Cancelling leaves GitConfirm open and the checkout as is.
   const chosen = await withChosenPushRemote<GitActionRequestInput>(
-    { action, featureBranch: true },
+    featureBranch
+      ? { action, featureBranch: true }
+      : { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
     git.status,
   );
   if (chosen === null) return;
+  returnToThread(navigation, git.target);
+  if (!featureBranch || action === "commit_push" || action === "commit_push_pr") {
+    await runThreadGitAction(git.target, chosen, navigation);
+    return;
+  }
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
   // Another client may have switched branches while the remote chooser was open.
