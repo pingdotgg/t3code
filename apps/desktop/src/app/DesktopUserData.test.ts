@@ -77,6 +77,21 @@ it.effect("gives each packaged T3CODE_HOME its own profile and keeps the default
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("ignores Windows path case when choosing the profile", () =>
+  Effect.gen(function* () {
+    const resolve = (baseDir: string) =>
+      resolveUserDataPath({
+        appDataDirectory: "/nonexistent-app-data",
+        homeDirectory: "C:/Users/alice",
+        baseDir,
+        isDevelopment: false,
+        platform: "win32",
+      });
+    assert.equal(yield* resolve("c:/users/alice/.t3"), "/nonexistent-app-data/t3code-v2");
+    assert.equal(yield* resolve("C:/work"), yield* resolve("c:/work"));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps the shared Windows credential key for a custom T3CODE_HOME", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

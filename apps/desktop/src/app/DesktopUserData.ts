@@ -50,7 +50,10 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
     // Electron's single-instance lock and IndexedDB lock are per profile, so an instance with its
     // own T3CODE_HOME needs its own profile. The default home keeps the original profile.
-    const baseDir = path.resolve(input.baseDir);
+    // Windows paths are case-insensitive: C:\work and c:\work must share one profile.
+    const normalize = (directory: string) =>
+      input.platform === "win32" ? path.resolve(directory).toLowerCase() : path.resolve(directory);
+    const baseDir = normalize(input.baseDir);
     const homeLabel = path
       .basename(baseDir)
       .replace(/^\.+/, "")
@@ -59,7 +62,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
       .slice(0, 32);
     const homeHash = NodeCrypto.createHash("sha256").update(baseDir).digest("hex").slice(0, 8);
     const profileSuffix =
-      input.isDevelopment || baseDir === path.resolve(input.homeDirectory, ".t3")
+      input.isDevelopment || baseDir === normalize(path.join(input.homeDirectory, ".t3"))
         ? ""
         : `-${homeLabel}-${homeHash}`;
     const destinationPath = path.join(input.appDataDirectory, `${names.current}${profileSuffix}`);
