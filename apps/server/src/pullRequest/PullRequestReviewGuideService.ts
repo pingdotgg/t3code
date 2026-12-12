@@ -36,7 +36,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isFilesystemRoot, resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
@@ -153,19 +153,19 @@ const make = Effect.gen(function* () {
     runId: string,
     worktreesDirectory: string,
   ) {
-    // The scratch checkout follows Settings → Worktrees, like thread worktrees.
     const checkoutParent = resolveWorktreesDirectory(
       worktreesDirectory,
       config.worktreesDir,
       paths,
       yield* HostProcess.HomeDirectory,
     );
-    const invalidLocation = new PullRequestOperationError({
-      operation: "generateReviewGuide",
-      detail:
-        "The worktree location must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.",
-    });
-    if (checkoutParent === null) return yield* invalidLocation;
+    if (checkoutParent === null) {
+      return yield* new PullRequestOperationError({
+        operation: "generateReviewGuide",
+        detail:
+          "The worktree location must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.",
+      });
+    }
     // Identity names can be stale; the identity keeps a remote's URL before or after insteadOf.
     const names = yield* git
       .execute({
@@ -317,20 +317,22 @@ const make = Effect.gen(function* () {
       },
       { concurrency: 4 },
     );
-    const unusableLocation = (cause: unknown) =>
-      new PullRequestOperationError({
-        operation: "generateReviewGuide",
-        detail: `Could not use the worktree location ${checkoutParent}. Check that its drive is available and writable, or change it in Settings → Worktrees.`,
-        cause,
-      });
-    // A link can point at a root, which the location check above cannot see.
-    const realParent = yield* fileSystem
-      .makeDirectory(checkoutParent, { recursive: true })
-      .pipe(Effect.andThen(fileSystem.realPath(checkoutParent)), Effect.mapError(unusableLocation));
-    if (isFilesystemRoot(realParent, paths)) return yield* invalidLocation;
-    const directory = yield* fileSystem
-      .makeTempDirectoryScoped({ directory: checkoutParent, prefix: "review-guide-" })
-      .pipe(Effect.mapError(unusableLocation));
+    const directory = yield* fileSystem.makeDirectory(checkoutParent, { recursive: true }).pipe(
+      Effect.andThen(
+        fileSystem.makeTempDirectoryScoped({
+          directory: checkoutParent,
+          prefix: "review-guide-",
+        }),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "generateReviewGuide",
+            detail: `Could not use the worktree location ${checkoutParent}. Check that its drive is available and writable, or change it in Settings → Worktrees.`,
+            cause,
+          }),
+      ),
+    );
     const path = `${directory}/checkout`;
     yield* git.execute({
       operation: "PullRequestReviewGuideService.addWorktree",
