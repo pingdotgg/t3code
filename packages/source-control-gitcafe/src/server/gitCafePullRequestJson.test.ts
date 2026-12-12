@@ -44,6 +44,23 @@ const activity = (
   });
 
 describe("toActivity", () => {
+  it("reports only comment edits in both activity projections", () => {
+    const later = "2026-09-12T12:05:00Z";
+    const cases = [
+      { id: "edited", updatedAt: later, expected: later },
+      { id: "same", updatedAt: "2026-09-12T12:00:00.000Z" },
+      { id: "missing" },
+      { id: "resolved", updatedAt: later, resolvedAt: later },
+      { id: "hidden", updatedAt: later, hiddenAt: later },
+      { id: "deleted", updatedAt: later, deletedAt: later },
+    ];
+    const result = activity(cases.map((row) => ({ ...lineComment, ...row, threadId: row.id })));
+    for (const [index, row] of cases.entries()) {
+      assert.strictEqual(result.comments[index]?.editedAt, row.expected, row.id);
+      assert.strictEqual(result.reviewThreads[index]?.comments[0]?.editedAt, row.expected, row.id);
+    }
+  });
+
   it("groups line comments by their persisted thread id and marks a paged list truncated", () => {
     const result = GitCafePullRequestJson.toActivity({
       comments: decodeComments({

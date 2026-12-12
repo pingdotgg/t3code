@@ -505,6 +505,52 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
+  it.effect("recognizes an edit followed by resolution after unrelated activity reads", () => {
+    const later = "2026-09-12T12:05:00Z";
+    const unrelated = Array.from({ length: 10_000 }, (_, index) => ({
+      ...root,
+      id: `unrelated-${index}`,
+      threadId: `unrelated-${index}`,
+      path: null,
+    }));
+    const baseline = [
+      root,
+      { ...root, id: "unchanged", threadId: "unchanged" },
+      { ...root, id: "null-body", threadId: "null-body", body: null },
+    ];
+    let edited = false;
+    const server = fakeGitCafe({
+      "GET /repos/owner/repo/pulls/7": { ...pull, headOid: null },
+      "GET /repos/owner/repo/pulls/7/comments": () => ({
+        items: edited
+          ? baseline.map((row) => ({
+              ...row,
+              body: row.id === "root" ? "Edited review" : row.body,
+              updatedAt: later,
+              resolvedAt: later,
+            }))
+          : baseline,
+        next: null,
+      }),
+      "GET /repos/owner/repo/pulls/7/reviews": { items: [], next: null },
+      "GET /repos/owner/repo/pulls/8": { ...pull, headOid: null, number: 8 },
+      "GET /repos/owner/repo/pulls/8/comments": () => ({ items: unrelated, next: null }),
+      "GET /repos/owner/repo/pulls/8/reviews": { items: [], next: null },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* GitCafePullRequestProvider.make;
+      yield* provider.getChangeRequestActivity(target);
+      yield* provider.getChangeRequestActivity({ ...target, number: 8 });
+      yield* provider.getChangeRequestActivity({ ...target, number: 8 });
+      edited = true;
+      const result = yield* provider.getChangeRequestActivity(target);
+      assert.deepStrictEqual(
+        result.comments.map((entry) => entry.editedAt),
+        [later, undefined, undefined],
+      );
+    }).pipe(Effect.provide(server.layer));
+  });
+
   it.effect("submits a review against the pull request's current head", () => {
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": pull,
