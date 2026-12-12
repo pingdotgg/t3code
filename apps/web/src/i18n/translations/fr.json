@@ -14660,17 +14660,21 @@
   "0bfeccb3889fefd7": "Commenter",
   "c92c71007261fb79": "Revue soumise",
   "1549a5d96bbb3b25": "Approuver",
-  "30f9faf608c0b074": [
+  "2df639db5ad9e666": [
+    "Vous avez approuvé ",
     [
       "term",
       "select",
       {
-        "cr": "Demande de modification approuvée",
-        "mr": "Merge request approuvée",
-        "other": "Pull request approuvée"
+        "cr": "cette demande de modification",
+        "mr": "cette merge request",
+        "other": "cette pull request"
       }
     ]
   ],
+  "f398801cdffd7c63": "Vous avez approuvé",
+  "7a05b13179a956f4": "Sans accès en écriture, votre approbation est visible mais ne compte pas pour les revues requises.",
+  "2078a6c78c0c3a5d": "Exigences de revue remplies",
   "0521b5748d7f17ca": "Demander des modifications",
   "3b15f9504d621ef8": "Impossible de soumettre la revue",
   "796008d45d7ae861": "L’hôte a refusé la revue. Votre brouillon est toujours là pour réessayer.",

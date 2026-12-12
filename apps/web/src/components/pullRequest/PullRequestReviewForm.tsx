@@ -1,7 +1,7 @@
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon, XCircleIcon } from "lucide-react";
-import { msg, useGT, useMessages, select, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, select, type Msg } from "gt-react";
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 
 import { m } from "~/i18n/messages";
@@ -48,14 +48,14 @@ const VERDICTS: ReadonlyArray<{
     label: msg({ context: "review verdict" })`Approve`,
     sent: (term) =>
       m(
-        msg`${select(
+        msg`You approved this ${select(
           { term },
           {
-            mr: "Merge request",
-            cr: "Change request",
-            other: "Pull request",
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
           },
-        )} approved`,
+        )}`,
       ),
     icon: <CheckIcon className="size-3" />,
   },
@@ -75,6 +75,7 @@ export function PullRequestReviewForm({
   completionScope,
   term,
   verdicts,
+  approvalAdvisory,
   requestChangesSummaryRequired,
   textareaRef,
   pending,
@@ -91,6 +92,8 @@ export function PullRequestReviewForm({
   completionScope: PullRequestCompletionScope | null;
   term: ChangeRequestTermKind;
   verdicts: ReadonlyArray<PullRequestReviewVerdict>;
+  /** The host shows the viewer's approval but does not count it toward required reviews. */
+  approvalAdvisory: boolean;
   requestChangesSummaryRequired: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   pending: boolean;
@@ -204,6 +207,14 @@ export function PullRequestReviewForm({
           }}
         />
       </TextFieldDictationCover>
+      {approvalAdvisory && selectedVerdict?.value === "approve" ? (
+        <p className="mt-2 text-muted-foreground text-xs">
+          <T>
+            Without write access, your approval is visible but doesn't count toward required
+            reviews.
+          </T>
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <TextFieldSpeechControls speech={speech} disabled={pending} />
         {offered.length > 1 ? (

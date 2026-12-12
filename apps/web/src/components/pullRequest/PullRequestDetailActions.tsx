@@ -550,11 +550,11 @@ export function PullRequestApproveAction({
   }
 
   if (viewerReview === "approved" || approvedHead !== null) {
-    const approvedLabel = gt({ context: "review outcome" })`Approved`;
+    const approvedLabel = gt`You approved`;
     return (
       <SharedTooltipTrigger
         render={
-          <Badge size="control" variant="success" role="img" aria-label={approvedLabel}>
+          <Badge size="control" variant="outline" role="img" aria-label={approvedLabel}>
             <CheckIcon aria-hidden className="size-3.5" />
             <span className="@max-[30rem]/pr-header:hidden">{approvedLabel}</span>
           </Badge>
@@ -592,14 +592,14 @@ export function PullRequestApproveAction({
       toastManager.add({
         type: "success",
         title: m(
-          msg`${select(
+          msg`You approved this ${select(
             { term },
             {
-              mr: "Merge request",
-              cr: "Change request",
-              other: "Pull request",
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
             },
-          )} approved`,
+          )}`,
         ),
       });
     }

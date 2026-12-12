@@ -65,6 +65,7 @@ import {
   PullRequestCheckStatusIcon,
   pullRequestCheckStatusLabel,
   PullRequestLabelChip,
+  PullRequestReviewDecisionStatus,
   PullRequestReviewOutcomeBadge,
   pullRequestReviewOutcomeLabel,
   PullRequestReviewOutcomeAvatarBadge,
@@ -995,9 +996,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           <PullRequestMetaRow icon={<UsersIcon className="size-3.5" />} label={gt`Reviewers`}>
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               {reviewerEntries.length === 0 ? (
-                <span className="text-muted-foreground">
-                  <T context="no reviewers">None</T>
-                </span>
+                detail.reviewDecision ? null : (
+                  <span className="text-muted-foreground">
+                    <T context="no reviewers">None</T>
+                  </span>
+                )
               ) : (
                 <span className="flex items-center -space-x-1">
                   {reviewerEntries.map((entry) => {
@@ -1053,6 +1056,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   })}
                 </span>
               )}
+              {detail.reviewDecision ? (
+                <PullRequestReviewDecisionStatus decision={detail.reviewDecision} />
+              ) : null}
               {/* Azure DevOps accepts reviewers but cannot list candidates. */}
               {detail.capabilities.reviewers.request &&
               detail.capabilities.reviewers.listCandidates ? (

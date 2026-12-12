@@ -35,6 +35,7 @@ import {
   CircleDotIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
+  InfoIcon,
   MessageSquareIcon,
   PanelRightIcon,
   TriangleAlertIcon,
@@ -178,6 +179,7 @@ import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
   PullRequestMetaLine,
+  PullRequestReviewDecisionStatus,
   PullRequestReviewOutcomeIcon,
   pullRequestChecksState,
   pullRequestChecksStatePresentation,
@@ -1708,6 +1710,7 @@ export function PullRequestDetailPanel({
           outcomes: reviewOutcomes,
         })
       : null;
+  const approvalAdvisory = detail?.viewerPermissions.approvalAdvisory === true;
 
   const checkoutControl =
     context === "page" ? (
@@ -1856,6 +1859,7 @@ export function PullRequestDetailPanel({
                   viewerReview={viewerReview}
                   reviewsReadAt={activityQuery.dataUpdatedAt}
                   emphasized={
+                    !approvalAdvisory &&
                     !stackOwnsMerge &&
                     primaryAction !== "merge" &&
                     primaryAction !== "enable-auto-merge"
@@ -2196,6 +2200,19 @@ export function PullRequestDetailPanel({
             </Alert>
           </div>
         ) : null}
+        {viewerReview !== null && approvalAdvisory ? (
+          <div className="col-span-2 px-4 pb-2">
+            <Alert size="compact">
+              <InfoIcon />
+              <AlertDescription>
+                <T>
+                  Without write access, your approval is visible but doesn't count toward required
+                  reviews.
+                </T>
+              </AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
         {detail ? (
           <PullRequestDetailTabBar
             tabs={visibleTabs}
@@ -2283,7 +2300,9 @@ export function PullRequestDetailPanel({
                         ? "…"
                         : detail.commits.length.toLocaleString()}
                   </span>
-                  {approvalCount > 0 ? (
+                  {detail.reviewDecision ? (
+                    <PullRequestReviewDecisionStatus decision={detail.reviewDecision} />
+                  ) : approvalCount > 0 ? (
                     <span
                       className={cn(
                         "inline-flex items-center gap-1",

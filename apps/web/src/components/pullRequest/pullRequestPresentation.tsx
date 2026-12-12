@@ -81,21 +81,45 @@ function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
       return {
         Icon: UserCheckIcon,
         label: msg({ context: "review decision" })`Approved`,
+        status: msg("Review requirements met"),
         toneClassName: CHECK_STATUS_PRESENTATION.success.toneClassName,
       };
     case "changes-requested":
       return {
         Icon: UserRoundXIcon,
         label: msg("Changes requested"),
+        status: msg("Changes requested"),
         toneClassName: "text-amber-600/90 dark:text-amber-400/80",
       };
     case "review-required":
       return {
         Icon: UserRoundIcon,
         label: msg("Awaiting review"),
+        status: msg("Review required"),
         toneClassName: "text-muted-foreground/60",
       };
   }
+}
+
+/** The host's verdict on the whole pull request's review requirements, not any one review. */
+export function PullRequestReviewDecisionStatus({
+  decision,
+}: {
+  decision: PullRequestReviewDecision;
+}) {
+  const m = useMessages();
+  const presentation = reviewDecisionPresentation(decision);
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1",
+        decision !== "review-required" && presentation.toneClassName,
+      )}
+    >
+      <presentation.Icon aria-hidden className={cn("size-3", presentation.toneClassName)} />
+      {m(presentation.status)}
+    </span>
+  );
 }
 
 export function PullRequestReviewDecisionGlyph({

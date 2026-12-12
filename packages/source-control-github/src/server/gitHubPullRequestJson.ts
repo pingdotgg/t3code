@@ -1185,6 +1185,7 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
       canWrite: toCanWrite(repository.viewerPermission),
       canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
       canTriage: toCanTriage(repository.viewerPermission),
+      approvalAdvisory: toApprovalAdvisory(repository.viewerPermission),
       ...toPullRequestViewerFields(pr),
       canMergeNow: IMMEDIATELY_MERGEABLE.has(pr.mergeStateStatus),
       mergeCapabilities: {
@@ -1646,6 +1647,11 @@ function toCanTriage(viewerPermission: string | null | undefined): boolean {
   return viewerPermission?.trim().toUpperCase() === "TRIAGE" || toCanWrite(viewerPermission);
 }
 
+function toApprovalAdvisory(viewerPermission: string | null | undefined): boolean {
+  const permission = viewerPermission?.trim().toUpperCase();
+  return permission === "READ" || permission === "TRIAGE";
+}
+
 export interface GitHubBaseComparison {
   readonly behindBy: number | null;
   readonly viewerCanUpdate: boolean;
@@ -1850,6 +1856,8 @@ export interface GitHubViewerAccess {
   readonly canUpdateBranch?: boolean;
   /** Detail-only readiness; omitted by the lightweight action permission read. */
   readonly canMergeNow?: boolean;
+  /** Read and triage approvals show on the pull request but never satisfy required reviews. */
+  readonly approvalAdvisory?: boolean;
 }
 
 export function toViewerPermissions(
@@ -1867,6 +1875,7 @@ export function toViewerPermissions(
     canWrite: toCanWrite(repository.viewerPermission),
     canDeleteBranch: toCanWrite(repository.pullRequest?.headRepository?.viewerPermission),
     canTriage: toCanTriage(repository.viewerPermission),
+    approvalAdvisory: toApprovalAdvisory(repository.viewerPermission),
     ...toPullRequestViewerFields(repository.pullRequest),
   };
 }
