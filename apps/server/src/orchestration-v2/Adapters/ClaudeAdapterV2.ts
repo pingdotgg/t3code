@@ -38,6 +38,7 @@ import {
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
+import { graphemeCutIndex } from "@t3tools/shared/String";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
@@ -5113,25 +5114,32 @@ function webSearchResultsFromClaudeOutput(
   });
 }
 
-// A code-unit slice can split a surrogate pair; drop the lone high half it leaves.
-function withoutTrailingHighSurrogate(text: string): string {
-  const last = text.charCodeAt(text.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
+function truncateCodeUnitsAtGraphemeBoundary(text: string, maxCodeUnits: number): string {
+  if (maxCodeUnits <= 0) return "";
+  if (text.length <= maxCodeUnits) return text;
+  const characters: string[] = [];
+  let units = 0;
+  for (const character of text) {
+    characters.push(character);
+    if (units + character.length > maxCodeUnits) break;
+    units += character.length;
+  }
+  return characters.slice(0, graphemeCutIndex(characters, characters.length - 1)).join("");
 }
 
 function summarizeClaudeToolRequest(toolName: string, input: ClaudeNativeToolInput): string {
   const command = firstStringInputField(input, ["command", "cmd", "script"]);
   if (command !== undefined) {
-    return `${toolName}: ${withoutTrailingHighSurrogate(command.slice(0, 400))}`;
+    return `${toolName}: ${truncateCodeUnitsAtGraphemeBoundary(command, 400)}`;
   }
   const path = firstStringInputField(input, ["file_path", "path", "filename", "fileName"]);
   if (path !== undefined) {
-    return `${toolName}: ${withoutTrailingHighSurrogate(path.slice(0, 400))}`;
+    return `${toolName}: ${truncateCodeUnitsAtGraphemeBoundary(path, 400)}`;
   }
   const serialized = jsonStringifyForTool(claudeNativeToolInputValue(input));
   return serialized.length <= 400
     ? `${toolName}: ${serialized}`
-    : `${toolName}: ${withoutTrailingHighSurrogate(serialized.slice(0, 397))}...`;
+    : `${toolName}: ${truncateCodeUnitsAtGraphemeBoundary(serialized, 397)}...`;
 }
 
 function outputFromClaudeToolResult(
@@ -5839,8 +5847,9 @@ function providerFailureFromResult(
     message.subtype === "success" &&
     message.terminal_reason === "api_error" &&
     message.result.trim().startsWith("API Error:")
-      ? withoutTrailingHighSurrogate(
-          makeProviderFailure({ message: message.result }).message.slice(0, 500),
+      ? truncateCodeUnitsAtGraphemeBoundary(
+          makeProviderFailure({ message: message.result }).message,
+          500,
         )
       : undefined;
   const structuredError = isOverloadedResult(message)
@@ -8802,8 +8811,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                               results: [
                                 {
                                   ...(webFetchUrl === undefined ? {} : { url: webFetchUrl }),
-                                  snippet: withoutTrailingHighSurrogate(
-                                    outputText.slice(0, WEB_FETCH_SNIPPET_MAX_CHARS),
+                                  snippet: truncateCodeUnitsAtGraphemeBoundary(
+                                    outputText,
+                                    WEB_FETCH_SNIPPET_MAX_CHARS,
                                   ),
                                 },
                               ],

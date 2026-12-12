@@ -8104,6 +8104,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       expected: `API Error: 400 ${"x".repeat(484)}`,
     },
     {
+      name: "a flag crossing the truncation boundary",
+      isError: true,
+      result: `API Error: 400 ${"x".repeat(482)}\u{1F1FA}\u{1F1F8} rejected by the upstream provider`,
+      expected: `API Error: 400 ${"x".repeat(482)}`,
+    },
+    {
       name: "ordinary assistant text",
       isError: true,
       result: "I found three files.",
