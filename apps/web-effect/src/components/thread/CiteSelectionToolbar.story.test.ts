@@ -38,6 +38,8 @@ it("Ask in side chat keeps the selection while another side chat starts, as apps
       threadId,
       asksInSideChat: true,
       sideChatStarting,
+      shortcutValues: {},
+      sideChat: null,
     })
       .keepPending("settings")
       .keepPending("config")
@@ -56,7 +58,12 @@ it("Ask in side chat keeps the selection while another side chat starts, as apps
 });
 
 it("the Cite Selection shortcut presses Cite, as apps/web (#52017)", () => {
-  const story = Story.start(CiteSelectionToolbar, { environmentId: memoryEnvironmentId, threadId })
+  const story = Story.start(CiteSelectionToolbar, {
+    environmentId: memoryEnvironmentId,
+    threadId,
+    shortcutValues: {},
+    sideChat: null,
+  })
     .keepPending("settings")
     .keepPending("config")
     .send(
@@ -74,8 +81,22 @@ it("the Cite Selection shortcut runs in a field only while its chat holds the se
   assert.isNotNull(rule);
   const keybindings = rule === null ? [] : [rule];
   const press = { key: "q", code: "KeyQ", meta: false, ctrl: false, shift: false, alt: true };
-  assert.isTrue(pressesCiteShortcut(press, keybindings, () => false));
-  assert.isFalse(pressesCiteShortcut({ ...press, editable: true }, keybindings, () => false));
-  assert.isTrue(pressesCiteShortcut({ ...press, editable: true }, keybindings, () => true));
-  assert.isFalse(pressesCiteShortcut({ ...press, alt: false }, keybindings, () => true));
+  assert.isTrue(pressesCiteShortcut(press, keybindings, {}, () => false));
+  assert.isFalse(pressesCiteShortcut({ ...press, editable: true }, keybindings, {}, () => false));
+  assert.isTrue(pressesCiteShortcut({ ...press, editable: true }, keybindings, {}, () => true));
+  assert.isFalse(pressesCiteShortcut({ ...press, alt: false }, keybindings, {}, () => true));
+});
+
+it("the Cite Selection shortcut's when clause reads the chat's shortcut context, as apps/web (#52017)", () => {
+  const rule = compileResolvedKeybindingRule({
+    key: "alt+q",
+    command: "chat.citeSelection",
+    when: "!turnRunning && !rightPanelOpen",
+  });
+  assert.isNotNull(rule);
+  const keybindings = rule === null ? [] : [rule];
+  const press = { key: "q", code: "KeyQ", meta: false, ctrl: false, shift: false, alt: true };
+  assert.isTrue(pressesCiteShortcut(press, keybindings, {}, () => false));
+  assert.isFalse(pressesCiteShortcut(press, keybindings, { turnRunning: true }, () => false));
+  assert.isFalse(pressesCiteShortcut(press, keybindings, { rightPanelOpen: true }, () => false));
 });

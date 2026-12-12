@@ -4204,6 +4204,11 @@ const ThreadViewBase = Html.component({
                               environmentId: h.props.environmentId,
                               threadId: h.props.threadId,
                               readable: readableReplies(snapshot?.rows ?? []),
+                              shortcutValues: {
+                                ...model.shortcutContext,
+                                ...threadShortcutValues(h.props, snapshot),
+                              },
+                              sideChat: null,
                               ...(selectionStartsSideChats(meta, model, h.queries, m)
                                 ? { asksInSideChat: true, sideChatStarting: model.sideChatStarting }
                                 : {}),

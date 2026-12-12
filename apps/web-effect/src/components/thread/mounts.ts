@@ -39,7 +39,13 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
-import { type KeyPressLike, keybindingsOf, resolveShortcutCommand } from "../../lib/keybindings.ts";
+import {
+  type KeyPressLike,
+  type ShortcutContext,
+  keybindingsOf,
+  resolveShortcutCommand,
+} from "../../lib/keybindings.ts";
+import { ShortcutValues, chatShortcutContext } from "../threadShortcutContext.ts";
 import { ReadAloud } from "../../services/ReadAloud.ts";
 import { readAloudId, readAloudJumpFailed } from "./ReadAloud.ts";
 import { AsyncResult } from "effect/reactivity";
@@ -272,18 +278,20 @@ const isEditableTarget = (target: EventTarget | null) => {
 };
 
 /**
- * apps/web's Cite Selection shortcut: whether a press runs `chat.citeSelection` for a selection.
+ * apps/web's Cite Selection shortcut: whether a press runs `chat.citeSelection` for a selection,
+ * with `when` clauses reading the chat's shortcut context.
  * In an editable field it does only while that field's chat still holds the selection, as when a
  * screen reader selects reply text with focus left in the composer.
  */
 export const pressesCiteShortcut = (
   press: KeyPressLike,
   keybindings: ResolvedKeybindingsConfig,
+  context: ShortcutContext,
   selectionInTimeline: () => boolean,
 ): boolean => {
   const editableFocus = press.editable === true;
   return (
-    resolveShortcutCommand(press, { keybindings, context: { editableFocus } }) ===
+    resolveShortcutCommand(press, { keybindings, context: { ...context, editableFocus } }) ===
       "chat.citeSelection" &&
     (!editableFocus || selectionInTimeline())
   );
@@ -300,6 +308,8 @@ export const WatchCiteSelection = Mount.makeStream(
       environmentId: EnvironmentId,
       threadId: ThreadId,
       keybindings: ResolvedKeybindingsConfig,
+      shortcutValues: ShortcutValues,
+      sideChat: Schema.NullOr(Schema.String),
     },
   },
   (node: HTMLElement, initial, changes) =>
@@ -420,6 +430,7 @@ export const WatchCiteSelection = Mount.makeStream(
                 editable: isEditableTarget(event.target),
               },
               args.keybindings,
+              chatShortcutContext(args.shortcutValues, args.sideChat, {}),
               () => captureAssistantTextSelection(viewport, document.getSelection()) !== null,
             )
           ) {
@@ -578,6 +589,10 @@ export const CiteSelectionToolbar = Html.component({
     asksInSideChat: Schema.optional(Schema.Boolean),
     /** Another side chat is still starting: "Ask in side chat" keeps the selection for later. */
     sideChatStarting: Schema.optional(Schema.Boolean),
+    /** What the chat publishes of apps/web's getShortcutContext, which the shortcut's `when` reads. */
+    shortcutValues: ShortcutValues,
+    /** The side chat this toolbar is in, or null for the main chat. */
+    sideChat: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     shown: Schema.NullOr(
@@ -690,6 +705,8 @@ export const CiteSelectionToolbar = Html.component({
             environmentId: h.props.environmentId,
             threadId: h.props.threadId,
             keybindings: keybindingsOf(h.queries.config),
+            shortcutValues: h.props.shortcutValues,
+            sideChat: h.props.sideChat,
           }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),
         )
         .children(

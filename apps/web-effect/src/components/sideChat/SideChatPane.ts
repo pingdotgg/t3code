@@ -1203,6 +1203,12 @@ const SideChatPaneBase = Html.component({
                   environmentId: props.environmentId,
                   threadId: props.threadId,
                   readable: readableReplies(snapshot?.rows ?? []),
+                  shortcutValues: {
+                    ...model.shortcutContext,
+                    turnRunning: isRunning,
+                    draftThreadRoute: false,
+                  },
+                  sideChat: props.threadId,
                 },
                 onEmit: (event) =>
                   event._tag === "Cited"
