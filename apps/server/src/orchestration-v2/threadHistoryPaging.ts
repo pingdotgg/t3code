@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto digest is effectful; cursor encoding and matching stay plain functions.
+import * as NodeCrypto from "node:crypto";
 import {
   isProviderNativeSubagentThread,
   NonNegativeInt,
@@ -65,6 +67,32 @@ export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxI
 export const THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 2;
 
 const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
+// Below this, raw IDs keep the cursor under its length limit and the indexed anchor lookup.
+const THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH = 2_048;
+const THREAD_HISTORY_CURSOR_ITEM_ID_HASH_PREFIX = "sha256:";
+
+function normalizeCursorItemId(sourceItemId: string): string {
+  if (
+    sourceItemId.length <= THREAD_HISTORY_CURSOR_ITEM_ID_MAX_LENGTH &&
+    !sourceItemId.startsWith(THREAD_HISTORY_CURSOR_ITEM_ID_HASH_PREFIX)
+  ) {
+    return sourceItemId;
+  }
+  return (
+    THREAD_HISTORY_CURSOR_ITEM_ID_HASH_PREFIX +
+    NodeCrypto.createHash("sha256").update(sourceItemId, "utf8").digest("hex")
+  );
+}
+
+function matchesCursorItemId(rowItemId: string, cursorItemId: string): boolean {
+  if (rowItemId === cursorItemId) {
+    return true;
+  }
+  if (cursorItemId.startsWith(THREAD_HISTORY_CURSOR_ITEM_ID_HASH_PREFIX)) {
+    return normalizeCursorItemId(rowItemId) === cursorItemId;
+  }
+  return false;
+}
 
 export type ThreadHistoryPagePolicy = {
   readonly maxUserTurns?: number | undefined;
@@ -222,7 +250,7 @@ export function encodeThreadHistoryCursor(input: {
     v: 1,
     seq: input.snapshotSequence,
     st: String(input.sourceThreadId),
-    si: String(input.sourceItemId),
+    si: normalizeCursorItemId(String(input.sourceItemId)),
     p: input.position,
     ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
     ...(input.inclusive ? { inclusive: true } : {}),
@@ -965,7 +993,9 @@ export function findCursorEndIndex(
   cursor: ThreadHistoryCursorPayload,
 ): number {
   const byIdentity = items.findIndex(
-    (row) => String(row.sourceThreadId) === cursor.st && String(row.sourceItemId) === cursor.si,
+    (row) =>
+      String(row.sourceThreadId) === cursor.st &&
+      matchesCursorItemId(String(row.sourceItemId), cursor.si),
   );
   if (byIdentity !== -1) {
     return byIdentity + (cursor.inclusive ? 1 : 0);
@@ -979,7 +1009,8 @@ export function findCursorEndIndex(
         String(row.sourceThreadId) === cursor.st &&
         row.item.ordinal !== undefined &&
         (row.item.ordinal > ordinal ||
-          (row.item.ordinal === ordinal && String(row.sourceItemId) >= cursor.si)),
+          (row.item.ordinal === ordinal &&
+            normalizeCursorItemId(String(row.sourceItemId)) >= cursor.si)),
     );
     return boundary === -1 ? items.length : boundary;
   }
