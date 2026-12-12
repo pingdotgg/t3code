@@ -8,6 +8,7 @@ import {
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
+import { selectedIssueKeyOf } from "../issues/issueParams";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
@@ -75,6 +76,10 @@ export function useVoiceInputController(input: {
         const at = routes.findLastIndex((entry) => {
           if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
             return true;
+          if (entry.name === "Issue" && route.name === "Issue") {
+            const key = selectedIssueKeyOf(route.params);
+            return key !== null && selectedIssueKeyOf(entry.params) === key;
+          }
           if (entry.name !== "Thread" || route.name !== "Thread") return false;
           const current = entry.params as ReactNavigation.RootParamList["Thread"];
           const original = route.params as ReactNavigation.RootParamList["Thread"];
