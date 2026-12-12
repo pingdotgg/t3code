@@ -1423,10 +1423,12 @@ export class BoundedTerminalHistory {
 
 // Pop beyond Ghostty's eight-entry Kitty stacks on both screens before clearing
 // flags. A 1049 round trip preserves the main cursor, text, and scrollback.
+// The new shell draws its first prompt at the cursor, so erase the cursor row
+// (the old shell's idle prompt) rather than leave it in front of the new one.
 const INHERITED_INPUT_RESET =
   "\u001b[?1049h\u001b[<100u\u001b[=0;1u\u001b[?1049l" +
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
-  "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
+  "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m\r\u001b[K";
 
 function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes: number): string {
   // Scan exactly the cold replay window, reserving the entire longest reset so
