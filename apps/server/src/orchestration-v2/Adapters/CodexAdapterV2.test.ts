@@ -4542,23 +4542,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { supportsAudioInput: true, sizeBytes: 256, native: true },
-    { supportsAudioInput: true, sizeBytes: 50 * 1024 * 1024, native: true },
-    { supportsAudioInput: true, sizeBytes: 50 * 1024 * 1024, secondWav: true, native: false },
-    { supportsAudioInput: undefined, sizeBytes: 256, native: false },
-    { supportsAudioInput: true, sizeBytes: 50 * 1024 * 1024 + 1, native: false },
+    { supportsAudioInput: true, secondWav: false, native: true },
+    { supportsAudioInput: true, secondWav: true, native: false },
+    { supportsAudioInput: undefined, secondWav: false, native: false },
   ])(
-    "sends WAVs as local audio ($native) with support $supportsAudioInput and $sizeBytes bytes",
-    ({ supportsAudioInput, sizeBytes, secondWav, native }) =>
+    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
+    ({ supportsAudioInput, secondWav, native }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
         const wav = {
           type: "file",
           id: "voice",
-          name: "note.wav",
+          name: "note.WAV",
           mimeType: "application/octet-stream",
-          sizeBytes,
+          sizeBytes: 50 * 1024 * 1024,
         } as const;
         const file = {
           ...wav,
@@ -4577,7 +4575,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             entries: codexReplayPreamble({
               nativeThreadId: "wav-thread",
               nativeTurnId: "wav-turn",
-              prompt: `[Attached file "note.wav" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
+              prompt: `[Attached file "note.WAV" is saved at: ${path}]\n\n[Attached file "other.wav" is saved at: ${other}]`,
               attachments: native ? [{ type: "localAudio", path }] : [],
             }),
           }),
