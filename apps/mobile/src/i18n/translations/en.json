@@ -10434,6 +10434,8 @@
   "7ecfc36e54bf413d": "That message already started. Your edit is back in the composer.",
   "0bb45e49433354bd": "That message already started, so the edit was discarded.",
   "463fcb12d9b63828": "Could not apply model selection",
+  "3fd4e46535dc2a6a": "Could not apply permission mode",
+  "0ab9ef71b85386d6": ["This mode applies to your next message. ", ["detail"]],
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
   "9d0c24b338fe5036": [
     [

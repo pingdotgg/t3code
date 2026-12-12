@@ -11334,6 +11334,8 @@
   "d5e49858274cf431": ["Buscando ", ["label"]],
   "d68b45e475008816": [["text"], " Más en el hilo."],
   "463fcb12d9b63828": "No se pudo aplicar la selección de modelo",
+  "3fd4e46535dc2a6a": "No se pudo aplicar el modo de permisos",
+  "0ab9ef71b85386d6": ["Este modo se aplicará a tu próximo mensaje. ", ["detail"]],
   "7e29ccd5cb6fa639": ["No se guardó esta selección de modelo. ", ["detail"]],
   "47290c89be393cdb": [
     [

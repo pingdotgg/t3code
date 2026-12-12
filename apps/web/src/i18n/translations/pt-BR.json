@@ -11374,6 +11374,8 @@
   "d5e49858274cf431": ["Pesquisando ", ["label"]],
   "d68b45e475008816": [["text"], " Mais na thread."],
   "463fcb12d9b63828": "Não foi possível aplicar a seleção de modelo",
+  "3fd4e46535dc2a6a": "Não foi possível aplicar o modo de permissão",
+  "0ab9ef71b85386d6": ["Este modo será aplicado à sua próxima mensagem. ", ["detail"]],
   "7e29ccd5cb6fa639": ["A escolha de modelo não foi salva. ", ["detail"]],
   "47290c89be393cdb": [
     [

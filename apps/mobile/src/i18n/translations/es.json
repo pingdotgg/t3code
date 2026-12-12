@@ -10624,6 +10624,8 @@
   "7ecfc36e54bf413d": "Ese mensaje ya empezó. Tu edición ha vuelto al cuadro de mensaje.",
   "0bb45e49433354bd": "Ese mensaje ya empezó, así que se descartó la edición.",
   "463fcb12d9b63828": "No se pudo aplicar la selección de modelo",
+  "3fd4e46535dc2a6a": "No se pudo aplicar el modo de permisos",
+  "0ab9ef71b85386d6": ["Este modo se aplicará a tu próximo mensaje. ", ["detail"]],
   "7e29ccd5cb6fa639": ["No se guardó esta selección de modelo. ", ["detail"]],
   "9d0c24b338fe5036": [
     [

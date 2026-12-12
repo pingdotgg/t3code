@@ -11469,6 +11469,8 @@
   "d5e49858274cf431": ["Sucht nach ", ["label"]],
   "d68b45e475008816": [["text"], " Mehr im Thread."],
   "463fcb12d9b63828": "Modellauswahl konnte nicht angewendet werden",
+  "3fd4e46535dc2a6a": "Berechtigungsmodus konnte nicht übernommen werden",
+  "0ab9ef71b85386d6": ["Dieser Modus gilt für deine nächste Nachricht. ", ["detail"]],
   "7e29ccd5cb6fa639": ["Diese Modellauswahl wurde nicht gespeichert. ", ["detail"]],
   "47290c89be393cdb": [
     [

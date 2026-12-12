@@ -10539,6 +10539,8 @@
   "7ecfc36e54bf413d": "Meddelandet har redan startat. Din redigering finns kvar i inmatningsfältet.",
   "0bb45e49433354bd": "Meddelandet har redan startat, så redigeringen kastades.",
   "463fcb12d9b63828": "Kunde inte tillämpa modellvalet",
+  "3fd4e46535dc2a6a": "Det gick inte att tillämpa behörighetsläget",
+  "0ab9ef71b85386d6": ["Det här läget gäller ditt nästa meddelande. ", ["detail"]],
   "7e29ccd5cb6fa639": ["Det här modellvalet sparades inte. ", ["detail"]],
   "9d0c24b338fe5036": [
     [

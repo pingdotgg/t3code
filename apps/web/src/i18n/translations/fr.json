@@ -11411,6 +11411,8 @@
   "d5e49858274cf431": ["Recherche de ", ["label"]],
   "d68b45e475008816": [["text"], " Plus de détails dans le fil."],
   "463fcb12d9b63828": "Impossible d’appliquer le choix du modèle",
+  "3fd4e46535dc2a6a": "Impossible d’appliquer le mode d’autorisation",
+  "0ab9ef71b85386d6": ["Ce mode s’appliquera à votre prochain message. ", ["detail"]],
   "7e29ccd5cb6fa639": ["Ce choix de modèle n’a pas été enregistré. ", ["detail"]],
   "47290c89be393cdb": [
     [

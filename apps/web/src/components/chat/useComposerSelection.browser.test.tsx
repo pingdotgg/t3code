@@ -83,7 +83,7 @@ function Picker(props: {
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
 }) {
-  const { onProviderModelSelectStable } = useComposerSelection({
+  const { onProviderModelSelectStable, handleRuntimeModeChangeStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: props.draftTarget ?? scopeThreadRef(environmentId, props.thread.id),
     draftThread: null,
@@ -103,17 +103,22 @@ function Picker(props: {
     scheduleComposerFocus: () => {},
   });
   return (
-    <button
-      type="button"
-      onClick={() =>
-        onProviderModelSelectStable(
-          props.thread.modelSelection.instanceId,
-          props.model ?? stored.model,
-        )
-      }
-    >
-      Pick the model
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          onProviderModelSelectStable(
+            props.thread.modelSelection.instanceId,
+            props.model ?? stored.model,
+          )
+        }
+      >
+        Pick the model
+      </button>
+      <button type="button" onClick={() => handleRuntimeModeChangeStable("auto")}>
+        Pick auto
+      </button>
+    </>
   );
 }
 
@@ -206,4 +211,62 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+// Other threads, PR watches, and schedules start turns in the thread's stored mode, not the draft.
+it("saves a runtime mode pick on an idle thread right away", async () => {
+  const { setModelSelection: command } = setup();
+  const thread = {
+    ...cursorThread("thread-mode-idle"),
+    runtimeMode: "full-access",
+    runtime: null,
+  } as EnvironmentThreadShell;
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  // The shell event for the save lands before its reply.
+  command.mockImplementation(async () => {
+    appAtomRegistry.set(shellAtom(thread.id), { ...thread, runtimeMode: "auto" });
+    return AsyncResult.success(undefined);
+  });
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={thread} runtime={null} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick auto" }).click();
+
+  await vi.waitFor(() =>
+    expect(command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ threadId: thread.id, runtimeMode: "auto" }),
+      }),
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
+        ?.runtimeMode ?? null,
+    ).toBeNull(),
+  );
+});
+
+it("keeps a running thread's runtime mode pick for its next message", async () => {
+  const { setModelSelection: command } = setup();
+  const thread = {
+    ...cursorThread("thread-mode-running"),
+    runtimeMode: "full-access",
+    runtime: { status: "running", activeRunId: RunId.make("run-active") },
+  } as EnvironmentThreadShell;
+  appAtomRegistry.set(shellAtom(thread.id), thread);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={thread} runtime={null} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick auto" }).click();
+
+  expect(
+    useComposerDraftStore.getState().getComposerDraft(scopeThreadRef(environmentId, thread.id))
+      ?.runtimeMode,
+  ).toBe("auto");
+  expect(command).not.toHaveBeenCalled();
 });

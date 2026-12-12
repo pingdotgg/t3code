@@ -12359,6 +12359,11 @@
   "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
   "d68b45e475008816": [["text"], " Więcej w wątku."],
   "463fcb12d9b63828": "Nie udało się zastosować wyboru modelu",
+  "3fd4e46535dc2a6a": "Nie udało się zastosować trybu uprawnień",
+  "0ab9ef71b85386d6": [
+    "Ten tryb zostanie zastosowany do Twojej następnej wiadomości. ",
+    ["detail"]
+  ],
   "7e29ccd5cb6fa639": ["Ten wybór modelu nie został zapisany. ", ["detail"]],
   "47290c89be393cdb": [
     [

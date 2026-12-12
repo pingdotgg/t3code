@@ -11299,6 +11299,8 @@
   "d5e49858274cf431": ["Söker efter ", ["label"]],
   "d68b45e475008816": [["text"], " Mer i tråden."],
   "463fcb12d9b63828": "Kunde inte tillämpa modellvalet",
+  "3fd4e46535dc2a6a": "Det gick inte att tillämpa behörighetsläget",
+  "0ab9ef71b85386d6": ["Det här läget gäller ditt nästa meddelande. ", ["detail"]],
   "7e29ccd5cb6fa639": ["Det här modellvalet sparades inte. ", ["detail"]],
   "47290c89be393cdb": [
     [

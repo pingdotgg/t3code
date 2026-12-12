@@ -10656,6 +10656,8 @@
   "7ecfc36e54bf413d": "Diese Nachricht wurde bereits gestartet. Deine Bearbeitung ist wieder im Eingabefeld.",
   "0bb45e49433354bd": "Diese Nachricht wurde bereits gestartet, daher wurde die Bearbeitung verworfen.",
   "463fcb12d9b63828": "Modellauswahl konnte nicht angewendet werden",
+  "3fd4e46535dc2a6a": "Berechtigungsmodus konnte nicht übernommen werden",
+  "0ab9ef71b85386d6": ["Dieser Modus gilt für deine nächste Nachricht. ", ["detail"]],
   "7e29ccd5cb6fa639": ["Diese Modellauswahl wurde nicht gespeichert. ", ["detail"]],
   "9d0c24b338fe5036": [
     [
