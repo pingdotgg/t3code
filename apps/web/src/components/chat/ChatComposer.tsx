@@ -1422,7 +1422,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const slashCommandAtPromptStart =
     composerTrigger?.kind === "slash-command" &&
-    prompt.slice(0, composerTrigger.rangeStart).trim() === "";
+    (activePendingProgress ? activePendingProgress.customAnswer : prompt)
+      .slice(0, composerTrigger.rangeStart)
+      .trim() === "";
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
     !compactThreadUnavailable &&
