@@ -509,6 +509,25 @@ it.effect("keeps a kit part's classes when a Button is stacked on it", () =>
   }),
 );
 
+const MixedSwitch = Html.component({
+  name: "MixedSwitch",
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => Switch(h, { checked: false, mixed: true, label: "Writer model" }),
+});
+
+it.effect("a mixed switch reports aria-checked mixed, as apps/web (#53845)", () =>
+  Effect.gen(function* () {
+    const { html } = yield* HtmlServer.renderToHtml(MixedSwitch, {});
+    const root = /<button[^>]*role="switch"[^>]*>/.exec(html)?.[0] ?? "";
+    assert.include(root, 'aria-checked="mixed"');
+    assert.include(root, "data-mixed");
+  }),
+);
+
 const SubMsg = UiSchema.TaggedEnum({
   OpenedRoot: {},
   ClosedRoot: {},

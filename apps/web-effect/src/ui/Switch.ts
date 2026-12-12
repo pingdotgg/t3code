@@ -41,8 +41,8 @@ export const Switch = <M>(
   const locked = options.disabled === true && options.focusableWhenDisabled === true;
   return KitSwitch(h, {
     props: locked
-      ? { checked: options.checked, readOnly: true }
-      : { checked: options.checked, disabled: options.disabled },
+      ? { checked: options.checked, mixed: options.mixed, readOnly: true }
+      : { checked: options.checked, mixed: options.mixed, disabled: options.disabled },
     onToggle:
       onCheckedChange !== undefined
         ? ({ checked }) => onCheckedChange(checked)
@@ -61,7 +61,6 @@ export const Switch = <M>(
             .attr("data-slot", "switch")
             .attr("aria-disabled", locked ? "true" : undefined)
             .attr("data-size", options.size ?? "default")
-            .attr("data-mixed", options.mixed === true ? "" : undefined)
             .attr("aria-label", options.label)
             .class(
               mergeClasses(
@@ -77,7 +76,7 @@ export const Switch = <M>(
             h.span.class(
               mergeClasses(
                 THUMB,
-                options.mixed === true
+                parts.mixed
                   ? "translate-x-[calc((var(--thumb-size)-4px)/2)] opacity-70 data-checked:translate-x-[calc((var(--thumb-size)-4px)/2)]"
                   : undefined,
               ),

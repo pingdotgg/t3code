@@ -2057,6 +2057,92 @@ index f76e42cb3407d5e87b9cd4377ed7b751871a7442..661d8001f6cffb6474ba6f9106b2d297
  };
  /** @internal */
  export const sync = (inst, next, seq) => {
+diff --git a/dist/ui/kit/Switch.d.ts b/dist/ui/kit/Switch.d.ts
+index 6b8eb494853adac00608ffabd791148526674319..9c2e1349bc8155963e02e73bd36ee7a0cf374954 100644
+--- a/dist/ui/kit/Switch.d.ts
++++ b/dist/ui/kit/Switch.d.ts
+@@ -33,6 +33,7 @@
+  * On `root` and `thumb`, each present with an empty value or absent:
+  *
+  * - `data-checked` / `data-unchecked`
++ * - `data-mixed`
+  * - `data-disabled`
+  * - `data-readonly`
+  * - `data-required`
+@@ -95,6 +96,8 @@ import type * as View from "../View.ts";
+  * **Details**
+  *
+  * - `checked`: whether the switch is on. Required: the consumer owns it.
++ * - `mixed`: the setting it stands for differs across what it covers, so
++ *   `aria-checked` is `"mixed"`. A click asks for the opposite of `checked`.
+  * - `disabled`: sets the native `disabled` attribute, so the switch is
+  *   skipped by Tab and ignores clicks.
+  * - `readOnly`: ignores clicks but stays focusable, and sets
+@@ -111,6 +114,7 @@ import type * as View from "../View.ts";
+  */
+ export interface SwitchProps {
+     readonly checked: boolean;
++    readonly mixed?: boolean | undefined;
+     readonly disabled?: boolean | undefined;
+     readonly readOnly?: boolean | undefined;
+     readonly required?: boolean | undefined;
+@@ -156,6 +160,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<Msg, R, Html.EventsOf<"spa
+  */
+ export interface SwitchParts<Msg> {
+     readonly checked: boolean;
++    readonly mixed: boolean;
+     readonly disabled: boolean;
+     readonly readOnly: boolean;
+     readonly required: boolean;
+@@ -184,7 +189,8 @@ export interface SwitchParts<Msg> {
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, `disabled`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent, so a `disabled` on the consumer's button is removed unless
+diff --git a/dist/ui/kit/Switch.js b/dist/ui/kit/Switch.js
+index 7ef1aa48c9c3a3e789ca796a8bd625d31d2f43bf..2cea6d3c4cc4d1205b0d80e27ee6da3e6732a274 100644
+--- a/dist/ui/kit/Switch.js
++++ b/dist/ui/kit/Switch.js
+@@ -6,6 +6,7 @@ import { field } from "./internal/field.js";
+ const state = (builder, props) => builder.attrs({
+   "data-checked": flag(props.checked),
+   "data-unchecked": flag(!props.checked),
++  "data-mixed": flag(props.mixed),
+   "data-disabled": flag(props.disabled),
+   "data-readonly": flag(props.readOnly),
+   "data-required": flag(props.required)
+@@ -27,7 +28,8 @@ const state = (builder, props) => builder.attrs({
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, `disabled`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent, so a `disabled` on the consumer's button is removed unless
+@@ -46,6 +48,7 @@ export const Switch = (_h, options) => {
+   const hidden = field(props);
+   return options.view({
+     checked: props.checked,
++    mixed: props.mixed === true,
+     disabled: props.disabled === true,
+     readOnly: props.readOnly === true,
+     required: props.required === true,
+@@ -59,7 +62,7 @@ export const Switch = (_h, options) => {
+         // Inside a form a button submits by default.
+         type: "button",
+         role: "switch",
+-        "aria-checked": `${props.checked}`,
++        "aria-checked": props.mixed === true ? "mixed" : `${props.checked}`,
+         "aria-readonly": props.readOnly === true ? "true" : undefined,
+         "aria-required": props.required === true ? "true" : undefined,
+         // Never set: the native `disabled` reports it.
 diff --git a/dist/ui/kit/Toast.d.ts b/dist/ui/kit/Toast.d.ts
 index a233aaa9fc4fda9dcd6b218c2734ca6a64ab94de..f607c47022fddae912bba1a9ee28a5ae126dbbd1 100644
 --- a/dist/ui/kit/Toast.d.ts
@@ -5113,6 +5199,78 @@ index 5e3b9e29963d8b39e469f78292b26cc9f1994377..7646c2f30b69526634fb8923c923cc55
  }
  
  /** @internal */
+diff --git a/src/ui/kit/Switch.ts b/src/ui/kit/Switch.ts
+index 92137a48ddb96ba858d8012e8ab82eec3fff2760..cfd99b825deae3abfa0b8d8045a245811908c3e1 100644
+--- a/src/ui/kit/Switch.ts
++++ b/src/ui/kit/Switch.ts
+@@ -33,6 +33,7 @@
+  * On `root` and `thumb`, each present with an empty value or absent:
+  *
+  * - `data-checked` / `data-unchecked`
++ * - `data-mixed`
+  * - `data-disabled`
+  * - `data-readonly`
+  * - `data-required`
+@@ -98,6 +99,8 @@ import { field } from "./internal/field.ts"
+  * **Details**
+  *
+  * - `checked`: whether the switch is on. Required: the consumer owns it.
++ * - `mixed`: the setting it stands for differs across what it covers, so
++ *   `aria-checked` is `"mixed"`. A click asks for the opposite of `checked`.
+  * - `disabled`: sets the native `disabled` attribute, so the switch is
+  *   skipped by Tab and ignores clicks.
+  * - `readOnly`: ignores clicks but stays focusable, and sets
+@@ -114,6 +117,7 @@ import { field } from "./internal/field.ts"
+  */
+ export interface SwitchProps {
+   readonly checked: boolean
++  readonly mixed?: boolean | undefined
+   readonly disabled?: boolean | undefined
+   readonly readOnly?: boolean | undefined
+   readonly required?: boolean | undefined
+@@ -174,6 +178,7 @@ export type SwitchSpan<Msg, R = never> = Html.Element<
+  */
+ export interface SwitchParts<Msg> {
+   readonly checked: boolean
++  readonly mixed: boolean
+   readonly disabled: boolean
+   readonly readOnly: boolean
+   readonly required: boolean
+@@ -199,6 +204,7 @@ const state = <B extends Attributed<B>>(
+     .attrs({
+       "data-checked": flag(props.checked),
+       "data-unchecked": flag(!props.checked),
++      "data-mixed": flag(props.mixed),
+       "data-disabled": flag(props.disabled),
+       "data-readonly": flag(props.readOnly),
+       "data-required": flag(props.required)
+@@ -221,7 +227,8 @@ const state = <B extends Attributed<B>>(
+  *
+  * The switch's own attributes win over the ones the consumer set on the
+  * builders, before the part or after it: `type`, `role`, `disabled`, the ARIA state
+- * (`aria-checked`, `aria-disabled`, `aria-readonly`, `aria-required`),
++ * (`aria-checked`, `"mixed"` for a mixed switch, `aria-disabled`,
++ * `aria-readonly`, `aria-required`),
+  * the thumb's `aria-hidden="true"`, which keeps its content out of the
+  * switch's name, and the data attributes. That includes the ones a state
+  * leaves absent, so a `disabled` on the consumer's button is removed unless
+@@ -248,6 +255,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
+   const hidden = field(props)
+   return options.view({
+     checked: props.checked,
++    mixed: props.mixed === true,
+     disabled: props.disabled === true,
+     readOnly: props.readOnly === true,
+     required: props.required === true,
+@@ -265,7 +273,7 @@ export const Switch = <Msg, A extends View.Content<Msg, any>>(
+             // Inside a form a button submits by default.
+             type: "button",
+             role: "switch",
+-            "aria-checked": `${props.checked}`,
++            "aria-checked": props.mixed === true ? "mixed" : `${props.checked}`,
+             "aria-readonly": props.readOnly === true ? "true" : undefined,
+             "aria-required": props.required === true ? "true" : undefined,
+             // Never set: the native `disabled` reports it.
 diff --git a/src/ui/kit/Toast.ts b/src/ui/kit/Toast.ts
 index 9f88a8e05fadebf4a4e8eede41d95809a728ad3b..0ba675946fccfb168a35c6742e4de175c97ebe5a 100644
 --- a/src/ui/kit/Toast.ts
