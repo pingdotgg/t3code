@@ -29,7 +29,9 @@ import {
 import { useIssueFilterCandidates } from "~/state/issues";
 import { useDebouncedValue } from "~/state/queries";
 
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { ProjectFavicon } from "../ProjectFavicon";
+
+import type { IssueFilterProject } from "./issuesSearch.logic";
 
 import {
   PullRequestFilterRadioSubmenu,
@@ -56,7 +58,7 @@ export function IssueFiltersMenu(props: {
   onLabels: (labels: ReadonlyArray<string>) => void;
   assignee: string | undefined;
   onAssignee: (assignee: string | undefined) => void;
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<IssueFilterProject>;
   hiddenProjects: ReadonlySet<string>;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -178,7 +180,7 @@ function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
 }
 
 function ProjectChoices(props: {
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<IssueFilterProject>;
   hidden: ReadonlySet<string>;
   onChange: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -197,7 +199,7 @@ function ProjectChoices(props: {
         checked={allShown}
         onCheckedChange={(shown) =>
           props.onChange(
-            shown ? [] : pairsOf(props.projects.map((project) => pullRequestProjectKey(project))),
+            shown ? [] : pairsOf(props.projects.flatMap((project) => project.memberProjectKeys)),
           )
         }
       >
@@ -209,15 +211,16 @@ function ProjectChoices(props: {
       <MenuSeparator />
       {visible.length === 0 ? <MenuItem disabled>{gt`No matching projects.`}</MenuItem> : null}
       {visible.map((project) => {
-        const key = pullRequestProjectKey(project);
         return (
           <MenuCheckboxItem
-            key={key}
-            checked={!props.hidden.has(key)}
+            key={pullRequestProjectKey(project)}
+            checked={project.memberProjectKeys.some((key) => !props.hidden.has(key))}
             onCheckedChange={(shown) => {
               const next = new Set(props.hidden);
-              if (shown) next.delete(key);
-              else next.add(key);
+              for (const key of project.memberProjectKeys) {
+                if (shown) next.delete(key);
+                else next.add(key);
+              }
               props.onChange(pairsOf(next));
             }}
           >
