@@ -20,6 +20,7 @@ import {
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
   makeAntigravityStdoutTransform,
+  antigravityLoginEnvironment,
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
@@ -97,6 +98,27 @@ describe("Antigravity process environment", () => {
         PYTHONUNBUFFERED: "1",
         ELECTRON_RUN_AS_NODE: "1",
       },
+    });
+  });
+
+  it("moves sign-in to an empty home only when one is given", () => {
+    const env = {
+      HOME: "/home/developer",
+      home: "/home/alias",
+      USERPROFILE: "C:\\Users\\developer",
+      DISPLAY: ":0",
+      PATH: "/usr/bin",
+    };
+    expect(antigravityLoginEnvironment(env, "/tmp/t3-antigravity-login-1")).toEqual({
+      HOME: "/tmp/t3-antigravity-login-1",
+      USERPROFILE: "/tmp/t3-antigravity-login-1",
+      PATH: "/usr/bin",
+    });
+    expect(antigravityLoginEnvironment(env, undefined)).toEqual({
+      HOME: "/home/developer",
+      home: "/home/alias",
+      USERPROFILE: "C:\\Users\\developer",
+      PATH: "/usr/bin",
     });
   });
 
