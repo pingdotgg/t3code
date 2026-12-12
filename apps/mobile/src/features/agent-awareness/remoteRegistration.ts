@@ -457,6 +457,7 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
         }),
       ),
     );
+    if (expectedGeneration !== deviceRegistrationGeneration) return;
   }
   const client = yield* ManagedRelay.ManagedRelayClient;
   yield* client.registerDevice({
