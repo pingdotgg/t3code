@@ -492,11 +492,14 @@ export function useDelegatedSharedTooltip(
 ) {
   const api = use(SharedTooltipContext);
   const hovered = useRef<{ anchor: HTMLElement; stopListening?: () => void } | null>(null);
+  // Entering the popup leaves the row but keeps its tooltip open.
+  const tooltipAnchor = useRef<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared popup when the delegated DOM subtree unmounts
   useEffect(
     () => () => {
       hovered.current?.stopListening?.();
-      if (hovered.current) api?.release(hovered.current.anchor);
+      if (tooltipAnchor.current) api?.release(tooltipAnchor.current);
+      tooltipAnchor.current = null;
       hovered.current = null;
     },
     [api],
@@ -532,6 +535,7 @@ export function useDelegatedSharedTooltip(
       const root = anchor.getRootNode();
       const release = () => {
         api.release(anchor);
+        if (tooltipAnchor.current === anchor) tooltipAnchor.current = null;
         hovered.current = null;
       };
       root.addEventListener("scroll", release, { capture: true, once: true });
@@ -539,7 +543,9 @@ export function useDelegatedSharedTooltip(
         anchor,
         stopListening: () => root.removeEventListener("scroll", release, true),
       };
-      api.hover(anchor, { render: () => label, contentKey: label }, () => {});
+      api.hover(anchor, { render: () => label, contentKey: label }, () => {
+        tooltipAnchor.current = anchor;
+      });
     },
     onPointerLeave(event: PointerEvent<HTMLElement>) {
       hovered.current?.stopListening?.();
