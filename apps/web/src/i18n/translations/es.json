@@ -8903,6 +8903,8 @@
   "e7948a6f2bea1555": "No se pudo deshacer el archivado",
   "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
   "82c8341b89d7abbf": "¿Eliminar también el worktree?",
+  "1e7e0c8dc79ea8af": "Eliminar solo el hilo",
+  "19c508aa674e7cb4": "Eliminar el hilo y el worktree",
   "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
   "e0cbb5c79ac6b295": "No se pudo eliminar el worktree",
   "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",

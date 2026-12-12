@@ -11,6 +11,7 @@ import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -51,6 +52,7 @@ const state = vi.hoisted(() => ({
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
+  choose: vi.fn<(message: string) => Promise<string | null>>(),
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
   sessionLookupFails: false,
@@ -188,6 +190,7 @@ vi.mock("../lib/composerDraftUploads", () => ({
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
 }));
+vi.mock("../confirmDialog", () => ({ requestChoiceDialog: state.choose }));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,
   buildThreadRouteParams: (ref: ScopedThreadRef) => ref,
@@ -306,6 +309,7 @@ beforeEach(() => {
   state.requests = [];
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
+  state.choose.mockReset().mockResolvedValue("delete");
   state.toasts = [];
   state.afterRequest = undefined;
   state.sessionLookupFails = false;
@@ -408,7 +412,7 @@ describe("thread action permissions", () => {
       state.sessionLookupFails = sessionLookupFails;
       seedThreadPanelState(target);
       expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-      expect(state.confirm).not.toHaveBeenCalled();
+      expect(state.choose).not.toHaveBeenCalled();
       expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
       expect(state.localEffects).toContain("clear-terminal-ui");
       expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
@@ -445,7 +449,7 @@ describe("thread action permissions", () => {
   async function expectWorktreeDelete(expected: "removed" | "kept") {
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     if (expected === "removed") {
-      expect(state.confirm).toHaveBeenCalledOnce();
+      expect(state.choose).toHaveBeenCalledOnce();
       expect(state.requests.map((request) => request.action)).toEqual([
         "stopSession",
         "delete",
@@ -454,7 +458,7 @@ describe("thread action permissions", () => {
       ]);
       return;
     }
-    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.choose).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   }
 
@@ -497,7 +501,7 @@ describe("thread action permissions", () => {
     await expectWorktreeDelete("removed");
 
     state.familyLookupFails = true;
-    state.confirm.mockClear();
+    state.choose.mockClear();
     state.requests = [];
     await expectWorktreeDelete("kept");
   });
@@ -505,5 +509,20 @@ describe("thread action permissions", () => {
   it("keeps the worktree when a regular fork child shares it", async () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);
     await expectWorktreeDelete("kept");
+  });
+
+  it.each([
+    { choice: "keep", requests: ["stopSession", "delete"] },
+    { choice: null, requests: [] },
+  ])("answers the worktree question with $choice", async ({ choice, requests }) => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.choose.mockResolvedValue(choice);
+    const result = await useThreadActions().deleteThread(target);
+    expect(isAtomCommandInterrupted(result)).toBe(choice === null);
+    expect(state.requests.map((request) => request.action)).toEqual(requests);
   });
 });
