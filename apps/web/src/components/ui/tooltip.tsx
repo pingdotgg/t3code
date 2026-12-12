@@ -15,6 +15,7 @@ import { usePortalContainer } from "./portal-container";
 
 // Base UI's default, restated because a padding object zeroes the sides it omits.
 const COLLISION_PADDING = 5;
+const POSITION_TRANSITION_PROPERTIES = new Set(["top", "left", "right", "bottom", "transform"]);
 
 const TooltipProvider = TooltipPrimitive.Provider;
 
@@ -158,6 +159,7 @@ function TooltipPopup({
   variant = "default",
   anchor,
   instantPosition = false,
+  onPositionTransitionEnd,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
@@ -168,6 +170,7 @@ function TooltipPopup({
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   /** Move to a new anchor at once rather than sliding from the previous one. */
   instantPosition?: boolean;
+  onPositionTransitionEnd?: () => void;
 }) {
   return (
     <TooltipPrimitive.Portal container={usePortalContainer()}>
@@ -177,6 +180,14 @@ function TooltipPopup({
         side={side}
         sideOffset={sideOffset}
         instantPosition={instantPosition}
+        onTransitionEnd={(event) => {
+          if (
+            event.target === event.currentTarget &&
+            POSITION_TRANSITION_PROPERTIES.has(event.propertyName)
+          ) {
+            onPositionTransitionEnd?.();
+          }
+        }}
       >
         <TooltipPrimitive.Popup
           className={cn(
