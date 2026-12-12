@@ -13,7 +13,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { cn } from "../../lib/cn";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import type { ComposerMediaSource, DraftComposerImageAttachment } from "../../lib/composerImages";
 import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
 import { useNativePaste } from "../../lib/useNativePaste";
 import { scheduleUnusedComposerAttachmentCleanup } from "../../state/use-composer-drafts";
@@ -136,8 +137,11 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
     })();
   });
 
-  async function handlePickImages(): Promise<void> {
-    const result = await pickComposerImages({ existingCount: attachmentsRef.current.length });
+  async function handlePickImages(source: ComposerMediaSource): Promise<void> {
+    const result = await pickComposerImages({
+      source,
+      existingCount: attachmentsRef.current.length,
+    });
     appendImages(result.images);
     if (result.error && isMountedRef.current) {
       setPendingConnectionError(result.error);
@@ -182,11 +186,9 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
         toolbar={
           target ? (
             <>
-              <ControlPill
-                accessibilityLabel={gt`Add image`}
-                icon="plus"
-                onPress={() => void handlePickImages()}
-              />
+              <ComposerAttachmentButton onPickMedia={handlePickImages}>
+                <ControlPill accessibilityLabel={gt`Add image`} icon="plus" />
+              </ComposerAttachmentButton>
               <View className="flex-1" />
               <ControlPill
                 accessibilityLabel={gt({
