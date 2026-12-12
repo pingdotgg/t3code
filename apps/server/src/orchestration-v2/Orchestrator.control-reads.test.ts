@@ -278,6 +278,76 @@ it.effect.each(
   ),
 );
 
+it.effect.each([true, false])(
+  "hands off a stopped prompt only if the next provider won't receive it live (resume: %s)",
+  (resume) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:stopped-prompt");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-stopped-prompt"),
+        threadId,
+        projectId: ProjectId.make("project:stopped-prompt"),
+        title: "Stopped prompt",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const send = {
+        type: "message.dispatch",
+        threadId,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      } as const;
+      yield* orchestrator.dispatch({
+        ...send,
+        commandId: CommandId.make("first"),
+        messageId: MessageId.make("first"),
+        text: "Original request",
+      });
+      const first = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("stop-first"),
+        threadId,
+        runId: first.id,
+      });
+      yield* orchestrator.dispatch({
+        ...send,
+        commandId: CommandId.make("second"),
+        messageId: MessageId.make("second"),
+        modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("codex-other") },
+        ...(resume ? { manualContinuationOfRunId: first.id, text: "" } : { text: "Follow up" }),
+      });
+      const { contextHandoffs, runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(runs[0]!.startedAt);
+      if (resume) {
+        assert.isEmpty(contextHandoffs);
+        assert.isNull(runs[1]!.contextHandoffId);
+      } else {
+        assert.include(contextHandoffs[0]!.summaryText, "Original request");
+      }
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "stopped-prompt" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            adapter,
+            { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
+          ]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
+      ),
+    ),
+);
+
 it.effect(
   "records approval feedback and targets only its runtime request without dispatching a parent turn",
   () =>
