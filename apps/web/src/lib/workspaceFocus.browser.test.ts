@@ -182,6 +182,36 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(bringBack);
   });
 
+  it("visits a side chat's areas in the panel's place in the cycle", () => {
+    using fixture = setup();
+    const sidebar = fixture.area("sidebar", 0);
+    const conversation = fixture.area("conversation", 1);
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 4);
+    const pane = panel.element.appendChild(document.createElement("div"));
+    const sideConversation = fixture.area("conversation", 1, pane);
+    const sideComposer = fixture.area("composer", 2, pane);
+    const terminal = fixture.area("terminal", 5);
+    const cycle = [
+      sidebar.button,
+      conversation.element,
+      composer.button,
+      sideConversation.element,
+      sideComposer.button,
+      panel.button,
+      terminal.button,
+    ];
+    sidebar.button.focus();
+    for (const expected of [...cycle.slice(1), sidebar.button]) {
+      fixture.controller.move(1);
+      expect(document.activeElement).toBe(expected);
+    }
+    for (const expected of cycle.toReversed()) {
+      fixture.controller.move(-1);
+      expect(document.activeElement).toBe(expected);
+    }
+  });
+
   it("waits for a requested area to mount", async () => {
     using fixture = setup();
     fixture.area("composer", 2);
