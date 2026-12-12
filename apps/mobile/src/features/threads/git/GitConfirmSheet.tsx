@@ -6,13 +6,15 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useCallback, useMemo } from "react";
 import { View } from "react-native";
 
+import * as Dialog from "../../../components/ui/Dialog";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
+import { m } from "../../../i18n/messages";
 import {
   useSelectedThreadGitActions,
   withChosenPushRemote,
@@ -120,6 +122,11 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     if (chosen === null) return;
     const branches = await gitActions.refreshSelectedThreadBranches();
     if (branches === null) return;
+    // Another client may have switched branches while the remote chooser was open.
+    if (!branches.some((branch) => branch.current && branch.name === branchName)) {
+      Dialog.alert(m(msg("Git action failed")), m(msg("The branch changed")));
+      return;
+    }
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
@@ -129,6 +136,7 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
       ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote } : {}),
     });
   }, [
+    branchName,
     canCreateFeatureBranch,
     confirmAction,
     copy,

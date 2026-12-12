@@ -276,7 +276,9 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   };
 
   const refreshSelectedThreadBranches = async (): Promise<ReadonlyArray<VcsRef> | null> => {
-    const { environmentId, cwd } = branchTarget;
+    const { environmentId } = branchTarget;
+    // The checkout a new branch starts from, so `current` names its branch.
+    const cwd = selectedThreadCwd;
     if (environmentId === null || cwd === null) return null;
     // Auto feature branch names must avoid every local ref, not just the first page.
     const refs: VcsRef[] = [];

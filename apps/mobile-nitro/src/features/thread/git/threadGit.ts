@@ -436,7 +436,8 @@ async function readLocalBranches(target: ThreadGitTarget) {
     vcsEnvironment.readRefs,
     {
       environmentId: target.environmentId,
-      input: { cwd: target.workspaceRoot, limit: 100, refresh: true },
+      // The checkout a new branch starts from, so `current` names its branch.
+      input: { cwd: target.cwd, limit: 100, refresh: true },
     },
     { reportFailure: false },
   );
@@ -595,6 +596,12 @@ export async function continueDefaultBranchAction(
   if (chosen === null) return;
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
+  // Another client may have switched branches while the remote chooser was open.
+  const startBranch = expectedBranch ?? git.status?.refName;
+  if (!branches.some((branch) => branch.current && branch.name === startBranch)) {
+    showFailure(m(msg("The branch changed")));
+    return;
+  }
   const branchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
   const created = await createThreadBranch(git.target, branchName);
   if (created === null) return;
