@@ -166,6 +166,22 @@ function typeText(editor: Editor, from: number, to: number, text: string) {
   }
 }
 
+async function pastePlainText(editor: Editor, text: string) {
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+}
+
+function skillChipCount(editor: Editor) {
+  let count = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === "composer-skill") count += 1;
+  });
+  return count;
+}
+
 function textWithMark(editor: Editor, name: string) {
   const text: string[] = [];
   editor.state.doc.descendants((node) => {
@@ -345,6 +361,117 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   });
   expect(editor.state.doc.textContent).toBe(value.replace("$babysit", ""));
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+});
+
+// Dictation apps paste a spoken "slash babysit" as plain text.
+it.each([
+  ["/babysit check CI.", "$babysit check CI.", 1],
+  ["Then run /babysit.", "Then run $babysit.", 1],
+  ["/babysit", "$babysit ", 1],
+  ["open src/babysit, /babysit/x and /notaskill", "open src/babysit, /babysit/x and /notaskill", 0],
+  ["`/babysit`", "`/babysit`", 0],
+  ["```\n/babysit\n```", "```\n/babysit\n```", 0],
+  ["`run /babysit now`", "`run /babysit now`", 0],
+])("pastes %j as %j with %i skill chip", async (pasted, expected, chipCount) => {
+  await using screen = await mountEditor("", true, [babysit]);
+  const { editor } = screen;
+  await pastePlainText(editor, pasted);
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  expect(skillChipCount(editor)).toBe(chipCount);
+});
+
+it("keeps a pasted /name in the file path being typed", async () => {
+  await using screen = await mountEditor("Open @src", true, [babysit]);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  });
+  await pastePlainText(editor, "/babysit");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("Open @src/babysit");
+  expect(skillChipCount(editor)).toBe(0);
+});
+
+it.each(["$babysit now", "/babysit now"])(
+  "pastes %j into shown Markdown as a chip",
+  async (pasted) => {
+    await using screen = await mountEditor("**bold text**", true, [babysit]);
+    const { editor } = screen;
+    // The first move shows the bold source; the second puts the caret after "**bold ".
+    await act(async () => {
+      editor.commands.setTextSelection(6);
+    });
+    await act(async () => {
+      editor.commands.setTextSelection(8);
+    });
+    await pastePlainText(editor, pasted);
+    expect(serializeEditorDoc(editor.state.doc).value).toContain(" $babysit now");
+    expect(skillChipCount(editor)).toBe(1);
+  },
+);
+
+it.each(["$babysit now ", "/babysit now "])(
+  "pastes %j into shown inline code as text",
+  async (pasted) => {
+    await using screen = await mountEditor("`run here`", true, [babysit]);
+    const { editor } = screen;
+    // The first move shows the code source; the second puts the caret after "`run ".
+    await act(async () => {
+      editor.commands.setTextSelection(4);
+    });
+    await act(async () => {
+      editor.commands.setTextSelection(6);
+    });
+    await pastePlainText(editor, pasted);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`\`run ${pasted}here\``);
+    expect(skillChipCount(editor)).toBe(0);
+  },
+);
+
+it("leaves a /name the parent sets as text, so the editor matches the draft", async () => {
+  const editorFor = (value: string) => (
+    <ComposerPromptEditor
+      value={value}
+      cursor={value.length}
+      richTextEnabled
+      contextRecords={new Map()}
+      skills={[babysit]}
+      disabled={false}
+      editorRef={createRef()}
+      placeholder=""
+      onChange={() => {}}
+      onPaste={() => {}}
+      onCommandKeyDown={() => false}
+    />
+  );
+  await using screen = await render(editorFor(""));
+  await screen.rerender(editorFor("/babysit check"));
+  const editor = editorIn(screen.container);
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("/babysit check");
+  expect(skillChipCount(editor)).toBe(0);
+});
+
+it.each([
+  ["$babysit check", "$babysit check", 1],
+  ["/babysit check", "$babysit check", 1],
+  ["run /babysit.", "run $babysit.", 1],
+  ["/babysit", "/babysit", 0],
+  ["/babysitter ", "/babysitter ", 0],
+  ["src/babysit ", "src/babysit ", 0],
+  ["/babysit:", "/babysit:", 0],
+  ["**note** run /babysit check", "**note** run $babysit check", 1],
+  ["`run $babysit now`", "`run $babysit now`", 0],
+  ["`run /babysit now`", "`run /babysit now`", 0],
+])("types %j as %j with %i skill chip", async (typed, expected, chipCount) => {
+  await using screen = await mountEditor("", true, [babysit]);
+  const { editor } = screen;
+  for (const character of typed) {
+    await act(async () => {
+      const { from, to } = editor.state.selection;
+      typeText(editor, from, to, character);
+    });
+  }
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  expect(skillChipCount(editor)).toBe(chipCount);
 });
 
 // regression: #25180 Tiptap's paste rules styled the pasted text a second time

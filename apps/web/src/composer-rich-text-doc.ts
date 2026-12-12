@@ -52,7 +52,7 @@ import {
   type RichTextMark,
 } from "~/composer-rich-text";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
-import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
+import { composerMathRanges, SKILL_TRAILING_BOUNDARY } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
 export type SkillMeta = { label: string; description: string | null };
@@ -65,6 +65,21 @@ interface ChipResolver {
 }
 
 const NO_MODELS: IsKnownModel = () => false;
+
+const SLASH_SKILL_REGEX = new RegExp(
+  String.raw`(^|\s)\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)${SKILL_TRAILING_BOUNDARY}`,
+  "gu",
+);
+
+/** `/name` of a known skill, as a dictation app pastes a spoken "slash name". */
+export function slashSkillMatches(text: string, isSkill: (name: string) => boolean) {
+  return [...text.matchAll(SLASH_SKILL_REGEX)]
+    .filter((match) => isSkill(match[2]!))
+    .map((match) => {
+      const start = match.index + match[1]!.length;
+      return { start, end: match.index + match[0].length, name: match[2]! };
+    });
+}
 
 const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
 
@@ -933,6 +948,7 @@ export function buildTiptapContent(
     literalLength?: number;
     isKnownModel?: IsKnownModel;
     underscoreEmphasis?: boolean;
+    slashSkills?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -977,7 +993,20 @@ export function buildTiptapContent(
       }
       return splitPromptIntoComposerSegments(chunk.text)
         .map((segment) => {
-          if (segment.type === "text") return segment.text;
+          if (segment.type === "text") {
+            if (!options?.slashSkills) return segment.text;
+            let text = "";
+            let cursor = 0;
+            const isSkill = (name: string) => chips.skill(name) !== null;
+            for (const { start, end, name } of slashSkillMatches(segment.text, isSkill)) {
+              const source = segment.text.slice(start, end);
+              atoms.push(atomJsonForSegment({ type: "skill", name, source }, chips)!);
+              atomSources.push(source);
+              text += segment.text.slice(cursor, start) + sentinel;
+              cursor = end;
+            }
+            return text + segment.text.slice(cursor);
+          }
           const atom = atomJsonForSegment(segment, chips);
           if (!atom) return segment.source;
           atoms.push(atom);
@@ -996,8 +1025,12 @@ export function buildTiptapContent(
     for (const span of spans) {
       span.text.split(sentinel).forEach((piece, index) => {
         if (index > 0) {
-          const atom = atoms[atomIndex++]!;
-          inline.push({ ...atom, marks: textJsonForSpan("", span.marks).marks });
+          const atom = atoms[atomIndex]!;
+          const source = atomSources[atomIndex++]!;
+          // A `/name` inside a code span is code, not a skill.
+          if (source.startsWith("/") && span.marks.includes("code")) {
+            inline.push(textJsonForSpan(source, span.marks));
+          } else inline.push({ ...atom, marks: textJsonForSpan("", span.marks).marks });
         }
         if (piece) inline.push(textJsonForSpan(piece, span.marks));
       });
@@ -1889,16 +1922,8 @@ export function skillChipReplacements(
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
-    // Only text needs converting; an existing chip is a token run.
-    const run = map.runs.find(
-      (candidate) =>
-        candidate.kind === "text" &&
-        candidate.nodeName !== "codeBlock" &&
-        start >= candidate.mdStart + candidate.openLen &&
-        end <= candidate.mdStart + candidate.openLen + candidate.docLen,
-    );
-    if (!run) continue;
-    const from = run.pmPos + (start - run.mdStart - run.openLen);
+    const from = textPosAt(map, start, end);
+    if (from === null) continue;
     replacements.push({
       from,
       to: from + segment.source.length,
@@ -1906,6 +1931,60 @@ export function skillChipReplacements(
     });
   }
   return replacements.sort((left, right) => right.from - left.from);
+}
+
+// Only text needs converting; an existing chip is a token run.
+function textPosAt(map: RichDocMap, start: number, end: number): number | null {
+  const run = map.runs.find(
+    (candidate) =>
+      candidate.kind === "text" &&
+      candidate.nodeName !== "codeBlock" &&
+      start >= candidate.mdStart + candidate.openLen &&
+      end <= candidate.mdStart + candidate.openLen + candidate.docLen,
+  );
+  return run ? run.pmPos + (start - run.mdStart - run.openLen) : null;
+}
+
+/** Typed `$name` and `/name` of known skills, once whitespace or punctuation completes the name. */
+export function typedSkillChipReplacements(
+  doc: ProseMirrorNode,
+  skillLabelFor: (name: string) => SkillMeta | null,
+): SkillChipReplacement[] {
+  const map = serializeEditorDoc(doc);
+  const chips = { skill: skillLabelFor, model: NO_MODELS };
+  const slash = slashSkillMatches(map.value, (name) => skillLabelFor(name) !== null).flatMap(
+    ({ start, end, name }) => {
+      // A trailing `:` may still grow into a namespaced name, as the `$name` rule allows.
+      const rest = map.value.slice(end);
+      const from = rest !== "" && rest !== ":" ? textPosAt(map, start, end) : null;
+      const atom = atomJsonForSegment({ type: "skill", name, source: `/${name}` }, chips);
+      if (from === null || !atom) return [];
+      const node = doc.type.schema.nodes[atom.type]!.create(
+        atom.attrs,
+        null,
+        doc.nodeAt(from)!.marks,
+      );
+      return [{ from, to: from + end - start, node }];
+    },
+  );
+  return [
+    ...skillChipReplacements(doc, skillLabelFor).filter(
+      ({ node }) => node.type.name === "composer-skill",
+    ),
+    ...slash,
+  ]
+    .filter(({ from }) => !mayBeCode(doc, from))
+    .sort((left, right) => right.from - left.from);
+}
+
+// Shown Markdown source may be code once the caret leaves it, and an unclosed backtick may still close.
+function mayBeCode(doc: ProseMirrorNode, pos: number): boolean {
+  const literal = doc
+    .nodeAt(pos)!
+    .marks.some(({ type }) => type.name === "code" || type.name === MARKDOWN_SOURCE_MARK);
+  const $pos = doc.resolve(pos);
+  const before = $pos.parent.textBetween(0, $pos.parentOffset, undefined, "\uFFFC");
+  return literal || before.split("`").length % 2 === 0;
 }
 
 // Run ends belong to the next run, except code ends must stay inside their closing fence.

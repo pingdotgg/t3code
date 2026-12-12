@@ -104,9 +104,11 @@ import {
   serializedMarkdownOffset,
   serializeSelection,
   skillChipReplacements,
+  slashSkillMatches,
   splitOrLiftListItem,
   surroundSelectionWithMark,
   stepCaretAcrossStyledEdge,
+  typedSkillChipReplacements,
   type IsKnownModel,
   type RichDocMap,
   type RichRun,
@@ -962,6 +964,44 @@ const ComposerChipSelectionExtension = Extension.create({
   },
 });
 
+/** Chips a typed or dictated `$name` or `/name` of a known skill once the name is complete. */
+const ComposerTypedSkillChipsExtension = Extension.create<{
+  skillLabelFor: (name: string) => SkillMeta | null;
+}>({
+  name: "composer-typed-skill-chips",
+  addOptions: () => ({ skillLabelFor: () => null }),
+  addProseMirrorPlugins() {
+    const { editor, options } = this;
+    return [
+      new Plugin({
+        appendTransaction(transactions, _previous, state) {
+          if (
+            editor.view.composing ||
+            !transactions.some(
+              (transaction) =>
+                transaction.docChanged &&
+                !isHistoryTransaction(transaction) &&
+                // The flush that commits a composition runs after `composing` clears.
+                transaction.getMeta("composition") == null &&
+                transaction.getMeta("addToHistory") !== false &&
+                // A controlled rewrite is not reported back, so converting it would desync the draft.
+                !transaction.getMeta("preventUpdate"),
+            )
+          ) {
+            return null;
+          }
+          const replacements = typedSkillChipReplacements(state.doc, options.skillLabelFor);
+          if (replacements.length === 0) return null;
+          // Appending keeps the chip in the keystroke's undo step and keeps its selection.
+          const transaction = state.tr;
+          for (const { from, to, node } of replacements) transaction.replaceWith(from, to, node);
+          return transaction;
+        },
+      }),
+    ];
+  },
+});
+
 function chipSelectionDecorations({ doc, selection }: EditorState): DecorationSet {
   if (selection.empty) return DecorationSet.empty;
   const decorations: Decoration[] = [];
@@ -1463,7 +1503,9 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0
+      (isInCode(view) ||
+        (collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0 &&
+          slashSkillMatches(pastedText, (name) => skillLabelFor(name) !== null).length === 0))
     ) {
       view.dispatch(
         markAsClipboardEdit(
@@ -1474,27 +1516,39 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
-    const isChip = (token: (typeof tokens)[number] | undefined) =>
-      token?.type === "mention" ||
-      (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
-      (token?.type === "model" && isKnownModel(token.instanceId, token.model));
-    const lastToken = tokens.at(-1);
-    if (isChip(lastToken) && lastToken?.end === text.length) {
-      text += " ";
-    }
-    if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
-      const map = serializeEditorDoc(view.state.doc);
-      const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
-      if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
-    }
     const { $from } = view.state.selection;
     const lineBefore = onNewLine
       ? ""
       : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
+    // Text continuing a file path query stays literal, so it gets no chip padding either.
     const literalLength = literalText
       ? 0
       : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+    const tokens = (literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`)).filter(
+      (token) => token.start >= literalLength,
+    );
+    const isChip = (token: (typeof tokens)[number] | undefined) =>
+      token?.type === "mention" ||
+      (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
+      (token?.type === "model" && isKnownModel(token.instanceId, token.model));
+    const slashSkills = (
+      literalText ? [] : slashSkillMatches(text, (name) => skillLabelFor(name) !== null)
+    ).filter((match) => match.start >= literalLength);
+    const lastToken = tokens.at(-1);
+    if (
+      (isChip(lastToken) && lastToken?.end === text.length) ||
+      slashSkills.at(-1)?.end === text.length
+    ) {
+      text += " ";
+    }
+    if (
+      !onNewLine &&
+      ((isChip(tokens[0]) && tokens[0]?.start === 0) || slashSkills[0]?.start === 0)
+    ) {
+      const map = serializeEditorDoc(view.state.doc);
+      const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
+      if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
+    }
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;
@@ -1504,7 +1558,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          slashSkills: true,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -1555,7 +1616,10 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: [
+        ...(richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS),
+        ...(literalText ? [] : [ComposerTypedSkillChipsExtension.configure({ skillLabelFor })]),
+      ],
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
@@ -2482,6 +2546,7 @@ function insertMarkdownParagraphs(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    slashSkills?: boolean;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

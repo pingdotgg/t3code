@@ -169,6 +169,7 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).
 - Provider commands must start the message; T3 Code commands (like `/model`) and `$` skills work on any line.
+- A skill's `$name` or `/name` becomes a skill chip once a space or punctuation follows it, whether you type, paste, or dictate it.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
