@@ -620,6 +620,7 @@ const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
+const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
 // Reflog subjects that only point a ref at an existing commit. Anything else counts as creating
 // one, so an unknown subject keeps its commit attributed.
@@ -1417,7 +1418,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // being staged then belongs to the next checkpoint instead of being applied to this one.
       const { headMoves, config, workspaceIgnored } = yield* Effect.all(
         {
-          headMoves: head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
+          headMoves:
+            preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
           config: readCaptureConfig(input.cwd),
           workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
         },
@@ -1917,7 +1919,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...exclusions,
             ],
             env: commitEnv,
-            ...(preparing ? { timeoutMs: 5 * 60_000 } : {}),
+            ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
@@ -1997,7 +1999,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 return yield* stageFiles(exclusions, true);
               }).pipe(
                 Effect.timeoutOrElse({
-                  duration: CHECKPOINT_RECOVERY_TIMEOUT,
+                  duration: preparing
+                    ? CHECKPOINT_PREPARATION_TIMEOUT_MS
+                    : CHECKPOINT_RECOVERY_TIMEOUT,
                   orElse: () => Effect.fail(error),
                 }),
               ),

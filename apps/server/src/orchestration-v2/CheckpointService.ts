@@ -440,6 +440,7 @@ export const layer: Layer.Layer<
           Effect.andThen(prepare),
           // Also bound waits for process permits and publication after the five-minute add.
           Effect.timeout("6 minutes"),
+          Effect.onInterrupt(() => Cache.invalidate(preparationAttempts, cwd)),
           Effect.tap(() => Cache.invalidate(captureTimeouts, cwd)),
           Effect.catch((error) =>
             Effect.logWarning("Checkpoint object preparation failed", { errorTag: error._tag }),
@@ -967,6 +968,8 @@ export const layer: Layer.Layer<
             withWorkspaceLock(
               target.scope.cwd,
               Effect.gen(function* () {
+                // Close the background reader's file handles before rewind replaces files.
+                yield* FiberMap.remove(preparations, target.scope.cwd);
                 const excludePaths = nested.get(target.scope.id);
                 const folder = {
                   cwd: target.scope.cwd,
