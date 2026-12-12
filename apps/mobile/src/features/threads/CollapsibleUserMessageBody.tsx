@@ -73,11 +73,6 @@ export function CollapsibleUserMessageBody(props: {
     cacheKey,
     tallEnough: cachedDecision,
   });
-
-  if (measurement.cacheKey !== cacheKey) {
-    setMeasurement({ cacheKey, tallEnough: cachedDecision });
-  }
-
   const tallEnough = measurement.cacheKey === cacheKey ? measurement.tallEnough : cachedDecision;
   const canCollapse = props.collapsible && tallEnough === true;
   const collapsed = canCollapse && !props.expanded;
