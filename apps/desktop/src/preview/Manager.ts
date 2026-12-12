@@ -1701,6 +1701,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (
             forwarded.command === "workspace.focusNext" ||
             forwarded.command === "workspace.focusPrevious" ||
+            forwarded.command === "sidebar.focusSearch" ||
             forwarded.command === "preview.focusUrl" ||
             forwarded.command === "thread.copyReference"
           ) {
