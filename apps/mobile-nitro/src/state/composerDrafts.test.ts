@@ -33,3 +33,18 @@ it("does not send a record whose chip sits inside a fenced code block", () => {
 
   expect(composerDraftContext("fenced", text)).toEqual([]);
 });
+
+it("keeps the follow-up typed while a failed send was pending", async () => {
+  const { clearComposerDraft, readComposerDraft, restoreComposerDraft, setComposerDraftText } =
+    await import("./composerDrafts.ts");
+  const key = "env:thread";
+  setComposerDraftText(key, "Check the build");
+  const sent = readComposerDraft(key);
+  clearComposerDraft(key);
+  setComposerDraftText(key, "Also check the logs");
+  expect(readComposerDraft(key).text).toBe("Also check the logs");
+
+  restoreComposerDraft(key, sent.text, sent.records);
+  expect(readComposerDraft(key).text).toContain(sent.text);
+  expect(readComposerDraft(key).text).toContain("Also check the logs");
+});
