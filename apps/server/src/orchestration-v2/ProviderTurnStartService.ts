@@ -1134,6 +1134,12 @@ export const layer: Layer.Layer<
       const resumeSource = manualResume
         ? unsentManualContinuationSource(run, projection)
         : undefined;
+      // A turn that failed mid-stream left the provider nothing to continue natively, so resuming
+      // it takes a prompt. A usage-limited turn ended cleanly and resumes natively.
+      const resumesFailedTurn =
+        manualResume &&
+        projection.manualContinuationFailure !== null &&
+        projection.manualContinuationFailure.class !== "usage_limit";
       const unsentResumeMessage =
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
@@ -2740,7 +2746,8 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        resumesFailedTurn;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -3037,8 +3044,8 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
-          // Like pending history, pending images need a prompt; native resume carries none.
-          const prompted = context !== "" || missedAttachments.length > 0;
+          // Like pending history, pending images and mid-stream failures need a prompt.
+          const prompted = context !== "" || missedAttachments.length > 0 || resumesFailedTurn;
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;

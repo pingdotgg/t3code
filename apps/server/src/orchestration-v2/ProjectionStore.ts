@@ -47,6 +47,7 @@ import type {
   OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
@@ -901,6 +902,7 @@ export interface ProjectionStoreV2Shape {
       | "turnItems"
     > & {
       readonly hasConversation: boolean;
+      readonly manualContinuationFailure: OrchestrationV2ProviderFailure | null;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
     },
     ProjectionStoreV2Error
@@ -6711,6 +6713,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY sessions.updated_at ASC, sessions.provider_session_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeProviderSessionPayload, threadId)));
             const run = runs.find((source) => source.id === runId);
+            const manualSourceRun =
+              run?.manualContinuationOfRunId === undefined
+                ? undefined
+                : runs.find((source) => source.id === run.manualContinuationOfRunId);
+            const manualContinuationErrorItems =
+              manualSourceRun?.status === "failed"
+                ? yield* sql<PayloadRow>`
+                    SELECT payload_json FROM orchestration_v2_projection_turn_items
+                    INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+                    WHERE thread_id = ${threadId} AND run_id = ${manualSourceRun.id} AND type = 'error'
+                    ORDER BY ordinal ASC, turn_item_id ASC
+                  `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)))
+                : [];
+            const manualContinuationFailure =
+              manualSourceRun === undefined
+                ? null
+                : latestRootProviderFailure(manualSourceRun, manualContinuationErrorItems);
             const unsentSource = unsentManualContinuationSource(run, {
               runs,
               attempts,
@@ -6741,6 +6760,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               hasConversation:
                 conversation[0]?.present === 1 ||
                 inheritsForkConversation({ thread, contextTransfers, contextHandoffs }),
+              manualContinuationFailure,
               thread,
               runs,
               attempts,
