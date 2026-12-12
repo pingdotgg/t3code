@@ -8366,6 +8366,72 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not report the active foreground prompt as background work", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const prompts =
+        yield* Queue.unbounded<
+          Deferred.Deferred<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>
+        >();
+      const instanceId = ProviderInstanceId.make("acp-test-active-prompt");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner,
+            mockAgentPath,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: () =>
+                Effect.gen(function* () {
+                  const response = yield* Deferred.make<
+                    EffectAcpSchema.PromptResponse,
+                    EffectAcpErrors.AcpError
+                  >();
+                  yield* Queue.offer(prompts, response);
+                  return yield* Deferred.await(response);
+                }),
+            }),
+          }),
+        },
+      });
+      const threadId = ThreadId.make("thread-acp-active-prompt");
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-active-prompt"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn(
+        makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 1 }),
+      );
+      const prompt = yield* Queue.take(prompts);
+      // A worktree handoff runs during its caller's own turn; that turn is not background work.
+      assert.isFalse(
+        yield* runtime.hasPendingBackgroundWork!,
+        "the running turn's own prompt call must not count as background work",
+      );
+      yield* Deferred.succeed(prompt, { stopReason: "end_turn" });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("session/load replay does not leave post-settle background work pending", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
