@@ -213,17 +213,15 @@ function antigravityEnvironment(
     if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
   }
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
-  const credential =
-    auth.authMethod === "gemini-api-key" && auth.apiKey
-      ? { GEMINI_API_KEY: auth.apiKey }
-      : auth.authMethod === "agent-platform" && auth.apiKey
-        ? { GOOGLE_API_KEY: auth.apiKey }
-        : auth.authMethod === "agent-platform" && auth.googleApplicationCredentials
-          ? { GOOGLE_APPLICATION_CREDENTIALS: auth.googleApplicationCredentials }
-          : {};
+  if (auth.authMethod === "gemini-api-key" && auth.apiKey) {
+    environment.GEMINI_API_KEY = auth.apiKey;
+  } else if (auth.authMethod === "agent-platform") {
+    if (auth.apiKey) environment.GOOGLE_API_KEY = auth.apiKey;
+    else if (auth.googleApplicationCredentials)
+      environment.GOOGLE_APPLICATION_CREDENTIALS = auth.googleApplicationCredentials;
+  }
   return {
     ...environment,
-    ...credential,
     ...(profile.caBundlePath !== undefined &&
     baseEnv.SSL_CERT_FILE === undefined &&
     baseEnv.SSL_CERT_DIR === undefined

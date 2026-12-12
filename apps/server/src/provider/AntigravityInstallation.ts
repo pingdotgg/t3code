@@ -1243,7 +1243,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         yield* SubscriptionRef.update(state, (current) => ({
           ...current,
           downloadedBytes,
-          ...(totalBytes === null ? { totalBytes: downloadedBytes } : {}),
+          totalBytes: totalBytes ?? downloadedBytes,
         }));
       }).pipe(
         Effect.timeout(DOWNLOAD_TIMEOUT),

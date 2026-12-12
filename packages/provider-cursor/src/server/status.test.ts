@@ -175,7 +175,7 @@ describe("checkCursorProviderStatus", () => {
       expect(provider).toMatchObject({
         status: "error",
         auth: { status: "unauthenticated" },
-        message: "Grok Build authentication failed. Check CURSOR_API_KEY.",
+        message: "Cursor SDK authentication failed. Check CURSOR_API_KEY.",
       });
     }),
   );
@@ -215,7 +215,7 @@ describe("checkCursorProviderStatus", () => {
       expected: {
         status: "error",
         auth: { status: "unknown" },
-        message: "Grok Build catalog request failed. Check server logs for details.",
+        message: "Cursor SDK catalog request failed. Check server logs for details.",
       },
     },
   ])("$name", ({ meFailure, expected }) =>
@@ -282,7 +282,7 @@ describe("checkCursorProviderStatus", () => {
 
       expect(provider).toMatchObject({
         installed: true,
-        status: "warning",
+        status: "error",
         auth: { status: "unauthenticated" },
         message: "Sign in with Grok Build or add CURSOR_API_KEY in provider settings.",
       });

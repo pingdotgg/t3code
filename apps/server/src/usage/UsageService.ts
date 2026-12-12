@@ -952,19 +952,17 @@ export const make = Effect.gen(function* () {
         const cursorKeyVar =
           instance.driver === "cursor"
             ? instance.environment?.findLast(
-                (variable) => variable.name.toUpperCase() === "CURSOR_API_KEY",
+                (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
               )
             : undefined;
         const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
-        // Older null and "unresolved" summaries could include usage from a different account.
+        // An unresolved secret unsets the name instead of inheriting it, so it needs its own key.
         const cursorAccountDiscriminator =
-          instance.driver !== "cursor"
-            ? null
-            : cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
-              ? "unresolved-no-fallback"
-              : cursorKey.length > 0
-                ? `sha256:${hashCacheDiscriminator(cursorKey)}`
-                : "instance-login";
+          cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
+            ? "unresolved"
+            : cursorKey.length > 0
+              ? `sha256:${hashCacheDiscriminator(cursorKey)}`
+              : null;
         return [
           id,
           instance.driver,

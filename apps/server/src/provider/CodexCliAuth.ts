@@ -38,43 +38,6 @@ function isLoopback(url: URL) {
   return url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
 }
 
-function loopbackRedirect(authUrl: string) {
-  const params = URL.parse(authUrl)?.searchParams;
-  const state = params?.get("state");
-  const redirect = URL.parse(params?.get("redirect_uri") ?? "");
-  return state && redirect && isLoopback(redirect) ? { redirectUri: redirect.href, state } : null;
-}
-
-/**
- * Delivers a pasted redirect to the CLI's callback listener. Codex answers with a redirect to its
- * own /success page, which finishes the login, so follow redirects that stay on that listener.
- */
-const forwardLoopbackCallback = Effect.fn("CodexCliAuth.forwardLoopbackCallback")(
-  function* (callback: URL, failed: () => ProviderSetupError) {
-    const client = HttpClient.withScope(yield* HttpClient.HttpClient);
-    let current = callback;
-    for (let hop = 0; hop < 4; hop++) {
-      const { status, headers } = yield* client
-        .get(current)
-        .pipe(Effect.scoped, Effect.mapError(failed));
-      if (status >= 200 && status < 300) return;
-      if (status < 300 || status >= 400 || !headers.location) break;
-      const next = URL.parse(headers.location, current.href);
-      if (!next || !isLoopback(next) || next.port !== callback.port) break;
-      current = next;
-    }
-    return yield* failed();
-  },
-  (effect, _callback, failed) =>
-    effect.pipe(
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      // Both the callback and the success URL contain credentials.
-      Effect.withTracerEnabled(false),
-      Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(failed()) }),
-    ),
-);
-
 type LoginCompleted = CodexSchema.V2AccountLoginCompletedNotification;
 
 /**
@@ -102,6 +65,46 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
       detail,
       ...(cause === undefined ? {} : { cause }),
     });
+
+  const browserCallback = (authUrl: string) => {
+    const params = URL.parse(authUrl)?.searchParams;
+    const state = params?.get("state");
+    const redirect = URL.parse(params?.get("redirect_uri") ?? "");
+    if (!state || !redirect || !isLoopback(redirect)) return undefined;
+
+    const failed = () =>
+      failure("complete", "Could not deliver the sign-in to Codex. Start again.");
+    return Effect.fnUntraced(
+      function* (value: string) {
+        let current = yield* Effect.try({
+          try: () => oauthCallbackUrl(value, redirect.href, state),
+          catch: () =>
+            failure("complete", "This redirect URL does not belong to the active Codex sign-in."),
+        });
+        const client = HttpClient.withScope(yield* HttpClient.HttpClient);
+        // Codex finishes login on /success. Only follow redirects on its own listener.
+        for (let hop = 0; hop < 4; hop++) {
+          const { status, headers } = yield* client
+            .get(current)
+            .pipe(Effect.scoped, Effect.mapError(failed));
+          if (status >= 200 && status < 300) return;
+          if (status < 300 || status >= 400 || !headers.location) break;
+          const next = URL.parse(headers.location, current.href);
+          if (!next || !isLoopback(next) || next.port !== redirect.port) break;
+          current = next;
+        }
+        return yield* failed();
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          // Both the callback and the success URL contain credentials.
+          Effect.withTracerEnabled(false),
+          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.fail(failed()) }),
+        ),
+    );
+  };
 
   const openClient = (operation: string) =>
     withCodexAppServerClient({ ...options.launch, cwd: process.cwd() }).pipe(
@@ -180,32 +183,17 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     if (!SIGN_IN_URL.test(url))
       return yield* failure("start", "Codex returned an invalid sign-in link.");
     if (started.type === "chatgpt") {
-      const loopback = context.callbackMode === "server" ? null : loopbackRedirect(url);
+      const complete = context.callbackMode === "server" ? undefined : browserCallback(url);
       yield* context.setInteraction(
         {
           type: "browser",
           id: "browser",
           url,
           requiresConsent: false,
-          acceptsCallback: loopback !== null,
+          acceptsCallback: complete !== undefined,
         },
         undefined,
-        loopback === null
-          ? undefined
-          : (callbackUrl) =>
-              Effect.gen(function* () {
-                const validated = yield* Effect.try({
-                  try: () => oauthCallbackUrl(callbackUrl, loopback.redirectUri, loopback.state),
-                  catch: () =>
-                    failure(
-                      "complete",
-                      "This redirect URL does not belong to the active Codex sign-in.",
-                    ),
-                });
-                yield* forwardLoopbackCallback(validated, () =>
-                  failure("complete", "Could not deliver the sign-in to Codex. Start again."),
-                );
-              }),
+        complete,
       );
     } else {
       const userCode = started.userCode.trim();

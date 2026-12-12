@@ -180,7 +180,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
           new ProviderSetupError({
             instanceId: options.instanceId,
             operation: "start",
-            detail: "Could not load Grok Build. Try signing in again.",
+            detail: "Could not load the Cursor SDK. Try signing in again.",
             cause,
           }),
       });
