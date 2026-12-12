@@ -247,12 +247,37 @@ export const make = Effect.gen(function* () {
         });
         return false;
       });
+      // Swap that a cgroup above the agents forbids (memory.swap.max 0, as some VM
+      // images set on user.slice) stalls them at MemoryHigh like no swap at all.
+      // The walk ends at /sys/fs/cgroup itself: in a container with its own cgroup
+      // namespace, that is the container's cgroup and holds its swap limit.
+      let agentsControlGroup = "";
+      const swapForbidden = Effect.gen(function* () {
+        if (agentsControlGroup === "") {
+          const shown = yield* run(systemctl, [
+            "--user",
+            "show",
+            AGENT_SLICE,
+            "--property=ControlGroup",
+          ]);
+          if (shown._tag === "Some" && shown.value.code === 0) {
+            agentsControlGroup = parseKeyValues(shown.value.stdout).get("ControlGroup") ?? "";
+          }
+        }
+        for (let group = agentsControlGroup || "/"; ; group = path.dirname(group)) {
+          if ((yield* readCgroupFile(group, "memory.swap.max")).trim() === "0") return true;
+          if (path.dirname(group) === group) return false;
+        }
+      });
       // VMs and containers can resize RAM live, so each launch re-checks the total
       // the limits came from. A failed update is retried by the next launch.
       // An unreadable meminfo keeps the throttle, as before swap was checked.
       const readHasSwap = fileSystem.readFileString("/proc/meminfo").pipe(
         Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
         Effect.orElseSucceed(() => true),
+        Effect.flatMap((hasSwap) =>
+          hasSwap ? Effect.map(swapForbidden, (forbidden) => !forbidden) : Effect.succeed(false),
+        ),
       );
       let appliedTotal: number | undefined;
       let appliedHasSwap: boolean | undefined;
