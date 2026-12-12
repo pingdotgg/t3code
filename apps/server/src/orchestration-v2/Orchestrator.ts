@@ -98,6 +98,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -10130,6 +10131,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetProviderThread === undefined ||
       targetProviderThread.nativeThreadRef === null ||
       requiresFullProviderSwitchContext;
+    // Resume sends the original request (including attachments) as the live prompt. A run
+    // stopped before startup has no provider work to replay alongside it.
+    const resumedSource =
+      providerSwitchCoveredRuns.length > 0
+        ? unsentManualContinuationSource(command, projection)
+        : undefined;
+    const replayRunIds = providerSwitchCoveredRuns.flatMap((run) =>
+      run.id === resumedSource?.id && run.startedAt === null && run.status === "interrupted"
+        ? []
+        : [run.id],
+    );
     const providerSwitchItems =
       providerSwitchCoveredRuns.length === 0
         ? []
@@ -10140,13 +10152,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(latestCompletedRun !== undefined && providerSwitchNeedsFullContext
               ? legacyImportItems
               : []),
-            ...(yield* readProviderSwitchItems(
-              command.threadId,
-              providerSwitchCoveredRuns.map((run) => run.id),
-            )),
+            ...(replayRunIds.length === 0
+              ? []
+              : yield* readProviderSwitchItems(command.threadId, replayRunIds)),
           ];
     const providerSwitchTransferId =
-      providerSwitchCoveredRuns.length === 0 || latestHandoffRun === undefined
+      providerSwitchItems.length === 0 || latestHandoffRun === undefined
         ? null
         : yield* mapDispatchError(command)(
             idAllocator.allocate.contextTransfer({
