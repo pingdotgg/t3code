@@ -3,7 +3,7 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
-import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import { ThreadPreviewAudioButton, ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -137,6 +137,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import { useAudiblePreviewTabId } from "../../previewStateStore";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -875,6 +876,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
+  const audiblePreviewTabId = useAudiblePreviewTabId(threadRef);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
@@ -1351,13 +1353,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }}
       />
     ) : null;
-  const terminalStatusIcon = (
-    <ThreadTerminalStatusButton
-      threadRef={threadRef}
-      terminalIds={runningTerminalIds}
-      onThreadActivate={onThreadActivate}
-    />
-  );
+  const activityStatusIcons =
+    runningTerminalIds.length > 0 || audiblePreviewTabId !== null ? (
+      <>
+        <ThreadTerminalStatusButton
+          threadRef={threadRef}
+          terminalIds={runningTerminalIds}
+          onThreadActivate={onThreadActivate}
+        />
+        <ThreadPreviewAudioButton
+          threadRef={threadRef}
+          tabId={audiblePreviewTabId}
+          onThreadActivate={onThreadActivate}
+        />
+      </>
+    ) : null;
   const draftIndicator = hasUnsentDraft ? (
     <SharedTooltipTrigger
       render={
@@ -1608,7 +1618,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "terminals":
-        return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
+        return activityStatusIcons;
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
@@ -1886,7 +1896,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : null}
             {pinIndicator}
             {hostPressureIcon}
-            {multiline || !shows("terminals") ? null : terminalStatusIcon}
+            {multiline || !shows("terminals") ? null : activityStatusIcons}
             {multiline || !shows("issues") ? null : issueBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">

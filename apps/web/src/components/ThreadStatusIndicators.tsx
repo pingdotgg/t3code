@@ -20,7 +20,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
-import { FolderGit2Icon, TerminalIcon } from "lucide-react";
+import { FolderGit2Icon, TerminalIcon, Volume2Icon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -49,6 +49,7 @@ import {
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
+import { useRightPanelStore } from "../rightPanelStore";
 
 import { useEnvironmentQuery } from "../state/query";
 import {
@@ -1141,6 +1142,43 @@ export function ThreadWorktreeIndicator({
       label={tooltip}
     >
       <FolderGit2Icon className="size-3.5 shrink-0 text-icon-muted" />
+    </SharedTooltipTrigger>
+  );
+}
+
+export function ThreadPreviewAudioButton({
+  threadRef,
+  tabId,
+  onThreadActivate,
+}: {
+  threadRef: ScopedThreadRef;
+  tabId: string | null;
+  onThreadActivate: (threadRef: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  if (tabId === null) return null;
+  const label = gt`Browser tab playing audio. Open tab`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={label}
+          data-testid={`sidebar-preview-audio-${threadRef.threadId}`}
+          className="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            useRightPanelStore.getState().openBrowser(threadRef, tabId);
+            onThreadActivate(threadRef);
+          }}
+        />
+      }
+      label={label}
+    >
+      <Volume2Icon aria-hidden className="size-3.5" />
     </SharedTooltipTrigger>
   );
 }
