@@ -6296,13 +6296,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
             case "unread-steers":
               return sql`
-                SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
+                SELECT item.thread_id FROM orchestration_v2_projection_threads AS thread
+                CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.thread_id = thread.thread_id
                 JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-                WHERE item.type = 'user_message' AND item.status = 'pending'
+                WHERE item.type IN ('user_message', 'notification')
+                  AND item.status IN ('pending', 'cancelled')
                   AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled')
-                  AND CASE WHEN json_valid(item.payload_json)
-                    THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
-                    ELSE 0 END
+                  AND CASE
+                    WHEN NOT json_valid(item.payload_json) THEN 0
+                    WHEN item.type = 'notification' THEN json_extract(item.payload_json, '$.source.kind') = 'delegated_task'
+                    ELSE item.status = 'pending'
+                      AND json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
+                  END
               `;
             case "delegated-completions":
               return sql`

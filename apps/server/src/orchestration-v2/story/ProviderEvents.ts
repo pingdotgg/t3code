@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -961,11 +962,17 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { turnItems, messages } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+          (item) =>
+            item.runId === turn.runId &&
+            ((item.type === "user_message" && item.inputIntent === "steer") ||
+              (item.type === "notification" && item.providerTurnId !== null)),
         );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        const messageId = messages.find(
+          ({ id }) => IdAllocator.derive.userTurnItem({ messageId: id }) === steer?.id,
+        )?.id;
+        if (steer === undefined || messageId === undefined) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -976,8 +983,8 @@ export const ProviderEvents = {
               type: "steer.updated",
               driver: turn.driver,
               threadId: turn.threadId,
-              runId: steer.runId,
-              messageId: steer.messageId,
+              runId: turn.runId,
+              messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },

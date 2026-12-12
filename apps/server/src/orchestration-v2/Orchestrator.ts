@@ -17606,7 +17606,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * Stop drops queued wakes on purpose and starts nothing new, as for unread user steers.
    */
   const reopenUnreadDelegatedSteers = Effect.fn("Orchestrator.reopenUnreadDelegatedSteers")(
-    function* (threadId: ThreadId, runId: RunId) {
+    function* (threadId: ThreadId, runId: RunId, source: "startup" | "terminal") {
       const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
         messageRunIds: [runId],
       });
@@ -17639,8 +17639,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           continue;
         }
         const ofParent = unread.filter(({ ownership }) => ownership.parentRunId === parentRunId);
-        // An unaccepted wake is still the cohort's delivery and is offered again as it is.
-        if (ofParent.some(({ message }) => cohort.delivery?.messageId === message.id)) {
+        // Startup already offered unaccepted wakes when it recovered open deliveries.
+        if (
+          source === "terminal" &&
+          ofParent.some(({ message }) => cohort.delivery?.messageId === message.id)
+        ) {
           yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
         }
         const accepted = ofParent.filter(
@@ -19048,7 +19051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .withLock(
             threadId,
             finalizeDelegatedCompletionDelivery(threadId, run.id).pipe(
-              Effect.andThen(reopenUnreadDelegatedSteers(threadId, run.id)),
+              Effect.andThen(reopenUnreadDelegatedSteers(threadId, run.id, "terminal")),
             ),
           )
           .pipe(
@@ -19269,6 +19272,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.forkScoped,
   );
 
+  const recoverUnreadSteers = Effect.fn("Orchestrator.recoverUnreadSteers")(function* (
+    threadId: ThreadId,
+  ) {
+    yield* requeueUnreadSteers(threadId);
+    // Acceptance clears the delivery before the provider reads it. A crash can skip the
+    // terminal reaction that reopens these notifications, even on an otherwise idle thread.
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["notification"],
+      turnItemStatuses: ["pending", "cancelled"],
+    });
+    const runIds = turnItems.flatMap((item) =>
+      item.type === "notification" && item.source.kind === "delegated_task" && item.runId !== null
+        ? [item.runId]
+        : [],
+    );
+    if (runIds.length === 0) return;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+    for (const run of runs) {
+      if (run.status !== "rolled_back" && delegatedTaskTerminalStatus(run.status) !== null)
+        yield* reopenUnreadDelegatedSteers(threadId, run.id, "startup");
+    }
+  });
+
   const recoverDelegatedTasks = Effect.gen(function* () {
     yield* projectionStore.getRecoveryThreadIds("subagent-results").pipe(
       Effect.tap((threadIds) =>
@@ -19368,7 +19394,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.forEach(
           threadIds,
           (threadId) =>
-            threadDispatch.withLock(threadId, requeueUnreadSteers(threadId)).pipe(
+            threadDispatch.withLock(threadId, recoverUnreadSteers(threadId)).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("Failed to requeue an unread steer during recovery", {
                   threadId,

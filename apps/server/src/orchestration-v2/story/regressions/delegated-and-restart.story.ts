@@ -16,6 +16,26 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     continueThreadsAfterServerUpdate: false,
   });
 
+  it.effect("redelivers an accepted child result the parent had not read at restart", () => {
+    const parent = Thread.ref("unread-parent");
+    const child = Thread.ref("unread-child");
+    return noContinueStory(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /REVIEW_RESULT/ }),
+      Story.emit(Provider.steerUpdated(parent, { status: "pending" })),
+      Story.succeed(Provider.steerTurn),
+      Story.reconcile("startup"),
+      Story.turnStarts(parent, /REVIEW_RESULT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.reconcile("startup"),
+      Story.runs(parent, ["cancelled", "completed"]),
+    );
+  });
+
   it.effect(
     "[PR #15323] holds a restart-cancelled child for its continuation's result before waking the parent",
     () => {
