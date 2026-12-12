@@ -438,20 +438,6 @@ async function listDirtyTrackedFiles(cwd: string): Promise<ReadonlyArray<string>
     .filter(Boolean);
 }
 
-/** A deploy that waited in the queue ships its thread's newer commits when they build on the queued head. */
-async function resolveQueuedHead(cwd: string, queuedSha: string): Promise<string> {
-  const head = await runCommand("git", ["rev-parse", "HEAD"], cwd, 10_000);
-  if (!head.ok || !head.stdout || head.stdout === queuedSha) return queuedSha;
-  if ((await listDirtyTrackedFiles(cwd)).length > 0) return queuedSha;
-  const descends = await runCommand(
-    "git",
-    ["merge-base", "--is-ancestor", queuedSha, head.stdout],
-    cwd,
-    10_000,
-  );
-  return descends.ok ? head.stdout : queuedSha;
-}
-
 async function removeReleaseWorktree(tmpDir: string, repoCwd: string): Promise<void> {
   const resolvedBase = NodePath.resolve(tmpReleaseBaseDir());
   const resolvedTarget = NodePath.resolve(tmpDir);
@@ -1751,14 +1737,7 @@ export const ReleaseServiceLive = Layer.effect(
         trigger,
         waited,
       } = input;
-      const queuedHeadSha = input.queuedHeadSha;
-      const headSha =
-        waited && queuedHeadSha
-          ? yield* Effect.promise(() => resolveQueuedHead(cwd, queuedHeadSha))
-          : queuedHeadSha;
-      if (headSha !== queuedHeadSha) {
-        yield* updateJob(jobId, { headSha });
-      }
+      const headSha = input.queuedHeadSha;
       const shortSha = headSha ? headSha.slice(0, 8) : "working";
       const shortThread = threadId.slice(0, 8);
       const shippedRef = `refs/cue/shipped/${shortThread}`;
@@ -1780,6 +1759,16 @@ export const ReleaseServiceLive = Layer.effect(
         });
 
       const run = Effect.gen(function* () {
+        if (waited && headSha) {
+          const current = yield* Effect.promise(() =>
+            runCommand("git", ["rev-parse", "HEAD"], cwd, 10_000),
+          );
+          if (!current.ok || current.stdout !== headSha) {
+            return yield* Effect.fail(
+              "Not deployed. The checkout changed while queued. Review its latest changes and deploy again.",
+            );
+          }
+        }
         let baseBranch: string | null = null;
         let alreadyMerged = false;
         let mergedSha: string | null = headSha;
@@ -2029,16 +2018,16 @@ export const ReleaseServiceLive = Layer.effect(
             const refetched = yield* Effect.promise(() =>
               runCommand("git", ["fetch", "origin"], cwd),
             );
-            const landed = refetched.ok
-              ? yield* Effect.promise(() =>
-                  runCommand(
-                    "git",
-                    ["merge-base", "--is-ancestor", headSha, `origin/${base}`],
-                    cwd,
-                  ),
-                )
-              : null;
-            if (landed?.ok) {
+            if (!refetched.ok) {
+              outcome = { ...outcome, push: "failed" };
+              return yield* Effect.fail(
+                `${builtLabel}, but not pushed to ${base}: could not refresh origin. Check the remote and retry.`,
+              );
+            }
+            const landed = yield* Effect.promise(() =>
+              runCommand("git", ["merge-base", "--is-ancestor", headSha, `origin/${base}`], cwd),
+            );
+            if (landed.ok) {
               landedElsewhere = true;
               alreadyMerged = true;
               outcome = { ...outcome, push: "not_needed" };

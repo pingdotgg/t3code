@@ -1974,7 +1974,7 @@ it.effect("does not push again when the work landed on main while it built", () 
 });
 
 // Live clock: the queue compares when deploys finished against when jobs were queued.
-it.live("a queued deploy shows its position and ships its thread's newer commits", () => {
+it.live("a queued deploy shows its position and stops before building unreviewed commits", () => {
   const fixture = createReleaseFixture("cue-release-queue");
   const gate = NodePath.join(fixture.root, ".git", "release-gate");
   const first = fixture.addThreadWorktree("thread-a", "main");
@@ -2009,15 +2009,18 @@ it.live("a queued deploy shows its position and ships its thread's newer commits
       "Waiting for another deploy to finish…",
     );
 
-    const newerHead = fixture.commit(second, "b2.txt", "b2\n");
+    fixture.commit(second, "b2.txt", "b2\n");
     NodeFS.writeFileSync(gate, "go\n");
 
     const done = yield* awaitJob(releases, queued.id);
-    expect(done?.status).toBe("succeeded");
-    expect(done?.headSha).toBe(newerHead);
+    expect(done?.status).toBe("failed");
+    expect(done?.error).toContain("checkout changed while queued");
+    expect(done?.headSha).toBe(queued.headSha);
     expect(done?.queuePosition).toBeUndefined();
-    const originMain = fixture.git(fixture.origin, "rev-parse", "main");
-    expect(fixture.git(fixture.origin, "show", `${originMain}:b2.txt`)).toBe("b2");
+    expect(done?.outcome?.build).toBe("skipped");
+    expect(fixture.git(fixture.origin, "rev-parse", "main")).toBe(
+      fixture.git(first, "rev-parse", "HEAD"),
+    );
   }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
 });
 

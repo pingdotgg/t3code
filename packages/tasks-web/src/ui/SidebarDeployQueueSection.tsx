@@ -548,6 +548,9 @@ export function SidebarDeployQueueSection(props: SidebarDeployQueueSectionProps)
     }
     if (primaryFailed) {
       if (summary.failedJobs.length === 1) {
+        if (primaryFailed.outcome?.push === "failed") {
+          return gt`Not pushed · ${{ project: primaryFailed.projectTitle }}`;
+        }
         return primaryFailed.kind === "merge"
           ? gt`Merge failed · ${{ project: primaryFailed.projectTitle }}`
           : gt`Deploy failed · ${{ project: primaryFailed.projectTitle }}`;

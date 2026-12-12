@@ -6672,6 +6672,7 @@
   "7b4a25eccd2420d9": ["Restart ready · ", ["project"]],
   "e648b75bb72cab43": [["count"], " restarts ready"],
   "b8a6ef83cffb89ff": ["Merge failed · ", ["project"]],
+  "a75d1d737e766e02": ["Sin enviar · ", ["project"]],
   "3efddf312ef6fc9e": ["Deploy failed · ", ["project"]],
   "1091b6767a7c1dba": [["count"], " releases failed"],
   "eeb61f4cccb04aa9": [["project"], " · 1 commit ready"],
