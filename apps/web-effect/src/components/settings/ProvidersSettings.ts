@@ -838,7 +838,9 @@ const ListRow = (
     .attr("data-slot", "settings-row")
     .class(
       "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
-      selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
+      selected
+        ? "bg-foreground/[0.06] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+        : "hover:bg-muted/25",
     )
     .children(
       h.div
