@@ -190,7 +190,7 @@ export class VoiceInputSession {
             : null,
         };
         return {
-          speechLanguage: settings.speechLanguage,
+          speechLanguage: key.cloudProvider === "codex" ? "auto" : settings.speechLanguage,
           speechTranslateToEnglish: settings.speechTranslateToEnglish,
           speechCustomWords,
           ...(speechHints.length > 0 ? { speechHints } : {}),
