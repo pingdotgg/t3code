@@ -23,6 +23,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
@@ -71,6 +72,13 @@ const GROUP_LABELS: Record<PullRequestGroupKey, string> = {
 function normalize(value: string | null | undefined): string | null {
   const trimmed = value?.trim().toLowerCase() ?? "";
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function filterQueryMatcher(query: string): (value: string) => boolean {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  return (value) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
 }
 
 export function pullRequestLabelColor(color: string | null): string | null {
@@ -139,12 +147,12 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const needle = normalize(query);
+  const matches = normalize(query) === null ? null : filterQueryMatcher(query);
   const loaded = facets.filter(
     (facet) =>
-      needle === null ||
-      facet.actor.login.toLowerCase().includes(needle) ||
-      facet.actor.name?.toLowerCase().includes(needle),
+      matches === null ||
+      matches(facet.actor.login) ||
+      (facet.actor.name !== null && matches(facet.actor.name)),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
@@ -260,10 +268,8 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const needle = normalize(query);
-  const loaded = facets.filter(
-    (facet) => needle === null || facet.name.toLowerCase().includes(needle),
-  );
+  const matches = normalize(query) === null ? null : filterQueryMatcher(query);
+  const loaded = facets.filter((facet) => matches === null || matches(facet.name));
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];

@@ -1,3 +1,4 @@
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { pullRequestFilterProjects } from "@t3tools/client-runtime/pull-request-project-filter";
 import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -358,8 +359,13 @@ export function pullRequestFilterChoices(input: {
   readonly hosted: readonly string[];
   readonly query: string;
 }): readonly string[] {
-  const needle = input.query.trim().toLowerCase();
-  const loaded = input.suggestions.filter((value) => value.toLowerCase().includes(needle));
+  const plain = input.query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(input.query.trim());
+  const loaded = input.suggestions.filter(
+    (value) =>
+      value.toLowerCase().includes(plain) ||
+      foldPullRequestCompletionSearch(value).includes(folded),
+  );
   return distinctIgnoringCase([
     ...input.selected,
     // Loaded matches alone could fill the list, so the host's answers get room after the first half.
@@ -524,7 +530,7 @@ export function filterPullRequestList<
 ) {
   const normalize = (value: string) => value.toLowerCase();
   const parsed = parsePullRequestQuery(query);
-  const words = parsed.text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(parsed.text).split(/\s+/).filter(Boolean);
   const filters = { ...controls.filters, ...parsed.filters };
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
@@ -554,8 +560,9 @@ export function filterPullRequestList<
       return false;
     if (filters.excludedLabels?.some((label) => labels.has(normalize(label)))) return false;
     if (words.length && localSearchHosts.has(viewerKey)) {
-      const text =
-        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`.toLowerCase();
+      const text = foldPullRequestCompletionSearch(
+        `${entry.repository} #${entry.number} ${entry.title} ${entry.author?.login ?? ""} ${entry.headBranch} ${entry.baseBranch} ${entry.labels.map((label) => label.name).join(" ")}`,
+      );
       if (!words.every((word) => text.includes(word))) return false;
     }
     return true;

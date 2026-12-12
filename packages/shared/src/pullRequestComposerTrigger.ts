@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
+import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
   readonly query: string;
@@ -96,17 +97,22 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
+/** Search folding plus final sigma "ς", which lowercases apart from "σ". */
+export function foldPullRequestCompletionSearch(text: string): string {
+  return foldSearchText(text).replace(/ς/g, "σ");
+}
+
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
   users: ReadonlyArray<A>,
   typed: string,
   limit: number,
 ): A[] {
-  const needle = typed.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(typed);
   return users
     .filter(
       (user) =>
-        user.login.toLowerCase().includes(needle) ||
-        (user.name?.toLowerCase().includes(needle) ?? false),
+        foldPullRequestCompletionSearch(user.login).includes(needle) ||
+        (user.name !== null && foldPullRequestCompletionSearch(user.name).includes(needle)),
     )
     .slice(0, limit);
 }
@@ -119,13 +125,13 @@ export function narrowPullRequestReferences<
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query">,
   limit: number,
 ): A[] {
-  const needle = trigger.query.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(trigger.query);
   return candidates
     .filter(
       (candidate) =>
         candidate.reference.startsWith(trigger.sigil) &&
         (String(candidate.number).startsWith(needle) ||
-          candidate.title.toLowerCase().includes(needle)),
+          foldPullRequestCompletionSearch(candidate.title).includes(needle)),
     )
     .slice(0, limit);
 }
