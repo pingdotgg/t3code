@@ -574,7 +574,7 @@ export const DataProjectActions = Html.component({
                       .children(
                         m(msg("Add actions declared by this checkout without editing them first.")),
                       ),
-                    h.div.class("mx-2 my-1 h-px bg-border"),
+                    h.div.class("mx-2 my-1 h-px bg-border forced-colors:bg-[GrayText]"),
                     importable.map(({ script, value }) =>
                       Menu.Item(h, menu, { value })
                         .key(value)

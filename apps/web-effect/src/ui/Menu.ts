@@ -376,7 +376,9 @@ export const GroupLabel = <M>(
 
 export const Separator = <M>(h: Html.H<M>, menu: Pick<MenuParts, "separator">) =>
   menu.separator(
-    h.div.attr("data-slot", "menu-separator").class(mergeClasses("mx-2 my-1 h-px bg-border")),
+    h.div
+      .attr("data-slot", "menu-separator")
+      .class(mergeClasses("mx-2 my-1 h-px bg-border forced-colors:bg-[GrayText]")),
   );
 
 /** A keyboard hint at the end of an item. */

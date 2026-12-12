@@ -14,7 +14,7 @@ export const Separator = <M>(
       .attr("data-slot", "separator")
       .class(
         options.grow ? "flex-1" : "shrink-0",
-        "bg-border data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:w-px data-[orientation=vertical]:not-[[class^='h-']]:not-[[class*='_h-']]:self-stretch",
+        "bg-border forced-colors:bg-[GrayText] data-[orientation=horizontal]:h-px data-[orientation=horizontal]:w-full data-[orientation=vertical]:w-px data-[orientation=vertical]:not-[[class^='h-']]:not-[[class*='_h-']]:self-stretch",
       ),
     props: { orientation: options.orientation ?? "horizontal" },
   });

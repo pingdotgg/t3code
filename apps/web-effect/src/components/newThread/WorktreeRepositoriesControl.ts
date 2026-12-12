@@ -15,7 +15,7 @@ const ITEM =
 const CHECK_ITEM =
   "grid min-h-8 w-full cursor-pointer select-none grid-cols-[1rem_minmax(0,1fr)] items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-start text-base text-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground sm:min-h-7 sm:text-sm";
 const GROUP_LABEL = "px-2 py-1.5 text-xs font-medium text-muted-foreground";
-const SEPARATOR = "mx-2 my-1 h-px bg-border";
+const SEPARATOR = "mx-2 my-1 h-px bg-border forced-colors:bg-[GrayText]";
 // apps/web's menu check: its own path, not lucide's `check`.
 const MENU_CHECK: LucideIconNode = [["path", { d: "M5.252 12.7 10.2 18.63 18.748 5.37" }]];
 
