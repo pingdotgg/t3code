@@ -745,6 +745,14 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
       enabled: false,
     });
     expect(allowed.isError).toBe(false);
+    const missingProject = yield* call("schedule_task", {
+      scheduledTaskId: "task-auto",
+      projectId: "missing-project",
+    });
+    expect(declaredFailure(missingProject)).toMatchObject({
+      code: "invalid_request",
+      message: "Project missing-project was not found.",
+    });
     const fresh = yield* call("schedule_task", {
       scheduledTaskId: "task-auto",
       freshSession: true,
@@ -776,7 +784,11 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
               } as never),
           }),
         ),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedNone,
+          }),
+        ),
         Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
