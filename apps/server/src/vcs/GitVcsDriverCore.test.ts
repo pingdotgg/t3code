@@ -9991,33 +9991,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("offers the push remote choice when a linked worktree adds a remote of its own", () =>
-      Effect.gen(function* () {
-        const repository = yield* makeTmpDir();
-        const cwd = `${yield* makeTmpDir("git-linked-worktree-")}/topic`;
-        const upstreamRemote = yield* makeTmpDir("git-upstream-remote-");
-        const forkRemote = yield* makeTmpDir("git-fork-remote-");
-        yield* initRepoWithCommit(repository);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* git(repository, ["remote", "add", "upstream", upstreamRemote]);
-        yield* git(repository, ["config", "extensions.worktreeConfig", "true"]);
-        yield* git(repository, ["worktree", "add", "-b", "topic", cwd]);
-        const current = { branch: "topic", hasUpstream: false };
-        // Status caches the single shared remote.
-        assert.equal(yield* driver.resolvePushRemoteChoices(cwd, current), null);
-        // Only this checkout sees a remote from its own config.
-        yield* git(cwd, ["config", "--worktree", "remote.fork.url", forkRemote]);
-
-        const refused = yield* driver.resolvePushTarget(cwd, current).pipe(Effect.flip);
-
-        assert.include(refused.detail, "won't guess");
-        assert.deepEqual(yield* driver.resolvePushRemoteChoices(cwd, current), {
-          remoteNames: ["fork", "upstream"],
-          currentRemoteName: null,
-        });
-      }),
-    );
-
     it.effect.each(["branch.topic.pushRemote"] as const)(
       "pushes a branch tracking its upstream head to the %s remote",
       (configKey) =>

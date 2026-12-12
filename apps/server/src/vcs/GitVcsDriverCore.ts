@@ -197,7 +197,7 @@ const LIST_REFS_SNAPSHOT_CACHE_TTL = Duration.minutes(2);
 const LIST_REFS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const LIST_REFS_REFRESH_FAILURE_COOLDOWN = Duration.seconds(30);
 const STATUS_DEFAULT_BRANCH_CACHE_TTL = Duration.minutes(5);
-const STATUS_REMOTE_NAMES_CACHE_TTL = Duration.minutes(5);
+const STATUS_ORIGIN_EXISTS_CACHE_TTL = Duration.minutes(5);
 const BASE_BRANCH_CACHE_TTL = Duration.minutes(5);
 const STATUS_UPSTREAM_REFRESH_ENV = Object.freeze({
   GCM_INTERACTIVE: "never",
@@ -2699,29 +2699,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     },
   );
-  const remoteNamesCache = yield* Cache.makeWith(
+  const primaryRemoteExistsCache = yield* Cache.makeWith(
     (gitCommonDir: string) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const fetchCwd =
           path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
         return yield* executeGit(
-          "GitVcsDriver.statusDetails.remoteNames",
+          "GitVcsDriver.statusDetails.primaryRemoteExists",
           fetchCwd,
           ["--git-dir", gitCommonDir, "remote"],
           { allowNonZeroExit: true },
-        ).pipe(
-          Effect.map((result) =>
-            result.exitCode === 0 ? parseRemoteNamesInGitOrder(result.stdout) : [],
-          ),
-        );
+        ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0));
       }),
     {
       capacity: 2_048,
-      // A first remote added outside T3 Code must show on the next status read, so only a hit is
-      // kept. Pushes revalidate remotes themselves and invalidate this.
+      // A remote added outside T3 Code must show on the next status read, so only a hit is kept.
       timeToLive: Exit.match({
-        onSuccess: (names) => (names.length > 0 ? STATUS_REMOTE_NAMES_CACHE_TTL : Duration.zero),
+        onSuccess: (exists) => (exists ? STATUS_ORIGIN_EXISTS_CACHE_TTL : Duration.zero),
         onFailure: () => Duration.zero,
       }),
     },
@@ -2736,7 +2731,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : gitCommonDir;
       const cacheKey = commonDir ?? normalizeRepositoryPathsCacheKey(cwd);
       yield* Cache.invalidate(defaultBranchCache, cacheKey);
-      yield* Cache.invalidate(remoteNamesCache, cacheKey);
+      yield* Cache.invalidate(primaryRemoteExistsCache, cacheKey);
     },
   );
 
@@ -2977,15 +2972,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolvePublishBranchName = (branchName: string, remoteName: string) =>
     parseRemoteRefWithRemoteNames(branchName, [remoteName])?.branchName ?? branchName;
 
-  const cachedRemoteNames = (cwd: string) =>
+  const hasAnyRemote = (cwd: string) =>
     resolveRepositoryPaths(cwd).pipe(
       Effect.orElseSucceed(() => null),
       Effect.flatMap((paths) =>
-        paths === null ? listRemoteNames(cwd) : Cache.get(remoteNamesCache, paths.gitCommonDir),
+        paths === null
+          ? listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
+          : Cache.get(primaryRemoteExistsCache, paths.gitCommonDir),
       ),
     );
-  const hasAnyRemote = (cwd: string) =>
-    cachedRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0));
 
   // Local-only repositories are normal and status polls them, so the span succeeds with null.
   // Callers that need a remote fail in their own span.
@@ -4298,8 +4293,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }),
           Effect.result,
         ),
-        (statusCacheKey ? Cache.get(remoteNamesCache, statusCacheKey) : listRemoteNames(cwd)).pipe(
-          Effect.map((remoteNames) => remoteNames.length > 0),
+        (statusCacheKey
+          ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
+          : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
+        ).pipe(
           Effect.orElseSucceed(() => false),
           Effect.flatMap((hasRemote) =>
             (hasRemote
@@ -5491,10 +5488,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const resolvePushRemoteChoices: GitVcsDriver.GitVcsDriver["Service"]["resolvePushRemoteChoices"] =
     Effect.fn("resolvePushRemoteChoices")(function* (cwd, current) {
-      // Status polls this, so repositories with origin stop at the cached remote names. The rest
-      // read the checkout's own list, as a push does: a linked worktree's config can add remotes
-      // the shared cache never sees.
-      if ((yield* cachedRemoteNames(cwd)).includes("origin")) return null;
+      // The checkout's own list, as a push reads it: a linked worktree's config can add or hide
+      // remotes that a shared, cached lookup would not see.
       const remoteNames = yield* listRemoteNames(cwd);
       if (remoteNames.length < 2 || remoteNames.includes("origin")) return null;
       if (yield* readConfigValue(cwd, "remote.pushDefault")) return null;
@@ -10312,13 +10307,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, commit(cwd, subject, body, options));
     }),
     pushHooks,
-    // A refused target can come from a remote added outside T3 Code that cached status has not
-    // seen yet; drop the cache so the status refresh after the failure offers the choice.
-    resolvePushTarget: Effect.fnUntraced(function* (cwd, current) {
-      return yield* resolvePushTarget(cwd, current).pipe(
-        Effect.tapError(() => invalidateStatusStaticCaches(cwd).pipe(Effect.ignore)),
-      );
-    }),
+    resolvePushTarget,
     resolvePushRemoteChoices,
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));

@@ -1605,7 +1605,7 @@ export const make = Effect.gen(function* () {
       ? yield* resolveHostingProviderForLocalStatus(cwd, details.branch)
       : null;
     const pushRemoteChoices =
-      details.hasOriginRemote && details.branch !== null
+      details.branch !== null
         ? yield* gitCore
             .resolvePushRemoteChoices(cwd, {
               branch: details.branch,
