@@ -491,6 +491,11 @@ function buildSsml(text: string, voice: string, speed: number): string {
 }
 
 const isSynthesisError = Schema.is(SpeechSynthesisError);
+const isSafeVoiceId = Schema.is(
+  Schema.String.check(
+    Schema.isPattern(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,16}){1,3}-[A-Za-z0-9]{1,64}Neural$/u),
+  ),
+);
 
 function unavailable(cause?: unknown) {
   return isSynthesisError(cause)
@@ -776,9 +781,7 @@ const make = Effect.gen(function* () {
               (
                 authoritative
                   ? catalog.models.some((model) => model.voices.includes(voice))
-                  : /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,16}){1,3}-[A-Za-z0-9]{1,64}Neural$/u.test(
-                      voice,
-                    )
+                  : isSafeVoiceId(voice)
               )
                 ? Effect.void
                 : Effect.fail(unavailable("Unknown Edge TTS voice.")),
