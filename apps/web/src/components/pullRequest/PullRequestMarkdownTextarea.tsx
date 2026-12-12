@@ -253,8 +253,12 @@ export function PullRequestMarkdownTextarea({
           onBlur?.(event);
         }}
         onKeyDown={(event) => {
-          // Some IMEs confirm a composition with an Enter that reports keyCode 229 but not isComposing.
-          if (open && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+          // Unclaimed, an IME Escape would reach the pull requests page and leave it.
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+            event.stopPropagation();
+            return;
+          }
+          if (open) {
             const handled = (() => {
               if (event.key === "Escape") {
                 setDismissedAt(trigger.rangeStart);
