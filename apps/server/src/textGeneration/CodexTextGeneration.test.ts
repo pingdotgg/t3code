@@ -631,6 +631,8 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
     const calls: ModelSelection[] = [];
     const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
       const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+      const resetsDuringRequest =
+        primaryState === "rate limited, slow fallback" && instanceId === fallback;
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -689,7 +691,7 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState.startsWith("exhausted") && instanceId === primary
+        ...((primaryState.startsWith("exhausted") && instanceId === primary) || resetsDuringRequest
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
@@ -699,6 +701,7 @@ it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primar
                     kind: "session",
                     label: "Session",
                     usedPercent: 100,
+                    ...(resetsDuringRequest ? { resetsAt: "1970-01-01T00:00:10Z" } : {}),
                     ...(primaryState.startsWith("exhausted model")
                       ? { modelIds: [selection.model] }
                       : {}),

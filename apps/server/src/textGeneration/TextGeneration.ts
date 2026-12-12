@@ -99,7 +99,7 @@ export const make = Effect.gen(function* () {
       instances.some(
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const startedAt = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
@@ -131,6 +131,7 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
@@ -168,7 +169,8 @@ export const make = Effect.gen(function* () {
     ) {
       if (namingTimeout === undefined || error.reason !== "usage_limit") return yield* error;
       const remaining =
-        Duration.toMillis(namingTimeout) - (DateTime.toEpochMillis(yield* DateTime.now) - now);
+        Duration.toMillis(namingTimeout) -
+        (DateTime.toEpochMillis(yield* DateTime.now) - startedAt);
       if (remaining <= 0) return yield* error;
       // Keep the quota refusal terminal even when the alternate fails or stalls.
       // Preflight already checked model-specific windows. A live refusal has no such scope.
@@ -178,7 +180,7 @@ export const make = Effect.gen(function* () {
         Effect.mapError(() => error),
       );
     });
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+    if (unusable || exhaustedUsageWindow(selected, startedAt, selection.model)) {
       selection = (yield* findFallback(selection, true)) ?? selection;
     }
     if (cannotInvestigate && selection.instanceId === rejectedId) {
