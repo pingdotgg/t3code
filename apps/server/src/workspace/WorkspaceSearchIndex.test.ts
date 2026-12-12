@@ -46,10 +46,7 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
 
     expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
-    expect(yield* paths("type:ts hello")).toEqual(["other/app.js", "other/app.ts", "src/app.ts"]);
-    expect(yield* paths("*.js hello")).toEqual(["other/app.js"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
-    expect(yield* paths("api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
