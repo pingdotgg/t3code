@@ -133,6 +133,7 @@ function makeDeliveryAttempts(
   return {
     claimSourceJob: () => Effect.succeed("claimed"),
     completeSourceJob: () => Effect.void,
+    releaseSourceJob: () => Effect.void,
     pruneExpired: Effect.succeed(0),
     ...overrides,
   };

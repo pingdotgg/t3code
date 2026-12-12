@@ -10,12 +10,19 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "node:crypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import {
   makeApnsDeliveryJobPayload,
@@ -153,13 +160,14 @@ function layerFor(input: {
     Parameters<LiveActivities.LiveActivities["Service"]["invalidateDeliveryToken"]>[0]
   >;
   readonly currentTargets?: ReadonlyArray<LiveActivities.TargetRow>;
+  readonly listTargets?: LiveActivities.LiveActivities["Service"]["listTargets"];
   readonly config?: RelayConfiguration.RelayConfiguration["Service"];
   readonly activityStates?: ReadonlyArray<RelayAgentActivityState>;
   readonly currentActivityStates?: ReadonlyArray<RelayAgentActivityState>;
   readonly activityRecheckFails?: boolean;
   readonly execute?: (
     request: HttpClientRequest.HttpClientRequest,
-  ) => Effect.Effect<HttpClientResponse.HttpClientResponse>;
+  ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>;
 }) {
   return ApnsDeliveries.layer.pipe(
     Layer.provideMerge(NodeCryptoLayer.layerMac),
@@ -205,6 +213,17 @@ function layerFor(input: {
               if (claim) {
                 return claim;
               }
+              const existing = input.attempts.find(
+                (row) => row.sourceJobId === attempt.sourceJobId,
+              );
+              if (existing) {
+                const completed =
+                  existing.apnsStatus !== undefined ||
+                  existing.apnsReason !== undefined ||
+                  existing.apnsId !== undefined ||
+                  existing.transportError !== undefined;
+                return completed ? "completed" : "in_flight";
+              }
               input.attempts.push(attempt);
               return "claimed";
             }),
@@ -217,10 +236,25 @@ function layerFor(input: {
                 Object.assign(attempt, completion);
               }
             }),
+          releaseSourceJob: ({ sourceJobId }) =>
+            Effect.sync(() => {
+              const index = input.attempts.findIndex(
+                (row) =>
+                  row.sourceJobId === sourceJobId &&
+                  row.apnsStatus === undefined &&
+                  row.apnsReason === undefined &&
+                  row.apnsId === undefined &&
+                  row.transportError === undefined,
+              );
+              if (index !== -1) {
+                input.attempts.splice(index, 1);
+              }
+            }),
         }),
         Layer.succeed(LiveActivities.LiveActivities, {
           register: () => Effect.void,
-          listTargets: () => Effect.succeed(input.currentTargets ?? [target]),
+          listTargets:
+            input.listTargets ?? (() => Effect.succeed(input.currentTargets ?? [target])),
           listDeliveryTargetsForEnvironment: () =>
             Effect.die("unused listDeliveryTargetsForEnvironment"),
           listIdleArmedTargets: () => Effect.succeed([]),
@@ -906,6 +940,267 @@ describe("ApnsDeliveries", () => {
       Effect.provide(layerFor({ attempts, invalidatedTokens, config: signingConfig, execute })),
     );
   });
+
+  it.effect.each([
+    {
+      label: "push notification 503",
+      kind: "push_notification" as const,
+      failure: { type: "http" as const, status: 503, reason: "ServiceUnavailable" },
+      expectedTag: "ApnsDeliveryTransientError",
+    },
+    {
+      label: "push notification transport error",
+      kind: "push_notification" as const,
+      failure: { type: "transport" as const },
+      expectedTag: "ApnsDeliveryTransportError",
+    },
+    {
+      label: "live activity update 429",
+      kind: "live_activity_update" as const,
+      failure: { type: "http" as const, status: 429, reason: "TooManyRequests" },
+      expectedTag: "ApnsDeliveryTransientError",
+    },
+  ])(
+    "fails and releases the claim on $label so queue redelivery succeeds",
+    ({ kind, failure, expectedTag }) => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const markedDeliveries: Array<
+        Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]
+      > = [];
+      let callCount = 0;
+      const waiting = { ...state, phase: "waiting_for_approval" as const };
+      const payload = makeApnsDeliveryJobPayload({
+        kind,
+        userId: target.user_id,
+        deviceId: target.device_id,
+        token: kind === "push_notification" ? "apns-device-token" : "activity-token",
+        aggregate: kind === "live_activity_update" ? aggregate : null,
+        ...(kind === "push_notification"
+          ? {
+              notification: {
+                title: "Thread",
+                body: "Approval: Project",
+                environmentId: "env",
+                threadId: "thread",
+                deepLink: "/",
+                phase: waiting.phase,
+                updatedAt: waiting.updatedAt,
+              },
+            }
+          : {}),
+        createdAt: "1970-01-01T00:00:00.000Z",
+        expiresAt: "1970-01-01T00:10:00.000Z",
+        jobId: `job-retry-${kind}-${failure.type === "http" ? failure.status : failure.type}`,
+      });
+      const signed = signApnsDeliveryJob({
+        secret: config.apnsDeliveryJobSigningSecret,
+        payload,
+      });
+      const execute = (request: HttpClientRequest.HttpClientRequest) => {
+        callCount += 1;
+        if (callCount === 1) {
+          if (failure.type === "transport") {
+            return Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({
+                  request,
+                  cause: new Error("connection reset"),
+                }),
+              }),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({ reason: failure.reason }, { status: failure.status }),
+            ),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response("", { status: 200 })),
+        );
+      };
+
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        const job = yield* signed;
+
+        const firstExit = yield* Effect.exit(deliveries.processSignedJob(job));
+        expect(Exit.isFailure(firstExit)).toBe(true);
+        if (Exit.isFailure(firstExit)) {
+          const failureError = firstExit.cause.reasons.find((reason) => reason._tag === "Fail");
+          expect(failureError?.error._tag).toBe(expectedTag);
+        }
+        expect(attempts).toEqual([]);
+        expect(markedDeliveries).toEqual([]);
+
+        const secondResult = yield* deliveries.processSignedJob(job);
+        expect(secondResult.ok).toBe(true);
+        expect(secondResult.apnsStatus).toBe(200);
+        expect(callCount).toBe(2);
+        expect(attempts).toMatchObject([{ sourceJobId: payload.jobId, apnsStatus: 200 }]);
+        expect(markedDeliveries).toHaveLength(kind === "live_activity_update" ? 1 : 0);
+
+        const thirdResult = yield* deliveries.processSignedJob(job);
+        expect(thirdResult.apnsReason).toBe("Duplicate APNs delivery job skipped.");
+        expect(callCount).toBe(2);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts,
+            markedDeliveries,
+            currentTargets: [{ ...target, push_token: "apns-device-token" }],
+            currentActivityStates: [waiting],
+            activityStates: [state],
+            config: signingConfig,
+            execute,
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect("releases the claim when listTargets fails after claiming so retries succeed", () => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    let listTargetsCalls = 0;
+    let apnsCalls = 0;
+    const waiting = { ...state, phase: "waiting_for_approval" as const };
+    const payload = makeApnsDeliveryJobPayload({
+      kind: "push_notification",
+      userId: target.user_id,
+      deviceId: target.device_id,
+      token: "apns-device-token",
+      aggregate: null,
+      notification: {
+        title: "Thread",
+        body: "Approval: Project",
+        environmentId: "env",
+        threadId: "thread",
+        deepLink: "/",
+        phase: waiting.phase,
+        updatedAt: waiting.updatedAt,
+      },
+      createdAt: "1970-01-01T00:00:00.000Z",
+      expiresAt: "1970-01-01T00:10:00.000Z",
+      jobId: "job-list-targets-retry",
+    });
+    const signed = signApnsDeliveryJob({
+      secret: config.apnsDeliveryJobSigningSecret,
+      payload,
+    });
+
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      const job = yield* signed;
+
+      const firstExit = yield* Effect.exit(deliveries.processSignedJob(job));
+      expect(Exit.isFailure(firstExit)).toBe(true);
+      expect(attempts).toEqual([]);
+      expect(apnsCalls).toBe(0);
+
+      yield* TestClock.adjust("30 seconds");
+      const secondResult = yield* deliveries.processSignedJob(job);
+      expect(secondResult.ok).toBe(true);
+      expect(secondResult.apnsStatus).toBe(200);
+      expect(apnsCalls).toBe(1);
+    }).pipe(
+      Effect.provide(
+        layerFor({
+          attempts,
+          listTargets: ({ userId }) => {
+            listTargetsCalls += 1;
+            if (listTargetsCalls === 1) {
+              return Effect.fail(
+                new LiveActivities.LiveActivityTargetListPersistenceError({
+                  userId,
+                  cause: new Error("transient db error"),
+                }),
+              );
+            }
+            return Effect.succeed([{ ...target, push_token: "apns-device-token" }]);
+          },
+          currentActivityStates: [waiting],
+          config: signingConfig,
+          execute: (request) =>
+            Effect.sync(() => {
+              apnsCalls += 1;
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+            }),
+        }),
+      ),
+    );
+  });
+
+  it.effect(
+    "acks succeeded devices in a batch while leaving transiently failed messages unacked",
+    () =>
+      Effect.gen(function* () {
+        const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+        const acked: Array<string> = [];
+        const devices = [
+          { ...target, push_token: "flaky-token" },
+          { ...target, device_id: "device-2", push_token: "healthy-token" },
+        ];
+        const jobs = yield* Effect.forEach(devices, (device, i) =>
+          signApnsDeliveryJob({
+            secret: signingConfig.apnsDeliveryJobSigningSecret,
+            payload: makeApnsDeliveryJobPayload({
+              kind: "push_notification",
+              userId: device.user_id,
+              deviceId: device.device_id,
+              token: device.push_token,
+              aggregate: null,
+              notification: {
+                title: "Thread",
+                body: "Done",
+                environmentId: "env",
+                threadId: `thread-${i}`,
+                deepLink: "/",
+              },
+              createdAt: "1970-01-01T00:00:00.000Z",
+              expiresAt: "1970-01-01T00:10:00.000Z",
+              jobId: `job-batch-${i}`,
+            }),
+          }),
+        );
+
+        const exit = yield* Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
+          Effect.exit(
+            deliveries.processBatch(
+              Stream.fromIterable(
+                jobs.map((body) => ({
+                  body,
+                  ack: () => {
+                    acked.push(body.payload.jobId);
+                  },
+                })),
+              ),
+            ),
+          ),
+        ).pipe(
+          Effect.provide(
+            layerFor({
+              attempts,
+              currentTargets: devices,
+              config: signingConfig,
+              execute: (request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    request.url.endsWith("/flaky-token")
+                      ? Response.json({ reason: "ServiceUnavailable" }, { status: 503 })
+                      : new Response("", { status: 200 }),
+                  ),
+                ),
+            }),
+          ),
+        );
+
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(acked).toEqual(["job-batch-1"]);
+        expect(attempts).toMatchObject([{ sourceJobId: "job-batch-1", apnsStatus: 200 }]);
+      }).pipe(Effect.provide(NodeCryptoLayer.layerMac)),
+  );
 });
 
 describe("live activity alert decisions", () => {

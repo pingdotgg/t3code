@@ -92,6 +92,8 @@ export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
   | ApnsDeliveryJobClaimInFlight
+  | ApnsDeliveryTransportError
+  | ApnsDeliveryTransientError
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
@@ -124,6 +126,22 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
 ) {
   override get message(): string {
     return `APNs ${this.kind} delivery failed for device ${this.deviceId}.`;
+  }
+}
+
+export class ApnsDeliveryTransientError extends Schema.TaggedError<ApnsDeliveryTransientError>()(
+  "ApnsDeliveryTransientError",
+  {
+    deviceId: Schema.String,
+    kind: RelayDeliveryKindSchema,
+    sourceJobId: Schema.String,
+    apnsStatus: Schema.Number,
+    apnsReason: Schema.NullOr(Schema.String),
+    apnsId: Schema.NullOr(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `APNs ${this.kind} delivery temporarily failed (${this.apnsStatus}) for device ${this.deviceId}.`;
   }
 }
 
@@ -317,6 +335,17 @@ function isPermanentApnsTokenFailure(result: Apns.ApnsDeliveryResult): boolean {
   );
 }
 
+function isTransientApnsHttpStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function isTransientApnsTransportError(cause: Apns.ApnsError): boolean {
+  return (
+    cause._tag === "ApnsHttpRequestError" &&
+    (cause.status === null || isTransientApnsHttpStatus(cause.status))
+  );
+}
+
 function duplicateJobResult(input: {
   readonly deviceId: string;
   readonly kind: RelayDeliveryKind;
@@ -354,23 +383,8 @@ function deliveryAttemptOutcome(result: Apns.ApnsDeliveryResult) {
   };
 }
 
-const recoverApnsDeliveryTransportError = (
-  input: {
-    readonly deviceId: string;
-    readonly kind: RelayDeliveryKind;
-    readonly sourceJobId: string | null;
-  },
-  cause: Apns.ApnsError,
-): Effect.Effect<Apns.ApnsDeliveryResult> => {
-  const error = new ApnsDeliveryTransportError({
-    deviceId: input.deviceId,
-    kind: input.kind,
-    sourceJobId: input.sourceJobId,
-    apnsErrorTag: cause._tag,
-    requestStage: cause._tag === "ApnsHttpRequestError" ? cause.stage : null,
-    cause,
-  });
-  return Effect.logError(error.message).pipe(
+const logApnsDeliveryTransportError = (error: ApnsDeliveryTransportError) =>
+  Effect.logError(error.message).pipe(
     Effect.annotateLogs({
       error: Redacted.make(error, { label: error._tag }),
       "error.type": error._tag,
@@ -381,14 +395,7 @@ const recoverApnsDeliveryTransportError = (
       "relay.delivery.kind": error.kind,
       ...(error.sourceJobId === null ? {} : { "relay.delivery.job_id": error.sourceJobId }),
     }),
-    Effect.as({
-      ok: false,
-      status: 0,
-      reason: cause.message,
-      apnsId: null,
-    }),
   );
-};
 
 interface LiveActivityDeliveryTarget {
   readonly user_id: string;
@@ -494,7 +501,7 @@ export class ApnsDeliveries extends Context.Service<
       body: unknown,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
     readonly processBatch: (
-      stream: Stream.Stream<{ readonly body: unknown }>,
+      stream: Stream.Stream<{ readonly body: unknown; readonly ack?: () => void }>,
     ) => Effect.Effect<void, Arr.NonEmptyArray<ApnsDeliveryError>>;
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
@@ -612,6 +619,47 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // Internal helpers share the enclosing delivery operation's span.
+  const releaseClaim = Effect.fnUntraced(function* (sourceJobId: string) {
+    yield* attempts.releaseSourceJob({ sourceJobId }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to release APNs delivery claim after retryable failure", {
+          sourceJobId,
+          error,
+        }),
+      ),
+    );
+  });
+
+  const handleApnsTransportError = Effect.fnUntraced(function* (
+    input: {
+      readonly deviceId: string;
+      readonly kind: RelayDeliveryKind;
+      readonly sourceJobId: string;
+    },
+    cause: Apns.ApnsError,
+  ): Effect.fn.Return<Apns.ApnsDeliveryResult, ApnsDeliveryTransportError> {
+    const error = new ApnsDeliveryTransportError({
+      deviceId: input.deviceId,
+      kind: input.kind,
+      sourceJobId: input.sourceJobId,
+      apnsErrorTag: cause._tag,
+      requestStage: cause._tag === "ApnsHttpRequestError" ? cause.stage : null,
+      cause,
+    });
+    yield* logApnsDeliveryTransportError(error);
+    if (isTransientApnsTransportError(cause)) {
+      yield* releaseClaim(input.sourceJobId);
+      return yield* error;
+    }
+    return {
+      ok: false,
+      status: 0,
+      reason: cause.message,
+      apnsId: null,
+    };
+  });
+
   const currentSignedJobTarget = Effect.fnUntraced(function* (input: {
     readonly target: LiveActivityDeliveryTarget;
     readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
@@ -651,12 +699,12 @@ const make = Effect.gen(function* () {
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
-    const recoverTransportError = (cause: Apns.ApnsError) =>
-      recoverApnsDeliveryTransportError(
+    const handleTransportError = (cause: Apns.ApnsError) =>
+      handleApnsTransportError(
         {
           deviceId: input.target.device_id,
           kind: input.kind,
-          sourceJobId: input.sourceJobId ?? null,
+          sourceJobId: input.sourceJobId,
         },
         cause,
       );
@@ -679,7 +727,7 @@ const make = Effect.gen(function* () {
       target: input.target,
       kind: input.kind,
       token: input.token,
-    });
+    }).pipe(Effect.tapError(() => releaseClaim(input.sourceJobId)));
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -747,11 +795,26 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.catchTags({
-          ApnsJwtEncodingError: recoverTransportError,
-          ApnsJwtSigningError: recoverTransportError,
-          ApnsHttpRequestError: recoverTransportError,
+          ApnsJwtEncodingError: handleTransportError,
+          ApnsJwtSigningError: handleTransportError,
+          ApnsHttpRequestError: handleTransportError,
         }),
       );
+    if (!result.ok && isTransientApnsHttpStatus(result.status)) {
+      yield* releaseClaim(input.sourceJobId);
+      return yield* new ApnsDeliveryTransientError({
+        deviceId: input.target.device_id,
+        kind: input.kind,
+        sourceJobId: input.sourceJobId,
+        apnsStatus: result.status,
+        apnsReason: result.reason ?? null,
+        apnsId: result.apnsId,
+      });
+    }
+    yield* attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     if (result.ok) {
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,
@@ -768,10 +831,6 @@ const make = Effect.gen(function* () {
         invalidatedAt: iso,
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -812,12 +871,12 @@ const make = Effect.gen(function* () {
       token: input.token,
       notification,
     });
-    const recoverTransportError = (cause: Apns.ApnsError) =>
-      recoverApnsDeliveryTransportError(
+    const handleTransportError = (cause: Apns.ApnsError) =>
+      handleApnsTransportError(
         {
           deviceId: input.target.device_id,
           kind: "push_notification",
-          sourceJobId: input.sourceJobId ?? null,
+          sourceJobId: input.sourceJobId,
         },
         cause,
       );
@@ -843,7 +902,7 @@ const make = Effect.gen(function* () {
       target: input.target,
       kind: "push_notification",
       token: input.token,
-    });
+    }).pipe(Effect.tapError(() => releaseClaim(input.sourceJobId)));
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -896,11 +955,26 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.catchTags({
-          ApnsJwtEncodingError: recoverTransportError,
-          ApnsJwtSigningError: recoverTransportError,
-          ApnsHttpRequestError: recoverTransportError,
+          ApnsJwtEncodingError: handleTransportError,
+          ApnsJwtSigningError: handleTransportError,
+          ApnsHttpRequestError: handleTransportError,
         }),
       );
+    if (!result.ok && isTransientApnsHttpStatus(result.status)) {
+      yield* releaseClaim(input.sourceJobId);
+      return yield* new ApnsDeliveryTransientError({
+        deviceId: input.target.device_id,
+        kind: "push_notification",
+        sourceJobId: input.sourceJobId,
+        apnsStatus: result.status,
+        apnsReason: result.reason ?? null,
+        apnsId: result.apnsId,
+      });
+    }
+    yield* attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
@@ -909,10 +983,6 @@ const make = Effect.gen(function* () {
         invalidatedAt: DateTime.formatIso(now),
       });
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
     return {
       deviceId: input.target.device_id,
       kind: "push_notification" as const,
@@ -1029,6 +1099,9 @@ const make = Effect.gen(function* () {
           group,
           (message) =>
             processSignedJob(message.body).pipe(
+              // Cloudflare keeps the first ack/retry decision; ack finished messages before a
+              // sibling failure causes Alchemy to retry the batch.
+              Effect.tap(() => Effect.sync(() => message.ack?.())),
               Effect.withSpan("relay.apn_delivery_queue.process_message"),
             ),
           { discard: true },
