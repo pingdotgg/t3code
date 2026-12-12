@@ -5879,7 +5879,10 @@ describe("subagent lifecycle cascade", () => {
       yield* f.run("unarchive", restored);
       yield* f.run("unarchive", latestSide);
       yield* f.drain;
-      assert.equal(yield* f.archived(side, child, independent, restored, latestChild), "11100");
+      assert.equal(
+        yield* f.archived(side, child, independent, restored, latestChild, latestSide),
+        "111000",
+      );
       yield* TestClock.adjust("8 days");
       assert.isAbove(yield* f.outbox.pruneSettled, 0);
       const generatedId = "archive:parent:subagent:app:side-chat:side";

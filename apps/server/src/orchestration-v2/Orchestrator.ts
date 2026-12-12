@@ -18100,6 +18100,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const parentArchivedAt = parent?.archivedAt ?? null;
         yield* dispatchThreadMutation(command, events, effects);
         if (parent === null || cascadeIds.length === 0) break;
+        const cascade = yield* EffectOutbox.SubagentCascade;
         const parentArchive =
           command.type === "thread.unarchive"
             ? yield* commandReceipts
@@ -18111,6 +18112,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let archiveCommandId: CommandId | undefined;
           if (command.type === "thread.archive") {
             if (sideChatArchivedAt !== null) continue;
+            // A delayed cascade keeps a side chat restored on its own after the source archive.
+            if (cascade !== undefined) {
+              const latest = yield* commandReceipts
+                .getLatestLifecycle(threadId, ["thread.archive", "thread.unarchive"])
+                .pipe(mapDispatchError(command));
+              if (supersedesCascade(latest, cascade.source.cutoff)) continue;
+            }
             // Archive refuses a side chat still waiting on delegated tasks, so it stays active.
             const { subagents } = yield* projectionStore
               .getThreadRecords(threadId, ["subagents"])
