@@ -1618,6 +1618,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {props.projectDisplayName ? (
               <span
                 className={cn("min-w-0 flex-1 truncate font-normal text-secondary-label text-xs")}
+                dir={textDirection(props.projectDisplayName)}
               >
                 {props.projectDisplayName}
               </span>
