@@ -45,6 +45,8 @@ export function useMcpSignInDialog(options: {
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  // A second thread may report the same failure while the browser is open.
+  const complete = useRef(options.complete);
 
   const close = () => {
     attempt.current += 1;
@@ -56,6 +58,7 @@ export function useMcpSignInDialog(options: {
   };
   const begin = async () => {
     const current = ++attempt.current;
+    complete.current = options.complete;
     setSignIn({ phase: "starting" });
     setCallbackUrl("");
     const result = await options.start();
@@ -72,7 +75,7 @@ export function useMcpSignInDialog(options: {
     if (callbackUrl.trim().length === 0) return;
     const current = attempt.current;
     setSignIn({ phase: "finishing", url });
-    const result = await options.complete(callbackUrl.trim());
+    const result = await complete.current(callbackUrl.trim());
     if (current !== attempt.current) return;
     if (!result.ok) {
       setSignIn({ phase: "failed", url, message: result.message });

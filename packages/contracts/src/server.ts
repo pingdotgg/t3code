@@ -272,6 +272,8 @@ export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 export const McpStartupFailure = Schema.Struct({
   name: Schema.String,
   canDisable: Schema.Boolean,
+  definedBy: Schema.Literals(["agent", "settings", "project"]),
+  projectId: Schema.NullOr(ProjectId),
   // An agent's OAuth flow needs the session that reported the failure.
   signIn: Schema.optionalKey(
     Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
