@@ -325,21 +325,54 @@ describe("IssueService", () => {
     }),
   );
 
-  it.effect("reads an unowned repository's issue URL through a same-host project, read-only", () =>
-    Effect.gen(function* () {
-      // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.
-      const service = yield* makeService({
-        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "group" })],
-        trackers: [fakeTracker()],
-      });
-      const resolved = yield* service.resolveUrl(
-        "https://github.com/acme/api/issues/5",
-        "group" as ProjectId,
-      );
-      // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
-      expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
-      expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
-    }),
+  it.effect(
+    "reads an unowned repository's issue URL read-only, on its own project on a public host",
+    () =>
+      Effect.gen(function* () {
+        // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.
+        const service = yield* makeService({
+          projects: [project({ id: "web", repository: "acme/web" }), project({ id: "group" })],
+          trackers: [fakeTracker()],
+        });
+        const resolved = yield* service.resolveUrl(
+          "https://github.com/acme/api/issues/5",
+          "group" as ProjectId,
+        );
+        // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
+        expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
+        expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
+
+        // A tracker that reads its public host without a checkout serves the caller's own project.
+        const publicHost = yield* makeService({
+          projects: [project({ id: "web", repository: "acme/web" }), project({ id: "group" })],
+          trackers: [fakeTracker({ readsPublicHostWithoutCheckout: true })],
+        });
+        const kept = yield* publicHost.resolveUrl(
+          "https://github.com/acme/api/issues/5",
+          "group" as ProjectId,
+        );
+        expect(kept).toMatchObject({ projectId: "group", scope: "acme/api", writable: false });
+        expect(yield* publicHost.detail(kept)).toMatchObject({
+          projectId: "group",
+          writable: false,
+        });
+        expect(yield* Effect.flip(publicHost.comment({ ...kept, body: "hi" }))).toMatchObject({
+          reason: "read-only",
+        });
+        // The owning project still wins, and a non-public authority still borrows.
+        expect(
+          yield* publicHost.resolveUrl(
+            "https://github.com/acme/web/issues/9",
+            "group" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "web", writable: true });
+        expect(
+          yield* publicHost.resolveUrl(
+            "https://github.com:8443/acme/api/issues/5",
+            "group" as ProjectId,
+          ),
+        ).toMatchObject({ projectId: "web", writable: false });
+      }),
   );
 
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>

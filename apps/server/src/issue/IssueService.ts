@@ -368,6 +368,24 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const getProjectShell = (projectId: ProjectId) =>
+    projects.getShell(projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IssueOperationError({
+            operation: "listProjects",
+            detail: "The project list could not be read.",
+            cause,
+          }),
+      ),
+    );
+
+  /** Exactly the tracker's own public host, not a subdomain, port or Enterprise server. */
+  const isPublicHostOf = (tracker: IssueTrackerKind, host: string) => {
+    const definition = sourceControlDefinitions.findByPublicHost(host);
+    return definition?.publicHost === host && IssueTrackerKind.make(definition.kind) === tracker;
+  };
+
   /**
    * A project with no binding for a standalone tracker, the No project included, serves its
    * references with the environment's credential. The tracker decides what the account may change.
@@ -380,15 +398,7 @@ const make = Effect.gen(function* () {
     if (host !== undefined && host !== api.standalone.host) {
       return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
     }
-    return projects.getShell(ref.projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new IssueOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
-            cause,
-          }),
-      ),
+    return getProjectShell(ref.projectId).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
@@ -407,6 +417,29 @@ const make = Effect.gen(function* () {
       ),
     );
   };
+
+  /**
+   * A project without a checkout on a public git host, the No project included, can still read
+   * references on that host read-only when the tracker authenticates by host alone.
+   */
+  const findPublicHostProject = (
+    ref: IssueScopeRef,
+    api: IssueTrackerApi,
+    host: string,
+  ): Effect.Effect<Option.Option<SupportedProject & { readonly writable: boolean }>, IssueError> =>
+    getProjectShell(ref.projectId).pipe(
+      Effect.map(
+        Option.map((project) => ({
+          project,
+          api,
+          accountId: null,
+          tracker: ref.tracker,
+          host,
+          scope: ref.scope.trim(),
+          writable: false,
+        })),
+      ),
+    );
 
   /**
    * The project whose checkout and credentials serve a reference, and whether the reference is
@@ -435,6 +468,14 @@ const make = Effect.gen(function* () {
           );
           const served = own ?? onHost[0];
           if (served === undefined) {
+            if (
+              api?.readsPublicHostWithoutCheckout === true &&
+              host !== undefined &&
+              isPublicHostOf(ref.tracker, host)
+            ) {
+              const fallback = yield* findPublicHostProject(ref, api, host);
+              if (Option.isSome(fallback)) return fallback.value;
+            }
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
           return { ...served, scope, writable: own !== undefined };
@@ -952,6 +993,27 @@ const make = Effect.gen(function* () {
       };
       if (standalone === null) {
         const found = serve(onTracker);
+        if (
+          found !== null &&
+          (found.resolved.writable || found.resolved.projectId === preferredProjectId)
+        ) {
+          return found.resolved;
+        }
+        if (preferredProjectId !== undefined && isPublicHostOf(tracker, authority)) {
+          const api = yield* registry.get(tracker);
+          const ref = {
+            projectId: preferredProjectId,
+            tracker,
+            host: authority,
+            scope: link.scope,
+          };
+          if (
+            api?.readsPublicHostWithoutCheckout === true &&
+            Option.isSome(yield* findPublicHostProject(ref, api, authority))
+          ) {
+            return { ...ref, scope: ref.scope.trim(), key: link.key, writable: false };
+          }
+        }
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",

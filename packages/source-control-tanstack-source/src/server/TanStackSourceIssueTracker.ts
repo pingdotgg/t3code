@@ -233,6 +233,7 @@ export const make = Effect.gen(function* () {
   const tracker: IssueTrackerApi = {
     kind: KIND,
     capabilities: CAPABILITIES,
+    readsPublicHostWithoutCheckout: true,
     getViewer: (input) =>
       read("getViewer", input, { path: "/user" }, Json.SourceUser).pipe(
         Effect.map((user) => user.username),
