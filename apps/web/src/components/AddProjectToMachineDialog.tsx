@@ -15,8 +15,8 @@ import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   type CloneProtocol,
-  cloneUrlForProtocol,
   cloneUrlProtocol,
+  repositoryCloneUrlForProtocol,
   repositoryCloneUrls,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
@@ -122,8 +122,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const cloneUrls = repositoryCloneUrls(project?.repositoryIdentity);
   const sourceUrl = cloneUrls.resolvedRemoteUrl ?? cloneUrls.remoteUrl;
   const [protocol, setProtocol] = useState<CloneProtocol | null>(() => cloneUrlProtocol(sourceUrl));
-  const sshUrl = cloneUrlForProtocol(sourceUrl, "ssh");
-  const httpsUrl = cloneUrlForProtocol(sourceUrl, "https");
+  const sshUrl = repositoryCloneUrlForProtocol(cloneUrls, "ssh");
+  const httpsUrl = repositoryCloneUrlForProtocol(cloneUrls, "https");
   const remoteUrl =
     (protocol === "ssh" ? sshUrl : protocol === "https" ? httpsUrl : null) ?? sourceUrl;
 
