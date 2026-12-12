@@ -9910,6 +9910,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.each([
+      { branch: "a new branch", startPoint: [] },
+      { branch: "a branch tracking upstream/main", startPoint: ["--track", "upstream/main"] },
+    ])(
+      "pushes $branch nowhere when several remotes have no origin and none is chosen",
+      ({ startPoint }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const upstreamRemote = yield* makeTmpDir("git-upstream-remote-");
+          const forkRemote = yield* makeTmpDir("git-fork-remote-");
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* git(upstreamRemote, ["init", "--bare"]);
+          yield* git(forkRemote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "upstream", upstreamRemote]);
+          yield* git(cwd, ["remote", "add", "fork", forkRemote]);
+          yield* git(cwd, ["push", "upstream", "main"]);
+          yield* git(cwd, ["checkout", "-b", "topic", ...startPoint]);
+          yield* writeTextFile(cwd, "topic.txt", "topic\n");
+          yield* git(cwd, ["add", "-A"]);
+          yield* driver.commit(cwd, "Add topic", "");
+
+          const error = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+
+          assert.include(error.detail, "remote.pushDefault");
+          for (const remote of [upstreamRemote, forkRemote]) {
+            assert.equal(
+              yield* git(remote, ["--git-dir=.", "for-each-ref", "refs/heads/topic"]),
+              "",
+            );
+          }
+        }),
+    );
+
     it.effect.each(["branch.topic.pushRemote"] as const)(
       "pushes a branch tracking its upstream head to the %s remote",
       (configKey) =>

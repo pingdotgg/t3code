@@ -3060,7 +3060,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return fallbackRemoteName;
     }
 
-    return yield* resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+    const remoteNames: ReadonlyArray<string> = yield* listRemoteNames(cwd).pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    if (remoteNames.includes("origin")) return "origin";
+    if (remoteNames.length <= 1) return remoteNames[0] ?? null;
+    // In a fork with `upstream` and `fork` remotes, either one is a guess, and a wrong guess
+    // publishes the branch somewhere the user never chose.
+    return yield* new GitCommandError({
+      ...gitCommandContext({
+        operation: "GitVcsDriver.resolvePushRemoteName",
+        cwd,
+        args: ["push"],
+      }),
+      detail: `This repository has several remotes and none is named origin, so T3 Code won't guess where to push. Set branch.${refName}.pushRemote or remote.pushDefault in Git config to the remote you want, then push again.`,
+    });
   });
 
   const isAncestorRef = (cwd: string, ancestor: string, descendant: string) =>
@@ -5362,9 +5376,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       if (localUpstream === null) return null;
       // A local upstream is a base; publish under the full local name so `origin/main` never lands on remote `main`.
-      const remoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
-        Effect.orElseSucceed(() => null),
-      );
+      const remoteName = yield* resolvePushRemoteName(cwd, branch);
       if (!remoteName) return null;
       return {
         remoteName,
@@ -5401,9 +5413,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         pushRemote,
       };
     }
-    const publishRemoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const publishRemoteName = yield* resolvePushRemoteName(cwd, branch);
     const remoteName = publishRemoteName ?? upstream.remoteName;
     return {
       remoteName,

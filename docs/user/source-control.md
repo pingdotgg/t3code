@@ -92,4 +92,5 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 - **Not authenticated**: Run the host's CLI login on the server and click **Rescan** (for Bitbucket/tokens, verify Settings or server env vars).
 - **GitHub verification fails**: Upgrade `gh` to 2.81.0+ or save a token in Settings.
 - **Push fails**: Check Git SSH/HTTPS credentials separately from API auth.
+- **Push asks for a remote**: With several remotes and none named `origin`, T3 Code won't guess where a new branch goes. Run `git config remote.pushDefault <remote>`, or `git config branch.<branch>.pushRemote <remote>` for one branch.
 - **Fork PR badge missing**: Set upstream with `git branch --set-upstream-to=<remote>/<branch>`.
