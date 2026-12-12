@@ -218,6 +218,24 @@ describe("applyGuestStreamEvent", () => {
     expect(placed.awaitingRowIds.size).toBe(0);
   });
 
+  it("drops a sent message first seen on reconnect once the snapshot shows it no longer queued", () => {
+    const opened = apply([{ type: "view", view }, snapshot(1)]);
+    const ranWhileAway: GuestShareView = {
+      ...view,
+      messages: [
+        {
+          id: GuestMessageId.make("ran-away"),
+          text: "Why?",
+          status: "sent",
+          submittedAt: "2026-10-23T10:00:00.000Z",
+        },
+      ],
+    };
+    // Its row is outside the reconnect snapshot's window, so nothing would ever place it.
+    const reconnected = apply([{ type: "view", view: ranWhileAway }, snapshot(5)], opened);
+    expect(reconnected.awaitingRowIds.size).toBe(0);
+  });
+
   it("replaces the thread on a new snapshot, as after a reconnect", () => {
     const before = apply([snapshot(1), itemEvent(2, reply("a1", "Hi")), { type: "ended" }]);
     const after = apply([snapshot(1)], { ...before, ended: false });

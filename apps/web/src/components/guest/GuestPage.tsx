@@ -6,12 +6,14 @@ import {
   GUEST_SHARE_PARAM,
   GuestMessageId,
   type GuestRedeemRequest,
+  type GuestStopRequest,
   type GuestShareView,
   type GuestThreadModel,
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type ThreadGuestMessage,
   type ThreadGuestMessageStatus,
+  type ThreadGuestShareAccess,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -21,7 +23,7 @@ import {
   nextEarlierHistoryContinuationBudget,
 } from "@t3tools/client-runtime/state/thread-history-merge";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ArrowUpIcon, PaperclipIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
 import {
   useEffect,
   useReducer,
@@ -159,8 +161,8 @@ async function fetchGuestHistoryPage(
 
 /** Resolves to null on success, or to a message the guest can read. */
 async function postGuest(
-  path: "redeem" | `messages?${string}`,
-  body: typeof GuestRedeemRequest.Encoded | FormData,
+  path: "redeem" | `${"messages" | "stop"}?${string}`,
+  body: typeof GuestRedeemRequest.Encoded | typeof GuestStopRequest.Encoded | FormData,
 ): Promise<string | null> {
   try {
     const response = await fetch(
@@ -183,6 +185,10 @@ async function postGuest(
     return m(msg("Could not reach the server."));
   }
 }
+
+/** A guest route for the share the page shows. */
+const guestPath = <Route extends "messages" | "stop">(route: Route, shareId: string) =>
+  `${route}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}` as const;
 
 const STATUS_LABEL: Record<ThreadGuestMessageStatus, string | Msg> = {
   pending: msg("Waiting for approval"),
@@ -428,15 +434,25 @@ function NameForm({
         <T context="verb, join a shared thread">Join</T>
       </Button>
       <p className="text-xs text-muted-foreground">
-        <T>The owner sees your name and approves each message before the agent gets it.</T>
+        <T>The owner sees your name and decides whether you can only watch or also take part.</T>
       </p>
     </form>
   );
 }
 
+/** A turn the owner's Stop would end: one that is starting, running, or waiting. */
+const hasLiveRun = (projection: OrchestrationV2ThreadProjection) =>
+  projection.runs.some(
+    (run) =>
+      run.status === "preparing" ||
+      run.status === "starting" ||
+      run.status === "running" ||
+      run.status === "waiting",
+  );
+
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, access },
   projection,
   awaitingRowIds,
   historyControls,
@@ -490,8 +506,20 @@ function GuestThread({
           }}
         >
           {({ scrollToEnd }) => (
-            <div className={cn(LANE, "shrink-0 pb-4")}>
-              <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+            <div className={cn(LANE, "flex shrink-0 flex-col gap-2 pb-4")}>
+              {access === "view" ? (
+                <p className="rounded-2xl border border-border px-4 py-3 text-center text-xs text-muted-foreground">
+                  <T>You can watch this thread. The owner has not let you send messages.</T>
+                </p>
+              ) : (
+                <GuestComposer
+                  shareId={shareId}
+                  model={model}
+                  access={access}
+                  running={hasLiveRun(projection)}
+                  onSent={scrollToEnd}
+                />
+              )}
             </div>
           )}
         </ReadOnlyThreadTimeline>
@@ -607,10 +635,15 @@ function StagedImage({ file }: { readonly file: File }) {
 function GuestComposer({
   shareId,
   model,
+  access,
+  running,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly access: Exclude<ThreadGuestShareAccess, "view">;
+  /** A full-access guest can stop the turn that is running. */
+  readonly running: boolean;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -648,10 +681,7 @@ function GuestComposer({
     form.append("shareId", shareId);
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
-    const failure = await postGuest(
-      `messages?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
-      form,
-    );
+    const failure = await postGuest(guestPath("messages", shareId), form);
     setSending(false);
     setError(failure);
     // Keep anything typed or attached while the request was in flight.
@@ -660,6 +690,12 @@ function GuestComposer({
       if (textEdits.current === sentTextEdit) setText("");
       setFiles((current) => current.filter((staged) => !sentFiles.includes(staged)));
     }
+  };
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    setStopping(true);
+    setError(await postGuest(guestPath("stop", shareId), { shareId }));
+    setStopping(false);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Same as the app composer: Enter sends, Shift/Alt+Enter and IME composition are left alone.
@@ -774,9 +810,22 @@ function GuestComposer({
           </p>
         ) : (
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+            {access === "full" ? (
+              <T>Messages go straight to the agent</T>
+            ) : (
+              <T>The owner approves each message</T>
+            )}
           </p>
         )}
+        {access === "full" && running ? (
+          <ComposerControl
+            aria-label={gt({ context: "verb, stops the agent's turn" })`Stop`}
+            disabled={stopping}
+            onClick={() => void stop()}
+          >
+            <ComposerControlIcon icon={SquareIcon} />
+          </ComposerControl>
+        ) : null}
         <button
           type="submit"
           aria-label={gt({ context: "verb, sends the message" })`Send`}

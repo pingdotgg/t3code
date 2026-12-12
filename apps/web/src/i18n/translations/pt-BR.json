@@ -12723,7 +12723,6 @@
   "da213f610a6cea88": "Enviar",
   "cca4308fd3271348": "Entrar em uma thread compartilhada",
   "5ff008032f77bf33": "Entrar",
-  "bbdf85f06b8cc315": "O proprietário vê seu nome e aprova cada mensagem antes que o agente a receba.",
   "dc1543f009a27f50": "O proprietário aprova cada mensagem",
   "adbd941b0bcc0657": ["Faltam ", ["hours"], "h"],
   "ef237bd6b17dbad7": ["Faltam ", ["minutes"], "min"],
@@ -23429,5 +23428,9 @@
   "020d18c320e5dd3f": "Mover para baixo",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "9d2d5e02d7749148": "Parar",
+  "2bc7ed2bb8f3c803": "O dono vê seu nome e decide se você pode só assistir ou também participar.",
+  "f33fe215ffde156c": "Você pode acompanhar esta thread. O dono não permitiu que você envie mensagens.",
+  "a1a69764bfe7768f": "As mensagens vão direto para o agente"
 }
