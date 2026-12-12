@@ -5096,7 +5096,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["resume", "archive", "stop", "manual-snooze"] as const)(
+  it.effect.each(["resume", "archive", "stop", "manual-snooze", "older-snooze", "rearm"] as const)(
     "guards a scheduled usage-limit continuation against %s",
     (scenario) =>
       Effect.gen(function* () {
@@ -5136,10 +5136,17 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           createdBy: "user",
           creationSource: "web",
         });
-        const projection = yield* orchestrator.getThreadProjection(threadId);
-        const run = projection.runs[0]!;
         const now = yield* DateTime.now;
         const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
+        const snoozePastReset = orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`recovery:snooze-past-reset:${scenario}`),
+          threadId,
+          snoozedUntil: DateTime.formatIso(DateTime.add(now, { days: 1 })),
+        });
+        if (scenario === "older-snooze") yield* snoozePastReset;
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const run = projection.runs[0]!;
         yield* events.write({
           commandId: CommandId.make(`recovery:failure:${scenario}`),
           events: [
@@ -5192,9 +5199,27 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           limitRecovery: arm.limitRecovery,
         });
+        if (scenario === "rearm") {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:cancel-before-snooze:${scenario}`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: false },
+          });
+          yield* snoozePastReset;
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:resume-at-reset:${scenario}`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: true },
+          });
+        }
         const armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;
+        const resumes =
+          scenario === "resume" || scenario === "older-snooze" || scenario === "rearm";
+        if (resumes) assert.isNull(armedShell.snoozedUntil);
         if (scenario === "manual-snooze") {
           yield* orchestrator.dispatch({
             type: "thread.snooze",
@@ -5240,8 +5265,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         yield* orchestrator.dispatch(resume!);
         yield* orchestrator.dispatch(resume!);
         const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.lengthOf(after.runs, before.runs.length + (scenario === "resume" ? 1 : 0));
-        if (scenario === "resume") {
+        assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
+        if (resumes) {
           assert.equal(after.runs.at(-1)?.status, "starting");
         }
       }),
