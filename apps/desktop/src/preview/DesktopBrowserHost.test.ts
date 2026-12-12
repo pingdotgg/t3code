@@ -1065,6 +1065,18 @@ describe("DesktopBrowserHost", () => {
       debuggee.press();
       clock.mockReturnValue(3_000);
       expect(human()).toBe(false);
+
+      // Nor does the reply to the person's request, once the agent has commanded since.
+      clock.mockReturnValue(4_000);
+      debuggee.press();
+      host.requestStarted(webContents, 10, "http://localhost/list");
+      clock.mockReturnValue(4_100);
+      host.requestEnded(webContents, 10);
+      expect(human()).toBe(true);
+      clock.mockReturnValue(4_150);
+      yield* agentSends(4, "Runtime.evaluate");
+      clock.mockReturnValue(4_170);
+      expect(human()).toBe(false);
       clock.mockRestore();
     }),
   );

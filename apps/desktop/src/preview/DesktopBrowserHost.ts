@@ -1094,7 +1094,9 @@ export const make = Effect.gen(function* () {
         cause = { at: request.endedAt, human: request.human };
       }
     }
-    return (cause.human && now - cause.at <= LOCAL_INPUT_REACH_MS) || agentQuiet;
+    // An agent command since then leads the page, so an earlier reply no longer explains the save.
+    const reached = cause.at > tab.agentInputAt && now - cause.at <= LOCAL_INPUT_REACH_MS;
+    return (cause.human && reached) || agentQuiet;
   };
 
   const requestStarted = (source: Electron.WebContents, id: number, url: string) => {
