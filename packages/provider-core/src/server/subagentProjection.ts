@@ -251,9 +251,8 @@ function withStopNotice(
 type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notification">;
 
 /**
- * Monitor-update runs that are never a task's work: queued ones, which can wait on a usage limit
- * without a hold, and completed ones, which only acknowledged the update. One executing, or one
- * that ended without completing, may have stopped or lost the work the task waits on.
+ * Queued monitor updates and completed acknowledgements do not keep a task open.
+ * A running or failed update may have stopped or lost the work the task waits on.
  */
 export function monitorUpdateRunIds(
   messages: ReadonlyArray<MonitorNotice>,
@@ -409,15 +408,23 @@ function resultOfRun(
 }
 
 export function subagentHoldsCompletion(
-  task: Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">,
+  task: Pick<
+    OrchestrationV2ThreadProjection["subagents"][number],
+    "runId" | "status" | "completionDelivery"
+  >,
+  runs: ReadonlyArray<OrchestrationV2Run>,
 ): boolean {
-  return (
-    isOrchestrationV2WorkActive(task.status) ||
-    // Publishing a child's result precedes scheduling its parent's wake.
-    // The parent still owes that follow-up even between those transactions.
-    (task.status !== "idle" &&
-      (task.completionDelivery?.state === "pending" ||
-        task.completionDelivery?.state === "claimed"))
+  if (isOrchestrationV2WorkActive(task.status)) return true;
+  if (task.status === "idle") return false;
+  // The result commits before its wake. Keep waiting until the wake runs or is held by quota.
+  if (task.completionDelivery?.state !== "claimed")
+    return task.completionDelivery?.state === "pending";
+  const delivery = runs.find((run) => run.id === task.runId)?.delegatedCompletion?.delivery;
+  return !runs.some(
+    (run) =>
+      run.status === "queued" &&
+      run.queueHoldOwner?.reason === "usage_limit" &&
+      run.userMessageId === delivery?.messageId,
   );
 }
 
@@ -433,7 +440,10 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
     >;
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
+      Pick<
+        OrchestrationV2ThreadProjection["subagents"][number],
+        "runId" | "status" | "completionDelivery"
+      >
     >;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
@@ -454,7 +464,7 @@ export function delegatedTaskProgress(
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));
-  // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
+  // A user message held for review is still work. A quota hold reports the failed turn instead.
   const userRunIds = new Set(
     projection.messages.flatMap((message) =>
       message.createdBy === "user" && message.notification === undefined && message.runId !== null
@@ -462,9 +472,11 @@ export function delegatedTaskProgress(
         : [],
     ),
   );
-  const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
+  const awaitsUserRun = workRuns.some(
+    (run) => held(run) && run.queueHoldOwner?.reason !== "usage_limit" && userRunIds.has(run.id),
+  );
   const children =
-    projection.subagents.some(subagentHoldsCompletion) ||
+    projection.subagents.some((task) => subagentHoldsCompletion(task, projection.runs)) ||
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );

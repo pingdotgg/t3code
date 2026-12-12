@@ -34,13 +34,13 @@ describe("Spec: Queue and Holds", () => {
             ]
           : [
               Story.resumeQueuedRuns(),
-              Story.runs(t1, ["failed", "queued"]),
+              Story.runs(t1, ["failed", "queued:held"]),
               Story.projection(t1, (p) => {
                 assert.isFalse(p.turnItems.some((item) => item.runId === p.runs[1]?.id));
               }),
               Story.when(Thread.resumeQueue(t1)),
               Story.rejected("OrchestratorDispatchError", /Continue the limited thread/),
-              Story.runs(t1, ["failed", "queued"]),
+              Story.runs(t1, ["failed", "queued:held"]),
             ]),
       );
     },
@@ -103,7 +103,7 @@ describe("Spec: Queue and Holds", () => {
         Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.resumeQueuedRuns(),
-        Story.runs(t1, ["failed", "queued", "completed"]),
+        Story.runs(t1, ["failed", "queued:held", "completed"]),
 
         ...(release === "the reset passes"
           ? [Story.advance("61 minutes"), Story.resumeQueuedRuns()]

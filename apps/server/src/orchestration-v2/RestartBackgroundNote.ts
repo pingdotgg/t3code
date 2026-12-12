@@ -399,7 +399,7 @@ export function delegatedTaskAwaitsWork(
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
   return (
-    child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
+    child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task, runs)) ||
     child.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(
         (thread.pendingBackgroundTasks ?? []).filter(
