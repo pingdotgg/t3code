@@ -325,4 +325,69 @@ describe("DesktopLocalEnvironmentAuth", () => {
       assert.strictEqual(yield* Ref.get(requestCount), 4);
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  const makeIssuingExchange = Effect.gen(function* () {
+    const requestCount = yield* Ref.make(0);
+    const layerHttpClient = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Ref.updateAndGet(requestCount, (count) => count + 1).pipe(
+          Effect.map((count) =>
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                access_token: `desktop-bearer-token-${count}`,
+                issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                token_type: "Bearer",
+                expires_in: 3600,
+                scope: "orchestration:read",
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
+      Effect.provide(
+        DesktopLocalEnvironmentAuth.layer.pipe(
+          Layer.provide(Layer.mergeAll(layerPool, layerHttpClient, NodeCrypto.layerMac)),
+        ),
+      ),
+    );
+    return { auth, requestCount };
+  });
+
+  it.effect("exchanges a new token shortly before the cached one expires", () =>
+    Effect.gen(function* () {
+      const { auth, requestCount } = yield* makeIssuingExchange;
+
+      assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+      yield* TestClock.adjust(Duration.minutes(58));
+      assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+
+      yield* TestClock.adjust(Duration.minutes(2));
+      assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
+      assert.strictEqual(yield* Ref.get(requestCount), 2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("exchanges once for concurrent and late rejections of the same token", () =>
+    Effect.gen(function* () {
+      const { auth, requestCount } = yield* makeIssuingExchange;
+      const rejected = yield* auth.getBearerToken;
+
+      const refreshed = yield* Effect.all(
+        [auth.refreshBearerToken(rejected), auth.refreshBearerToken(rejected)],
+        { concurrency: "unbounded" },
+      );
+      assert.deepStrictEqual(refreshed, ["desktop-bearer-token-2", "desktop-bearer-token-2"]);
+      assert.strictEqual(yield* auth.refreshBearerToken(rejected), "desktop-bearer-token-2");
+      assert.strictEqual(yield* Ref.get(requestCount), 2);
+
+      assert.strictEqual(
+        yield* auth.refreshBearerToken("desktop-bearer-token-2"),
+        "desktop-bearer-token-3",
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 });
