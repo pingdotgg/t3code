@@ -42,10 +42,9 @@ import type { ShellChanges } from "./ShellChangeLog.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
-// Replaying each intervening event costs a shell refetch; past this gap a
-// single O(active-threads) snapshot is cheaper and bounded.
+export const SHELL_EVENT_BATCH_SIZE = 512;
+// Bound the fallback replay by both event count and bytes. A single tool payload can be large.
 const SHELL_RESUME_MAX_GAP = 1_000;
-// Row counts do not bound large tool payloads; sum stored JSON bytes in SQL and snapshot above budget.
 const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -75,6 +74,14 @@ export const planShellResume = Effect.fnUntraced(function* (
   }
   const replayGap = headSequence - afterSequence;
   if (replayGap < 0) return { kind: "snapshot" } satisfies ShellResumePlan;
+  // The log already coalesced one batch. Across batches a parent may appear both before and
+  // after a waking child. Keeping only its last update would force a snapshot in guardShellChains.
+  if (replayGap <= SHELL_EVENT_BATCH_SIZE) {
+    const changes = yield* events.shellChangesAfter(afterSequence);
+    if (changes?.throughSequence === headSequence) {
+      return { kind: "changes", ...changes } satisfies ShellResumePlan;
+    }
+  }
   if (replayGap <= SHELL_RESUME_MAX_GAP && afterSequence >= (yield* events.prunedThroughSequence)) {
     const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
     if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
