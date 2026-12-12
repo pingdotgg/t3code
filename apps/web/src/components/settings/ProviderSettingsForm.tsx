@@ -120,6 +120,9 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Authentication method", msg("Authentication method")],
   ["Server URL", msg("Server URL")],
   ["Server password", msg("Server password")],
+  ["Local model API URL", msg("Local model API URL")],
+  ["Local model ID", msg("Local model ID")],
+  ["Local model API key", msg("Local model API key")],
   ["Access token", msg("Access token")],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
@@ -214,6 +217,20 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Leave blank to let T3 Code spawn the server when needed."),
   ],
   ["Stored separately on the host.", msg("Stored separately on the host.")],
+  [
+    "OpenAI-compatible API URL for Ollama or oMLX. Requires a T3-managed OpenCode 2 server.",
+    msg("OpenAI-compatible API URL for Ollama or oMLX. Requires a T3-managed OpenCode 2 server."),
+  ],
+  [
+    "Enter the model ID reported by the local server. Choose a model that supports tool calls.",
+    msg(
+      "Enter the model ID reported by the local server. Choose a model that supports tool calls.",
+    ),
+  ],
+  [
+    "Optional bearer token for the local model server.",
+    msg("Optional bearer token for the local model server."),
+  ],
   ["Path to the Pi coding agent binary.", msg("Path to the Pi coding agent binary.")],
   [
     "Additional CLI arguments passed to pi --mode rpc on session start.",
