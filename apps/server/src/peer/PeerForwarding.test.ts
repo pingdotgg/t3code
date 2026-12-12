@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  managedPolicyDeniedMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type SourceControlCloneRepositoryInput,
@@ -19,8 +20,10 @@ import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "./handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import type { ProjectionTimelinePageOptions } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -494,6 +497,74 @@ it.effect("an agent here works on a linked environment's threads within its own 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect(
+  "a policy turning links off stops existing ones from reading threads or probing peers",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<Seen>(nothingSeen);
+        const linkSession = yield* Ref.make("");
+        const b = yield* serveBox(seen, linkSession);
+        const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
+        yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), b);
+        yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+        const readThread = Effect.gen(function* () {
+          const forwarding = yield* PeerForwarding.PeerForwarding;
+          return yield* forwarding.readThread(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "client:test",
+              thread: undefined,
+              client: { sessionId: "test", label: "Test", access: "full-access" },
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 1,
+            },
+            box.environmentId,
+            { threadId: boxThread },
+          );
+        }).pipe(
+          Effect.provide(
+            PeerForwarding.layer.pipe(
+              Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+            ),
+          ),
+        );
+        yield* readThread.pipe(Effect.provideContext(linking));
+
+        const policy = {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { linkedEnvironments: false },
+        };
+        const locked = yield* Layer.build(
+          layerLinkingEnvironment(
+            laptop,
+            Layer.succeed(
+              ServerSecretStore.ServerSecretStore,
+              Context.get(linking, ServerSecretStore.ServerSecretStore),
+            ),
+            Layer.succeed(SqlClient.SqlClient, Context.get(linking, SqlClient.SqlClient)),
+            ServerSettings.layerTest({}, policy),
+          ),
+        );
+        yield* Ref.set(b.probes, 0);
+        yield* Ref.set(b.bearers, []);
+        const read = yield* readThread.pipe(Effect.provideContext(locked), Effect.result);
+        const links = yield* Context.get(locked, PeerLinks.PeerLinks).list;
+        const message = managedPolicyDeniedMessage(policy.organization, "linked environments");
+        expect.soft(read).toMatchObject({ _tag: "Failure", failure: { message } });
+        expect
+          .soft(links)
+          .toMatchObject([
+            { environmentId: box.environmentId, status: "unreachable", lastError: message },
+          ]);
+        expect.soft(yield* Ref.get(b.probes)).toBe(0);
+        expect(yield* Ref.get(b.bearers)).toHaveLength(0);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("keeps a forwarded wait short and its retries scoped to the caller", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -504,10 +575,19 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
-      const waited = yield* a.call("thread:laptop-full", "t3_thread_wait", {
+      const overCap = yield* a.call("thread:laptop-full", "t3_thread_wait", {
         environmentId: box.environmentId,
         threadId: boxThread,
         timeoutMs: 600_000,
+      });
+      expect(failureOf(overCap)).toMatchObject({ code: "invalid_request" });
+      expect(failureOf(overCap)?.message).toContain("45000");
+      expect((yield* Ref.get(seen)).waits).toEqual([]);
+
+      const waited = yield* a.call("thread:laptop-full", "t3_thread_wait", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        timeoutMs: 45_000,
       });
       expect(waited.structuredContent).toEqual({
         threadId: boxThread,
@@ -515,7 +595,6 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         status: "completed",
         timedOut: false,
       });
-      // One capped piece, so the caller's MCP request returns before its client times out.
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
 
       const send = (caller: string, clientRequestId: string) =>
