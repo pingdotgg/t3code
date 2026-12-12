@@ -139,66 +139,105 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     }),
   );
 
-  it.effect("names the reason when OpenCode's free usage limit fails the generation", () =>
-    Effect.gen(function* () {
-      const started = OPENCODE2_TITLE_GENERATION.findIndex(
-        (entry) => "label" in entry && entry.label === "session.execution.started",
-      );
-      const sessionId = "ses_f0ec85cf6ffebfalpvV2E9nocu";
-      const server = yield* OpenCode2AdapterV2Testkit.replayServer({
-        provider: "opencode",
-        protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
-        version: "2.0.18",
-        scenario: "opencode2_title_generation_free_limit",
-        entries: [
-          ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
-          {
-            type: "emit_inbound",
-            frame: {
-              type: "sdk.event",
-              event: {
-                id: "evt_0f137a9ce001qLIAQz6psEXDM4",
-                created: 1790753352142,
-                type: "session.execution.failed",
-                data: {
-                  sessionID: sessionId,
-                  error: {
-                    type: "provider.free-limit",
-                    message:
-                      "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
-                    status: 429,
-                  },
+  it.effect.each([
+    "discovered",
+    "still missing",
+    "already started",
+    "other directory",
+    "free limit",
+  ] as const)(
+    "only retries a missing model before execution after a catalog update (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const failedAttempt = (afterStep: boolean) => {
+          const label = afterStep ? "session.step.started" : "session.execution.started";
+          const started = OPENCODE2_TITLE_GENERATION.findIndex(
+            (entry) => "label" in entry && entry.label === label,
+          );
+          const sessionID = "ses_f0ec85cf6ffebfalpvV2E9nocu";
+          const error =
+            scenario === "free limit"
+              ? { type: "provider.free-limit", message: "Free usage limit reached.", status: 429 }
+              : { type: "provider.no-route", message: "Model unavailable: opencode/big-pickle" };
+          return [
+            ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
+            {
+              type: "emit_inbound",
+              frame: {
+                type: "sdk.event",
+                event: {
+                  id: "evt_0f137a9ce001qLIAQz6psEXDM4",
+                  created: 1790753352142,
+                  type: "session.execution.failed",
+                  data: { sessionID, error },
+                  durable: { aggregateID: sessionID, seq: afterStep ? 6 : 3, version: 1 },
                 },
-                durable: { aggregateID: sessionId, seq: 3, version: 1 },
               },
             },
-          },
+            {
+              type: "emit_inbound",
+              frame: {
+                type: "sdk.event",
+                event: {
+                  id: "evt_0f137a9ce001qLIAQz6psEXDM5",
+                  created: 1790753352143,
+                  type: "model.updated",
+                  location: {
+                    directory: scenario === "other directory" ? "/unrelated" : process.cwd(),
+                  },
+                  data: {},
+                },
+              },
+            },
+            ...OPENCODE2_TITLE_GENERATION.slice(-2),
+          ] as const;
+        };
+        const retry =
+          scenario === "discovered"
+            ? OPENCODE2_TITLE_GENERATION
+            : scenario === "still missing"
+              ? failedAttempt(false)
+              : [];
+        const prompted = yield* Deferred.make<void>();
+        const server = yield* OpenCode2AdapterV2Testkit.replayServer(
           {
-            type: "expect_outbound",
-            frame: { type: "session.remove", input: { sessionID: sessionId } },
+            provider: "opencode",
+            protocol: OpenCode2AdapterV2Testkit.OPENCODE2_HTTP_PROTOCOL,
+            version: "2.0.18",
+            scenario: "opencode2_title_generation_failed",
+            entries: [
+              ...failedAttempt(scenario === "already started"),
+              ...retry,
+              { type: "runtime_exit", status: "success" },
+            ],
           },
-          {
-            type: "emit_inbound",
-            frame: { type: "sdk.response", operation: "session.remove", data: null },
-          },
-          { type: "runtime_exit", status: "success" },
-        ],
-      });
-      const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
-        Effect.provideService(OpenCode2Server.OpenCode2Server, server),
-      );
-      const failure = yield* textGeneration
-        .generateThreadTitle({
+          { onPrompt: () => Deferred.doneUnsafe(prompted, Effect.void) },
+        );
+        const textGeneration = yield* OpenCode2TextGeneration.make().pipe(
+          Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+        );
+        const generation = textGeneration.generateThreadTitle({
           cwd: process.cwd(),
           message: "fix the login redirect loop after oauth",
           modelSelection: {
             instanceId: ProviderInstanceId.make("opencode"),
             model: "opencode/big-pickle",
           },
-        })
-        .pipe(Effect.flip);
-      assert.notEqual(failure.detail, "OpenCode could not generate the text.");
-      assert.match(failure.detail, /usage limit/i);
-    }),
+        });
+        if (scenario === "discovered") {
+          assert.equal((yield* generation).title, "Fix OAuth Login Redirect Loop");
+        } else {
+          const pending = yield* generation.pipe(Effect.flip, Effect.forkScoped);
+          if (scenario === "other directory") {
+            yield* Deferred.await(prompted);
+            yield* TestClock.adjust("3 seconds");
+          }
+          const failure = yield* Fiber.join(pending);
+          assert.match(
+            failure.detail,
+            scenario === "free limit" ? /usage limit/i : /not available/i,
+          );
+        }
+      }),
   );
 });
