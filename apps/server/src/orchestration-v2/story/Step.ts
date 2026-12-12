@@ -48,7 +48,7 @@ export type Step =
   | {
       readonly _tag: "Shell";
       readonly threadId: ThreadId;
-      readonly check: (shell: OrchestrationV2ThreadShell) => void;
+      readonly check: (shell: OrchestrationV2ThreadShell, index: ShellIndexView | null) => void;
     }
   | {
       readonly _tag: "Events";
@@ -133,10 +133,13 @@ export const projection = (
   check: (projection: OrchestrationV2ThreadProjection) => void,
 ): Step => ({ _tag: "Projection", threadId, check });
 
-/** The thread's shell row as thread lists read it from storage. */
+/** What the active shell index says about a thread, or null when the index omits it. */
+export type ShellIndexView = { readonly mayBeLive: boolean };
+
+/** The thread's shell row as thread lists read it from storage, with its active index entry. */
 export const shell = (
   threadId: ThreadId,
-  check: (shell: OrchestrationV2ThreadShell) => void,
+  check: (shell: OrchestrationV2ThreadShell, index: ShellIndexView | null) => void,
 ): Step => ({ _tag: "Shell", threadId, check });
 
 export const events = (

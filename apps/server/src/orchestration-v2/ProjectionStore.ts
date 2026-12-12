@@ -11786,6 +11786,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
         WHERE link_request.type = 'link_request' AND link_request.status = 'waiting'
       )
+      -- A provider-native subagent's live runless root turn, as runlessWorkShellColumn reads it.
+      OR t.thread_id IN (
+        SELECT n.thread_id FROM orchestration_v2_projection_nodes n
+          INDEXED BY orchestration_v2_projection_nodes_live_idx
+        WHERE n.status IN ('pending', 'starting', 'running', 'waiting')
+          AND n.kind = 'root_turn' AND n.run_id IS NULL
+      )
       OR t.thread_id IN (
         SELECT provider_thread.thread_id
         FROM orchestration_v2_projection_provider_threads provider_thread

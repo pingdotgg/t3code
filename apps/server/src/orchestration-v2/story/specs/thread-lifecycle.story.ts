@@ -140,10 +140,12 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         assert.lengthOf(p.runs, 0);
         assert.equal(threadShellFromProjection(p).activityRunStatus, "running");
       }),
-      Story.shell(child, (shell) => {
+      Story.shell(child, (shell, index) => {
         assert.isNull(shell.latestRunId);
         assert.equal(shell.activityRunStatus, "running");
         assert.isNotNull(shell.activityRunStartedAt);
+        // Snapshots that omit idle subagents keep it.
+        assert.isTrue(index?.mayBeLive);
       }),
 
       Story.emit(Provider.nativeChild(parent, { child, status: "completed", result: "again" })),
