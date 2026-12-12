@@ -26,6 +26,7 @@ import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -1946,6 +1947,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
               Effect.orElseSucceed(() => false),
             ),
           ).toBe(false);
+        }
+      }),
+  );
+
+  it.effect(
+    "marks internal filesystem probe spans as routine while keeping outer resolution and lifecycle spans non-routine",
+    () =>
+      Effect.gen(function* () {
+        const ended: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              ended.push(span);
+            };
+            return span;
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const { installation, stagingReleased } = yield* makeHarness({ previous: true });
+          const resolved = yield* installation.resolve();
+          yield* installation.resolve(resolved.executablePath);
+          yield* installation.start;
+          expect(yield* terminalState(installation)).toMatchObject({ phase: "succeeded" });
+          yield* Deferred.await(stagingReleased);
+          yield* installation.remove();
+        }).pipe(Effect.withTracer(tracer));
+
+        for (const name of [
+          "AntigravityInstallation.isSymlink",
+          "AntigravityInstallation.ensureRealManagedRoot",
+          "AntigravityInstallation.executableFile",
+          "AntigravityInstallation.isInsideDirectory",
+        ]) {
+          const matching = ended.filter((span) => span.name === name);
+          expect(matching.length).toBeGreaterThan(0);
+          expect(matching.every((span) => span.attributes.get("t3.trace.routine") === true)).toBe(
+            true,
+          );
+        }
+
+        for (const name of [
+          "AntigravityInstallation.resolve",
+          "AntigravityInstallation.resolveManaged",
+          "AntigravityInstallation.resolveManagedUnlocked",
+          "AntigravityInstallation.resolveOverride",
+          "AntigravityInstallation.resolveOverrideUnlocked",
+          "AntigravityInstallation.install",
+          "AntigravityInstallation.writeAndActivate",
+          "AntigravityInstallation.remove",
+        ]) {
+          const matching = ended.filter((span) => span.name === name);
+          expect(matching.length).toBeGreaterThan(0);
+          expect(
+            matching.every((span) => span.attributes.get("t3.trace.routine") === undefined),
+          ).toBe(true);
         }
       }),
   );
