@@ -92,6 +92,9 @@ sudo apt-get install build-essential libsecret-1-dev pkg-config imagemagick libg
 # Fedora
 sudo dnf install gcc gcc-c++ make libsecret-devel pkgconf-pkg-config ImageMagick gtk3 nss alsa-lib mesa-libgbm
 
+# SLES/openSUSE
+sudo zypper install gcc gcc-c++ make libsecret-devel pkg-config ImageMagick gtk3 mozilla-nss libasound2 libgbm1
+
 # Arch
 sudo pacman -S base-devel libsecret pkgconf imagemagick gtk3 nss alsa-lib mesa
 ```
