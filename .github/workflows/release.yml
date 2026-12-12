@@ -698,6 +698,7 @@ jobs:
       resource_key: darwin-arm64
       cli_archive: true
       launch_check: true
+      require_signing: ${{ needs.preflight.outputs.release_channel != 'preview' }}
       # desktop_mac_x64 saves the shared pnpm store; this job finishes last.
       save_pnpm_store: false
 
@@ -726,6 +727,7 @@ jobs:
       # (the SEA docs list macOS as arm64 only) and the built binary segfaults
       # on start. The x64 desktop app is Electron and unaffected.
       cli_archive: false
+      require_signing: ${{ needs.preflight.outputs.release_channel != 'preview' }}
 
   desktop_linux_x64:
     name: Desktop Linux x64
@@ -804,6 +806,7 @@ jobs:
       rust_target: x86_64-pc-windows-msvc
       resource_key: win32-x64
       cli_archive: true
+      require_signing: ${{ needs.preflight.outputs.release_channel != 'preview' }}
 
   desktop_win_arm64:
     name: Desktop Windows arm64
@@ -828,6 +831,7 @@ jobs:
       rust_target: aarch64-pc-windows-msvc
       resource_key: win32-arm64
       cli_archive: true
+      require_signing: ${{ needs.preflight.outputs.release_channel != 'preview' }}
 
   release:
     name: Publish GitHub Release
@@ -958,6 +962,23 @@ jobs:
       - name: Merge desktop updater manifests
         if: needs.preflight.outputs.release_channel != 'preview'
         run: node scripts/merge-release-update-manifests.ts release-assets
+
+      # Windows packages on Linux, which cannot run an Authenticode verifier, so
+      # this only proves its installers and CLI carry a signature. The macOS jobs
+      # check theirs with codesign before uploading.
+      - name: Check Windows release signatures
+        if: needs.preflight.outputs.release_channel != 'preview'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Older promoted nightly refs may predate this verifier; load it from
+          # the workflow ref so the gate stays fail-closed across transitions.
+          if [[ ! -f scripts/verify-release-signatures.ts ]]; then
+            git fetch --no-tags origin "${{ github.sha }}"
+            git show "${{ github.sha }}:scripts/verify-release-signatures.ts" > scripts/verify-release-signatures.ts
+            trap 'rm -f scripts/verify-release-signatures.ts' EXIT
+          fi
+          node scripts/verify-release-signatures.ts release-assets
 
       # Updater manifests and blockmaps are what electron-updater consumes.
       # They are only listed for channels an updater is meant to follow.

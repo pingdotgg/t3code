@@ -70,6 +70,13 @@ on:
         required: false
         default: false
         type: boolean
+      # Whether macOS and Windows builds must fail closed when signing secrets
+      # are missing or expected signatures are absent, instead of falling back
+      # to unsigned or ad-hoc signed artifacts.
+      require_signing:
+        required: false
+        default: false
+        type: boolean
       # Whether the JS bundle came from a pull request. This job holds the
       # signing secrets, so packaging then skips every step that runs the bundle.
       untrusted_bundle:
@@ -147,6 +154,60 @@ jobs:
         run: |
           echo "::error::untrusted_bundle cannot be combined with launch_check or cli_archive, which run the bundle."
           exit 1
+
+      # Production release channels must fail fast before building if any
+      # signing secret or variable is missing, rather than silently downgrading.
+      - name: Require signing secrets
+        if: inputs.require_signing && (inputs.platform == 'mac' || inputs.platform == 'win')
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ inputs.platform }}" == "mac" ]]; then
+            required=(
+              CSC_LINK
+              CSC_KEY_PASSWORD
+              APPLE_API_KEY
+              APPLE_API_KEY_ID
+              APPLE_API_ISSUER
+              APPLE_TEAM_ID
+              MACOS_PROVISIONING_PROFILE
+            )
+          else
+            required=(
+              AZURE_TENANT_ID
+              AZURE_CLIENT_ID
+              AZURE_CLIENT_SECRET
+              AZURE_TRUSTED_SIGNING_ENDPOINT
+              AZURE_TRUSTED_SIGNING_ACCOUNT_NAME
+              AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME
+              AZURE_TRUSTED_SIGNING_PUBLISHER_NAME
+            )
+          fi
+          missing=()
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Signing is required for ${{ inputs.label }} (${{ inputs.release_channel }}), but missing: ${missing[*]}."
+            exit 1
+          fi
 
       # This repository is public, so Git needs no credentials. checkout's
       # credential cleanup runs submodule foreach even with submodules disabled,
@@ -705,6 +766,64 @@ jobs:
           fi
           node scripts/build-cli-archive.ts await-notarization \
             --submission-file "$RUNNER_TEMP/t3-cli-notary-submission"
+
+      - name: Verify macOS signatures
+        if: inputs.require_signing && inputs.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mount="$RUNNER_TEMP/verify-dmg"
+          cli_dir="$RUNNER_TEMP/verify-cli"
+          cleanup() {
+            hdiutil detach "$mount" -force >/dev/null 2>&1 || true
+            rm -rf "$cli_dir"
+          }
+          trap cleanup EXIT
+
+          dmgs=("$GITHUB_WORKSPACE"/release/*.dmg)
+          if (( ${#dmgs[@]} != 1 )); then
+            echo "::error::Expected exactly 1 macOS DMG in release/, found ${#dmgs[@]}."
+            exit 1
+          fi
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "${dmgs[0]}"
+          apps=("$mount"/*.app)
+          if (( ${#apps[@]} != 1 )); then
+            echo "::error::Expected exactly 1 .app bundle in ${dmgs[0]}, found ${#apps[@]}."
+            exit 1
+          fi
+          app="${apps[0]}"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          app_info="$(codesign -dvv "$app" 2>&1)"
+          if [[ "$app_info" != *"Authority=Developer ID Application:"* || "$app_info" == *"Signature=adhoc"* ]]; then
+            printf '%s\n' "$app_info" >&2
+            echo "::error::macOS app bundle is not Developer ID signed."
+            exit 1
+          fi
+          xcrun stapler validate "$app"
+
+          if [[ "${{ inputs.cli_archive }}" == "true" ]]; then
+            tarballs=("$GITHUB_WORKSPACE"/release-cli/*.tar.gz)
+            if (( ${#tarballs[@]} != 1 )); then
+              echo "::error::Expected exactly 1 macOS CLI tarball in release-cli/, found ${#tarballs[@]}."
+              exit 1
+            fi
+            mkdir -p "$cli_dir"
+            tar -xzf "${tarballs[0]}" -C "$cli_dir"
+            cli_bins=("$cli_dir"/*/t3)
+            if (( ${#cli_bins[@]} != 1 )); then
+              echo "::error::Expected exactly 1 t3 binary in ${tarballs[0]}, found ${#cli_bins[@]}."
+              exit 1
+            fi
+            cli_bin="${cli_bins[0]}"
+            codesign --verify --strict --verbose=2 "$cli_bin"
+            cli_info="$(codesign -dvv "$cli_bin" 2>&1)"
+            if [[ "$cli_info" != *"Authority=Developer ID Application:"* || "$cli_info" != *"Timestamp="* || "$cli_info" != *"runtime"* || "$cli_info" == *"Signature=adhoc"* ]]; then
+              printf '%s\n' "$cli_info" >&2
+              echo "::error::macOS CLI binary is not Developer ID signed with hardened runtime and a secure timestamp."
+              exit 1
+            fi
+          fi
 
       - name: Upload notarized CLI archive
         if: inputs.cli_archive && inputs.platform == 'mac'

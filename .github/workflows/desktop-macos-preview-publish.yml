@@ -316,6 +316,7 @@ jobs:
       rust_target: aarch64-apple-darwin
       resource_key: darwin-arm64
       cli_archive: false
+      require_signing: true
       untrusted_bundle: true
 
   # Release assets download without a GitHub account, unlike workflow

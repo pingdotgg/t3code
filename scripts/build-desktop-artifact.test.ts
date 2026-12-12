@@ -883,7 +883,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         (job) => job.uses === "./.github/workflows/release-desktop.yml",
       );
       assert.isNotEmpty(packaging);
-      for (const job of packaging) assert.strictEqual(job.with?.untrusted_bundle, true);
+      for (const job of packaging) {
+        assert.strictEqual(job.with?.untrusted_bundle, true);
+        assert.strictEqual(job.with?.require_signing, true);
+      }
     }),
   );
 
@@ -1003,15 +1006,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>
         createBuildConfig("win", "nsis", "1.2.3", true, false, undefined, undefined).pipe(
-          Effect.map((config) => config.win as Record<string, unknown>),
           Effect.provideService(HostProcess.Platform, hostPlatform),
         );
 
-      const onWindows = yield* signedWinConfig("win32");
+      const onWindowsConfig = yield* signedWinConfig("win32");
+      assert.strictEqual(onWindowsConfig.forceCodeSigning, true);
+      const onWindows = onWindowsConfig.win as Record<string, unknown>;
       assert.equal((onWindows.azureSignOptions as Record<string, unknown>).publisherName, "T3");
       assert.notProperty(onWindows, "signtoolOptions");
 
-      const onLinux = yield* signedWinConfig("linux");
+      const onLinuxConfig = yield* signedWinConfig("linux");
+      assert.strictEqual(onLinuxConfig.forceCodeSigning, true);
+      const onLinux = onLinuxConfig.win as Record<string, unknown>;
       assert.notProperty(onLinux, "azureSignOptions");
       const signtoolOptions = onLinux.signtoolOptions as Record<string, unknown>;
       assert.match(signtoolOptions.sign as string, /scripts[\\/]lib[\\/]windows-jsign\.ts$/);
@@ -1058,5 +1064,111 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
       }),
     ),
+  );
+
+  it.effect("requires matching publisherName in Windows app-update.yml when expected", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        const appUpdatePath = path.join(fixture.packagedAppDir, "resources", "app-update.yml");
+
+        const missingFile = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          expectedPublisherName: "T3 Tools, Inc.",
+        }).pipe(Effect.flip);
+        assert.instanceOf(missingFile, WindowsPackagedPayloadValidationError);
+        assert.equal(missingFile.reason, "update-publisher-missing");
+
+        yield* fs.writeFileString(
+          appUpdatePath,
+          "provider: github\nowner: pingdotgg\nrepo: t3code\n",
+        );
+        const missingPublisher = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          expectedPublisherName: "T3 Tools, Inc.",
+        }).pipe(Effect.flip);
+        assert.instanceOf(missingPublisher, WindowsPackagedPayloadValidationError);
+        assert.equal(missingPublisher.reason, "update-publisher-missing");
+
+        yield* fs.writeFileString(
+          appUpdatePath,
+          "provider: github\nowner: pingdotgg\nrepo: t3code\npublisherName:\n  - T3 Tools, Inc.\n",
+        );
+        yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+          expectedPublisherName: "T3 Tools, Inc.",
+        });
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect(
+    "requires signing on macOS and Windows jobs and verifies signatures before publishing",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workflow = yield* fs.readFileString(
+          yield* path.fromFileUrl(new URL("../.github/workflows/release.yml", import.meta.url)),
+        );
+        const { jobs } = yield* Schema.decodeEffect(
+          fromYaml(
+            Schema.Struct({
+              jobs: Schema.Record(
+                Schema.String,
+                Schema.Struct({
+                  uses: Schema.optional(Schema.String),
+                  with: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+                  steps: Schema.optional(
+                    Schema.Array(
+                      Schema.Struct({
+                        name: Schema.optional(Schema.String),
+                        if: Schema.optional(Schema.String),
+                        run: Schema.optional(Schema.String),
+                      }),
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        )(workflow);
+
+        const signedDesktopJobs = Object.values(jobs).filter(
+          (job) =>
+            job.uses === "./.github/workflows/release-desktop.yml" &&
+            (job.with?.platform === "mac" || job.with?.platform === "win"),
+        );
+        assert.strictEqual(signedDesktopJobs.length, 4);
+        for (const job of signedDesktopJobs) {
+          assert.strictEqual(
+            job.with?.require_signing,
+            "${{ needs.preflight.outputs.release_channel != 'preview' }}",
+          );
+        }
+
+        const releaseSteps = jobs.release?.steps ?? [];
+        const verifyIdx = releaseSteps.findIndex((step) =>
+          step.run?.includes("scripts/verify-release-signatures.ts"),
+        );
+        const publishIdx = releaseSteps.findIndex((step) => step.name === "Publish release");
+        assert.isAtLeast(verifyIdx, 0);
+        assert.isBelow(verifyIdx, publishIdx);
+        assert.strictEqual(
+          releaseSteps[verifyIdx]?.if,
+          "needs.preflight.outputs.release_channel != 'preview'",
+        );
+      }),
   );
 });
