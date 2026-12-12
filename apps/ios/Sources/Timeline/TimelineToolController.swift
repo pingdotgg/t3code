@@ -33,7 +33,11 @@ final class TimelineToolController: OutputReaderController {
     var commandStream: CommandStream?
     var onVisibility: ((Bool) -> Void)?
     private let item: TimelineItem
-    var itemID: String { item.id }
+    func displays(_ other: TimelineItem) -> Bool {
+        item.id == other.id && item.runId == other.runId && item.raw["threadId"] == other.raw["threadId"] &&
+            item.raw["type"] == other.raw["type"]
+    }
+
     var statusText: String? { status.text }
     private let load: ((String) async throws -> JSON)?
     private var output: NSAttributedString?
@@ -105,21 +109,54 @@ final class TimelineToolController: OutputReaderController {
             navigationItem.rightBarButtonItems = [searchButton]
         } else {
             navigationItem.titleMenuProvider = nil
-            navigationItem.rightBarButtonItems = [searchButton, copyOutput, refresh].compactMap { $0 }
+            if item.raw["type"] == "command_execution" {
+                let options = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+                    UIDeferredMenuElement.uncached { [weak self] done in
+                        done(self?.outputMenu(includingRefresh: false).children ?? [])
+                    }
+                ]))
+                options.accessibilityLabel = String(localized: "Command actions")
+                navigationItem.rightBarButtonItems = [searchButton, refresh, options].compactMap { $0 }
+            } else {
+                navigationItem.rightBarButtonItems = [searchButton, copyOutput, refresh].compactMap { $0 }
+            }
         }
     }
 
-    private func outputMenu() -> UIMenu {
+    private var fileChat: ChatController? {
+        // Forks can display their parent's log even when they use a different checkout.
+        guard item.raw["type"] == "command_execution", viewIfLoaded?.window != nil,
+              let tools = navigationController as? ThreadTools, tools.topViewController === self,
+              let chat = tools.activeSource, let id = chat.threadID,
+              (item.raw["threadId"].string ?? id) == id,
+              tools.context == .init(target: .thread(id), directory: chat.cwd) else { return nil }
+        return chat
+    }
+
+    private func fileActions(in selection: NSRange? = nil) -> [UIMenuElement] {
+        guard let chat = fileChat else { return [] }
+        return chat.diagnosticActions(in: text.diagnosticLines(in: selection)) { [weak self, weak chat] in
+            guard let chat else { return false }
+            return self?.fileChat === chat
+        }
+    }
+
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let files = fileActions(in: range)
+        return files.isEmpty ? nil : UIMenu(children: files + suggestedActions)
+    }
+
+    private func outputMenu(includingRefresh: Bool = true) -> UIMenu {
         var actions = [UIAction(title: String(localized: "Copy"), image: copyOutput.image,
                                 attributes: copyOutput.isEnabled ? [] : .disabled) { [weak self] _ in self?.copyText() }]
-        if let refresh, let title = refresh.accessibilityLabel {
+        if includingRefresh, let refresh, let title = refresh.accessibilityLabel {
             actions.append(UIAction(title: title, image: refresh.image, attributes: mode == .loading ? .disabled : []) {
                 [weak self, mode] _ in
                 if self?.mode == mode { self?.refreshOutput() }
             })
         }
         let machine = (navigationController as? ThreadTools)?.source?.machineName
-        return UIMenu(title: [machine, statusText].compactMap { $0 }.joined(separator: " · "), children: actions)
+        return UIMenu(title: [machine, statusText].compactMap { $0 }.joined(separator: " · "), children: fileActions() + actions)
     }
 
     private func refreshOutput() {

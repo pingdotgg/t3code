@@ -511,6 +511,7 @@
 "Collapse" = "접기";
 "Collapsed" = "접힘";
 "Command" = "명령";
+"Command actions" = "명령 옵션";
 "Command palette" = "명령 팔레트";
 "Command-Return sends the message." = "Command-Return으로 메시지를 보냅니다.";
 "Command-Return uses the other delivery option for one message." = "Command-Return을 누르면 이번 메시지만 다른 방식으로 보냅니다.";

@@ -511,6 +511,7 @@
 "Collapse" = "Recolher";
 "Collapsed" = "Recolhido";
 "Command" = "Comando";
+"Command actions" = "Opções do comando";
 "Command palette" = "Paleta de comandos";
 "Command-Return sends the message." = "Command-Return envia a mensagem.";
 "Command-Return uses the other delivery option for one message." = "Command-Return usa a outra opção de envio só para esta mensagem.";

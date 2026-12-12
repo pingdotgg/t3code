@@ -511,6 +511,7 @@
 "Collapse" = "Fäll ihop";
 "Collapsed" = "Ihopfällda";
 "Command" = "Kommando";
+"Command actions" = "Kommandoalternativ";
 "Command palette" = "Kommandopalett";
 "Command-Return sends the message." = "Kommando-Retur skickar meddelandet.";
 "Command-Return uses the other delivery option for one message." = "Kommando-Retur använder det andra sändningsalternativet för ett enda meddelande.";

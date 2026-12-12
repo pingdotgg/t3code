@@ -161,7 +161,7 @@ struct TerminalLocation {
         let root = cwd.hasSuffix("/") ? cwd : cwd + "/"
         var result: [Self] = []
         // A rerun can report a different missing name at the same position.
-        for row in text.split(separator: "\n").reversed() {
+        for row in text.split(whereSeparator: \.isNewline).reversed() {
             var source = row.drop(while: { $0 == " " || $0 == "\t" })
             let rust = source.hasPrefix("--> ")
             let include = source.hasPrefix("In file included from ")

@@ -44,6 +44,32 @@ final class ToolOutputTextView: AccessibleTextView, FindText {
     var searchSource: String { parts?.source.string ?? textStorage.string }
     var searchOffset: Int { (parts?.offset ?? 0) + (highlightRange?.location ?? selectedRange.location) }
 
+    // Read only on demand. Include wrapped locations, but never interpret a
+    // page break in the middle of a path as the start of a relative filename.
+    func diagnosticLines(in selection: NSRange? = nil) -> String {
+        let string = textStorage.mutableString
+        let range: NSRange
+        if let selection {
+            guard selection.length > 0, NSMaxRange(selection) <= string.length else { return "" }
+            range = selection
+        } else {
+            let visible = bounds.inset(by: adjustedContentInset)
+            guard !visible.isEmpty,
+                  let start = closestPosition(to: CGPoint(x: visible.minX, y: visible.minY)),
+                  let end = closestPosition(to: CGPoint(x: visible.maxX, y: visible.maxY)) else { return "" }
+            range = NSRange(location: offset(from: beginningOfDocument, to: start), length: max(0, offset(from: start, to: end)))
+        }
+        var lines = string.lineRange(for: range)
+        if lines.location == 0, let parts, parts.offset > 0 {
+            let source = parts.source.string as NSString
+            if source.lineRange(for: NSRange(location: parts.offset, length: 0)).location < parts.offset {
+                let skip = string.lineRange(for: NSRange(location: 0, length: 0)).length
+                lines = NSRange(location: skip, length: lines.length - skip)
+            }
+        }
+        return string.substring(with: lines)
+    }
+
     private var readingTarget: Target? {
         if let target { return target }
         let top = bounds.minY + adjustedContentInset.top

@@ -511,6 +511,7 @@
 "Collapse" = "Replier";
 "Collapsed" = "Réduits";
 "Command" = "Commande";
+"Command actions" = "Options de la commande";
 "Command palette" = "Palette de commandes";
 "Command-Return sends the message." = "Commande-Retour envoie le message.";
 "Command-Return uses the other delivery option for one message." = "Commande-Retour utilise l’autre mode d’envoi pour ce message uniquement.";

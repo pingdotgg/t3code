@@ -511,6 +511,7 @@
 "Collapse" = "Contraer";
 "Collapsed" = "Contraídos";
 "Command" = "Comando";
+"Command actions" = "Opciones del comando";
 "Command palette" = "Paleta de comandos";
 "Command-Return sends the message." = "Comando-Intro envía el mensaje.";
 "Command-Return uses the other delivery option for one message." = "Comando-Intro usa la otra opción de envío solo para este mensaje.";

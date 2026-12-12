@@ -511,6 +511,7 @@
 "Collapse" = "折りたたむ";
 "Collapsed" = "折りたたみ";
 "Command" = "コマンド";
+"Command actions" = "コマンドのオプション";
 "Command palette" = "コマンドパレット";
 "Command-Return sends the message." = "Command-Return でメッセージを送信します。";
 "Command-Return uses the other delivery option for one message." = "Command-Return で今回のみ別の送信方法を使います。";

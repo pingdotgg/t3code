@@ -511,6 +511,7 @@
 "Collapse" = "Einklappen";
 "Collapsed" = "Eingeklappt";
 "Command" = "Befehl";
+"Command actions" = "Befehlsoptionen";
 "Command palette" = "Befehlspalette";
 "Command-Return sends the message." = "Mit Befehl-Eingabe sendest du die Nachricht.";
 "Command-Return uses the other delivery option for one message." = "Mit Befehl-Eingabe wählst du für eine Nachricht die andere Sendeoption.";

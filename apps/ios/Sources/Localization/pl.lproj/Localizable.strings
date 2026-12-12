@@ -511,6 +511,7 @@
 "Collapse" = "Zwiń";
 "Collapsed" = "Zwinięte";
 "Command" = "Polecenie";
+"Command actions" = "Opcje polecenia";
 "Command palette" = "Paleta poleceń";
 "Command-Return sends the message." = "Command-Return wysyła wiadomość.";
 "Command-Return uses the other delivery option for one message." = "Naciśnij Command-Return, aby zmienić sposób wysłania tylko tej wiadomości.";

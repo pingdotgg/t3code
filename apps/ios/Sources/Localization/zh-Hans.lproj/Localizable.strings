@@ -511,6 +511,7 @@
 "Collapse" = "收起";
 "Collapsed" = "折叠";
 "Command" = "命令";
+"Command actions" = "命令选项";
 "Command palette" = "命令面板";
 "Command-Return sends the message." = "按 Command-回车 发送消息。";
 "Command-Return uses the other delivery option for one message." = "按 Command-回车 仅对此条消息使用另一种发送方式。";

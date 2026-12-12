@@ -511,6 +511,7 @@
 "Collapse" = "Свернуть";
 "Collapsed" = "Свёрнуты";
 "Command" = "Команда";
+"Command actions" = "Параметры команды";
 "Command palette" = "Палитра команд";
 "Command-Return sends the message." = "Command-Return отправляет сообщение.";
 "Command-Return uses the other delivery option for one message." = "Command-Return меняет способ отправки только для этого сообщения.";

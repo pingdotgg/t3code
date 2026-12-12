@@ -611,8 +611,9 @@ final class ChatController: UIViewController {
             }
             return reader
         }
-        if let workspace, workspace.chat === self, workspace.canShowInspector || workspace.hasHinge {
-            workspace.showTool(.output, from: self, replacing: threadTools?.output?.itemID != item.id, make: makeReader)
+        if let workspace, workspace.chat === self,
+           workspace.canShowInspector || workspace.hasHinge || item.raw["type"] == "command_execution" {
+            workspace.showTool(.output, from: self, replacing: threadTools?.output?.displays(item) != true, make: makeReader)
         } else {
             timeline.presentReader(makeReader())
         }
