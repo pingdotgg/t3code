@@ -265,7 +265,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             : {}),
         }),
       ),
-      Effect.catch(() =>
+      Effect.catch((error) =>
         runtime.auth.read.pipe(
           Effect.orElseSucceed(() => Option.none()),
           Effect.map((current) => ({
@@ -290,9 +290,12 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             ...(Option.isSome(current) && current.value.scopes.includes("chatgpt.tokens.use.direct")
               ? { usageLimits }
               : {}),
-            message: Option.isNone(current)
-              ? "Your ChatGPT connection expired. Sign in again."
-              : "Could not check Codex right now. Retry, or reconnect in provider settings.",
+            message:
+              Option.isNone(current) &&
+              error._tag === "ProviderSetupError" &&
+              error.operation === "refresh"
+                ? error.detail
+                : "Could not check Codex right now. Retry, or reconnect in provider settings.",
           })),
         ),
       ),
