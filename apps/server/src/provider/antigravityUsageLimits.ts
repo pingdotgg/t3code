@@ -41,6 +41,7 @@ const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
   window: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.Boolean),
   remaining_fraction: Schema.optional(Schema.Number),
   reset_time: Schema.optional(Schema.String),
 });
@@ -72,6 +73,22 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
+function parseResetTime(resetTime: string | undefined): string | undefined {
+  const reset = DateTime.make(resetTime ?? "");
+  // An untouched bucket reports the Unix epoch: its window has not started.
+  return Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
+    ? DateTime.formatIso(reset.value)
+    : undefined;
+}
+
+function usedPercentOf(bucket: typeof UsageBucket.Type): number | null {
+  if (bucket.disabled === true) return 100;
+  const fraction = bucket.remaining_fraction;
+  return fraction !== undefined && Number.isFinite(fraction)
+    ? clampPercent((1 - fraction) * 100)
+    : null;
+}
+
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
 function antigravityUsageOutputToLimits(
   stdout: string,
@@ -87,23 +104,28 @@ function antigravityUsageOutputToLimits(
   }
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of decoded.value.command.data.groups) {
-    for (const bucket of group.buckets ?? []) {
-      const fraction = bucket.remaining_fraction;
-      if (fraction === undefined || !Number.isFinite(fraction)) continue;
+    const buckets = group.buckets ?? [];
+    const spentWeeklyReset = buckets
+      .filter((bucket) => bucket.window === "weekly" && usedPercentOf(bucket) === 100)
+      .map((bucket) => parseResetTime(bucket.reset_time))
+      .find((reset) => reset !== undefined);
+    for (const bucket of buckets) {
+      const usedPercent = usedPercentOf(bucket);
+      if (usedPercent === null) continue;
+      const disabled = bucket.disabled === true;
       const window = WINDOWS[bucket.window ?? ""];
-      const reset = DateTime.make(bucket.reset_time ?? "");
-      // An untouched bucket reports the Unix epoch: its window has not started.
+      // A weekly-disabled 5h bucket omits reset_time and keeps a stale remaining_fraction.
       const resetsAt =
-        Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
-          ? DateTime.formatIso(reset.value)
-          : undefined;
+        disabled && window?.kind === "session"
+          ? (spentWeeklyReset ?? parseResetTime(bucket.reset_time))
+          : parseResetTime(bucket.reset_time);
       windows.push({
         id: bucket.id,
         kind: window?.kind ?? "other",
         label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
-        usedPercent: clampPercent((1 - fraction) * 100),
+        usedPercent,
         ...(resetsAt ? { resetsAt } : {}),
-        ...(window ? { windowDurationMins: window.mins } : {}),
+        ...(window && !disabled ? { windowDurationMins: window.mins } : {}),
       });
     }
   }
