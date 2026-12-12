@@ -707,7 +707,25 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
-      onClick={canExpandProjectedItem ? toggleExpanded : undefined}
+      onClick={
+        canExpandProjectedItem
+          ? (event) => {
+              const selection = selectableLabel
+                ? event.currentTarget.ownerDocument.defaultView?.getSelection()
+                : null;
+              if (
+                selection &&
+                !selection.isCollapsed &&
+                labelRef.current?.contains(selection.anchorNode) &&
+                selection.containsNode(event.target as Node, true)
+              ) {
+                event.stopPropagation();
+                return;
+              }
+              toggleExpanded();
+            }
+          : undefined
+      }
       toggle={rowToggleProps}
       wrapLabel={wrapLabel}
       icon={
@@ -729,21 +747,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               ref={labelRef}
-              onClick={
-                selectableLabel
-                  ? (event) => {
-                      const selection =
-                        event.currentTarget.ownerDocument.defaultView?.getSelection();
-                      if (
-                        selection &&
-                        !selection.isCollapsed &&
-                        event.currentTarget.contains(selection.anchorNode)
-                      ) {
-                        event.stopPropagation();
-                      }
-                    }
-                  : undefined
-              }
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
