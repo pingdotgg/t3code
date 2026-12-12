@@ -128,7 +128,6 @@ function ProviderCustomColorPicker(props: {
             size="icon-sm"
             variant="ghost-muted"
             style={normalized ? { backgroundColor: normalized } : undefined}
-            className={normalized ? "forced-color-adjust-none" : undefined}
             aria-label={
               normalized
                 ? gt`Change accent color for ${{ provider: props.displayName }}`
@@ -139,6 +138,13 @@ function ProviderCustomColorPicker(props: {
               <span className="sr-only">
                 <T>Change accent color</T>
               </span>
+            ) : null}
+            {normalized ? (
+              <span
+                aria-hidden
+                className="absolute inset-1 hidden rounded-sm forced-color-adjust-none forced-colors:block"
+                style={{ backgroundColor: normalized }}
+              />
             ) : (
               <PlusIcon aria-hidden />
             )}
