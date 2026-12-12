@@ -1,5 +1,9 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  setPendingUserInputCustomAnswer,
+  type PendingUserInputDraftAnswer,
+  type PendingUserInputQuestion,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
@@ -32,12 +36,139 @@ import {
   carryDisplacedCustomAnswerIntoPrompt,
   threadContextsReferencedByAnswer,
 } from "./pendingUserInput";
+import { hasActiveVoiceInputMatching } from "./speech/voiceInputSession";
 
 /** Edited question answers, keyed by `userInputDraftKey`; suggested answers are not stored. */
 export const usePendingUserInputAnswers = create<
   Record<string, Record<string, PendingUserInputDraftAnswer>>
 >(() => ({}));
 export const usePendingUserInputQuestionIndex = create<Record<string, number>>(() => ({}));
+
+// Tracks pending question requests observed open so off-screen voice commits ignore requests
+// that resolved after the user switched threads.
+const trackedPendingUserInputRequests = new Set<string>();
+
+export function trackPendingUserInputRequest(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+): void {
+  trackedPendingUserInputRequests.add(userInputDraftKey(environmentId, threadId, requestId));
+}
+
+function pruneResolvedTrackedPendingRequests(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  pendingRequestIds: ReadonlyArray<string>,
+): void {
+  const threadPrefix = JSON.stringify([environmentId, threadId]).slice(0, -1);
+  const pendingKeys = new Set(
+    pendingRequestIds.map((requestId) => userInputDraftKey(environmentId, threadId, requestId)),
+  );
+  for (const key of trackedPendingUserInputRequests) {
+    if (key.startsWith(threadPrefix) && !pendingKeys.has(key)) {
+      trackedPendingUserInputRequests.delete(key);
+    }
+  }
+}
+
+function isPendingUserInputRequestLive(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+): boolean {
+  return trackedPendingUserInputRequests.has(userInputDraftKey(environmentId, threadId, requestId));
+}
+
+/** True while any question in `requestId` (or a citation inside it) has an active voice input. */
+export function hasActiveVoiceInputForQuestionRequest(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  questions: ReadonlyArray<{ readonly id: string }>,
+): boolean {
+  const ownerKeys = new Set<string>(
+    questions.map((question) =>
+      questionAttachmentDraftId(environmentId, threadId, requestId, question.id),
+    ),
+  );
+  const citationPrefixes = [...ownerKeys].map(
+    (key) => `${JSON.stringify(["citation", key]).slice(0, -1)},`,
+  );
+  return hasActiveVoiceInputMatching(
+    (ownerKey) =>
+      ownerKeys.has(ownerKey) || citationPrefixes.some((prefix) => ownerKey.startsWith(prefix)),
+  );
+}
+
+/** Reads the stored custom answer (or seeded initial answer) while the request is still pending. */
+function readStoredPendingUserInputCustomAnswer(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  question: Pick<PendingUserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">,
+): string | null {
+  if (question.allowCustomAnswer === false) return null;
+  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) return null;
+  const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  const stored = usePendingUserInputAnswers.getState()[requestKey];
+  if (stored && Object.hasOwn(stored, question.id)) {
+    return stored[question.id]?.customAnswer ?? "";
+  }
+  return question.initialAnswer ?? "";
+}
+
+/** Writes a custom answer into the pending question store while the request is still pending. */
+function writeStoredPendingUserInputCustomAnswer(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  question: PendingUserInputQuestion,
+  customAnswer: string,
+): boolean {
+  if (question.allowCustomAnswer === false) return false;
+  if (!isPendingUserInputRequestLive(environmentId, threadId, requestId)) return false;
+  const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  usePendingUserInputAnswers.setState((existing) => ({
+    ...existing,
+    [requestKey]: {
+      ...existing[requestKey],
+      [question.id]: setPendingUserInputCustomAnswer(
+        question,
+        existing[requestKey]?.[question.id],
+        customAnswer,
+      ),
+    },
+  }));
+  return true;
+}
+
+/** Persistent voice-draft adapter for a pending question answer stored in Zustand. */
+export function createPendingUserInputVoicePersistentDraft(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly requestId: RuntimeRequestId;
+  readonly question: PendingUserInputQuestion;
+  readonly questionIndex: number;
+  readonly onOpen: () => void;
+}) {
+  const { environmentId, threadId, requestId, question, questionIndex, onOpen } = input;
+  const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  return {
+    readStoredText: () =>
+      readStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question),
+    commitStoredText: (text: string) => {
+      writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
+    },
+    open: () => {
+      usePendingUserInputQuestionIndex.setState((existing) => ({
+        ...existing,
+        [requestKey]: questionIndex,
+      }));
+      onOpen();
+    },
+  };
+}
 
 function questionAttachmentDraftPrefix(environmentId: EnvironmentId, threadId: ThreadId): string {
   return `${encodeURIComponent(JSON.stringify(environmentId))}:question-${encodeURIComponent(JSON.stringify(threadId))}-`;
@@ -98,6 +229,40 @@ export function countQuestionAttachments(keys: ReadonlyArray<DraftId>): number {
   }, 0);
 }
 
+// Setting a question's attachments aside or clearing it ends its slot, even when a later
+// attachment reopens the same key; work held on the old slot must not land in the new one.
+const preparationSlots = new Map<string, object>();
+
+/** Reserves a question attachment slot for work that lands later, until it is released. */
+export function holdQuestionAttachmentPreparation(key: DraftId) {
+  let slot = preparationSlots.get(key);
+  if (!slot) {
+    slot = {};
+    preparationSlots.set(key, slot);
+  }
+  const held = slot;
+  let holding = true;
+  changeQuestionAttachmentPreparation(key, 1);
+  const owns = () => preparationSlots.get(key) === held;
+  return {
+    owns,
+    release: () => {
+      if (!holding) return;
+      holding = false;
+      if (owns()) changeQuestionAttachmentPreparation(key, -1);
+    },
+  };
+}
+
+function endQuestionAttachmentPreparation(key: DraftId): void {
+  preparationSlots.delete(key);
+  useQuestionAttachmentPreparation.setState(({ counts }) => {
+    const next = { ...counts };
+    delete next[key];
+    return { counts: next };
+  });
+}
+
 export function changeQuestionAttachmentPreparation(key: DraftId, delta: number): void {
   useQuestionAttachmentPreparation.setState((state) =>
     delta < 0 && !(key in state.counts)
@@ -125,11 +290,7 @@ export function clearQuestionAttachmentDraft(
   }
   store.clearComposerContent(key);
   if (countPreparingComposerImages(key) > 0) cancelPreparingComposerImages(key);
-  useQuestionAttachmentPreparation.setState(({ counts }) => {
-    const next = { ...counts };
-    delete next[key];
-    return { counts: next };
-  });
+  endQuestionAttachmentPreparation(key);
 }
 
 /**
@@ -184,21 +345,20 @@ export function setQuestionAttachmentsAside(
   thread: ScopedThreadRef,
 ): string[] | null {
   const moving = countDraftAttachments(key);
+  const preparing = countPreparingComposerImages(key);
+  const { getComposerDraft } = useComposerDraftStore.getState();
+  const sameDraft = getComposerDraft(target) === getComposerDraft(thread);
+  const max = PROVIDER_SEND_TURN_MAX_ATTACHMENTS;
   if (
-    [target, thread].some(
-      (draft) => countDraftAttachments(draft) + moving > PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-    )
+    countDraftAttachments(target) + (sameDraft ? moving : moving - preparing) > max ||
+    countDraftAttachments(thread) + (sameDraft ? moving : preparing) > max
   ) {
     return null;
   }
   const preparingIds = getPreparingComposerImages(key).map(({ id }) => id);
   if (preparingIds.length > 0) movePreparingComposerImagesToThread(key, thread);
-  // Downloads in flight hold this slot too; without it they no longer land on the question.
-  useQuestionAttachmentPreparation.setState(({ counts }) => {
-    const next = { ...counts };
-    delete next[key];
-    return { counts: next };
-  });
+  // Downloads in flight hold this slot too; ending it keeps them off the question.
+  endQuestionAttachmentPreparation(key);
   return [...moveDraftAttachments(key, target), ...preparingIds];
 }
 
@@ -293,6 +453,7 @@ function returnUnsentAnswersToThreadDraft(
 // ending, or a reload over drafts for requests resolved meanwhile. One listener,
 // so unsent answers and their chips are read before their drafts are pruned.
 onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+  pruneResolvedTrackedPendingRequests(environmentId, threadId, pendingRequestIds);
   returnUnsentAnswersToThreadDraft(environmentId, threadId, unansweredRequestIds);
   usePendingUserInputAnswers.setState(
     (existing) =>

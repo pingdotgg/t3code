@@ -19,7 +19,7 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
-import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
+import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -151,12 +151,7 @@ export function defaultNewThreadModel(
   const options = buildModelOptions(config, null, project?.id ?? null);
   const projectDefault = settings.defaultModelSelection ?? null;
   const usableDefault =
-    projectDefault !== null &&
-    options.some(
-      (option) =>
-        option.selection.instanceId === projectDefault.instanceId &&
-        option.selection.model === projectDefault.model,
-    )
+    projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
       : null;
   const defaultSelection =
@@ -192,8 +187,8 @@ export function defaultWorkspaceMode(
 
 /**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
- * delivers a new task. Resolves why it could not be saved or the server refused it, else whether
- * it waits for its environment (`queued`) rather than being on the server already.
+ * delivers a new task. Resolves once it is saved: why it could not be, else whether it waits for
+ * its environment (`queued`) rather than starting now.
  */
 export async function startNewChat(input: {
   readonly draft: NewChatDraft;
@@ -258,7 +253,9 @@ export async function startNewChat(input: {
     commandId: CommandId.make(randomUUID()),
     text: chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
-    ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
+    ...(workspaceMode === "worktree" && draft.pullRequestReference
+      ? { pullRequestReference: draft.pullRequestReference }
+      : {}),
     attachments: input.attachments,
     title,
     modelSelection,
@@ -275,10 +272,6 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
-  if (outcome._tag === "Failed") {
-    chips.restore();
-    return { failure: outcome.message };
-  }
   armLiveActivityForLocalWork({
     environmentId,
     threadTitle: title,
@@ -290,9 +283,15 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
+  return { failure: null, queued: outcome.queued };
+}
+
+/** Starts the next draft once the sent one has left the screen, so it never shows blank. */
+export function resetNewChat(sent: NewChatDraft): void {
+  // A draft opened since is the user's next thread; only the one sent is replaced.
+  if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
   appAtomRegistry.set(
     newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
+    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
   );
-  return { failure: null, queued: outcome._tag === "Queued" };
 }

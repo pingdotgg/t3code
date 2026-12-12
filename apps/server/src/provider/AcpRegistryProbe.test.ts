@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- resolves fixture agent script paths from import.meta.url at module load
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
@@ -230,21 +230,42 @@ describe("ACP Registry probe", () => {
     ]);
   });
 
-  it("routes dollar-prefixed ACP commands to the provider skill menu", () => {
+  it("routes dollar-prefixed and Devin skill-category ACP commands to the provider skill menu", () => {
     expect(
       normalizeAcpRegistryCommands([
         { name: "$workspace-skill", description: "Run the workspace skill" },
         { name: "$WORKSPACE-SKILL", description: "duplicate" },
         { name: "$", description: "empty" },
         { name: "review", description: "Review changes" },
+        {
+          name: "full-send",
+          description: "Ship it",
+          _meta: { "cognition.ai/icon": "zap", "cognition.ai/category": "Skills" },
+        },
+        {
+          name: "plan",
+          description: "Plan first",
+          input: { type: "text", hint: "[prompt]" },
+          _meta: { "cognition.ai/icon": "file-text", "cognition.ai/category": "Session" },
+        },
       ]),
     ).toEqual({
-      slashCommands: [{ name: "review", description: "Review changes" }],
+      slashCommands: [
+        { name: "review", description: "Review changes" },
+        { name: "plan", description: "Plan first", input: { hint: "[prompt]" } },
+      ],
       skills: [
         {
           name: "workspace-skill",
           description: "Run the workspace skill",
           path: "acp://skill/workspace-skill",
+          scope: "agent",
+          enabled: true,
+        },
+        {
+          name: "full-send",
+          description: "Ship it",
+          path: "acp://skill/full-send",
           scope: "agent",
           enabled: true,
         },
@@ -452,6 +473,62 @@ describe("ACP Registry probe", () => {
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live("times only the agent's answer, not its startup, against a response timeout", () =>
+    Effect.gen(function* () {
+      const catalogFor = (env: Record<string, string>) =>
+        AcpRegistrySupport.AcpRegistryCatalog.of({
+          search: () => Effect.die("unused search"),
+          prepare: () => Effect.die("unused prepare"),
+          refreshIndex: () => Effect.succeed(false),
+          invalidateIndex: () => Effect.void,
+          inspect: () => Effect.die("unused inspect"),
+          uninstallManagedBinary: () => Effect.die("unused uninstall"),
+          resolve: () =>
+            Effect.succeed({
+              distribution: "local" as const,
+              spawn: {
+                command: "node",
+                args: [mockAgentPath],
+                env: {
+                  ...process.env,
+                  T3_ACP_SESSION_LIFECYCLE: "1",
+                  T3_ACP_V2_MANAGEMENT: "1",
+                  T3_ACP_PROMPT_RESPONSE_TEXT: '{"branch":"add-contributing-guide"}',
+                  ...env,
+                },
+              },
+            }),
+        });
+      const generateBranchName = (env: Record<string, string>) =>
+        makeAcpRegistryTextGeneration({
+          instanceId,
+          settings: decodeSettings({ agentId: "mock-agent" }),
+          environment: process.env,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalogFor(env)),
+          Effect.flatMap((textGeneration) =>
+            textGeneration.generateBranchName({
+              cwd: process.cwd(),
+              message: "Add a CONTRIBUTING.md that explains how to run the tests",
+              modelSelection: { instanceId, model: "default" },
+              responseTimeout: "1 second",
+            }),
+          ),
+        );
+
+      const slowStartup = yield* generateBranchName({ T3_ACP_INITIALIZE_DELAY_MS: "1500" });
+      expect(slowStartup.branch).toBe("add-contributing-guide");
+
+      const slowAnswer = yield* generateBranchName({ T3_ACP_HANG_PROMPT_FOREVER: "1" }).pipe(
+        Effect.result,
+      );
+      expect(slowAnswer).toMatchObject({
+        _tag: "Failure",
+        failure: { detail: "Timed out after 1 second." },
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it("distinguishes authentication failures from generic probe failures", () => {

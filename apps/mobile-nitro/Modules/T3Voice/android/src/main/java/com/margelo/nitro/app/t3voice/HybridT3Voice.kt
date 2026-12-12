@@ -166,7 +166,7 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   }
 
   @SuppressLint("MissingPermission")
-  override fun startRecording(maxSeconds: Double) {
+  override fun startRecording() {
     val activity = currentActivity() ?: throw IllegalStateException("No active Android activity")
     val file = preparedFile ?: throw IllegalStateException("No recording is prepared")
     val minBuffer = AudioRecord.getMinBufferSize(
@@ -199,7 +199,6 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     recording.set(true)
     bytesWritten.set(0L)
     latestMeteringDb = -160.0
-    val maxBytes = (maxSeconds * BYTES_PER_SECOND).toLong().coerceAtLeast(BYTES_PER_SECOND.toLong())
     recorder.startRecording()
 
     val thread = Thread({
@@ -212,17 +211,9 @@ class HybridT3Voice : HybridT3VoiceSpec() {
               if (read < 0) break
               continue
             }
-            val remaining = (maxBytes - bytesWritten.get()).toInt()
-            val toWrite = minOf(read, remaining)
-            if (toWrite > 0) {
-              output.write(buffer, 0, toWrite)
-              bytesWritten.addAndGet(toWrite.toLong())
-              latestMeteringDb = computeDecibels(buffer, toWrite)
-            }
-            if (bytesWritten.get() >= maxBytes) {
-              recording.set(false)
-              break
-            }
+            output.write(buffer, 0, read)
+            bytesWritten.addAndGet(read.toLong())
+            latestMeteringDb = computeDecibels(buffer, read)
           }
         }
       } catch (_: Throwable) {
@@ -271,7 +262,6 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     if (!file.exists()) throw IllegalArgumentException("Recording file does not exist")
     val bytes = file.readBytes()
     if (bytes.isEmpty()) throw IllegalStateException("Recording is empty")
-    if (bytes.size > MAX_PCM_BYTES) throw IllegalStateException("Recording exceeds five minutes")
     ArrayBuffer.copy(ByteBuffer.wrap(bytes))
   }
 
@@ -610,7 +600,6 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     private const val SAMPLE_RATE = 16_000
     private const val HAS_SPEECH_TIMEOUT_MS = 3_000L
     private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
-    private const val MAX_PCM_BYTES = BYTES_PER_SECOND * 301
     private val permissionSeq = AtomicInteger(0)
 
     override fun constructor() = HybridT3Voice()
