@@ -12816,7 +12816,6 @@
   "da213f610a6cea88": "Senden",
   "cca4308fd3271348": "Einem geteilten Thread beitreten",
   "5ff008032f77bf33": "Beitreten",
-  "bbdf85f06b8cc315": "Der Besitzer sieht deinen Namen und genehmigt jede Nachricht, bevor der Agent sie erhält.",
   "dc1543f009a27f50": "Der Besitzer genehmigt jede Nachricht",
   "adbd941b0bcc0657": ["Noch ", ["hours"], " Std."],
   "ef237bd6b17dbad7": ["Noch ", ["minutes"], " Min."],
@@ -23491,5 +23490,9 @@
   "020d18c320e5dd3f": "Nach unten",
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+  "9d2d5e02d7749148": "Stoppen",
+  "2bc7ed2bb8f3c803": "Der Besitzer sieht deinen Namen und entscheidet, ob du nur zusehen oder auch mitwirken kannst.",
+  "f33fe215ffde156c": "Du kannst diesen Thread ansehen. Der Besitzer hat dir das Senden von Nachrichten nicht erlaubt.",
+  "a1a69764bfe7768f": "Nachrichten gehen direkt an den Agenten"
 }

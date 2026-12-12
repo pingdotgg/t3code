@@ -13765,7 +13765,6 @@
   "da213f610a6cea88": "Wyślij",
   "cca4308fd3271348": "Dołącz do udostępnionego wątku",
   "5ff008032f77bf33": "Dołącz",
-  "bbdf85f06b8cc315": "Właściciel widzi Twoje imię i zatwierdza każdą wiadomość, zanim dotrze ona do agenta.",
   "dc1543f009a27f50": "Właściciel zatwierdza każdą wiadomość",
   "adbd941b0bcc0657": ["Pozostało ", ["hours"], " h"],
   "ef237bd6b17dbad7": ["Pozostało ", ["minutes"], " min"],
@@ -25067,5 +25066,9 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "9d2d5e02d7749148": "Zatrzymaj",
+  "2bc7ed2bb8f3c803": "Właściciel widzi twoje imię i decyduje, czy możesz tylko oglądać, czy też brać udział.",
+  "f33fe215ffde156c": "Możesz oglądać ten wątek. Właściciel nie pozwolił ci wysyłać wiadomości.",
+  "a1a69764bfe7768f": "Wiadomości trafiają prosto do agenta"
 }
