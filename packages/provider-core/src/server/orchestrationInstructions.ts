@@ -39,7 +39,7 @@ export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## T3 Code browser
 
-When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. On a website login, passkey, or 2FA page in an external browser tab, call \`preview_act(action:"handoff")\` immediately so their browser's Touch ID / password manager signs in and you resume automatically; never ask for site passwords in chat or \`request_secret\`. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Pass \`snapshot:true\` on \`preview_open\`/\`preview_navigate\`/\`preview_act\` to inspect in the same call, and batch multi-step flows into \`preview_act(actions:[...], snapshot:true, close:true)\` (including \`navigate\`, \`waitFor\`, \`evaluate\`) instead of separate calls per step. On a website login, passkey, or 2FA page in an external browser tab, call \`preview_act(action:"handoff")\` immediately so their browser's Touch ID / password manager signs in and you resume automatically; never ask for site passwords in chat or \`request_secret\`. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];

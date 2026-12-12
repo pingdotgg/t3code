@@ -2,7 +2,9 @@ import {
   BrowserNavigationTarget,
   OrchestratorMcpFailure,
   ToolActivityIcon,
+  PreviewAutomationActBatchResult,
   PreviewAutomationActInput,
+  PreviewAutomationCompactSnapshot,
   PreviewAutomationDialogInput,
   PreviewAutomationError,
   PreviewAutomationEvaluateInput,
@@ -83,12 +85,15 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      'Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`. When the user asks for their real browser or the task needs their logged-in sessions, pass `browserHostId` from `preview_status.externalHosts` (or `"builtin"` for the built-in preview). If multiple `externalHosts` are connected and this thread is unbound, ask the user which browser to start instead of guessing.',
+      'Open a preview tab in this thread and show it. Pass `snapshot=true` to return a compact accessibility tree in the same call. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`. When the user asks for their real browser or the task needs their logged-in sessions, pass `browserHostId` from `preview_status.externalHosts` (or `"builtin"` for the built-in preview). If multiple `externalHosts` are connected and this thread is unbound, ask the user which browser to start instead of guessing.',
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
-    success: PreviewAutomationStatus,
+    success: Schema.Struct({
+      ...PreviewAutomationStatus.fields,
+      snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+    }),
     failure: PreviewToolFailure,
     dependencies: [...dependencies, ServerSettings.ServerSettingsService],
   })
@@ -110,9 +115,12 @@ const PreviewDialogTool = browserTool(
 const PreviewNavigateTool = safeBrowserTool(
   Tool.make("preview_navigate", {
     description:
-      "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.",
+      "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Pass `snapshot=true` to return a compact accessibility tree in the same call.",
     parameters: PreviewAutomationNavigateInput,
-    success: PreviewAutomationStatus,
+    success: Schema.Struct({
+      ...PreviewAutomationStatus.fields,
+      snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+    }),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Navigate browser preview"),
@@ -185,12 +193,25 @@ const PreviewHandoffResult = Schema.Struct({
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right. handoff: in an external browser tab, focus the login/passkey/2FA field for autofill/Touch ID, pause for the user (with `reason`), and wait until sign-in completes or they click Hand back; once it returns with `resumed:true`, continue your task immediately without asking them to confirm in chat; never type passwords or 2FA codes.",
+      "Act on the chosen tab: either one `action` or a batched `actions` array (1-25 steps: click, type, hover, select, drag, upload, press, scroll, navigate, waitFor, evaluate, handoff; halts on first error). Pass `snapshot=true` to return the updated compact accessibility tree and `close=true` to close the tab when done. Target with `locator='aria-ref=<ref>'` from the latest snapshot; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right. handoff: in an external browser tab, focus the login/passkey/2FA field for autofill/Touch ID, pause for the user (with `reason`), and wait until sign-in completes or they click Hand back; once it returns with `resumed:true`, continue immediately; never type passwords or 2FA codes.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
-      Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
+      Schema.Struct({
+        ...PreviewAutomationActBatchResult.fields,
+        ...presentationFields,
+      }),
+      Schema.Struct({
+        ...PreviewAutomationSelectResult.fields,
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+        ...presentationFields,
+      }),
       PreviewHandoffResult,
-      PreviewActionResult,
+      Schema.Struct({
+        ...presentationFields,
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+      }),
     ]),
     failure: PreviewToolFailure,
     dependencies,

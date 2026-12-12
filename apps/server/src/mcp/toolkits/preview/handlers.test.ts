@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   MessageId,
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewTabId,
   ProviderInstanceId,
   RunId,
@@ -404,6 +405,216 @@ it.effect(
       expect(device2.map((r) => r.operation)).toEqual(["open", "scroll"]);
       expect(device2[0]?.autoAllowOrigins).toBe(false);
     }).pipe(withThreadRun(undefined, "approval-required")),
+);
+
+it.effect(
+  "preview_open snapshot=true and batched preview_act run sequentially, strip cursor noise, and close on success",
+  () =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const ops: string[] = [];
+      const events = yield* broker.connect({
+        clientId: "client-batch",
+        environmentId: scope.environmentId,
+        supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS],
+      });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        ops.push(event.request.operation);
+        const result =
+          event.request.operation === "snapshot"
+            ? {
+                url: "https://example.com/done",
+                title: "Done",
+                loading: false,
+                visibleText: "Duplicate visible text",
+                accessibilityTree: '- button "Submit" [ref=t3-1-e1] [cursor=pointer]',
+                consoleEntries: [
+                  { level: "log", text: "noisy info", timestamp: "t1" },
+                  { level: "error", text: "real error", timestamp: "t2" },
+                ],
+                networkEntries: [
+                  {
+                    url: "https://example.com/app.js",
+                    method: "GET",
+                    status: 200,
+                    failed: false,
+                    timestamp: "t1",
+                  },
+                  {
+                    url: "https://example.com/api",
+                    method: "POST",
+                    status: 500,
+                    failed: true,
+                    timestamp: "t2",
+                  },
+                ],
+                actionTimeline: [],
+                screenshot: { width: 1280, height: 800 },
+              }
+            : event.request.operation === "evaluate"
+              ? { total: 111 }
+              : {
+                  available: true,
+                  visible: true,
+                  tabId: PreviewTabId.make("tab-1"),
+                  url: "https://example.com/",
+                  title: "Example",
+                  loading: false,
+                };
+        return broker.respond({
+          clientId: "client-batch",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result,
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const toolkit = yield* previewToolkit;
+      const opened = yield* toolkit
+        .handle("preview_open", { url: "https://example.com", snapshot: true })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const openRes = opened.at(-1)?.result as {
+        snapshot?: {
+          accessibilityTree?: string;
+          visibleText?: string;
+          consoleErrors?: ReadonlyArray<{ text: string }>;
+          failedRequests?: ReadonlyArray<{ status: number | null }>;
+        };
+      };
+      expect(openRes.snapshot?.accessibilityTree).toBe('- button "Submit" [ref=t3-1-e1]');
+      expect(openRes.snapshot?.visibleText).toBeUndefined();
+      expect(openRes.snapshot?.consoleErrors).toHaveLength(1);
+      expect(openRes.snapshot?.failedRequests).toHaveLength(1);
+
+      const acted = yield* toolkit
+        .handle("preview_act", {
+          actions: [
+            { action: "type", locator: "aria-ref=t3-1-e1", text: "hello", clear: true },
+            { action: "click", locator: "aria-ref=t3-1-e1" },
+            { action: "waitFor", text: "Done" },
+            { action: "evaluate", expression: "({ total: 111 })" },
+          ],
+          snapshot: true,
+          close: true,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const actRes = acted.at(-1)?.result as {
+        ok: boolean;
+        completedCount: number;
+        results?: ReadonlyArray<{ action: string; value?: unknown }>;
+        snapshot?: { url: string };
+        closed?: boolean;
+      };
+      expect(actRes.ok).toBe(true);
+      expect(actRes.completedCount).toBe(4);
+      expect(actRes.results).toEqual([{ index: 3, action: "evaluate", value: { total: 111 } }]);
+      expect(actRes.snapshot?.url).toBe("https://example.com/done");
+      expect(actRes.closed).toBe(true);
+      expect(ops.filter((op) => op !== "status")).toEqual([
+        "open",
+        "snapshot",
+        "type",
+        "click",
+        "waitFor",
+        "evaluate",
+        "snapshot",
+        "close",
+      ]);
+    }).pipe(withPreviewScope),
+);
+
+it.effect(
+  "batched preview_act works on an external browser host and rewrites environment-port navigate steps when loopbackShared",
+  () =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const received: PreviewAutomationRequest[] = [];
+      const events = yield* broker.connect(
+        {
+          clientId: "ext-chrome-1",
+          environmentId: scope.environmentId,
+          supportedOperations: [...PREVIEW_AUTOMATION_SERVER_OPERATIONS],
+        },
+        {
+          ...externalHostOptions,
+          hostMeta: { ...externalHostOptions.hostMeta, loopbackShared: true },
+        },
+      );
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        received.push(event.request);
+        const result =
+          event.request.operation === "snapshot"
+            ? {
+                url: "http://localhost:4891/checkout",
+                title: "Checkout",
+                loading: false,
+                visibleText: "Checkout",
+                accessibilityTree: '- button "Place Order" [ref=ext-1] [cursor=pointer]',
+                consoleEntries: [],
+                networkEntries: [],
+                actionTimeline: [],
+                screenshot: { width: 1280, height: 800 },
+              }
+            : {
+                available: true,
+                visible: true,
+                tabId: PreviewTabId.make("ext:tab-1"),
+                url: "http://localhost:4891/checkout",
+                title: "Checkout",
+                loading: false,
+              };
+        return broker.respond({
+          clientId: "ext-chrome-1",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result,
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const toolkit = yield* previewToolkit;
+      yield* toolkit
+        .handle("preview_open", {
+          url: "http://localhost:4891/recipes",
+          browserHostId: "ext-chrome-1",
+          snapshot: true,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+      const acted = yield* toolkit
+        .handle("preview_act", {
+          actions: [
+            {
+              action: "navigate",
+              target: { kind: "environment-port", port: 4891, path: "/checkout" },
+            },
+            { action: "click", locator: "aria-ref=ext-1" },
+          ],
+          snapshot: true,
+          close: true,
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      const actRes = acted.at(-1)?.result as {
+        ok: boolean;
+        completedCount: number;
+        snapshot?: { accessibilityTree?: string };
+        closed?: boolean;
+      };
+      expect(actRes).toMatchObject({ ok: true, completedCount: 2, closed: true });
+      expect(actRes.snapshot?.accessibilityTree).toBe('- button "Place Order" [ref=ext-1]');
+      expect(actRes.closed).toBe(true);
+      const navReq = received.find((req) => req.operation === "navigate");
+      expect(navReq?.input).toMatchObject({ url: "http://localhost:4891/checkout" });
+    }).pipe(withThreadRun(undefined)),
 );
 
 describe("claimPreviewRecording", () => {

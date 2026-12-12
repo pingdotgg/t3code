@@ -200,6 +200,12 @@ export const PreviewAutomationOpenInput = Schema.Struct({
     description:
       "External browser host `clientId` from `preview_status.externalHosts` to open a dedicated agent tab there instead of the built-in preview.",
   }),
+  snapshot: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Return a compact accessibility snapshot (`url`, `title`, `accessibilityTree`, errors) with this call to avoid a separate `preview_snapshot`.",
+    }),
+  ),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -245,6 +251,11 @@ export const PreviewAutomationNavigateInput = Schema.Struct({
     description: "Default 'load'. 'none': return at once.",
   }),
   timeoutMs: OptionalTimeoutMs,
+  snapshot: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Return a compact accessibility snapshot with this call.",
+    }),
+  ),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -480,19 +491,74 @@ export const PreviewAutomationActInputs = {
 } as const;
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
-/** One flat shape for every page action. The server decodes it with the action's strict input. */
+export const PreviewAutomationBatchStepAction = Schema.Literals([
+  "click",
+  "type",
+  "hover",
+  "select",
+  "drag",
+  "upload",
+  "press",
+  "scroll",
+  "handoff",
+  "navigate",
+  "waitFor",
+  "evaluate",
+]);
+export type PreviewAutomationBatchStepAction = typeof PreviewAutomationBatchStepAction.Type;
+
+export const PreviewAutomationActBatchStep = Schema.Struct({
+  action: PreviewAutomationBatchStepAction,
+  locator: Schema.optional(Locator),
+  selector: Schema.optional(LegacySelector),
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
+  clickCount: Schema.optional(Schema.Int),
+  text: Schema.optional(Schema.String),
+  clear: Schema.optional(Schema.Boolean),
+  values: Schema.optional(Schema.Array(Schema.String)),
+  source: Schema.optional(Locator),
+  target: Schema.optional(Schema.Union([Locator, BrowserNavigationTarget])),
+  paths: Schema.optional(Schema.Array(Schema.String)),
+  key: Schema.optional(Schema.String),
+  modifiers: PreviewAutomationPressInput.fields.modifiers,
+  deltaX: Schema.optional(Schema.Finite),
+  deltaY: Schema.optional(Schema.Finite),
+  reason: Schema.optional(Schema.String),
+  url: Schema.optional(BoundedUrl),
+  readiness: Schema.optional(Schema.Literals(["load", "domContentLoaded", "none"])),
+  urlIncludes: Schema.optional(TrimmedNonEmptyString),
+  expression: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64_000))),
+  awaitPromise: Schema.optional(Schema.Boolean),
+  timeoutMs: Schema.optional(Schema.Int),
+});
+export type PreviewAutomationActBatchStep = typeof PreviewAutomationActBatchStep.Type;
+
+/** One flat shape for a single action or a multi-step batch on the chosen tab. */
 export const PreviewAutomationActInput = Schema.Struct({
-  action: Schema.Literals([
-    "click",
-    "type",
-    "hover",
-    "select",
-    "drag",
-    "upload",
-    "press",
-    "scroll",
-    "handoff",
-  ]),
+  action: Schema.optional(
+    Schema.Literals([
+      "click",
+      "type",
+      "hover",
+      "select",
+      "drag",
+      "upload",
+      "press",
+      "scroll",
+      "handoff",
+    ]),
+  ),
+  actions: Schema.optional(
+    Schema.Array(PreviewAutomationActBatchStep).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(25),
+    ),
+  ).annotate({
+    description:
+      "Run 1-25 sequential steps (click, type, hover, select, drag, upload, press, scroll, navigate, waitFor, evaluate, handoff) in one call; halts on first error.",
+  }),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
@@ -512,7 +578,26 @@ export const PreviewAutomationActInput = Schema.Struct({
   deltaY: Schema.optional(Schema.Finite),
   reason: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Int),
-});
+  snapshot: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Return a compact accessibility snapshot after the action(s) complete.",
+    }),
+  ),
+  close: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Close the tab after the action(s) succeed (and after snapshot, if requested).",
+    }),
+  ),
+}).check(
+  Schema.makeFilter((input) => {
+    const hasSingle = input.action !== undefined;
+    const hasBatch = input.actions !== undefined;
+    if (hasSingle === hasBatch) {
+      return "Provide either `action` (single step) or `actions` (batch), not both.";
+    }
+    return true;
+  }),
+);
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
 export const PreviewAutomationEvaluateInput = Schema.Struct({
@@ -610,6 +695,31 @@ export const PreviewAutomationSnapshotMetadata = Schema.Struct({
   screenshot: Schema.Struct({ width: Schema.Int, height: Schema.Int }),
 });
 export type PreviewAutomationSnapshotMetadata = typeof PreviewAutomationSnapshotMetadata.Type;
+
+export const PreviewAutomationCompactSnapshot = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+  loading: Schema.Boolean,
+  loadError: Schema.optional(PreviewAutomationLoadError),
+  accessibilityTree: Schema.optional(Schema.String),
+  visibleText: Schema.optional(Schema.String),
+  consoleErrors: Schema.optional(Schema.Array(PreviewAutomationConsoleEntry)),
+  failedRequests: Schema.optional(Schema.Array(PreviewAutomationNetworkEntry)),
+  truncated: Schema.optional(Schema.Boolean),
+});
+export type PreviewAutomationCompactSnapshot = typeof PreviewAutomationCompactSnapshot.Type;
+
+export const PreviewAutomationActBatchResult = Schema.Struct({
+  ok: Schema.Boolean,
+  completedCount: Schema.Int,
+  failedIndex: Schema.optional(Schema.Int),
+  failedAction: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+  results: Schema.optional(Schema.Array(Schema.Unknown)),
+  snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+  closed: Schema.optional(Schema.Boolean),
+});
+export type PreviewAutomationActBatchResult = typeof PreviewAutomationActBatchResult.Type;
 
 export const PreviewAutomationRecordingCheckpointStatus = Schema.Literals(["passed", "failed"]);
 export type PreviewAutomationRecordingCheckpointStatus =
