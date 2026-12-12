@@ -28,6 +28,8 @@ final class GitViewController: UITableViewController {
     private var savedCommit: (sha: String, stopped: Bool)?
     private var failedCommit: (target: JSON, draft: GitCommitDraft)?
     private var summary: [Row] = []
+    private var showAllFiles = false
+    private var fileRows = 0..<0
     private var pendingWorkingTree = false {
         didSet {
             guard oldValue != pendingWorkingTree, isViewLoaded else { return }
@@ -83,6 +85,7 @@ final class GitViewController: UITableViewController {
         taskFolder = .null
         local = .null
         remote = .null
+        showAllFiles = false
         statusError = nil
         result = nil
         success = nil
@@ -177,10 +180,6 @@ final class GitViewController: UITableViewController {
         }
     }
 
-    private var shortcutFiles: ArraySlice<JSON> {
-        (local["workingTree"]["files"].array ?? []).prefix(3)
-    }
-
     private var trackedFolders: [JSON] { project?.raw["trackedFolders"].array ?? [] }
 
     private func loadTaskFolder() {
@@ -252,6 +251,7 @@ final class GitViewController: UITableViewController {
 
     private func render() {
         summary = []
+        fileRows = 0..<0
         if let statusError {
             summary.append(
                 Row(
@@ -291,7 +291,6 @@ final class GitViewController: UITableViewController {
                     action: canRead ? { [weak self] in self?.openReview(.commit(localCommit), review) } : nil))
             }
             if let success { summary.append(success) }
-            if canRead { addWorkingTree() }
             var branchRow = Row(title: branch ?? String(localized: "Detached HEAD"),
                                 detail: detachedAt.map { String($0.prefix(8)) } ?? trackingStatus, symbol: "t3-git-branch")
             if canSwitch && activity == nil { branchRow.action = { [weak self] in self?.chooseBranch() } }
@@ -302,6 +301,7 @@ final class GitViewController: UITableViewController {
                         title: activity ?? String(localized: "Git actions"), detail: savedCommit == nil ? result : nil,
                         symbol: "ellipsis.circle", action: activity == nil ? { [weak self] in self?.showActions() } : nil))
             }
+            if canRead { addWorkingTree() }
             let request = remote["pr"]
             if let url = ReviewItem.webURL(request["url"]), let title = request["title"].string {
                 let item = reviewProjectID.flatMap { GitRepository.review(request, url: url, projectID: $0) }
@@ -410,18 +410,31 @@ final class GitViewController: UITableViewController {
         if hasStagedChanges, !singleStaged, files.count != 1 || !onlyStagedChanges {
             summary.append(review(.staged, staged, "checkmark.square"))
         }
-        // Status lacks rename metadata. Resolve the exact path in the fresh preview before opening it.
-        for file in shortcutFiles {
-            guard let path = file["path"].string else { continue }
-            let opensStaged = file["indexOnly"] == true || file["staging"] == "staged"
-            let heading = opensStaged ? staged : title
-            let label = file["staging"] == "mixed" ? String(localized: "Staged and unstaged")
-                : opensStaged || files.count == 1 ? heading : nil
-            let detail = [label, counts(file)].compactMap { $0 }.joined(separator: "   ")
-            let symbol = path.hasSuffix("/") ? "t3-folder" : "t3-file"
-            summary.append(Row(title: path, detail: detail.isEmpty ? nil : detail, symbol: symbol, style: .path,
-                               action: { [weak self] in self?.openReview(opensStaged ? .staged : .workingTree, heading, path: path) }))
+        var count = files.count
+        if count > 4 {
+            let label = showAllFiles ? String(localized: "Show less") : String(localized: "Show all") + " (\(count.formatted()))"
+            summary.append(Row(title: label, symbol: showAllFiles ? "chevron.up" : "chevron.down", style: .toggle) { [weak self] in
+                self?.showAllFiles.toggle()
+                self?.render()
+            })
+            if !showAllFiles { count = 3 }
         }
+        // Only visible paths need a row and a navigation action.
+        fileRows = summary.count..<(summary.count + count)
+    }
+
+    private func fileRow(_ index: Int) -> Row {
+        let file = local["workingTree"]["files"][index]
+        guard let path = file["path"].string else { return Row(title: String(localized: "Unavailable"), symbol: "t3-file") }
+        let opensStaged = file["indexOnly"] == true || file["staging"] == "staged"
+        let heading = opensStaged ? String(localized: "Staged changes") : String(localized: "Uncommitted")
+        let label = file["staging"] == "mixed" ? String(localized: "Staged and unstaged")
+            : opensStaged || fileRows.count == 1 ? heading : nil
+        let detail = [label, counts(file)].compactMap { $0 }.joined(separator: "   ")
+        let symbol = path.hasSuffix("/") ? "t3-folder" : "t3-file"
+        // Status lacks rename metadata. Resolve the exact path in the fresh preview before opening it.
+        return Row(title: visibleApprovalText(path), detail: detail.isEmpty ? nil : detail, symbol: symbol, style: .path,
+                   action: { [weak self] in self?.openReview(opensStaged ? .staged : .workingTree, heading, path: path) })
     }
 
     private func counts(_ value: JSON) -> String? {
@@ -589,11 +602,14 @@ final class GitViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? summary.count : visibleTurns.count + 1 + (changedTurns.count < turns.count ? 1 : 0)
+        section == 0 ? summary.count + fileRows.count : visibleTurns.count + 1 + (changedTurns.count < turns.count ? 1 : 0)
     }
 
     private func row(at indexPath: IndexPath) -> Row {
-        guard indexPath.section > 0, let threadID else { return summary[indexPath.row] }
+        guard indexPath.section > 0, let threadID else {
+            if fileRows.contains(indexPath.row) { return fileRow(indexPath.row - fileRows.lowerBound) }
+            return summary[indexPath.row < fileRows.lowerBound ? indexPath.row : indexPath.row - fileRows.count]
+        }
         if indexPath.row == 0 { return checkpoint(threadID, turns[0].ordinal, full: true) }
         if indexPath.row > visibleTurns.count {
             return Row(title: showAllTurns ? String(localized: "Show less") : String(localized: "Show all"),

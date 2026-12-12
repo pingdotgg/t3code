@@ -437,7 +437,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         createBranch.addAction(UIAction { [weak self] _ in self?.updateNextButton() }, for: .valueChanged)
         updateNextButton()
         tableView.backgroundColor = .appBackground
-        tableView.keyboardDismissMode = .interactive
+        tableView.keyboardDismissMode = .onDrag
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "file")
         message.accessibilityLabel = String(localized: "Commit message")
         message.delegate = self
