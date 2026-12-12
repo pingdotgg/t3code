@@ -1,7 +1,8 @@
 // These guards run on the raw Node HTTP server before Effect handles requests.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
+import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
   server: T,
@@ -25,7 +26,6 @@ export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
 // into a closed connection, and a slow client reconnects in the middle of a connect.
 const HTTP_KEEP_ALIVE_TIMEOUT_MS = 95_000;
 
-/** Install before `rejectRequestsUntilServing`, whose handoff starts at the next request listener. */
 export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_TIMEOUT_MS;
   // `close` drops only the connections idle at that moment. One that finishes
@@ -46,14 +46,75 @@ export function keepIdleConnections<T extends NodeHttp.Server>(server: T): T {
   return server;
 }
 
+const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
+const longUploadSockets = new WeakSet<object>();
+
+/**
+ * Node ends a request whose body is not complete within `requestTimeout`, which a large upload
+ * on a slow link exceeds. Node reports that as a `clientError` and closes the socket only when
+ * nothing takes the event, so taking it for a socket `allowLongUpload` marked keeps that upload
+ * open and leaves the limit on every other request.
+ */
+export function exemptLongUploadsFromRequestTimeout<T extends NodeHttp.Server>(server: T): T {
+  const emit = server.emit.bind(server);
+  server.emit = (event: string, ...args: unknown[]) => {
+    const [error, socket] = args;
+    return event === "clientError" &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_HTTP_REQUEST_TIMEOUT" &&
+      typeof socket === "object" &&
+      socket !== null &&
+      longUploadSockets.has(socket)
+      ? true
+      : emit(event, ...args);
+  };
+  return server;
+}
+
+/** Call once an upload is accepted. A socket that goes quiet is closed instead. */
+export function allowLongUpload(request: {
+  readonly socket: NodeStream.Duplex;
+  setTimeout(msecs: number): unknown;
+  once(event: "close", listener: () => void): unknown;
+}): void {
+  const { socket } = request;
+  longUploadSockets.add(socket);
+  request.setTimeout(UPLOAD_STALL_TIMEOUT_MS);
+  // A kept-alive socket carries other requests next, which keep the usual limit.
+  request.once("close", () => longUploadSockets.delete(socket));
+}
+
 /**
  * NodeHttpServer listens before serve() attaches its handlers, so requests in
- * between would hang. Install this after the write-error guards so only the
- * serving handlers trigger the handoff.
+ * between would hang. Its own pre-listen fallback stays silent while any other
+ * request listener exists, so only a listener added after listening takes over.
  */
-export function rejectRequestsUntilServing<T extends NodeHttp.Server>(server: T): T {
-  const rejectRequest = (_request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
-    response.writeHead(503, { "retry-after": "1", connection: "close" }).end();
+export function rejectRequestsUntilServing<T extends NodeHttp.Server>(
+  server: T,
+  migrationProgress: () => DatabaseMigrationProgress | null = () => null,
+): T {
+  const rejectRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
+    const migration = migrationProgress();
+    const html = request.headers.accept?.includes("text/html") === true;
+    const status: ServerStartupStatus = { status: "starting", migration };
+    const message = migration
+      ? `Upgrading database (${migration.current} of ${migration.total})`
+      : "Starting T3 Code…";
+    const body = html
+      ? `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="1"><title>Starting T3 Code</title><style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;font:16px system-ui}h1{font-size:20px}p{opacity:.7}</style></head><body><h1>${message}</h1><p>The app will open when startup finishes.</p></body></html>`
+      : JSON.stringify(status);
+    response
+      .writeHead(503, {
+        "retry-after": "1",
+        connection: "close",
+        "cache-control": "no-store",
+        "content-type": html ? "text/html; charset=utf-8" : "application/json; charset=utf-8",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        "x-content-type-options": "nosniff",
+      })
+      .end(body);
   };
   const rejectUpgrade = (_request: NodeHttp.IncomingMessage, socket: NodeStream.Duplex) => {
     socket.end(
@@ -64,6 +125,7 @@ export function rejectRequestsUntilServing<T extends NodeHttp.Server>(server: T)
   server.on("upgrade", rejectUpgrade);
   // Node emits newListener before adding the handler, making the handoff synchronous.
   server.on("newListener", function onNewListener(event) {
+    if (!server.listening) return;
     if (event === "request") server.off("request", rejectRequest);
     if (event === "upgrade") server.off("upgrade", rejectUpgrade);
     if (

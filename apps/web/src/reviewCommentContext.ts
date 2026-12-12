@@ -1,6 +1,12 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import {
+  type DiffExcerptLine,
+  diffChangeMarker,
+  findDiffExcerpt,
+  formatDiffExcerpt,
+} from "@t3tools/shared/diffExcerpt";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 
@@ -42,13 +48,6 @@ export interface ReviewCommentContext {
   readonly pullRequest?: PullRequestContextMetadata | undefined;
 }
 
-interface DiffReviewLine {
-  readonly change: "context" | "add" | "delete";
-  readonly oldLineNumber: number | null;
-  readonly newLineNumber: number | null;
-  readonly content: string;
-}
-
 export function formatReviewCommentFence(language: string, contents: string): string {
   const longestBacktickRun = Math.max(
     0,
@@ -68,14 +67,17 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  const selectedLines = input.contents.split("\n").slice(startLine - 1, endLine);
+  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
+  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
   return {
     id: input.id,
     sectionId: `file:${input.filePath}`,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     sectionTitle: "File comment",
     filePath: input.filePath,
     startIndex: startLine - 1,
     endIndex: endLine - 1,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
     text: input.text.trim(),
     diff: selectedLines.join("\n"),
@@ -104,12 +106,12 @@ function buildDiffReviewLines(
   fileDiff: FileDiffMetadata,
   includeExpandedContext: boolean,
   slice?: { readonly startIndex: number; readonly endIndex: number },
-): ReadonlyArray<DiffReviewLine> {
-  const rows: DiffReviewLine[] = [];
+): ReadonlyArray<DiffExcerptLine> {
+  const rows: DiffExcerptLine[] = [];
   let rowIndex = 0;
   let oldContextStart = 1;
   let newContextStart = 1;
-  const pushRow = (row: DiffReviewLine) => {
+  const pushRow = (row: DiffExcerptLine) => {
     if (!slice || (rowIndex >= slice.startIndex && rowIndex <= slice.endIndex)) {
       rows.push(row);
     }
@@ -124,6 +126,8 @@ function buildDiffReviewLines(
         change: "context",
         oldLineNumber: oldStart + offset,
         newLineNumber: newStart + offset,
+        oldPosition: oldStart + offset,
+        newPosition: newStart + offset,
         content: stripTrailingNewline(fileDiff.additionLines[newStart + offset - 1] ?? ""),
       });
     }
@@ -138,8 +142,9 @@ function buildDiffReviewLines(
       pushContextGap(oldContextStart, newContextStart, contextLines);
     }
 
-    let oldLineNumber = hunk.deletionStart;
-    let newLineNumber = hunk.additionStart;
+    // A side with no lines names the line before the hunk.
+    let oldLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let newLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
     let deletionLineIndex = hunk.deletionLineIndex;
     let additionLineIndex = hunk.additionLineIndex;
 
@@ -150,6 +155,8 @@ function buildDiffReviewLines(
             change: "context",
             oldLineNumber,
             newLineNumber,
+            oldPosition: oldLineNumber,
+            newPosition: newLineNumber,
             content: stripTrailingNewline(
               fileDiff.additionLines[additionLineIndex] ??
                 fileDiff.deletionLines[deletionLineIndex] ??
@@ -169,6 +176,8 @@ function buildDiffReviewLines(
           change: "delete",
           oldLineNumber,
           newLineNumber: null,
+          oldPosition: oldLineNumber,
+          newPosition: newLineNumber,
           content: stripTrailingNewline(fileDiff.deletionLines[deletionLineIndex] ?? ""),
         });
         oldLineNumber += 1;
@@ -180,6 +189,8 @@ function buildDiffReviewLines(
           change: "add",
           oldLineNumber: null,
           newLineNumber,
+          oldPosition: oldLineNumber,
+          newPosition: newLineNumber,
           content: stripTrailingNewline(fileDiff.additionLines[additionLineIndex] ?? ""),
         });
         newLineNumber += 1;
@@ -205,7 +216,7 @@ function buildDiffReviewLines(
 }
 
 function getDiffReviewSelectionPoint(
-  line: DiffReviewLine,
+  line: DiffExcerptLine,
 ): { lineNumber: number; side: SelectionSide } | null {
   if (line.change === "delete" && line.oldLineNumber !== null) {
     return { lineNumber: line.oldLineNumber, side: "deletions" };
@@ -223,6 +234,9 @@ export function restoreDiffReviewCommentRange(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
+  // A refresh can move the quoted lines; follow them before trusting the stored line numbers.
+  const moved = relocateDiffReviewComment(fileDiff, comment)?.selection;
+  if (moved) return moved;
   if (comment.selection) return comment.selection;
 
   const includeExpandedContext = !fileDiff.isPartial;
@@ -415,34 +429,17 @@ export function resolveDiffReviewAnchor(
     : { position: last };
 }
 
-function getDiffRange(
-  lines: ReadonlyArray<DiffReviewLine>,
-  key: "oldLineNumber" | "newLineNumber",
-): { start: number; count: number } {
-  const numberedLines = lines.filter((line) => line[key] !== null);
-  return {
-    start: numberedLines[0]?.[key] ?? 0,
-    count: numberedLines.length,
-  };
-}
-
-function getDiffChangeMarker(change: DiffReviewLine["change"]): string {
-  if (change === "add") return "+";
-  if (change === "delete") return "-";
-  return " ";
-}
-
-function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffReviewLine>): string {
+function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): string {
   const firstLine = lines[0];
   const lastLine = lines.at(-1);
   if (!firstLine || !lastLine) return "line";
   const firstNumber = firstLine.newLineNumber ?? firstLine.oldLineNumber;
   const lastNumber = lastLine.newLineNumber ?? lastLine.oldLineNumber;
-  if (firstNumber === null || lastNumber === null) {
+  if (firstNumber === null || lastNumber === null || firstNumber > lastNumber) {
     return lines.length === 1 ? "line" : `${lines.length} lines`;
   }
 
-  const firstMarker = getDiffChangeMarker(firstLine.change).trim();
+  const firstMarker = diffChangeMarker(firstLine.change).trim();
   const marker =
     firstMarker.length > 0 && lines.every((line) => line.change === firstLine.change)
       ? firstMarker
@@ -450,6 +447,10 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffReviewLine>): strin
   return firstNumber === lastNumber
     ? `${marker}${firstNumber}`
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
+}
+
+export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange): string {
+  return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
 
 export function buildDiffReviewComment(input: {
@@ -478,13 +479,16 @@ export function buildDiffReviewComment(input: {
 
   const normalizedStartIndex = Math.min(startIndex, endIndex);
   const normalizedEndIndex = Math.max(startIndex, endIndex);
+  const startSide = input.range.side ?? "additions";
+  const endSide = input.range.endSide ?? startSide;
+  const selection =
+    startIndex > endIndex
+      ? { start: input.range.end, side: endSide, end: input.range.start, endSide: startSide }
+      : { start: input.range.start, side: startSide, end: input.range.end, endSide };
   const selectedLines = buildDiffReviewLines(input.fileDiff, includeExpandedContext, {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
-  const oldRange = getDiffRange(selectedLines, "oldLineNumber");
-  const newRange = getDiffRange(selectedLines, "newLineNumber");
-
   return {
     id: input.id,
     sectionId: input.sectionId,
@@ -494,22 +498,43 @@ export function buildDiffReviewComment(input: {
     endIndex: normalizedEndIndex,
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
-    diff: [
-      `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-      ...selectedLines.map((line) => `${getDiffChangeMarker(line.change)}${line.content}`),
-    ].join("\n"),
+    diff: formatDiffExcerpt(selectedLines),
     fenceLanguage: "diff",
-    selection: {
-      start: input.range.start,
-      side: input.range.side ?? "additions",
-      end: input.range.end,
-      endSide: input.range.endSide ?? input.range.side ?? "additions",
-    },
+    selection,
   };
 }
 
+/** Moves a diff comment to the rows it quotes in a refreshed diff, or null when they are gone. */
+export function relocateDiffReviewComment(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): ReviewCommentContext | null {
+  const quoted = (diff: string) => diff.replace(/^@@.*(\n|$)/gm, "");
+  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
+  const inPlace = comment.selection
+    ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
+    : null;
+  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
+  const found = findDiffExcerpt(rows, comment.diff, comment.startIndex);
+  if (!found) return null;
+  const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
+  const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
+  if (!start || !end) return null;
+  return buildDiffReviewComment({
+    id: comment.id,
+    sectionId: comment.sectionId,
+    sectionTitle: comment.sectionTitle,
+    filePath: comment.filePath,
+    text: comment.text,
+    fileDiff,
+    range: { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side },
+  });
+}
+
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
     return "";
   }
   if (comment.diff.trim().length === 0) {

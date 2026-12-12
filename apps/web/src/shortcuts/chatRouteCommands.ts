@@ -1,13 +1,19 @@
 import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
+import { msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
-import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
+import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
+import {
+  resolveScopedNewThreadProjectRef,
+  shouldCreateNewThreadInCurrentProject,
+} from "../components/Sidebar.logic";
 import {
   createNewThreadHandler,
   readLastUsedProjectKey,
@@ -16,10 +22,16 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import {
+  pickableProjectGroups,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
+import {
+  buildSidebarProjectSnapshots,
+  resolveSidebarProjectScopeKeys,
+} from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
@@ -55,6 +67,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     const target = readRouteTarget();
     return target?.kind === "server" ? target.threadRef : null;
   };
+  const readRouteEnvironmentId = () => {
+    const target = readRouteTarget();
+    if (!target) return null;
+    return target.kind === "server"
+      ? target.threadRef.environmentId
+      : (useComposerDraftStore.getState().getDraftSession(target.draftId)?.environmentId ?? null);
+  };
   const readPreviewOpen = () => {
     const threadRef = readRouteThreadRef();
     // Store-only on purpose: the URL-aware arbitration lives in ChatView's
@@ -81,6 +100,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
+        selectProjectGroupingSettings(getClientSettings()),
       ),
       handleNewThread,
     };
@@ -113,9 +133,10 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   const previewCommand =
     (action: PreviewAction): CommandHandler =>
     (event) => {
+      if (!isBrowserSurfaceFocused()) return false;
       claim(event);
-      const threadRef = readRouteThreadRef();
-      if (threadRef && canOperatePreview(threadRef.environmentId)) dispatchPreviewAction(action);
+      const environmentId = readRouteEnvironmentId();
+      if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
   return registerCommands(
@@ -132,6 +153,26 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       "chat.new": (event) => {
         const groups = readProjectGroups();
+        const settings = getClientSettings();
+        const scopeKeys = resolveSidebarProjectScopeKeys({
+          groups,
+          keys: useUiStateStore.getState().sidebarProjectScopeKeys,
+          settings: selectProjectGroupingSettings(settings),
+        });
+        const { activeThread, activeDraftThread } = readThreadContext();
+        const scopedProjectRef = resolveScopedNewThreadProjectRef({
+          shiftKey: false,
+          // The folder sidebar's header button always opens the picker.
+          scopedProjectGroups: settings.boringSidebarEnabled
+            ? []
+            : pickableProjectGroups(groups).filter((group) => scopeKeys.includes(group.projectKey)),
+          viewed: activeThread ?? activeDraftThread,
+        });
+        if (scopedProjectRef) {
+          claim(event);
+          void handleNewThread(scopedProjectRef);
+          return;
+        }
         if (
           !shouldCreateNewThreadInCurrentProject(
             false,
@@ -155,8 +196,8 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
           toastManager.add(
             stackedThreadToast({
               type: "info",
-              title: "Preview is desktop-only",
-              description: "Open T3 Code in the desktop app to use the in-app preview.",
+              title: m(msg("Preview is desktop-only")),
+              description: m(msg("Open T3 Code in the desktop app to use the in-app preview.")),
             }),
           );
           return;
@@ -168,7 +209,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "preview.zoomIn": previewCommand("zoom-in"),
       "preview.zoomOut": previewCommand("zoom-out"),
       "preview.resetZoom": previewCommand("reset-zoom"),
-      "preview.find": previewCommand("find"),
+      "preview.find": (event) => {
+        if (!isPanelFindAvailable()) return false;
+        const environmentId = readRouteEnvironmentId();
+        if (!environmentId || !canOperatePreview(environmentId)) return false;
+        claim(event);
+        dispatchPreviewAction("find");
+      },
     },
     {
       when: () =>
@@ -184,7 +231,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
                 threadRef,
               ).terminalOpen
             : false,
+          rightPanelOpen: isRightPanelOpen(threadRef),
           previewOpen: readPreviewOpen(),
+          draftThreadRoute: readRouteTarget()?.kind === "draft",
         };
       },
       onKeyDown: (event) => {

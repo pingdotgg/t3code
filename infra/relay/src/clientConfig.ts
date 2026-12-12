@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - one sha256 over two strings; Effect.Crypto is async and the digest feeds a synchronous Output.map.
+// oxlint-disable effecttsgo/node-builtin-import -- one sha256 over two strings; Effect.Crypto is async and the digest feeds a synchronous Output.map.
 import * as NodeCrypto from "node:crypto";
 
 import * as Alchemy from "alchemy";
@@ -73,8 +73,12 @@ export function reconcileEnvFile(
     const rawValue = match[2] ?? "";
     const quote = /^(['"`])/u.exec(rawValue)?.[1];
     if (quote !== undefined && !closesQuote(rawValue, quote)) {
-      const closing = lines.findIndex((candidate, at) => at > index && candidate.includes(quote));
-      if (closing !== -1) index = closing;
+      for (let closing = index + 1; closing < lines.length; closing += 1) {
+        if (lines[closing]!.includes(quote)) {
+          index = closing;
+          break;
+        }
+      }
     }
     const value = pending.get(name);
     if (value !== undefined) {

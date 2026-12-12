@@ -1,3 +1,4 @@
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -21,6 +22,11 @@ import {
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
 
+// Only for runners that decode JSON from plain text: with an enforced schema, also asking for
+// a JSON object makes some models put a JSON string inside the "transcription" field.
+const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
+  'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
+
 export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
@@ -30,8 +36,16 @@ export interface Request<S extends Schema.Top> {
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
+  readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
-  readonly investigate?: { readonly timeoutMs: number } | undefined;
+  readonly investigate?:
+    | {
+        readonly timeoutMs: number;
+        /** cwd holds the content under review; paths the user configured resolve here instead. */
+        readonly projectCwd: string;
+      }
+    | undefined;
 }
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
@@ -52,6 +66,26 @@ export const withoutInvestigation =
     request.investigate
       ? Effect.fail(investigationUnsupported(request.operation, provider))
       : run(request);
+
+export const timeoutResponse =
+  (request: Pick<Request<Schema.Top>, "operation" | "responseTimeout">) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | TextGenerationError, R> => {
+    const duration = request.responseTimeout;
+    return duration === undefined
+      ? effect
+      : effect.pipe(
+          Effect.timeoutOrElse({
+            duration,
+            orElse: () =>
+              Effect.fail(
+                new TextGenerationError({
+                  operation: request.operation,
+                  detail: `Timed out after ${duration}.`,
+                }),
+              ),
+          }),
+        );
+  };
 
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S>, "operation" | "outputSchema">,
@@ -84,7 +118,19 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
-export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
+export function fromRunner(
+  name: string,
+  runner: Runner,
+  options?: {
+    readonly timesResponse?: boolean;
+    /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
+    readonly enforcesOutputSchema?: boolean;
+  },
+): ProviderTextGeneration {
+  const run: Runner = options?.timesResponse
+    ? runner
+    : (request) => runner(request).pipe(timeoutResponse(request));
+
   const generateCommitMessage: ProviderTextGeneration["generateCommitMessage"] = Effect.fn(
     `${name}.generateCommitMessage`,
   )(function* (input) {
@@ -125,6 +171,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
         policy: input.policy,
         changeRequestTemplate: input.changeRequestTemplate,
         threadContext: input.threadContext,
+        producedBy: input.producedBy,
       }),
     });
     return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
@@ -138,6 +185,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       cwd: input.cwd,
       modelSelection: input.modelSelection,
       attachments: input.attachments,
+      responseTimeout: input.responseTimeout,
       ...buildBranchNamePrompt({
         message: input.message,
         attachments: input.attachments,
@@ -176,7 +224,9 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       return yield* run({
         operation: "generateTranscriptionPostProcessing",
         cwd: input.cwd,
-        prompt: input.prompt,
+        prompt: options?.enforcesOutputSchema
+          ? input.prompt
+          : `${input.prompt}\n\n${TRANSCRIPTION_JSON_REPLY_INSTRUCTION}`,
         outputSchema: TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
       });
@@ -189,7 +239,7 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       operation: "generateReviewGuide",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
-      investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS },
+      investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS, projectCwd: input.projectCwd },
       ...buildReviewGuidePrompt(input),
     });
   });

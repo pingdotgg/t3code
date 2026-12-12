@@ -139,7 +139,7 @@ const readClaudeCancelledSubagentResumeTranscript = Effect.fn(
               ...frame.message.message,
               content: [
                 "Note: the T3 server restarted, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
-                "- subagent: Audit src/math.ts (id a44c0ed810da9e4f3)",
+                "- subagent: Audit src/math.ts (id a44c0ed810da9e4f3; resume it with SendMessage to 'a44c0ed810da9e4f3')",
                 "",
                 "User message:",
                 frame.message.message.content,
@@ -362,7 +362,9 @@ describe("orchestrator replay recovery", () => {
       }).pipe(
         provideDeterministicTestRuntime,
         Effect.provide(
-          Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
         ),
       ),
   );
@@ -378,7 +380,9 @@ describe("orchestrator replay recovery", () => {
       }).pipe(
         provideDeterministicTestRuntime,
         Effect.provide(
-          Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
         ),
       ),
   );
@@ -488,7 +492,9 @@ describe("orchestrator replay recovery", () => {
     }).pipe(
       provideDeterministicTestRuntime,
       Effect.provide(
-        Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
       ),
     ),
   );
@@ -609,7 +615,9 @@ describe("orchestrator replay recovery", () => {
     }).pipe(
       provideDeterministicTestRuntime,
       Effect.provide(
-        Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
       ),
     ),
   );

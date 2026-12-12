@@ -19,6 +19,11 @@ function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
 }
 
+/** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
+export function providerSkillSearchText(value: string | undefined): string {
+  return value?.toLowerCase().normalize("NFC") ?? "";
+}
+
 export function dedupeProviderSkillsByName(
   skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSkill[] {
@@ -52,11 +57,14 @@ export function getProviderSkillsForSlashMenu(
     : [];
 }
 
+/** Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are. */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
-  visibleSkills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSlashCommand[] {
-  const skillNames = new Set(visibleSkills.map((skill) => skill.name.trim().toLowerCase()));
+  const skillNames = new Set(
+    skills.filter(isProviderSkillUserInvocable).map((skill) => skill.name.trim().toLowerCase()),
+  );
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
 }
 
@@ -98,7 +106,7 @@ function resolveProviderWorkspaceSnapshot(
   return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
 }
 
-export function hasCompleteProviderWorkspaceSnapshot(
+function hasCompleteProviderWorkspaceSnapshot(
   provider: ServerProvider | null | undefined,
   cwd: string | null | undefined,
 ): boolean {
@@ -117,6 +125,13 @@ function hasCurrentProviderWorkspaceSnapshot(
     !isProviderWorkspaceSnapshotPending(snapshot) &&
     isProviderWorkspaceSnapshotCurrent(snapshot, nowMs),
   );
+}
+
+// The agent reloads skills on these, but the composer's per-cwd skill list is cached separately.
+const SKILL_RELOAD_COMMANDS = new Set(["/reload-skills", "/reload-plugins"]);
+
+export function isSkillReloadCommand(prompt: string): boolean {
+  return SKILL_RELOAD_COMMANDS.has(prompt.trim().toLowerCase());
 }
 
 export function resolveProviderSkillsForCwd(
@@ -235,6 +250,7 @@ function failProviderWorkspaceSnapshotRefresh(
   state: ProviderWorkspaceSnapshotRefreshState,
   requestedAt: number,
   now: number,
+  cooldownMs = WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS,
 ): ProviderWorkspaceSnapshotRefreshState {
   // A newer request, or a snapshot loss, already superseded this one.
   if (state.requestedAt !== requestedAt) return state;
@@ -243,7 +259,7 @@ function failProviderWorkspaceSnapshotRefresh(
   return {
     ...state,
     requestedAt: null,
-    retryNotBefore: now + WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS,
+    retryNotBefore: cooldownMs === 0 ? null : now + cooldownMs,
     failedAttempts,
   };
 }
@@ -318,7 +334,7 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
         get(statusAtom);
         // `once`: unrelated provider updates must not trigger a check.
         const provider = findProvider(get.once(input.providers(environmentId)));
-        // @effect-diagnostics-next-line globalDate:off
+        // oxlint-disable-next-line effecttsgo/global-date -- atom read functions are synchronous, so the refresh plan reads the wall clock directly
         const now = Date.now();
         const previous = get.self<ProviderWorkspaceSnapshotRefreshState>();
         const plan = planProviderWorkspaceSnapshotRefresh(
@@ -335,14 +351,15 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
         // Outlives this build on purpose: a rebuild must not drop the retry.
         // Once nothing subscribes, the retry state dies with the node; writing
         // would recreate and rebuild it, which scans again with no subscriber.
-        const retryLater = () => {
+        const retry = (cooldownMs?: number) => {
           const node = registry.getNodes().get(refreshAtom);
           if (node === undefined || node.canBeRemoved) return;
           registry.set(refreshAtom, (state) =>
-            // @effect-diagnostics-next-line globalDate:off
-            failProviderWorkspaceSnapshotRefresh(state, now, Date.now()),
+            // oxlint-disable-next-line effecttsgo/global-date -- the retry callback runs outside Effect and stamps when the failure happened
+            failProviderWorkspaceSnapshotRefresh(state, now, Date.now(), cooldownMs),
           );
         };
+        const retryLater = () => retry();
         void runAtomCommand(
           registry,
           input.refreshProviders,
@@ -354,14 +371,18 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
           const snapshot =
             refreshedProvider && resolveProviderWorkspaceSnapshot(refreshedProvider, cwd);
           // A new server timestamp proves progress even when the client clock is ahead.
-          // @effect-diagnostics-next-line globalDate:off
+          // oxlint-disable-next-line effecttsgo/global-date
           const completedAt = Date.now();
           const refreshed =
             hasCompleteProviderWorkspaceSnapshot(refreshedProvider, cwd) &&
             (hasCurrentProviderWorkspaceSnapshot(refreshedProvider, cwd, completedAt) ||
               snapshot?.checkedAt !==
                 (provider && resolveProviderWorkspaceSnapshot(provider, cwd))?.checkedAt);
-          if (!refreshed) retryLater();
+          if (!refreshed) return retryLater();
+          // A reply is dropped when the provider changed while it was in flight, such as a
+          // SessionStart rescan; ask again at once for the snapshot that change produced.
+          const held = findProvider(registry.get(input.providers(environmentId)));
+          if (!hasCompleteProviderWorkspaceSnapshot(held, cwd)) retry(0);
         }, retryLater);
         return plan.state;
       },

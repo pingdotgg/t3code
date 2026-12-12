@@ -7,18 +7,16 @@ import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
+import * as ServerConfig from "../config.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { readServerSettingsFileFailure } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
-const formatBytes = (bytes: number) =>
-  bytes >= 1024 ** 3
-    ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-    : bytes >= 1024 ** 2
-      ? `${(bytes / 1024 ** 2).toFixed(1)} MiB`
-      : `${Math.ceil(bytes / 1024)} KiB`;
+const formatBytes = DatabaseMaintenance.formatDatabaseBytes;
 
 const formatElapsed = (nanos: bigint) => {
   const seconds = Number(nanos / 1_000_000_000n);
@@ -58,6 +56,15 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
   );
 });
 
+// The server only logs this and runs on defaults, which hides every custom provider.
+const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
+  const failure = yield* readServerSettingsFileFailure;
+  if (Option.isNone(failure)) return;
+  yield* Console.log(
+    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
+  );
+});
+
 export const runDoctor = Effect.fn("runDoctor")(function* (
   paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
   options: { readonly fix: boolean; readonly dryRun: boolean; readonly interactive?: boolean },
@@ -68,10 +75,20 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
   yield* Console.log(
     `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
   );
+  const legacyRecords = status.legacyOnlyRecords;
   if (status.legacyDatabaseBytes !== null) {
     yield* Console.log(
       `Database from before 0.1.0: ${formatBytes(status.legacyDatabaseBytes)}, kept for rolling back.`,
     );
+    if (legacyRecords === null) {
+      yield* Console.log(
+        "  Could not check for missing projects or threads. Keep the old database.",
+      );
+    } else if (legacyRecords.projects > 0 || legacyRecords.threads > 0) {
+      yield* Console.log(
+        `  The current database is missing legacy records. Projects missing: ${legacyRecords.projects}. Threads missing: ${legacyRecords.threads}. Keep the old database for recovery.`,
+      );
+    }
   }
   const repairs = [
     ...(status.incrementalVacuumEnabled && status.reclaimableBytes === 0
@@ -90,13 +107,16 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
               status.reclaimableBytes >= DATABASE_COMPACTION_RECOMMENDED_BYTES,
           },
         ]),
-    ...(status.legacyDatabaseBytes === null
+    ...(status.legacyDatabaseBytes === null ||
+    legacyRecords === null ||
+    legacyRecords.projects > 0 ||
+    legacyRecords.threads > 0
       ? []
       : [
           {
             id: "legacy" as const,
             title: "Delete the database from before 0.1.0",
-            description: `Frees ${formatBytes(status.legacyDatabaseBytes)}. Your threads and settings are already in the current database.\n  Warning: after this, a T3 Code version before 0.1.0 starts with no threads or settings, so you can no longer roll back.`,
+            description: `Frees ${formatBytes(status.legacyDatabaseBytes)}.\n  Warning: after this, a T3 Code version before 0.1.0 starts with no threads or settings, so you can no longer roll back.`,
             recommended: false,
           },
         ]),
@@ -142,6 +162,19 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     return;
   }
   if (selected.includes("database")) {
+    // Check free space before pausing the background service or pruning the event store.
+    const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
+      databasePath,
+      Math.max(0, status.databaseBytes - status.reclaimableBytes),
+    ).pipe(Effect.orElseSucceed(() => null));
+    if (shortfall !== null) {
+      return yield* new DatabaseMaintenance.DatabaseInsufficientSpaceError({
+        path: databasePath,
+        directory: shortfall.directory,
+        neededBytes: shortfall.neededBytes,
+        freeBytes: shortfall.freeBytes,
+      });
+    }
     const service = yield* BootService.BootService;
     yield* Console.log("\nReclaiming database space. Each step is shown as it starts.");
     const startedAt = yield* Clock.monotonicTimeNanos;
@@ -159,7 +192,7 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
           Clock.monotonicTimeNanos.pipe(
             Effect.flatMap((now) =>
               Console.log(
-                `Done in ${formatElapsed(now - startedAt)}: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}, ${result.deletedEventCount} superseded events removed.`,
+                `Done in ${formatElapsed(now - startedAt)}: ${formatBytes(result.beforeBytes)} -> ${formatBytes(result.afterBytes)}, ${result.deletedEventCount} superseded ${result.deletedEventCount === 1 ? "event" : "events"} removed.`,
               ),
             ),
           ),
@@ -192,7 +225,12 @@ export const doctorCommand = Command.make("doctor", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const config = yield* resolveCliAuthConfig(flags, logLevel, {
+        prepareDirectories: !flags.dryRun,
+      });
+      yield* reportSettingsFile().pipe(
+        Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
+      );
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

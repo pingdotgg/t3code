@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -45,6 +46,7 @@ const layerTest = TestProviderHost.layer({
       HttpClient.make(() => Effect.die("Unexpected HTTP request")),
     ),
   ),
+  Layer.provideMerge(NodeCrypto.layer),
 );
 
 function nativeHost() {
@@ -111,6 +113,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -206,7 +209,7 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toEqual(latest.usageLimits);
         expect((yield* instance.snapshot.getSnapshot).auth.label).toBe("tier-2");
         const callsBeforeUsageRefresh = spawn.mock.calls.length;
-        yield* instance.snapshot.refreshUsage!;
+        yield* instance.snapshot.refreshUsage!();
         expect(spawn.mock.calls.length).toBe(callsBeforeUsageRefresh);
         const refreshed = yield* instance.snapshot.refresh;
         expect(refreshed.usageLimits).toEqual(latest.usageLimits);

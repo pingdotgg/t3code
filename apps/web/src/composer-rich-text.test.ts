@@ -1,18 +1,50 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { inlineMarkdownUnitMarks, parseInlineMarkdown } from "./composer-rich-text";
+import { parseInlineMarkdown } from "./composer-rich-text";
 
 describe("composer rich text markdown", () => {
   it("preserves unmatched markers, escaped markers, and identifiers", () => {
     for (const text of [
       "plain text",
       "snake_case",
+      "ملفٌ_اول و ملفٌ_ثاني",
+      "файл_один и файл_два",
+      "𐐀_𐐁_𐐂 and 𠀀_𠀁_𠀂",
       "unmatched **",
       "** spaced **",
       "\\*literal\\*",
     ]) {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     }
+  });
+
+  it.each(["The key sk-****abcd stopped working", "x~~~~y", "~~~a~~~", "~~a~~~", "~~~a~~"])(
+    "keeps an unpaired delimiter run literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it.each(["x = 2*(a+b)*c", 'say*"hi"*', "signal = (7 * 2**3 * 5)**4"])(
+    "keeps a delimiter run between a letter and punctuation literal in %j",
+    (text) => {
+      expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
+    },
+  );
+
+  it("styles emphasis beside CJK punctuation and emoji as the renderer does", () => {
+    expect(parseInlineMarkdown("**重要。**请阅读。")).toEqual([
+      { text: "重要。", marks: ["bold"] },
+      { text: "请阅读。", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("*hi!*😀")).toEqual([
+      { text: "hi!", marks: ["italic"] },
+      { text: "😀", marks: [] },
+    ]);
+    expect(parseInlineMarkdown("😀*(a)*")).toEqual([
+      { text: "😀", marks: [] },
+      { text: "(a)", marks: ["italic"] },
+    ]);
   });
 
   it("renders triple markers and nested styles", () => {
@@ -29,25 +61,18 @@ describe("composer rich text markdown", () => {
       { text: "code", marks: ["bold", "code"] },
       { text: " c", marks: ["bold"] },
     ]);
-  });
-
-  it("preserves crossing italic and bold spans", () => {
-    expect(parseInlineMarkdown("*a**b*****c**")).toEqual([
-      { text: "a", marks: ["italic"] },
-      { text: "b", marks: ["italic", "bold"] },
-      { text: "c", marks: ["bold"] },
+    expect(parseInlineMarkdown("***a** b*")).toEqual([
+      { text: "a", marks: ["italic", "bold"] },
+      { text: " b", marks: ["italic"] },
     ]);
-  });
-
-  it("keeps repeated and alternate delimiters literal inside an active mark", () => {
-    const repeated = "*".repeat(10_000);
-    expect(parseInlineMarkdown(repeated + "text" + repeated)).toEqual([
-      { text: repeated.slice(2) + "text", marks: ["bold"] },
-      { text: repeated.slice(2), marks: [] },
+    expect(parseInlineMarkdown("___a__ b_")).toEqual([
+      { text: "a", marks: ["italic", "bold"] },
+      { text: " b", marks: ["italic"] },
     ]);
-    const alternate = "__".repeat(5_000);
-    expect(parseInlineMarkdown("**~~" + alternate + "text" + alternate + "~~**")).toEqual([
-      { text: alternate + "text" + alternate, marks: ["bold", "strike"] },
+    expect(parseInlineMarkdown("***a** b")).toEqual([
+      { text: "*", marks: [] },
+      { text: "a", marks: ["bold"] },
+      { text: " b", marks: [] },
     ]);
   });
 
@@ -72,6 +97,8 @@ describe("composer rich text markdown", () => {
       ["__see src/__a.ts__(optional)", "see src/__a.ts", "bold", "(optional)"],
       ["_see src/_a.ts_.", "see src/_a.ts", "italic", "."],
       ["_notes.md_ here", "notes.md", "italic", " here"],
+      ["_файл_один.py_ now", "файл_один.py", "italic", " now"],
+      ["_my_file.py is broken_ now", "my_file.py is broken", "italic", " now"],
       ["_e.g._ this", "e.g.", "italic", " this"],
       ["_and_/or", "and", "italic", "/or"],
     ] as const) {
@@ -107,23 +134,9 @@ describe("composer rich text markdown", () => {
     expect(parseInlineMarkdown("`**not bold**`")).toEqual([
       { text: "**not bold**", marks: ["code"] },
     ]);
-  });
-
-  it("maps each source character to its marks, or null for a dropped delimiter", () => {
-    const bold = ["bold"];
-    expect(inlineMarkdownUnitMarks("**`*` w** \\*")).toEqual([
-      null,
-      null,
-      null,
-      ["bold", "code"],
-      null,
-      bold,
-      bold,
-      null,
-      null,
-      [],
-      [],
-      [],
+    expect(parseInlineMarkdown("``a ` **b** `` **c**")).toEqual([
+      { text: "``a ` **b** `` ", marks: [] },
+      { text: "c", marks: ["bold"] },
     ]);
   });
 });

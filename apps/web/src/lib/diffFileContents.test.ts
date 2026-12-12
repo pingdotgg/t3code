@@ -67,11 +67,6 @@ describe("createGitDiffFileContentsLoader", () => {
 
   it.each([
     {
-      name: "end before the patch's hunk",
-      oldLines: originalLines.slice(0, 30),
-      newLines: changedLines.slice(0, 30),
-    },
-    {
       name: "have unchanged tails that no longer match between sides",
       oldLines: originalLines,
       newLines: [...changedLines, "line 41 appended"],

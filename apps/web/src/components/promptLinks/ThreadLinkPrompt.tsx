@@ -1,21 +1,26 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { parseThreadLinkPrompt, withoutPromptLinkParams } from "@t3tools/shared/promptLinks";
+import { withoutPromptLinkParams } from "@t3tools/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { msg } from "gt-react";
 import { useEffect } from "react";
 
+import { m } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { isThreadRoutePathname } from "../../threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { placeLinkedPrompt } from "./linkedPrompt";
+import { useRawLocationSearch } from "./useRawLocationSearch";
 
 const handledLinkKeys = new Set<string>();
 
 export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const navigate = useNavigate();
+  const search = useRawLocationSearch();
   const location = useLocation({
     select: (current) => ({
       key: current.state.__TSR_key ?? current.href,
       pathname: current.pathname,
-      search: current.searchStr,
     }),
     structuralSharing: true,
   });
@@ -24,15 +29,15 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
   useEffect(() => {
     // A pending navigation shows the next location while the params still name this thread.
     if (!isThreadRoutePathname(location.pathname, threadRef)) return;
-    if (!new URLSearchParams(location.search).has("prompt")) return;
+    if (!new URLSearchParams(search).has("prompt")) return;
     if (!handledLinkKeys.has(location.key)) {
       handledLinkKeys.add(location.key);
-      const parsed = parseThreadLinkPrompt(location.search);
+      const parsed = parseThreadLinkPrompt(search, m, { locale: getFormattingLocale() });
       if (!parsed.ok) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not open the linked prompt",
+            title: m(msg("Could not open the linked prompt")),
             description: parsed.error,
           }),
         );
@@ -41,10 +46,10 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
       }
     }
     void navigate({
-      href: `${location.pathname}${withoutPromptLinkParams(location.search)}`,
+      href: `${location.pathname}${withoutPromptLinkParams(search)}`,
       replace: true,
     });
-  }, [location, navigate, threadRef]);
+  }, [location, navigate, search, threadRef]);
 
   return null;
 }

@@ -10,11 +10,12 @@ import type {
   PullRequestActor,
   PullRequestCheck,
   PullRequestComment,
+  PullRequestLabel,
   PullRequestMergeMethod,
   PullRequestMergeability,
   PullRequestState,
 } from "@t3tools/contracts";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { azureDevOpsPullRequestWebUrl } from "./azureDevOpsPullRequests.ts";
@@ -25,6 +26,8 @@ const RawIdentitySchema = Schema.Struct({
   uniqueName: Schema.optional(Schema.NullOr(Schema.String)),
   imageUrl: Schema.optional(Schema.NullOr(Schema.String)),
 });
+
+const RawLabelSchema = Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) });
 
 const RawPullRequestSchema = Schema.Struct({
   pullRequestId: Schema.Int,
@@ -45,8 +48,10 @@ const RawPullRequestSchema = Schema.Struct({
   mergeStatus: Schema.optional(Schema.NullOr(Schema.String)),
   createdBy: Schema.optional(Schema.NullOr(RawIdentitySchema)),
   reviewers: Schema.optional(Schema.NullOr(Schema.Array(RawIdentitySchema))),
-  sourceRefName: TrimmedNonEmptyString,
-  targetRefName: TrimmedNonEmptyString,
+  /** `az repos pr list` fills this; `az repos pr show` returns null. */
+  labels: Schema.optional(Schema.NullOr(Schema.Array(RawLabelSchema))),
+  sourceRefName: GitRefName,
+  targetRefName: GitRefName,
   creationDate: TrimmedNonEmptyString,
   closedDate: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
@@ -171,20 +176,30 @@ export interface AzureDevOpsPullRequest {
   readonly body: string;
   readonly reviewRequestLogins: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
+  readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly location: AzureDevOpsRepositoryLocation | null;
   readonly autoMergeEnabled: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
 }
 
 /** Logins must match the email from the connectionData account. */
-function toActor(raw: Schema.Schema.Type<typeof RawIdentitySchema> | null | undefined) {
+function toActor(raw: typeof RawIdentitySchema.Type | null | undefined) {
   const login = trimmed(raw?.uniqueName) ?? trimmed(raw?.displayName);
   return login === null
     ? null
     : { login, name: trimmed(raw?.displayName), avatarUrl: trimmed(raw?.imageUrl) };
 }
 
-function toState(raw: Schema.Schema.Type<typeof RawPullRequestSchema>): PullRequestState {
+function toLabels(
+  raw: ReadonlyArray<typeof RawLabelSchema.Type> | null | undefined,
+): ReadonlyArray<PullRequestLabel> {
+  return (raw ?? []).flatMap((label) => {
+    const name = trimmed(label.name);
+    return name === null ? [] : [{ name, color: null }];
+  });
+}
+
+function toState(raw: typeof RawPullRequestSchema.Type): PullRequestState {
   switch (raw.status?.trim().toLowerCase()) {
     case "completed":
       return "merged";
@@ -208,9 +223,7 @@ function toMergeability(value: string | null | undefined): PullRequestMergeabili
   }
 }
 
-function toLocation(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
-): AzureDevOpsRepositoryLocation | null {
+function toLocation(raw: typeof RawPullRequestSchema.Type): AzureDevOpsRepositoryLocation | null {
   const project = trimmed(raw.repository?.project?.name);
   const repository = trimmed(raw.repository?.name);
   if (project === null || repository === null) return null;
@@ -218,7 +231,7 @@ function toLocation(
 }
 
 function toAutoMergeMethod(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
+  raw: typeof RawPullRequestSchema.Type,
 ): PullRequestMergeMethod | undefined {
   if (raw.autoCompleteSetBy == null) return undefined;
   switch (raw.completionOptions?.mergeStrategy?.trim().toLowerCase()) {
@@ -234,9 +247,7 @@ function toAutoMergeMethod(
   }
 }
 
-function toPullRequest(
-  raw: Schema.Schema.Type<typeof RawPullRequestSchema>,
-): AzureDevOpsPullRequest | null {
+function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRequest | null {
   const autoMergeMethod = toAutoMergeMethod(raw);
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
@@ -253,8 +264,8 @@ function toPullRequest(
       repositoryName: raw.repository?.name,
     }),
   );
-  const headBranch = trimmed(normalizeRefName(raw.sourceRefName));
-  const baseBranch = trimmed(normalizeRefName(raw.targetRefName));
+  const headBranch = normalizeRefName(raw.sourceRefName) || null;
+  const baseBranch = normalizeRefName(raw.targetRefName) || null;
   if (url === null || headBranch === null || baseBranch === null) return null;
   return {
     number: raw.pullRequestId,
@@ -272,6 +283,7 @@ function toPullRequest(
     body: raw.description ?? "",
     reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
     reviewers,
+    labels: toLabels(raw.labels),
     location: toLocation(raw),
     autoMergeEnabled: (raw.autoCompleteSetBy ?? null) !== null,
     ...(autoMergeMethod === undefined ? {} : { autoMergeMethod }),
@@ -284,6 +296,8 @@ const decodePullRequest = decodeJsonResult(RawPullRequestSchema);
 const decodeThreadPage = decodeJsonResult(RawThreadPageSchema);
 const decodeThreadEntry = Schema.decodeUnknownExit(RawThreadSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
+const decodeLabelPage = decodeJsonResult(Schema.Struct({ value: Schema.Array(Schema.Unknown) }));
+const decodeLabelEntry = Schema.decodeUnknownExit(RawLabelSchema);
 const decodePolicyEvaluations = decodeJsonResult(Schema.Array(RawPolicyEvaluationSchema));
 
 type DecodeFailure = Cause.Cause<Schema.SchemaError>;
@@ -347,6 +361,21 @@ export function decodeViewerJson(raw: string): Result.Result<AzureDevOpsViewer, 
   return Result.succeed({ _tag: "SignedIn", account: trimmed(user?.properties?.Account?.$value) });
 }
 
+export function decodeLabelsJson(
+  raw: string,
+): Result.Result<ReadonlyArray<PullRequestLabel>, DecodeFailure> {
+  const decoded = decodeLabelPage(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  return Result.succeed(
+    toLabels(
+      decoded.success.value.flatMap((entry) => {
+        const label = decodeLabelEntry(entry);
+        return Exit.isFailure(label) ? [] : [label.value];
+      }),
+    ),
+  );
+}
+
 export function decodeThreadsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<PullRequestComment>, DecodeFailure> {
@@ -388,7 +417,7 @@ export function decodeThreadsJson(
   );
 }
 
-type RawPolicyEvaluation = Schema.Schema.Type<typeof RawPolicyEvaluationSchema>;
+type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
@@ -606,18 +635,22 @@ export function decodeIterationChangesJson(
     const decodedChange = decodeChangeEntry(entry);
     if (Exit.isFailure(decodedChange)) continue;
     const change = decodedChange.value;
-    const path = toRepositoryPath(change.item?.path);
+    // Azure uses either field for renames, depending on route/version.
+    const sourcePath =
+      toRepositoryPath(change.sourceServerItem) ?? toRepositoryPath(change.originalPath);
+    const deleted = toChangeKind(change.changeType, false) === "deleted";
+    // A deleted file has no `item.path`; only the source fields name it.
+    const path = toRepositoryPath(change.item?.path) ?? (deleted ? sourcePath : null);
     if (path === null) continue;
     if (change.item?.isFolder === true) continue;
     if ((change.item?.gitObjectType ?? "blob").toLowerCase() !== "blob") continue;
-    // Azure uses either field for renames, depending on route/version.
-    const oldPath =
-      toRepositoryPath(change.sourceServerItem) ?? toRepositoryPath(change.originalPath) ?? path;
+    const oldPath = sourcePath ?? path;
     changes.push({
       path,
       oldPath,
       changeKind: toChangeKind(change.changeType, oldPath !== path),
-      objectId: trimmed(change.item?.objectId),
+      // Viewed marks read a deleted file at the empty revision, not a blob id.
+      objectId: deleted ? null : trimmed(change.item?.objectId),
       originalObjectId: trimmed(change.item?.originalObjectId),
     });
   }

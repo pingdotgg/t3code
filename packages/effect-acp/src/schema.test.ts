@@ -34,13 +34,14 @@ describe("pinned ACP wire schemas", () => {
     }
   });
 
-  it("keeps v1 command inputs compatible with native agents", () => {
-    const command = { name: "plan", description: "Make a plan", input: { hint: "Task" } };
-    const isAvailableCommand = Schema.is(V1.AvailableCommand);
+  it("accepts any v1 config value tag except a boolean tag on a value id", () => {
+    const isSetConfig = Schema.is(V1.SetSessionConfigOptionRequest);
+    const request = { sessionId: "session-1", configId: "model", value: "fast" };
 
-    expect(isAvailableCommand(command)).toBe(true);
-    const isAvailableCommand2 = Schema.is(V2.AvailableCommand);
-
-    expect(isAvailableCommand2({ ...command, input: { type: "text", hint: "Task" } })).toBe(true);
+    for (const type of [undefined, null, "future_tag", 1]) {
+      expect(isSetConfig(type === undefined ? request : { ...request, type })).toBe(true);
+    }
+    expect(isSetConfig({ ...request, type: "boolean" })).toBe(false);
+    expect(isSetConfig({ ...request, type: "boolean", value: true })).toBe(true);
   });
 });

@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
@@ -69,8 +69,11 @@ export const make = Effect.gen(function* () {
   const readConfig = Effect.fn("TextGenerators.readConfig")(function* (id: ProviderInstanceId) {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError(
-        () =>
-          new TextGeneratorRequestError({ detail: "Couldn't read this environment's settings." }),
+        (cause) =>
+          new TextGeneratorRequestError({
+            detail: "Couldn't read this environment's settings.",
+            cause,
+          }),
       ),
     );
     return textGeneratorForSelection(settings, id);
@@ -134,7 +137,11 @@ export const make = Effect.gen(function* () {
         input.config === undefined
           ? saved
           : input.config.apiKey === SECRET_REDACTED
-            ? { ...input.config, apiKey: saved?.apiKey ?? "" }
+            ? // The saved key goes only to the endpoint it was saved for.
+              {
+                ...input.config,
+                apiKey: saved?.baseUrl === input.config.baseUrl ? saved.apiKey : "",
+              }
             : input.config;
       if (config === undefined) {
         return yield* new TextGeneratorRequestError({
@@ -186,5 +193,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(
-  Layer.provide([SecretResolverLayer.layer, FetchHttpClient.layer]),
+  Layer.provide(SecretResolverLayer.layer),
 );
