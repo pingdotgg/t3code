@@ -10,6 +10,7 @@ import {
   GuestShareId,
   type GuestRedeemRequest,
   type GuestStreamEvent,
+  type GuestStopRequest,
   type GuestSubmitRequest,
   guestShareAccess,
   MessageId,
@@ -20,6 +21,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   ThreadId,
+  type ThreadGuestShare,
   TurnItemId,
 } from "@t3tools/contracts";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
@@ -96,6 +98,7 @@ const GUEST_ACCESS_MESSAGES = {
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
   read_only: GUEST_FAILURE.readOnly,
+  not_allowed: GUEST_FAILURE.notAllowed,
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -116,6 +119,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "unsupported_file",
       "files_busy",
       "read_only",
+      "not_allowed",
     ]),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -136,7 +140,9 @@ const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
           ? "files_busy"
           : cause === GUEST_FAILURE.readOnly
             ? "read_only"
-            : "rejected";
+            : cause === GUEST_FAILURE.notAllowed
+              ? "not_allowed"
+              : "rejected";
 
 const SessionClaims = Schema.Struct({
   kind: Schema.Literal("session"),
@@ -168,6 +174,11 @@ export class GuestShareService extends Context.Service<
       session: string,
       request: GuestSubmitRequest,
       uploads: ReadonlyArray<GuestUpload>,
+    ) => Effect.Effect<void, GuestShareAccessError>;
+    /** A full-access guest's Stop, as the owner's: ends the running turn and holds the queue. */
+    readonly stop: (
+      session: string,
+      request: GuestStopRequest,
     ) => Effect.Effect<void, GuestShareAccessError>;
     readonly stream: (
       session: string,
@@ -565,6 +576,35 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(guestDispatchError));
   });
 
+  /** Authorizes a full-access guest acting on the share their page shows. */
+  const authorizeFull = Effect.fn("GuestShareService.authorizeFull")(function* (
+    session: string,
+    shareId: ThreadGuestShare["id"],
+  ) {
+    const authorized = yield* authorize(session, "session");
+    if (shareId !== authorized.share.id) {
+      return yield* new GuestShareAccessError({ reason: "stale_page" });
+    }
+    if (guestShareAccess(authorized.share) !== "full") {
+      return yield* new GuestShareAccessError({ reason: "not_allowed" });
+    }
+    return authorized;
+  });
+
+  const stop = Effect.fn("GuestShareService.stop")(function* (
+    session: string,
+    request: GuestStopRequest,
+  ) {
+    const { thread, share } = yield* authorizeFull(session, request.shareId);
+    yield* dispatchGuestCommand({
+      type: "thread.stop",
+      commandId: yield* commandId("stop"),
+      threadId: thread.id,
+      reason: "Stopped by guest",
+      guestActor: { shareId: share.id },
+    });
+  });
+
   const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {
     if (event.type === "thread.archived" || event.type === "thread.deleted") return true;
     const updated = threadOf(event);
@@ -898,6 +938,7 @@ const make = Effect.gen(function* () {
     redeem,
     check,
     submit,
+    stop,
     stream,
     render,
     item,
