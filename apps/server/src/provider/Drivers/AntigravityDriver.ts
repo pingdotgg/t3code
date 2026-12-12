@@ -979,13 +979,6 @@ export const AntigravityDriver: ProviderDriver<
           detail: authConfigIssue,
         });
       }
-      // Rate-limited and gated on the update-checks setting inside the installation. Runs before
-      // resolution, so a managed runtime this release refuses is still offered its update.
-      const managedState = yield* managedRuntimeState;
-      const checkedBeforeResolve = managedState?.installedVersion != null;
-      if (checkedBeforeResolve) {
-        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
-      }
       // A deferred periodic failure may be discarded with the ready draft kept, so it keeps the
       // observation that produced that draft. Accepted failures replace it.
       const deferringFailure = yield* DeferringFailedCheck;
@@ -1018,9 +1011,6 @@ export const AntigravityDriver: ProviderDriver<
               path,
             })
           : undefined;
-      if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
-        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
-      }
       const previousRejection = rejectedExternalRuntime;
       const identity =
         executable.version === null && previousRejection
@@ -1096,10 +1086,24 @@ export const AntigravityDriver: ProviderDriver<
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    // Rate-limited and gated on the update-checks setting inside the installation. Checks managed
+    // runtimes even when resolution fails so a refused release is still offered its update.
+    const checkForUpdateIfApplicable =
+      authConfigIssue !== null
+        ? Effect.void
+        : managedRuntimeState.pipe(
+            Effect.flatMap((state) =>
+              state !== undefined &&
+              (state.installedVersion != null || activeObservation?.executable.source === "path")
+                ? installation.checkForUpdate
+                : Effect.void,
+            ),
+          );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
       resolveMaintenance,
+      refreshAdvisory: checkForUpdateIfApplicable,
       canInstall: installation.supported && settings.binaryPath.trim() === "",
       snapshotInputChanges: Stream.merge(
         Stream.merge(
@@ -1116,17 +1120,7 @@ export const AntigravityDriver: ProviderDriver<
           Stream.map((current) => current.enableProviderUpdateChecks),
           Stream.changes,
           Stream.tap((checksEnabled) =>
-            checksEnabled
-              ? managedRuntimeState.pipe(
-                  Effect.flatMap((state) =>
-                    state !== undefined &&
-                    (state.installedVersion != null ||
-                      activeObservation?.executable.source === "path")
-                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
+            checksEnabled ? Effect.forkIn(checkForUpdateIfApplicable, driverScope) : Effect.void,
           ),
         ),
       ),

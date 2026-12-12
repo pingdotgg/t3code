@@ -23,8 +23,8 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
-// `refreshModels` always drops the server's hour-long latest-version cache. `modelCatalogOnly`
-// drops it only when the model manifest changed.
+// `updatesOnly` drops cached latest versions without spawning session-based model discovery;
+// keeping `refreshModels` ensures older servers that ignore `updatesOnly` still drop that cache.
 export function useCheckProviderUpdates() {
   const gt = useGT();
   const { environments } = useEnvironments();
@@ -43,7 +43,10 @@ export function useCheckProviderUpdates() {
             manageableIds.has(environment.environmentId),
         )
         .map(async ({ environmentId, label }) => {
-          const result = await refreshProviders({ environmentId, input: { refreshModels: true } });
+          const result = await refreshProviders({
+            environmentId,
+            input: { refreshModels: true, updatesOnly: true },
+          });
           if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
           const error = squashAtomCommandFailure(result);
           return [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`];

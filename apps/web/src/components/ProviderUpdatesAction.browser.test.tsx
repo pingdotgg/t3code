@@ -156,8 +156,11 @@ it("provider updates and checks exclude connections without a confirmed manageme
   await act(async () => {
     await check();
   });
-  // A model refresh always drops the server's cached latest provider versions.
-  expect(state.checks).toEqual([{ environmentId: writableId, input: { refreshModels: true } }]);
+  // `updatesOnly` skips session model discovery while `refreshModels` keeps older servers
+  // dropping their cached latest provider versions.
+  expect(state.checks).toEqual([
+    { environmentId: writableId, input: { refreshModels: true, updatesOnly: true } },
+  ]);
 
   using toast = vi.spyOn(toastManager, "add");
   state.checkResult = AsyncResult.failure(Cause.interrupt());

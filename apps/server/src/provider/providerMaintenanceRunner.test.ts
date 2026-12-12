@@ -235,6 +235,7 @@ function makeRegistry(
       invalidateModelCaches: () => Effect.void,
       refreshModelCatalog: Effect.void,
       refreshUsageLimits: () => Effect.void,
+      refreshUpdates: () => Effect.void,
       getProviderMaintenanceCapabilitiesForInstance: (_instanceId, provider) =>
         Effect.succeed(lifecycleFor(provider)),
       setProviderMaintenanceActionState,

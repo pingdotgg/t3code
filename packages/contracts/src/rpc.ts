@@ -834,6 +834,12 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * that read limits at most once per interval, such as Antigravity, read again now.
      */
     limitsOnly: Schema.optional(Schema.Boolean),
+    /**
+     * Provider update check: invalidate provider/latest-version caches and probe providers without
+     * running explicit `refreshModels` hooks or explicit usage-limit source refreshes. Ignored when
+     * `modelCatalogOnly` or `limitsOnly` is set; the config stream carries the result.
+     */
+    updatesOnly: Schema.optional(Schema.Boolean),
     /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
     reloadSecrets: Schema.optional(Schema.Boolean),
     /**

@@ -64,6 +64,7 @@ const VALIDATION_TIMEOUT = "90 seconds";
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024;
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
+const FAILED_UPDATE_CHECK_INTERVAL = 60 * 1000;
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 const RECORD_MAX_BYTES = 8 * 1024;
 const PROBE_MAX_OUTPUT_BYTES = 16 * 1024;
@@ -1476,7 +1477,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ),
   );
 
-  let lastUpdateCheck: number | undefined;
+  let nextUpdateCheckAt: number | undefined;
+  let lastCheckedManifestUpdatedAt: string | undefined;
+  let updateCheckGeneration = 0;
   const currentEligibleReleaseVersion = Effect.gen(function* () {
     const asset = releaseAsset;
     return asset !== null && !(yield* isWithdrawn(asset.version)) ? asset.version : null;
@@ -1501,15 +1504,17 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           return { eligibleVersion: current, channelVersion: current };
         }
         const now = yield* Clock.currentTimeMillis;
+        const manifestUpdatedAt = (yield* manifestService.current).updatedAt;
         if (
           !explicit &&
-          lastUpdateCheck !== undefined &&
-          now - lastUpdateCheck < UPDATE_CHECK_INTERVAL
+          nextUpdateCheckAt !== undefined &&
+          now < nextUpdateCheckAt &&
+          lastCheckedManifestUpdatedAt === manifestUpdatedAt
         ) {
           const current = yield* SubscriptionRef.get(manifestVersion);
           return { eligibleVersion: current, channelVersion: current };
         }
-        lastUpdateCheck = now;
+        const generation = updateCheckGeneration;
         const musl =
           platform === "linux" &&
           (yield* fs.exists(
@@ -1523,9 +1528,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.timeout("10 seconds"),
           Effect.orElseSucceed(() => null),
         );
+        const checkedAt = yield* Clock.currentTimeMillis;
+        const recordChecked = (interval: number) => {
+          if (updateCheckGeneration !== generation) return;
+          lastCheckedManifestUpdatedAt = manifestUpdatedAt;
+          nextUpdateCheckAt = checkedAt + interval;
+        };
         if (latest === null) {
           const eligibleVersion = yield* currentEligibleReleaseVersion;
           yield* SubscriptionRef.set(manifestVersion, eligibleVersion);
+          recordChecked(FAILED_UPDATE_CHECK_INTERVAL);
           return { eligibleVersion, channelVersion: null };
         }
         if (yield* isWithdrawn(latest.version)) {
@@ -1544,6 +1556,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   };
                 }),
           );
+          recordChecked(UPDATE_CHECK_INTERVAL);
           return { eligibleVersion: null, channelVersion: latest.version };
         }
         releaseAsset = latest;
@@ -1563,6 +1576,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 };
               }),
         );
+        recordChecked(UPDATE_CHECK_INTERVAL);
         return { eligibleVersion: latest.version, channelVersion: latest.version };
       }),
     );
@@ -1871,7 +1885,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchChannelVersion,
     invalidateUpdateCheck: Effect.sync(() => {
-      lastUpdateCheck = undefined;
+      updateCheckGeneration += 1;
+      nextUpdateCheckAt = undefined;
+      lastCheckedManifestUpdatedAt = undefined;
       localProbeCache.clear();
     }),
     remove,

@@ -23,13 +23,16 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -108,6 +111,10 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
     /** Replaces the chat default that the bundled manifest names. */
     readonly defaultChatModel?: string;
+    readonly checkForUpdate?: (controls: {
+      readonly installState: SubscriptionRef.SubscriptionRef<ProviderInstallState>;
+      readonly manifestVersion: SubscriptionRef.SubscriptionRef<string | null>;
+    }) => Effect.Effect<void>;
     /** Whether the user allows usage reads. Absent leaves the driver default. */
     readonly usageAccess?: Effect.Effect<boolean>;
     /** Write a Google token so `agy usage` would run if the driver probed. */
@@ -237,7 +244,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     latestVersion: SubscriptionRef.get(manifestVersion),
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
     start: Effect.succeed(installSteps[0] ?? noManagedRuntime),
-    checkForUpdate: Deferred.succeed(updateChecked, undefined).pipe(Effect.asVoid),
+    checkForUpdate: (
+      options.checkForUpdate?.({ installState, manifestVersion }) ?? Effect.void
+    ).pipe(Effect.andThen(Deferred.succeed(updateChecked, undefined)), Effect.asVoid),
     fetchChannelVersion: SubscriptionRef.get(manifestVersion),
     invalidateUpdateCheck: Effect.sync(() => {
       updateCheckInvalidations += 1;
@@ -745,6 +754,53 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.instance.invalidateCaches ?? Effect.void;
         expect(h.updateCheckInvalidations()).toBe(1);
         yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "awaits the update check during explicit refresh before returning the snapshot",
+    () =>
+      Effect.gen(function* () {
+        const checkStarts = yield* Queue.unbounded<void>();
+        let gated = false;
+        const h = yield* makeHarness({
+          installState: {
+            ...outdatedManagedRuntime,
+            installedVersion: "1.5.17",
+            version: "1.5.17",
+          },
+          checkForUpdate: ({ installState, manifestVersion }) =>
+            Effect.gen(function* () {
+              if (!gated) return;
+              const delay = yield* Effect.sleep("1 second").pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
+              yield* Queue.offer(checkStarts, undefined);
+              yield* Fiber.join(delay);
+              yield* SubscriptionRef.set(manifestVersion, "1.5.18");
+              yield* SubscriptionRef.update(installState, (current) => ({
+                ...current,
+                version: "1.5.18",
+              }));
+            }),
+        });
+        yield* Deferred.await(h.updateChecked);
+
+        gated = true;
+        // The check only completes once the clock moves, so a refresh that does not await it
+        // returns the stale advisory.
+        yield* Stream.fromQueue(checkStarts).pipe(
+          Stream.runForEach(() => TestClock.adjust("1 second")),
+          Effect.forkChild,
+        );
+        const refreshing = yield* h.instance.snapshot.refresh.pipe(Effect.forkChild);
+        const refreshed = yield* Fiber.join(refreshing);
+        expect(refreshed.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.5.17",
+          latestVersion: "1.5.18",
+          canUpdate: true,
+        });
       }),
   );
 

@@ -2181,6 +2181,14 @@ it.layer(
           assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
           assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
 
+          // An updates refresh invalidates caches and probes providers even when the manifest is unchanged.
+          const probesBeforeUpdates = yield* Ref.get(second.probes);
+          const invalidationsBeforeUpdates = yield* Ref.get(second.invalidations);
+          yield* registry.refreshUpdates();
+          assert.strictEqual(yield* Ref.get(second.invalidations), invalidationsBeforeUpdates + 1);
+          assert.strictEqual(yield* Ref.get(second.probes), probesBeforeUpdates + 1);
+          assert.strictEqual(yield* readCachedVersion("codex_second-package", "4.0.0"), "4.0.0");
+
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);
           yield* registry.refreshAfterUpdate(first.instance.driverKind, first.instance.instanceId);
