@@ -500,7 +500,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
       return yield* new UsageLimitSourceError({
-        detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
+        detail:
+          response.status_code === 429
+            ? "The provider is rate-limiting usage checks for this account. T3 Code retries on the next refresh."
+            : `The provider refused the hub request (HTTP ${response.status_code}).`,
       });
     }
     return response.body;
