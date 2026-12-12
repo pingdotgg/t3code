@@ -480,9 +480,10 @@ function ComposerNotice(props: {
 function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
   const theme = useTheme();
   const summary = useModelSummary(props.threadRef);
+  const openPicker = () => openModelPicker(props.threadRef);
   return (
     <Pressable
-      onPress={() => openModelPicker(props.threadRef)}
+      onPress={openPicker}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -509,6 +510,7 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
         </Text>
       )}
       <Icon name="chevron.down" size={10} color={theme.secondary} />
+      {summary.effortMenu ? <MenuOverlay {...summary.effortMenu} onPress={openPicker} /> : null}
     </Pressable>
   );
 }
