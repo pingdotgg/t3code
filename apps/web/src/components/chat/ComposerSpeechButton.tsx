@@ -243,11 +243,15 @@ function ComposerSpeechDownload(props: {
  */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
+  recordOnly?: boolean | undefined;
   live: boolean;
   /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
   size?: "row" | "pill" | "compact";
 }) {
-  const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
+  const session = useRetainedVoiceInputSession(
+    useVoiceTranscriptionDestination(),
+    props.recordOnly,
+  );
   const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
   // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
   return (
@@ -272,13 +276,17 @@ export function ComposerDictationLevel(props: {
  * The level meter for a draft that already had text when dictation began. It floats above the
  * composer, so the text stays readable while its transcript is on the way.
  */
-export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
+export function ComposerDictationLevelPill(props: {
+  ownerKey: string;
+  live: boolean;
+  recordOnly?: boolean;
+}) {
   return (
     // The capsule is translucent; this backs it so the conversation under it does not show through.
     <div className="rounded-full bg-popover shadow-lg">
       <VoiceInputPill>
         <span className="flex items-center px-3">
-          <ComposerDictationLevel size="pill" ownerKey={props.ownerKey} live={props.live} />
+          <ComposerDictationLevel size="pill" {...props} />
         </span>
       </VoiceInputPill>
     </div>

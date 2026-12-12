@@ -7,6 +7,7 @@ import {
   type VoiceTranscriptionOptions,
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
+import { encodeSpeechPcm16 } from "@t3tools/shared/speech";
 import { requestMicrophone } from "./requestMicrophone";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { msg } from "gt-react";
@@ -18,13 +19,37 @@ type PreparedBrowserTranscription = PreparedVoiceTranscription & {
   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
 };
 
+/** The worklet emits mono Float32 at 16 kHz. A WAV attachment stores those samples as PCM16. */
+export async function recordingWav(uri: string, signal: AbortSignal) {
+  const response = await fetch(uri, { signal });
+  const samples = new Float32Array(await response.arrayBuffer());
+  signal.throwIfAborted();
+  const pcm = encodeSpeechPcm16(samples);
+  const header = new DataView(new ArrayBuffer(44));
+  const tag = (offset: number, text: string) =>
+    new Uint8Array(header.buffer, offset, text.length).set(new TextEncoder().encode(text));
+  tag(0, "RIFF");
+  header.setUint32(4, 36 + pcm.byteLength, true);
+  tag(8, "WAVEfmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, 16_000, true);
+  header.setUint32(28, 32_000, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  tag(36, "data");
+  header.setUint32(40, pcm.byteLength, true);
+  return new File([header.buffer, pcm], `recording-${Date.now()}.wav`, { type: "audio/wav" });
+}
+
 export function createBrowserPcmCapture(
   input: {
     readonly getMicrophoneId: () => string | Promise<string>;
     readonly onLevel: (level: number) => void;
     readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
   },
-  prepare: (
+  prepare?: (
     options: VoiceTranscriptionOptions,
     canStream: () => boolean,
   ) => Promise<PreparedBrowserTranscription>,
@@ -62,7 +87,8 @@ export function createBrowserPcmCapture(
     get uri() {
       return recordingUri;
     },
-    prepareToRecordAsync: async () => {
+    prepareToRecordAsync: async (recordingSignal) => {
+      signal = recordingSignal ?? signal;
       const captureSignal = signal;
       if (!captureSignal) throw new Error(m(msg("Voice transcription is not prepared.")));
       captureSignal.throwIfAborted();
@@ -177,6 +203,7 @@ export function createBrowserPcmCapture(
     },
     transcriber: {
       prepare: async (options: VoiceTranscriptionOptions): Promise<PreparedVoiceTranscription> => {
+        if (!prepare) throw new Error(m(msg("Voice transcription is not prepared.")));
         signal = options.signal;
         let acceptingAudio = true;
         stopAcceptingAudio = () => {

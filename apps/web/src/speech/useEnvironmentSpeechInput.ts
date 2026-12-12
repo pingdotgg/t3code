@@ -97,6 +97,12 @@ type HookInput = {
   readonly projectId?: ProjectId | null | undefined;
   readonly projectName?: string | null | undefined;
   readonly ownerKey: string;
+  readonly recording?:
+    | {
+        readonly instanceId: string;
+        readonly attach: (file: File) => string | null;
+      }
+    | undefined;
   readonly disabled?: boolean | undefined;
   /**
    * Until a destination is chosen, voice input is offered and its first gesture opens Voice
@@ -182,11 +188,11 @@ export function useVoiceTranscriptionDestination() {
 export function useEnvironmentSpeechInput(input: HookInput) {
   const navigate = useNavigate();
   const destination = useVoiceTranscriptionDestination();
-  const prepared = destination.prepared;
+  const recordOnly = input.recording !== undefined;
+  const prepared = recordOnly ? null : destination.prepared;
   const onDevice = destination.onDevice === true;
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
-  const cloudModel = destination.cloudModel;
   const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
     .capabilities;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
@@ -221,13 +227,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     setSetup(INITIAL_SETUP);
   }
 
-  const session = useRetainedVoiceInputSession({
-    prepared,
-    grantId,
-    onDevice,
-    cloudProvider,
-    cloudModel,
-  });
+  const recordingEnabled = recordOnly && (grantId !== null || !!destination.offerFirstRunSetup);
+  const session = useRetainedVoiceInputSession(destination, recordingEnabled);
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;
   const activity = useVoiceInputSessionActivity(
@@ -257,6 +258,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     latestSetupRef.current = setup;
   });
   const mountedRef = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a local attachment belongs only to the visible draft and provider that started capture
+  useLayoutEffect(() => {
+    if (!recordingEnabled) return;
+    return () => {
+      if (session?.ownerKey === input.ownerKey) session.cancel();
+    };
+  }, [session, recordingEnabled, input.ownerKey, input.recording?.instanceId, input.presented]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons this editor's pending work, and a recording that cannot outlive it, on unmount or a destination change
   useEffect(() => {
     mountedRef.current = true;
@@ -355,11 +363,25 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     };
     // Once this editor shows another draft, its environment and cleanup must not see this one.
     const startContext = readContext();
-    const persistent = latestRef.current.input.persistentDraft ?? null;
+    const recording = latestRef.current.input.recording;
+    const persistent = recording ? null : (latestRef.current.input.persistentDraft ?? null);
     // While this editor shows the owner, the live editor is the draft; otherwise the stored one.
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
     return {
       ownerKey: owner,
+      attachRecording: recording
+        ? (file) => {
+            const current = latestRef.current.input;
+            if (
+              live() &&
+              !current.disabled &&
+              current.presented !== false &&
+              current.recording?.instanceId === recording.instanceId
+            )
+              return current.recording.attach(file);
+            return null;
+          }
+        : undefined,
       label: latestRef.current.input.label ?? null,
       persistent: persistent !== null,
       open: persistent?.open ?? null,
@@ -514,6 +536,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   const start = useStableCallback(async () => {
     if (latestRef.current.input.disabled) return;
+    if (recordOnly) {
+      if (recordingEnabled && session && !voiceInputBlocksSubmission(session.state))
+        await session.start(createTarget());
+      return;
+    }
     if (setup.downloading) {
       // An inline download already reports beside the mic.
       if (!setup.inline) setSetup((current) => ({ ...current, open: true }));
@@ -616,7 +643,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   return {
     available:
-      destinationReady &&
+      (recordOnly ? recordingEnabled : destinationReady) &&
       !busyElsewhere &&
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia) &&

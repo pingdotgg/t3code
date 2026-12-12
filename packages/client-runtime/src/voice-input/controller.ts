@@ -99,6 +99,8 @@ export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
   readonly canStart?: () => boolean;
   readonly getTranscriber: () => VoiceTranscriber | null;
+  /** A recording-only destination consumes the local recording instead of a transcript. */
+  readonly commitRecording?: (uri: string, signal: AbortSignal) => Promise<void>;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
     readonly canAskAgain: boolean;
@@ -393,8 +395,10 @@ export class VoiceInputController {
         await this.finishRecording(true, this.recordingUri);
         return;
       }
-      const transcriber = this.dependencies.getTranscriber();
-      if (!transcriber) {
+      const transcriber = this.dependencies.commitRecording
+        ? null
+        : this.dependencies.getTranscriber();
+      if (!transcriber && !this.dependencies.commitRecording) {
         this.setError(this.text(msg("Voice transcription is not available.")), null, "unavailable");
         return;
       }
@@ -412,9 +416,11 @@ export class VoiceInputController {
       }
 
       try {
-        this.transcription = await runTranscriptionOperation(() =>
-          transcriber.prepare({ signal: abortController.signal }),
-        );
+        this.transcription = transcriber
+          ? await runTranscriptionOperation(() =>
+              transcriber.prepare({ signal: abortController.signal }),
+            )
+          : null;
       } catch (error) {
         if (this.isCurrent(operationToken))
           this.setFailure(preparationFailure(error, this.resolve), "retry");
@@ -441,7 +447,7 @@ export class VoiceInputController {
         return;
       }
       this.capturedDraft = capturedDraft;
-      if (this.transcription.start && this.recordingUri) {
+      if (this.transcription?.start && this.recordingUri) {
         const start = this.transcription.start;
         const uri = this.recordingUri;
         this.liveTranscription = runTranscriptionOperation(() =>
@@ -590,7 +596,8 @@ export class VoiceInputController {
       return;
     this.finishing = true;
     const operationToken = this.operationToken;
-    this.setState({ phase: "transcribing", error: null, errorAction: null });
+    const { commitRecording } = this.dependencies;
+    if (!commitRecording) this.setState({ phase: "transcribing", error: null, errorAction: null });
 
     try {
       if (!alreadyStopped) await this.dependencies.recorder.stop();
@@ -600,6 +607,11 @@ export class VoiceInputController {
       if (!this.isCurrent(operationToken)) return;
       const transcription = this.transcription;
       const recordingUri = this.recordingUri;
+      if (commitRecording && recordingUri && this.transcriptionAbortController) {
+        await commitRecording(recordingUri, this.transcriptionAbortController.signal);
+        if (this.isCurrent(operationToken)) this.setState(IDLE_STATE);
+        return;
+      }
       if (
         !transcription ||
         (!transcription.streaming && !recordingUri) ||
@@ -731,7 +743,7 @@ export class VoiceInputController {
           : { phase: "error", error, errorAction: "retry", errorCode }
         : { phase: "idle", error: null, errorAction: null },
     );
-    await this.releaseResources();
+    if (!this.finishing) await this.releaseResources();
   }
 
   private async releaseResources(): Promise<void> {

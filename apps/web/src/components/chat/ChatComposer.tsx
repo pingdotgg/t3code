@@ -2249,11 +2249,33 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             }),
         })
       : undefined;
+  const recordAudio =
+    !activePendingProgress &&
+    multipleModelSelections === null &&
+    selectedProvider === "codex" &&
+    selectedModel === "gpt-6.3-astra" &&
+    selectedProviderModels.some(
+      (model) => model.slug === selectedModel && model.supportsAudioInput,
+    );
   const speechInput = useEnvironmentSpeechInput({
     environmentId,
     projectId: activeProjectId,
     projectName,
     ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    recording: recordAudio
+      ? {
+          instanceId: selectedInstanceId,
+          attach: (file) => {
+            const composer = composerRef.current;
+            if (composer?.getAttachmentTargetKey() !== attachmentTargetKey) return null;
+            // Send reads the committed prompt and attachment refs before waiting for uploads.
+            flushSync(() => composer.addDroppedFiles([file]));
+            return composerFilesRef.current.some((entry) => entry.file === file)
+              ? promptRef.current
+              : null;
+          },
+        }
+      : undefined,
     disabled: dictationDisabled,
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
@@ -2408,6 +2430,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       <ComposerDictationLevelPill
         ownerKey={dictationOwnerKey}
+        recordOnly={recordAudio}
         live={speechInput.state.phase === "recording"}
       />
     </div>
@@ -2717,7 +2740,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           canSteer,
         });
       const capturedDetachedSend =
-        questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
+        !recordAudio && questionAttachmentTarget === null
+          ? (captureDetachedSend?.() ?? null)
+          : null;
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
@@ -4760,6 +4785,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     <ComposerDictationLevel
                       ownerKey={dictationOwnerKey}
+                      recordOnly={recordAudio}
                       live={speechInput.state.phase === "recording"}
                     />
                   </div>
