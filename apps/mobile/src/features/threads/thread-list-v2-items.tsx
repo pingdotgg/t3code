@@ -637,13 +637,6 @@ const ThreadListV2ProjectFolderHeader = memo(function ThreadListV2ProjectFolderH
   );
 });
 
-/** Where a row's content starts, which a group's connector and heading chevron line up with. */
-function groupContentInset(sidebarPane: boolean) {
-  return sidebarPane || Platform.OS === "android"
-    ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal
-    : 20;
-}
-
 const GROUP_RAIL_ELBOW_WIDTH = 8;
 const GROUP_RAIL_RADIUS = 4;
 
@@ -656,16 +649,17 @@ function ThreadGroupRail(props: {
   readonly active: boolean;
   readonly sidebarPane: boolean;
 }) {
-  const left = groupContentInset(props.sidebarPane) + 6;
   const color = props.sidebarPane ? "border-drawer-foreground" : "border-foreground";
   return (
     <View
       pointerEvents="none"
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
+      className={props.sidebarPane ? undefined : "left-5 android:left-3"}
       style={{
         position: "absolute",
-        left,
+        ...(props.sidebarPane ? { left: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
+        marginLeft: 6,
         top: 0,
         bottom: 0,
         width: GROUP_RAIL_ELBOW_WIDTH,
@@ -715,6 +709,7 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
 }) {
   const gt = useGT();
   const { heading } = props;
+  const { projectIconSize } = useThreadRowMetrics();
   const sidebarPane = props.pane === "sidebar";
   const mutedText = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   const mutedTint = sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted";
@@ -762,9 +757,12 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
   ].join(", ");
   return (
     <View
-      className="mt-1 flex-row items-center pr-1"
+      className={cn("mt-1 flex-row items-center pr-1", !sidebarPane && "pl-5 android:pl-3")}
       // Android rows sit in an 8 pt inset container; the chevron lines up with the rows' connector.
-      style={{ paddingLeft: (Platform.OS === "android" ? 8 : 0) + groupContentInset(sidebarPane) }}
+      style={{
+        marginLeft: Platform.OS === "android" ? 8 : 0,
+        ...(sidebarPane ? { paddingLeft: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.paddingHorizontal } : {}),
+      }}
     >
       <Menu
         accessibilityLabel={accessibilityLabel}
@@ -784,13 +782,16 @@ export const ThreadListV2GroupHeader = memo(function ThreadListV2GroupHeader(pro
           onPress={() => props.onToggle(heading)}
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
-          <SymbolView
-            name="chevron.down"
-            size={12}
-            tintColorClassName={mutedTint}
-            type="monochrome"
-            style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
-          />
+          {/* As wide as a row's project icon, so the name starts where row titles do. */}
+          <View style={{ width: projectIconSize, alignItems: "flex-start" }}>
+            <SymbolView
+              name="chevron.down"
+              size={12}
+              tintColorClassName={mutedTint}
+              type="monochrome"
+              style={{ transform: [{ rotate: heading.collapsed ? "-90deg" : "0deg" }] }}
+            />
+          </View>
           <Text
             className={cn(
               "min-w-0 flex-1 text-sm font-t3-medium",
@@ -2248,7 +2249,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const fadedCardContent = props.outline ? (
     <View>
-      <View className="pl-5">
+      <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
         {fadeCard ? (
           <View style={{ opacity: 0.55 }}>{cardContent}</View>
         ) : syncDimmed ? (
@@ -2394,12 +2395,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           <View>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
             {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-              <View
-                className={cn(
-                  "h-px bg-border-subtle",
-                  grouped && props.groupEnd !== true ? "ml-10" : "ml-5",
-                )}
-              />
+              grouped && !props.groupEnd ? (
+                <View className="ml-7">
+                  <View
+                    className="h-px bg-border-subtle"
+                    style={{ marginLeft: metrics.projectIconSize }}
+                  />
+                </View>
+              ) : (
+                <View className="ml-5 h-px bg-border-subtle" />
+              )
             ) : null}
           </View>
         )}
