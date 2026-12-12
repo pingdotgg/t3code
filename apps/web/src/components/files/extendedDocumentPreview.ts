@@ -747,39 +747,48 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           if (data[mime]) {
             // An oversized image falls through to the next candidate instead of failing the notebook.
             const base64 = notebookText(data[mime], 4 * 1024 * 1024, "").replaceAll(/\s/g, "");
-            if (base64ImageFits(base64)) {
-              const type = mime === "image/jpg" ? "image/jpeg" : mime;
-              // Kept so the client can show the saved text if the browser cannot decode the image.
-              const fallback = notebookPlainText(notebookText(data["text/plain"], 256_000, ""));
-              return { kind: "image" as const, text: `data:${type};base64,${base64}`, fallback };
-            }
+            if (!base64ImageFits(base64)) continue;
+            if (mime !== "image/jpg")
+              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
+            // Before image/jpg was read these outputs showed their other data; keep it for decode failures.
+            return {
+              kind: "image" as const,
+              text: `data:image/jpeg;base64,${base64}`,
+              fallback: notebookDataOutput(output, data),
+            };
           }
         }
-        const html = notebookText(data["text/html"]);
-        if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
-        // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
-        const raw = notebookText(
-          output.text ??
-            (plainIsBlank ? undefined : data["text/plain"]) ??
-            data["text/markdown"] ??
-            tracebackLines(output.traceback),
-        );
-        const text =
-          output.output_type === "stream"
-            ? notebookStreamText(raw, notebookPlainText)
-            : notebookPlainText(raw);
-        if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
-        const summary = [output.ename, output.evalue]
-          .filter((part) => typeof part === "string")
-          .map((part) => notebookPlainText(notebookText(part)))
-          .filter((part) => part.trim().length > 0)
-          .join(": ");
-        return { kind: "text" as const, text: summary };
+        return notebookDataOutput(output, data);
       }).filter((output) => output.text.trim().length > 0),
     };
   });
   return { type: "notebook", language, cells };
+}
+function notebookDataOutput(
+  output: Record<string, unknown>,
+  data: Record<string, unknown>,
+): { kind: "text" | "html"; text: string } {
+  const html = notebookText(data["text/html"]);
+  if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+  // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
+  const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
+  const raw = notebookText(
+    output.text ??
+      (plainIsBlank ? undefined : data["text/plain"]) ??
+      data["text/markdown"] ??
+      tracebackLines(output.traceback),
+  );
+  const text =
+    output.output_type === "stream"
+      ? notebookStreamText(raw, notebookPlainText)
+      : notebookPlainText(raw);
+  if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
+  const summary = [output.ename, output.evalue]
+    .filter((part) => typeof part === "string")
+    .map((part) => notebookPlainText(notebookText(part)))
+    .filter((part) => part.trim().length > 0)
+    .join(": ");
+  return { kind: "text" as const, text: summary };
 }
 
 // Characters RTF writes as control symbols (`\~`) and control words (`\emspace`).

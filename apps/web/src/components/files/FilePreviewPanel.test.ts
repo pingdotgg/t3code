@@ -409,6 +409,8 @@ describe("document preview contents", () => {
               source: "plot()",
               outputs: [
                 { data: { "image/jpg": jpeg, "text/plain": "<Figure>" } },
+                { data: { "image/jpg": jpeg, "text/markdown": "Revenue: $125" } },
+                { data: { "image/jpg": jpeg, "text/html": "<b>Revenue: $125</b>" } },
                 { data: { "image/jpg": "A".repeat(4 * 1024 * 1024 + 4), "text/plain": "<Big>" } },
               ],
             },
@@ -418,7 +420,21 @@ describe("document preview contents", () => {
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
     expect(result.cells[0]!.outputs).toEqual([
-      { kind: "image", text: `data:image/jpeg;base64,${jpeg}`, fallback: "<Figure>" },
+      {
+        kind: "image",
+        text: `data:image/jpeg;base64,${jpeg}`,
+        fallback: { kind: "text", text: "<Figure>" },
+      },
+      {
+        kind: "image",
+        text: `data:image/jpeg;base64,${jpeg}`,
+        fallback: { kind: "text", text: "Revenue: $125" },
+      },
+      {
+        kind: "image",
+        text: `data:image/jpeg;base64,${jpeg}`,
+        fallback: { kind: "html", text: "<b>Revenue: $125</b>" },
+      },
       { kind: "text", text: "<Big>" },
     ]);
   });

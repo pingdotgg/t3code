@@ -10,7 +10,7 @@ import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
 import { FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import type { OfficeWorkerResult } from "./officePreviewProtocol";
+import type { NotebookCell, OfficeWorkerResult } from "./officePreviewProtocol";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedPositions = createPositionMemory<{
@@ -86,10 +86,13 @@ export default function NotebookPreview(props: {
     mounted: new Set<string>(),
     heights: new Map<string, number>(),
   }));
+  const shown = (output: NotebookCell["outputs"][number]) =>
+    output.fallback && failedImages.has(output.text) ? output.fallback : output;
   const outputCount = props.notebook.cells
     .slice(0, visible)
     .reduce(
-      (count, cell) => count + cell.outputs.filter((output) => output.kind === "html").length,
+      (count, cell) =>
+        count + cell.outputs.filter((output) => shown(output).kind === "html").length,
       0,
     );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
@@ -189,7 +192,8 @@ export default function NotebookPreview(props: {
                     text={cell.source}
                   />
                 ) : null}
-                {cell.outputs.map((output, outputIndex) => {
+                {cell.outputs.map((cellOutput, outputIndex) => {
+                  const output = shown(cellOutput);
                   const key = `${index}-${outputIndex}`;
                   const mounted = outputView.mounted.has(key);
                   const estimatedHeight = outputView.heights.get(key) ?? 80;
@@ -211,8 +215,7 @@ export default function NotebookPreview(props: {
                             estimatedOutputHeight={estimatedHeight}
                           />
                         ) : null
-                      ) : output.kind === "image" &&
-                        !(output.fallback && failedImages.has(output.text)) ? (
+                      ) : output.kind === "image" ? (
                         <img
                           src={output.text}
                           onError={() =>
@@ -224,7 +227,7 @@ export default function NotebookPreview(props: {
                         />
                       ) : (
                         <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
-                          {output.fallback || output.text}
+                          {output.text}
                         </pre>
                       )}
                     </div>

@@ -39,7 +39,7 @@ export type NotebookCell = {
   readonly outputs: {
     readonly kind: "text" | "image" | "html";
     readonly text: string;
-    readonly fallback?: string;
+    readonly fallback?: { readonly kind: "text" | "html"; readonly text: string };
   }[];
 };
 
