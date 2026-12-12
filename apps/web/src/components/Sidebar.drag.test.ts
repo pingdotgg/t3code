@@ -5,6 +5,7 @@ import {
   createSidebarCollisionDetection,
   createSidebarSortingStrategy,
   restrictBelowSidebarLabel,
+  restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
 import {
   resolveSidebarDropTarget,
@@ -369,7 +370,7 @@ describe("sidebar drag projection", () => {
   );
 
   it.each(["active", "settled"] as const)(
-    "keeps bottom-pinned shelves in place when %s ends with a collapsed group",
+    "keeps bottom-pinned shelves in place when %s lists a collapsed group",
     (section) => {
       const collapsed: SidebarListItem[] = [
         { kind: "group", key: "heading", section, group: "G" },
@@ -378,9 +379,10 @@ describe("sidebar drag projection", () => {
       const items = [
         pinnedHeader,
         divider,
+        // Groups list above ungrouped threads in Active.
+        ...(section === "active" ? collapsed : []),
         thread("a1", "active"),
         thread("a2", "active"),
-        ...(section === "active" ? collapsed : []),
         settledHeader,
         marker("settled-placeholder"),
         thread("s1", "settled"),
@@ -408,8 +410,9 @@ describe("sidebar drag projection", () => {
         settledOrder: [],
         settledExpanded: true,
       });
-      const args = { ...mounted, rects, activeIndex: 2, overIndex: 3 };
-      expect(strategy({ ...args, index: 3 })?.y).toBe(-83);
+      const a2 = items.findIndex((item) => sidebarListItemId(item) === "a2");
+      const args = { ...mounted, rects, activeIndex: a2 - 1, overIndex: a2 };
+      expect(strategy({ ...args, index: a2 })?.y).toBe(-83);
       for (const id of [sidebarMarkerId("settled-header"), "s1", "heading"]) {
         expect(
           strategy({ ...args, index: items.findIndex((item) => sidebarListItemId(item) === id) }),
@@ -453,6 +456,30 @@ describe("sidebar drag projection", () => {
     const lifted = preview(input, "heading", "a");
     expect(["a", "g1", "g2"].map((id) => lifted.get(id)?.y)).toEqual([111, -83, -83]);
   });
+
+  // regression: #52953 a group drag counted an empty shelf's hint and lifted the bottom shelves
+  it("keeps bottom-pinned shelves in place while a group moves", () => {
+    const items: SidebarListItem[] = [
+      pinnedHeader,
+      divider,
+      thread("a", "active"),
+      { kind: "group", key: "heading", section: "active", group: "G" },
+      { kind: "thread", key: "g1", section: "active", group: "G" },
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: [],
+      settledExpanded: true,
+    });
+    const args = layout(items, "heading", "a");
+    // The shelf sits at the bottom of a taller list, below empty space.
+    const rects = args.rects.map((rect, index) =>
+      index < 5 ? rect : { ...rect, top: rect.top + 300, bottom: rect.bottom + 300 },
+    );
+    expect(strategy({ ...args, rects, index: 5 })?.y).toBe(0);
+  });
 });
 
 describe("lifted card clearance", () => {
@@ -485,5 +512,45 @@ describe("lifted card clearance", () => {
   // regression: #10453 the label clamp must not swallow drags that are already below it
   it("preserves pointer movement below the label", () => {
     expect(apply(511, 36, -200).y).toBe(-200);
+  });
+});
+
+describe("carried group rows", () => {
+  const rect = (top: number, height: number) => ({
+    top,
+    bottom: top + height,
+    height,
+    left: 0,
+    right: 260,
+    width: 260,
+  });
+  // A 416px viewport at y=100 over 520px of content; the heading starts at y=442.
+  const apply = (y: number, scrollTop: number, carriedHeight = 74) =>
+    restrictCarriedRowsToScrollContent(
+      {
+        transform: { ...stationary, y },
+        containerNodeRect: null,
+        draggingNodeRect: rect(442, 36),
+        activatorEvent: null,
+        active: null,
+        activeNodeRect: null,
+        over: null,
+        overlayNodeRect: null,
+        scrollableAncestors: [{ scrollTop } as Element],
+        scrollableAncestorRects: [rect(100, 416)],
+        windowRect: null,
+      },
+      { height: carriedHeight, contentHeight: 520 },
+    );
+
+  // regression: #52953 members carried past the content end grew the scroll range without limit
+  it("stops the heading where its members reach the end of the scroll content", () => {
+    expect(apply(200, 0).y).toBe(620 - 74 - 478);
+    expect(apply(200, 104).y).toBe(516 - 74 - 478);
+  });
+
+  it("lets a group whose members already run past the fold follow the pointer", () => {
+    expect(apply(40, 0).y).toBe(40);
+    expect(apply(-40, 0).y).toBe(-40);
   });
 });
