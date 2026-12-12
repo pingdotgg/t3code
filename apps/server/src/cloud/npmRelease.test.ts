@@ -160,3 +160,46 @@ it.effect.each(["--registry=https://example.com"])(
       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
     }),
 );
+
+it.effect("surfaces subprocess failure details when npm fails to complete the lookup", () =>
+  Effect.gen(function* () {
+    const withStderr = yield* makeService(() =>
+      Effect.fail(
+        new ProcessRunner.ProcessReadError({
+          command: "npm",
+          argumentCount: 6,
+          stream: "exitCode",
+          stderr: "dyld: Library not loaded: libsimdutf.36.dylib",
+          cause: new Error("sigabrt"),
+        }),
+      ),
+    );
+    const failedWithStderr = yield* withStderr.get({ spec: version }).pipe(Effect.result);
+    expect(Result.isFailure(failedWithStderr)).toBe(true);
+    if (Result.isFailure(failedWithStderr)) {
+      expect(failedWithStderr.failure).toBeInstanceOf(ServerNpmReleaseError);
+      expect(failedWithStderr.failure.message).toContain("npm could not complete the lookup");
+      expect(failedWithStderr.failure.message).toContain("libsimdutf");
+    }
+
+    const withoutStderr = yield* makeService(() =>
+      Effect.fail(
+        new ProcessRunner.ProcessReadError({
+          command: "npm",
+          argumentCount: 6,
+          stream: "exitCode",
+          cause: new Error("sigabrt"),
+        }),
+      ),
+    );
+    const failedWithoutStderr = yield* withoutStderr.get({ spec: version }).pipe(Effect.result);
+    expect(Result.isFailure(failedWithoutStderr)).toBe(true);
+    if (Result.isFailure(failedWithoutStderr)) {
+      expect(failedWithoutStderr.failure).toBeInstanceOf(ServerNpmReleaseError);
+      expect(failedWithoutStderr.failure.reason).toBe(
+        "npm could not complete the lookup: Failed to read exitCode for process 'npm'",
+      );
+      expect(failedWithoutStderr.failure.message).not.toMatch(/:\s*$/);
+    }
+  }),
+);
