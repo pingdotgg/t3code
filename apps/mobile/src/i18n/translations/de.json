@@ -3620,7 +3620,10 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Frühere Schritte werden nicht angezeigt.",
   "31534e5a9b2104e4": "Noch kein Transkript.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Läuft eigenständig"],
+  "80495e728ff94d05": [
+    ["statusLabel"],
+    ". Er läuft eigenständig und kann keine Nachrichten empfangen."
+  ],
   "5de8bd442d1af980": "Arbeit",
   "43d4ed1d0f0b2b36": "Übergeordnetes Element öffnen",
   "79439ef13d052933": "Warteschlange pausiert",
@@ -12655,13 +12658,6 @@
     ["statusLabel"],
     ". Er läuft eigenständig und kann keine Nachrichten empfangen."
   ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Läuft eigenständig"
-  ],
   "3c7d6219554ab7dc": "Zu viele Anhänge.",
   "7a107d22578ec4fd": ["Referenz für ", ["label"], " in ", ["source"]],
   "6de8e51516a62beb": ["Workflow ", ["label"], " wird gestoppt"],
@@ -14135,6 +14131,14 @@
   "9a0dec0467a9d35e": ["Verbindung zu ", ["target"], " konnte nicht hergestellt werden."],
   "308d0f4d21435be5": [["target"], " ist in T3 Code nicht online."],
   "8b02d3cdb4d6ac64": "Starte T3 Code dort und verbinde dich neu, um ohne Kopplungscode zu verknüpfen.",
+  "652e3e4292197762": "Nur wenn ein Thread dich braucht",
+  "c484a6192b725afd": "Genehmigungen, Fragen und Fehler. Fertige Durchläufe bleiben still.",
+  "733b1f24386eec96": "Benachrichtigungen konnten nicht aktualisiert werden",
+  "4c4d9a8e710982ea": [
+    "Deine Auswahl ist gespeichert, aber dieses Gerät konnte ",
+    ["product"],
+    " nicht erreichen. Sie wird beim nächsten Öffnen der App übernommen."
+  ],
   "c582e63ceef6b938": "Gate-Skript (optional)",
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
