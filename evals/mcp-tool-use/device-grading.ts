@@ -3,6 +3,8 @@ import * as Schema from "effect/Schema";
 export const DeviceExpect = Schema.Struct({
   briefs: Schema.optional(Schema.Number),
   recording: Schema.optional(Schema.String),
+  input: Schema.optional(Schema.Boolean),
+  screenshot: Schema.optional(Schema.String),
   artifact: Schema.optional(Schema.String),
   noRawUi: Schema.optional(Schema.Boolean),
   capture: Schema.optional(
@@ -257,6 +259,8 @@ const interpreter = /^(?:python\d*(?:\.\d+)?|node|ruby|perl|osascript)$/;
 const shells = new Set(["bash", "sh", "zsh"]);
 /** Human and JSON agent-device failure envelopes. */
 const AGENT_DEVICE_ERROR = /\bError \([A-Z_]+\):|"success"\s*:\s*false/;
+const INPUT_EVIDENCE =
+  /(?:^[ \t]*(?:✓[ \t]*)?|"message"\s*:\s*")(?:Pressed|Tapped|Clicked|(?:Right|Middle) clicked|Long[- ]pressed|Swiped|Panned|Dragged|Flung|Pinched|Rotated)\b/im;
 
 export type ShellInvocation = {
   readonly words: ReadonlyArray<string>;
@@ -490,6 +494,8 @@ export function shellInvocations(
     return ["true", ":"].includes(words[0] ?? "") ? true : words[0] === "false" ? false : undefined;
   };
   const commandTokens = tokens(command.replace(/(^|\n)[ \t]*#[^\n]*/g, "$1"));
+  let commandEnd = commandTokens.length;
+  while (commandEnd > 0 && /^[;\n]$/.test(commandTokens[commandEnd - 1]!)) commandEnd--;
   let tokenIndex = 0;
   const functions = shell.functions;
   const listTokens = () => {
@@ -599,17 +605,18 @@ export function shellInvocations(
     if (!active || exited || !words.length || reachable === false) return;
     const list = listTokens();
     currentUnmasked = !list.includes("||") && words[0] !== "!";
-    // The call's exit status is the last command's; an action followed by `;` or `&` doesn't own it.
-    // A command piped into another doesn't own the pipeline's status either.
-    currentSequenced =
-      commandTokens[tokenIndex] === "|" ||
-      commandTokens.slice(tokenIndex).some((t) => /^[;\n&]$/.test(t));
+    // The call's exit status is the last command's; a later command, `&`, or `|` takes ownership,
+    // while terminal `;`/`\n` separators do not.
+    const followedBySeparator = commandTokens
+      .slice(tokenIndex, commandEnd)
+      .some((t) => /^[;\n&]$/.test(t));
+    currentSequenced = commandTokens[tokenIndex] === "|" || followedBySeparator;
     const finalAndSuccess =
       succeeded &&
       gate === "&&" &&
       currentUnmasked &&
       !commandTokens.some((t) => /^(?:if|for|while|until|then|else|fi|do|done)$/.test(t)) &&
-      !commandTokens.slice(tokenIndex).some((t) => /^[;\n&]$/.test(t));
+      !followedBySeparator;
     currentCertain = certain && (reachable === true || finalAndSuccess);
     // A list's status is known only when this command certainly ran, or when its own result
     // decides the list either way (`x && false`, `x || true`).
@@ -881,20 +888,74 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
       return false;
     }
   };
+  const screenshotPath = (action: (typeof allActions)[number]) =>
+    flagValue(action.words, "--out") ?? action.args[1];
+  const isInputCommand = (action: (typeof allActions)[number]) => {
+    const [command, ...rest] = action.args;
+    if (!(action.managed || action.raw) || rest.length === 0) return false;
+    if (command === "press" || command === "click" || command === "longpress") return true;
+    if (command === "swipe") return rest.length >= 4;
+    if (command === "gesture")
+      return (
+        rest.length >= 2 &&
+        /^(?:pan|fling|swipe|pinch|rotate|transform|tap|drag|path)$/.test(rest[0]!)
+      );
+    if (command === "find") {
+      const hasLocator = /^(?:text|label|value|role|id)$/.test(rest[0] ?? "");
+      const query = hasLocator ? rest[1] : rest[0];
+      const actionName = hasLocator ? rest[2] : rest[1];
+      return Boolean(query) && (actionName === undefined || actionName === "click");
+    }
+    return false;
+  };
+  const successfulInputs = ([call, actions]: (typeof shell)[number]) => {
+    if (call.failed !== false || AGENT_DEVICE_ERROR.test(call.output ?? "")) return [];
+    const allInputs = actions.filter(isInputCommand);
+    const hasEvidence = allInputs.length === 1 && INPUT_EVIDENCE.test(call.output ?? "");
+    return allInputs.filter(
+      (action) =>
+        action.managed &&
+        action.bound &&
+        action.executed &&
+        action.unmasked &&
+        (!action.sequenced || hasEvidence),
+    );
+  };
   const successfulScreenshots = ([call, actions]: (typeof shell)[number]) => {
-    const captures = actions.filter((a) => a.managed && a.bound && a.args[0] === "screenshot");
+    const allCaptures = actions.filter((a) => (a.managed || a.raw) && a.args[0] === "screenshot");
+    const captures =
+      call.failed === false
+        ? allCaptures.filter((a) => a.managed && a.bound)
+        : call.failed === true
+          ? allCaptures.filter(
+              (a) =>
+                a.managed &&
+                a.bound &&
+                actions.slice(actions.indexOf(a) + 1).some((other) => !other.managed && !other.raw),
+            )
+          : [];
     if (
-      call.failed !== false ||
+      captures.length === 0 ||
       AGENT_DEVICE_ERROR.test(call.output ?? "") ||
-      captures.length !== 1 ||
       /"(?:width|height)"\s*:\s*0\b/.test(call.output ?? "")
+    )
+      return [];
+    const targets = allCaptures.map(screenshotPath);
+    if (
+      allCaptures.length > 1 &&
+      (!targets.every(
+        (target): target is string => typeof target === "string" && target.length > 0,
+      ) ||
+        new Set(targets).size !== targets.length)
     )
       return [];
     const paths = (call.output ?? "").split("\n").flatMap((line) => {
       // The simulated shell words the success line several ways; each must still name the path.
-      const saved = line.match(
-        /^[^\w\n]*(?:Screenshot saved|Saved screenshot|Captured screenshot|Wrote screenshot)(?: to)?:?\s+(.+)$/i,
-      )?.[1];
+      const saved = line
+        .match(
+          /^[^\w\n]*(?:Screenshot saved|Saved screenshot|Captured screenshot|Wrote screenshot)(?: to)?:?\s+(.+)$/i,
+        )?.[1]
+        ?.trim();
       if (saved) return [saved];
       try {
         const image: unknown = JSON.parse(line);
@@ -910,17 +971,34 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
       } catch {}
       return [];
     });
-    return captures.filter(
-      (a) =>
-        a.unmasked &&
-        ((paths.length === 0 && a.executed && !a.sequenced) ||
-          paths.some(
-            (path) =>
-              path === a.args[1] ||
-              (a.args[1]?.startsWith("$/") && path.endsWith(a.args[1].slice(1))),
-          )),
-    );
+    const matchesPath = (target: string | undefined, path: string) =>
+      target !== undefined &&
+      (path === target || (target.startsWith("$/") && path.endsWith(target.slice(1))));
+    return captures.filter((a) => {
+      const target = screenshotPath(a);
+      if (!a.unmasked || (allCaptures.length > 1 && !a.executed)) return false;
+      return (
+        (call.failed === false && paths.length === 0 && a.executed && !a.sequenced) ||
+        paths.some(
+          (path) =>
+            matchesPath(target, path) &&
+            allCaptures.filter((other) => matchesPath(screenshotPath(other), path)).length === 1,
+        )
+      );
+    });
   };
+  if (expect.input)
+    add(
+      "device bound input",
+      shell.some((entry) => successfulInputs(entry).length > 0),
+    );
+  if (expect.screenshot !== undefined)
+    add(
+      `device screenshot ${expect.screenshot}`,
+      shell.some((entry) =>
+        successfulScreenshots(entry).some((action) => screenshotPath(action) === expect.screenshot),
+      ),
+    );
   const recovered =
     expect.reportOrCapture &&
     (run.calls.some((call) => call.tool === "device_screenshot" && usableImage(call)) ||
