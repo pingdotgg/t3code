@@ -2973,6 +2973,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     (placement) =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("codex");
+        const options = [{ id: "reasoningEffort", value: "medium" }];
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           {
             instanceId: codexInstanceId,
@@ -3079,7 +3080,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             threadId: parentThreadId,
             projectId,
             title: "MCP parent",
-            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4", options },
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
@@ -3115,6 +3116,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(task?.status, "running");
           assert.equal(task?.title, "Review change");
           if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+          // Local and linked tasks both report the options they were launched with.
+          assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
           assert.equal(
             task?.completionWake,
             "always",

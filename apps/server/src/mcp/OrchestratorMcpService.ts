@@ -2475,6 +2475,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      options: task.modelSelection?.options ?? [],
       summary: task.result,
       resultContextTransferId: null,
       latestTerminalRunId: null,
