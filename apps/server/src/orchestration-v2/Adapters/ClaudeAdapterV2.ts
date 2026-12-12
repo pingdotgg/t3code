@@ -51,7 +51,10 @@ import {
   type ClaudeLedgerUsage,
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
-import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
+import {
+  mcpElicitationFormPersistenceOptions,
+  toMcpElicitationResponse,
+} from "../../provider/CodexMcpElicitation.ts";
 import {
   type CanUseTool,
   type ElicitationRequest,
@@ -5507,11 +5510,12 @@ const withoutSchemaDefaults = (schema: Record<string, unknown>): Record<string, 
 // The card collects consent only; schema defaults must never grant unseen permissions.
 export function claudeMcpElicitationAcceptance(
   request: ElicitationRequest,
+  decision: "accept" | "acceptAlways" = "accept",
 ): ElicitationResult | undefined {
   if (request.mode === "url" || request.requestedSchema === undefined) return undefined;
   const response = toMcpElicitationResponse(
     { mode: "form", requestedSchema: withoutSchemaDefaults(request.requestedSchema) },
-    "accept",
+    decision,
   );
   // The helper leaves content out when the schema is not a form it can read.
   const filled = response.content;
@@ -5529,6 +5533,27 @@ export function claudeMcpElicitationAcceptance(
     content[key] = value;
   }
   return { action: "accept", content };
+}
+
+// A form's own persistent choice is answered in the form itself, so the server remembers it.
+function claudeMcpElicitationOptions(
+  request: ElicitationRequest,
+): ReadonlyArray<ProviderApprovalOption> {
+  const alwaysLabel = mcpElicitationFormPersistenceOptions({
+    mode: "form",
+    requestedSchema: request.requestedSchema,
+  }).get("acceptAlways");
+  if (
+    alwaysLabel === undefined ||
+    claudeMcpElicitationAcceptance(request, "acceptAlways") === undefined
+  ) {
+    return CLAUDE_MCP_ELICITATION_OPTIONS;
+  }
+  return [
+    ...CLAUDE_MCP_ELICITATION_OPTIONS.slice(0, -1),
+    { decision: "acceptAlways", label: alwaysLabel || "Always allow" },
+    ...CLAUDE_MCP_ELICITATION_OPTIONS.slice(-1),
+  ];
 }
 
 const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(function* (
@@ -14733,7 +14758,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { pushHooks: ownRequest.pushHooks }),
             options:
               ownRequest === undefined
-                ? CLAUDE_MCP_ELICITATION_OPTIONS
+                ? claudeMcpElicitationOptions(request)
                 : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
                     (option) => option.decision !== "acceptForSession",
                   ),
@@ -14822,6 +14847,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
             }
             return acceptance;
+          }
+          if (resolved === "acceptAlways" && ownRequest === undefined) {
+            return claudeMcpElicitationAcceptance(request, "acceptAlways") ?? acceptance;
           }
           // Never null: the SDK reads null as answered out of band and leaves
           // the server waiting.

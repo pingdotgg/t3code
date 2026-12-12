@@ -7056,6 +7056,56 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
+    it.effect("offers a form's own always choice and sends it when picked", () =>
+      Effect.gen(function* () {
+        const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+        const answer = yield* elicit({
+          serverName: "sheets",
+          message: "You are about to update values in the spreadsheet.\n\n**Range:** `Sheet1!A5`",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            required: ["approval_choice"],
+            properties: {
+              approval_choice: {
+                type: "string",
+                title: "Allow this app to use update_values for this file?",
+                enum: ["ALLOW_ONCE", "ALLOW_RESOURCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"],
+                enumNames: [
+                  "Allow once",
+                  "Always allow for this file",
+                  "Always allow this tool",
+                  "Don't allow",
+                ],
+              },
+            },
+          },
+        });
+        const request = yield* awaitCard(1);
+        const card = harness.events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        );
+        const options =
+          card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+            ? (card.turnItem.options ?? [])
+            : [];
+        assert.deepInclude(options, {
+          decision: "acceptAlways",
+          label: "Always allow for this file",
+        });
+
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "acceptAlways",
+        });
+        assert.deepEqual(yield* Fiber.join(answer), {
+          action: "accept",
+          content: { approval_choice: "ALLOW_RESOURCE_ALWAYS" },
+        });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+    );
+
     it.effect("cancels URL and value forms without a card", () =>
       Effect.gen(function* () {
         const { elicit, runtimeRequests } = yield* startElicitationTurn();

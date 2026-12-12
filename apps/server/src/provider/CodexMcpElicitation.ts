@@ -112,6 +112,27 @@ function isMcpElicitationPersistenceField(
   );
 }
 
+// A form's own persistent choices, labelled as the server labels the value
+// `toMcpElicitationResponse` sends for each (the first matching option).
+export function mcpElicitationFormPersistenceOptions(
+  payload: McpElicitationResponseInput,
+): ReadonlyMap<McpElicitationPersistenceDecision, string> {
+  const persistenceOptions = new Map<McpElicitationPersistenceDecision, string>();
+  const form = mcpElicitationFormFields(payload);
+  for (const [key, field] of Object.entries(form?.properties ?? {})) {
+    for (const option of mcpElicitationFieldOptions(field)) {
+      const decision = mcpElicitationPersistenceDecision(option.value);
+      if (decision && !persistenceOptions.get(decision)) {
+        persistenceOptions.set(decision, option.label ?? "");
+      }
+    }
+    if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
+      persistenceOptions.set("acceptAlways", field.title ?? "");
+    }
+  }
+  return persistenceOptions;
+}
+
 export function describeMcpElicitation(
   payload: EffectCodexSchema.McpServerElicitationRequestParams,
 ): { readonly appName: string; readonly options: ReadonlyArray<ProviderApprovalOption> } {
@@ -138,15 +159,8 @@ export function describeMcpElicitation(
     persistenceOptions.set("acceptAlways", "");
   }
 
-  const form = mcpElicitationFormFields(payload);
-  for (const [key, field] of Object.entries(form?.properties ?? {})) {
-    for (const option of mcpElicitationFieldOptions(field)) {
-      const decision = mcpElicitationPersistenceDecision(option.value);
-      if (decision) persistenceOptions.set(decision, option.label ?? "");
-    }
-    if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
-      persistenceOptions.set("acceptAlways", field.title ?? "");
-    }
+  for (const [decision, label] of mcpElicitationFormPersistenceOptions(payload)) {
+    persistenceOptions.set(decision, label);
   }
 
   return {
