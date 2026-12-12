@@ -79,6 +79,11 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import {
+  holdLaunchSplashForWelcome,
+  markLaunchSplashHidden,
+  useLaunchSplashWelcomeHeld,
+} from "./lib/launch-splash";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
@@ -271,12 +276,14 @@ function ConnectLaunch() {
       // A notification or link already chose its own destination.
       const routes = rootNavigationRef.getRootState()?.routes;
       if (routes?.length === 1 && routes[0]?.name === "Home") {
+        holdLaunchSplashForWelcome();
         rootNavigationRef.navigate("Welcome");
       }
     });
   }, [pending, empty, isSignedIn]);
 
-  return <SplashScreenCoordinator welcomePending={pending} />;
+  const welcomeHeld = useLaunchSplashWelcomeHeld();
+  return <SplashScreenCoordinator welcomePending={pending || welcomeHeld} />;
 }
 
 function SplashScreenCoordinator({
@@ -310,6 +317,7 @@ function SplashScreenCoordinator({
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
+    markLaunchSplashHidden();
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending]);
 
   return null;

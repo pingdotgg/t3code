@@ -10,8 +10,27 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { WelcomeIntro } from "../../components/ui/WelcomeIntro";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { environmentCatalog } from "../../connection/catalog";
+
+// Backgrounds match the native splash and the edges of the welcome artwork.
+const palettes = {
+  dark: {
+    background: "#000000",
+    foreground: "#ffffff",
+    muted: "#aaa9b2",
+    underline: "#626168",
+    statusBar: "light-content",
+  },
+  light: {
+    background: "#ffffff",
+    foreground: "#000000",
+    muted: "#6c6b74",
+    underline: "#b4b3ba",
+    statusBar: "dark-content",
+  },
+} as const;
 
 export function WelcomeRouteScreen() {
   const gt = useGT();
@@ -20,6 +39,7 @@ export function WelcomeRouteScreen() {
   const signIn = gt`Sign in to ${{ product: "T3 Connect" }}`;
   const pair = gt`Connect locally instead`;
   const focused = useIsFocused();
+  const colors = palettes[useControlTheme().colorScheme];
   const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const paired = useAtomValue(
     environmentCatalog.catalogValueAtom,
@@ -47,8 +67,8 @@ export function WelcomeRouteScreen() {
   }, [focused, isSignedIn, navigation, paired]);
 
   return (
-    <View className="flex-1 bg-black">
-      {focused ? <StatusBar barStyle="light-content" /> : null}
+    <View className="flex-1" style={{ backgroundColor: colors.background }}>
+      {focused ? <StatusBar barStyle={colors.statusBar} /> : null}
       <ScreenScrollView
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
@@ -66,14 +86,14 @@ export function WelcomeRouteScreen() {
         <WelcomeIntro>
           <Text
             accessibilityRole="header"
-            className="text-center font-t3-bold text-white"
-            style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
+            className="text-center font-t3-bold"
+            style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25, color: colors.foreground }}
           >
             {gt`Welcome to ${{ product: "T3 Code" }}`}
           </Text>
           <Text
             className="mt-3 max-w-[246px] text-center"
-            style={{ fontSize: 17, lineHeight: 24, color: "#aaa9b2" }}
+            style={{ fontSize: 17, lineHeight: 24, color: colors.muted }}
           >
             {gt`Sign in once to connect to all your computers.`}
           </Text>
@@ -81,12 +101,21 @@ export function WelcomeRouteScreen() {
             accessibilityRole="button"
             accessibilityLabel={signIn}
             onPress={() => navigation.navigate("SettingsAuth")}
-            className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] bg-white px-4 py-3 active:opacity-75"
+            className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
+            style={{ backgroundColor: colors.foreground }}
           >
-            <Text className="shrink text-center font-t3-bold text-black" style={{ fontSize: 17 }}>
+            <Text
+              className="shrink text-center font-t3-bold"
+              style={{ fontSize: 17, color: colors.background }}
+            >
               {signIn}
             </Text>
-            <SymbolView name="arrow.right" size={17} weight="semibold" tintColor="#000000" />
+            <SymbolView
+              name="arrow.right"
+              size={17}
+              weight="semibold"
+              tintColor={colors.background}
+            />
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -97,7 +126,7 @@ export function WelcomeRouteScreen() {
           >
             <Text
               className="text-center underline"
-              style={{ fontSize: 15, color: "#aaa9b2", textDecorationColor: "#626168" }}
+              style={{ fontSize: 15, color: colors.muted, textDecorationColor: colors.underline }}
             >
               {pair}
             </Text>
