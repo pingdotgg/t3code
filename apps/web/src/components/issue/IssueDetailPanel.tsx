@@ -43,6 +43,7 @@ import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
@@ -60,6 +61,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { LRUCache } from "~/lib/lruCache";
+import { observeResize } from "~/lib/observeResize";
 import { PullRequestMetaRow, PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { holdScrollTop } from "../pullRequest/holdLinkedNodeInView";
 import { toastManager } from "../ui/toast";
@@ -506,6 +508,19 @@ export function IssueDetailPanel({
     });
   }, [scrollKey]);
 
+  // The composer floats over the timeline; reserve its live height so the last comment can scroll clear.
+  const reserveComposerHeight = (composer: HTMLDivElement | null) => {
+    if (composer === null) return;
+    const stopObserving = observeResize(composer, () => {
+      scrollRef.current?.style.setProperty("padding-bottom", `${composer.offsetHeight}px`);
+    });
+    return () => {
+      stopObserving();
+      scrollRef.current?.style.removeProperty("padding-bottom");
+    };
+  };
+  const composerRef = useStableCallback(reserveComposerHeight);
+
   if (detail === null) {
     if (detailQuery.error !== null && !detailQuery.isPending) {
       return (
@@ -668,7 +683,7 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col [container-type:size]">
       <div
         ref={scrollRef}
         onScroll={(event) => {
@@ -680,11 +695,7 @@ export function IssueDetailPanel({
             );
           }
         }}
-        className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
-          // Room for the floating composer, so the last comment can scroll clear of it.
-          detail.capabilities.comment && "pb-32",
-        )}
+        className="min-h-0 flex-1 overflow-y-auto"
         data-pull-request-summary-scroll
       >
         <div className="px-4 pb-1">
@@ -1068,6 +1079,7 @@ export function IssueDetailPanel({
 
       {detail.capabilities.comment ? (
         <IssueCommentComposer
+          ref={composerRef}
           environmentId={environmentId}
           reference={reference}
           issueUrl={detail.url}
