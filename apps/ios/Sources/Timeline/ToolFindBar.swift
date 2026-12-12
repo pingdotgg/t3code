@@ -49,7 +49,8 @@ struct TextMatches: Sendable {
 final class ToolFindBar: FindBar {
     private let text: any FindText
     private var parts: OutputParts? { (text as? ToolOutputTextView)?.parts }
-    override var showsPart: Bool { parts != nil }
+    var matchDetail: ((NSRange) -> String?)?
+    override var showsPart: Bool { parts != nil || matchDetail != nil }
     private var matches: TextMatches?
     private var current = 0
     private(set) var searching: Task<Void, Never>?
@@ -216,7 +217,7 @@ final class ToolFindBar: FindBar {
         if let matches, matches.count > 0 {
             let result = matches[current]
             text.showMatch(result, follow: revealResult)
-            part = parts?.title(at: result.location)
+            part = matchDetail?(result) ?? parts?.title(at: result.location)
         }
         showCount(index: current + 1, total: matches?.count ?? 0, part: part, searching: searching != nil)
     }

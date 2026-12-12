@@ -477,7 +477,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 return
             }
             if let text = files[section].textForLongLines {
-                showText(text, title: files[section].path, revision: revision, partial: files[section].isPartial)
+                let file = files[section]
+                showText(text, lines: file.lines, title: file.path, revision: revision, partial: file.isPartial)
             } else if let version, version.matches(files[section]) {
                 show(version, line: visibleLine(in: section, parent: version.parent))
             } else {
@@ -486,18 +487,18 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         }
     }
 
-    func textReader(_ text: Substring) -> GitTextReader {
+    func textReader(_ text: Substring, lines: [GitPatch.Line]) -> GitTextReader {
         let reader = GitTextReader()
         reader.workspace = workspace
-        reader.display(String(text))
+        reader.display(text, lines: lines)
         if let search = columns.search, !search.isHidden, search.searchQuery() != nil {
             reader.find.show(restoring: search.input)
         }
         return reader
     }
 
-    private func showText(_ text: Substring, title: String, revision: String?, partial: Bool = false) {
-        let reader = textReader(text)
+    private func showText(_ text: Substring, lines: [GitPatch.Line], title: String, revision: String?, partial: Bool = false) {
+        let reader = textReader(text, lines: lines)
         let warning = partial ? String(localized: "Partial diff") : nil
         reader.title = [warning, revision, visibleApprovalText(title)].compactMap { $0 }.joined(separator: " · ")
         if let source = navigationController?.topViewController?.navigationItem {
@@ -813,7 +814,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 actions.insert(UIAction(title: String(localized: "Show full line"), image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
                     guard let self, self.revision == revision else { return }
                     let context = comparesStaging ? stagingLabel(indexPath.section) : revisionLabel
-                    showText(line.text, title: file.location(for: line), revision: context)
+                    showText(line.text, lines: [line], title: file.location(for: line), revision: context)
                 }, at: 0)
             }
             if allowComment {
@@ -851,6 +852,32 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
 final class GitTextReader: OutputReaderController {
     var workspace: WorkspaceFiles?
+
+    func display(_ source: Substring, lines: [GitPatch.Line]) {
+        let output = NSMutableAttributedString(string: String(source), attributes: [.font: outputFont, .foregroundColor: UIColor.label])
+        var changes: [(range: NSRange, label: String)] = []
+        // A wrapped match can be screens away from its sign. The parser keeps
+        // slices of the original patch, so measure each UTF-16 span just once.
+        var start = source.startIndex
+        var offset = 0
+        for line in lines where line.kind == .addition || line.kind == .deletion {
+            guard line.shortened, let number = line.number else { continue }
+            offset += source[start..<line.text.startIndex].utf16.count
+            let range = NSRange(location: offset, length: line.text.utf16.count)
+            let added = line.kind == .addition
+            let label = added ? String(localized: "Added") : String(localized: "Removed")
+            changes.append((range, label + " " + String(number)))
+            output.addAttribute(.foregroundColor, value: added ? UIColor.additionInk : UIColor.deletionInk, range: range)
+            offset = NSMaxRange(range)
+            start = line.text.endIndex
+        }
+        if !changes.isEmpty {
+            find.matchDetail = { [changes] match in
+                changes.first { NSIntersectionRange($0.range, match) == match }?.label
+            }
+        }
+        text.replaceOutput(output, in: view)
+    }
 }
 
 private final class GitFileHeader: UITableViewHeaderFooterView {

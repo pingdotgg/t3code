@@ -297,7 +297,7 @@ final class GitCommitReview: UIViewController {
         // A shortened row can still have its entire patch. Missing bytes must block staging.
         if let change = review.change, review.patches.count == 1, let file = review.patches.first,
            !file.isPartial, let text = file.textForLongLines {
-            let reader = diff.textReader(text)
+            let reader = diff.textReader(text, lines: file.lines)
             patch = reader
             title = visibleApprovalText(file.path)
             navigationItem.setCheckoutSubtitle(destination + " · " + visibleApprovalText(target.branch))
