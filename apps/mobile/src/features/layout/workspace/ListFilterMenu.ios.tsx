@@ -2,12 +2,14 @@ import {
   Button,
   HStack,
   Image,
+  Label,
   Menu as SwiftUIMenu,
   Section,
   Text,
   Toggle,
 } from "@expo/ui/swift-ui";
 import {
+  accessibilityAddTraits,
   accessibilityLabel as accessibilityLabelModifier,
   buttonBorderShape,
   buttonStyle,
@@ -24,7 +26,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { ComponentProps, ReactNode } from "react";
-import { Pressable } from "react-native";
+import { Pressable, useWindowDimensions } from "react-native";
 
 import { Chip } from "../../../components/ui/Chip";
 import { Menu } from "../../../components/ui/Menu";
@@ -64,11 +66,27 @@ function renderActions(
     const handleSelect = () => {
       if (action.id !== undefined) onSelect(action.id);
     };
-    const subtitleNodes = action.subtitle ? (
-      <>
-        <Text>{action.title}</Text>
-        <Text>{action.subtitle}</Text>
-      </>
+    const imageColor = typeof action.imageColor === "string" ? action.imageColor : undefined;
+    const hasCustomContent = Boolean(action.subtitle || (symbol && imageColor));
+    const customContent = hasCustomContent ? (
+      symbol && imageColor ? (
+        <Label
+          title={action.subtitle ? undefined : action.title}
+          icon={<Image systemName={symbol} color={imageColor} />}
+        >
+          {action.subtitle ? (
+            <>
+              <Text>{action.title}</Text>
+              <Text>{action.subtitle}</Text>
+            </>
+          ) : undefined}
+        </Label>
+      ) : (
+        <>
+          <Text>{action.title}</Text>
+          <Text>{action.subtitle}</Text>
+        </>
+      )
     ) : undefined;
 
     if (action.state === "on") {
@@ -76,12 +94,12 @@ function renderActions(
         <Toggle
           key={key}
           isOn
-          label={subtitleNodes ? undefined : action.title}
-          systemImage={subtitleNodes ? undefined : symbol}
+          label={customContent ? undefined : action.title}
+          systemImage={customContent ? undefined : symbol}
           onIsOnChange={handleSelect}
           modifiers={modifiers}
         >
-          {subtitleNodes}
+          {customContent}
         </Toggle>
       );
     }
@@ -90,12 +108,12 @@ function renderActions(
       <Button
         key={key}
         role={action.attributes?.destructive ? "destructive" : undefined}
-        label={subtitleNodes ? undefined : action.title}
-        systemImage={subtitleNodes ? undefined : symbol}
+        label={customContent ? undefined : action.title}
+        systemImage={customContent ? undefined : symbol}
         onPress={handleSelect}
         modifiers={modifiers}
       >
-        {subtitleNodes}
+        {customContent}
       </Button>
     );
   });
@@ -112,6 +130,7 @@ export function ListFilterMenu(props: {
   const { themeAppearance } = useAppearancePreferences();
   const { colors } = useControlTheme();
   const typography = useScaledTextRole("footnote");
+  const { fontScale } = useWindowDimensions();
 
   if (NATIVE_LIQUID_GLASS_SUPPORTED) {
     const textColor = props.active
@@ -131,7 +150,7 @@ export function ListFilterMenu(props: {
               ) : null}
               <Text
                 modifiers={[
-                  font({ size: typography.fontSize, weight: "medium" }),
+                  font({ size: typography.fontSize * fontScale, weight: "medium" }),
                   foregroundStyle(textColor),
                   lineLimit(1),
                   frame({ maxWidth: 180 }),
@@ -148,7 +167,9 @@ export function ListFilterMenu(props: {
             buttonStyle(props.active ? "glassProminent" : "glass"),
             buttonBorderShape("capsule"),
             controlSize("small"),
-            ...(props.active ? [tint(colors["--color-primary"])] : []),
+            ...(props.active
+              ? [tint(colors["--color-primary"]), accessibilityAddTraits(["isSelected"])]
+              : []),
             accessibilityLabelModifier(props.accessibilityLabel),
           ]}
         >
