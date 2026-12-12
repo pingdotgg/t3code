@@ -63,6 +63,15 @@ describe("turnFoldReplies", () => {
         ),
       ).toEqual(["answer"]);
     });
+    it("keeps a long answer when one tool call separates them", () => {
+      const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
+      const edit = { kind: "work" } as const;
+      expect(retained(longAnswer, edit)).toEqual(["answer"]);
+      // Server paging sees a long reply as this placeholder and must agree.
+      expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
+      expect(retained(longAnswer, edit, edit)).toEqual([]);
+      expect(retained(answer, edit)).toEqual([]);
+    });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {
         kind: "assistant",

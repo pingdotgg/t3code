@@ -37,9 +37,12 @@ const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question|
 const HOUSEKEEPING_TOOL_RE =
   /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
+// A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
+const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
-// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390).
+// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
+// replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
 function isShortInterimNarration(text: string): boolean {
@@ -193,16 +196,22 @@ export function selectRetainedTurnFoldAssistantIds(
   const terminalText = terminal.text.trim();
   if (!isThinReply(terminalText)) return retained;
   let housekeepingTools = 0;
+  let workItems = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
     if (skipped.kind === "assistant") {
       return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
     }
-    if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) return false;
-    housekeepingTools += 1;
-    return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+    if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) {
+      housekeepingTools += 1;
+      return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+    }
+    if (skipped.kind !== "work") return false;
+    workItems += 1;
+    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
   });
   if (reply === null || reply.phase !== undefined) return retained;
   const text = reply.text.trim();
+  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
   if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }
