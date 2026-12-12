@@ -5,6 +5,7 @@ import { useCallback } from "react";
 
 import { m } from "../../i18n/messages";
 
+import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
 import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
 import { clearComposerDraftContent } from "../../state/use-composer-drafts";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -58,11 +59,13 @@ export function usePendingTaskListActions(
             onPress: () => {
               void withThreadDismissal(
                 pendingTask.key,
-                async () =>
+                async () => {
+                  abortComposerDraftOperations(pendingTask.draftKey);
                   clearComposerDraftContent(pendingTask.draftKey, {
                     clearModelSelection: true,
                     clearWorkspaceSelection: true,
-                  }),
+                  });
+                },
                 () => true,
               );
             },
