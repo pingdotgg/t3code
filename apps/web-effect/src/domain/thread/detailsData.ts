@@ -490,6 +490,9 @@ export const ContextWindow = Schema.Struct({
   maxTokens: Schema.NullOr(Schema.Number),
   usedPercentage: Schema.NullOr(Schema.Number),
   autoCompactThreshold: Schema.NullOr(Schema.Number),
+  inputTokens: Schema.NullOr(Schema.Number),
+  cachedInputTokens: Schema.NullOr(Schema.Number),
+  outputTokens: Schema.NullOr(Schema.Number),
 });
 export type ContextWindow = typeof ContextWindow.Type;
 
@@ -549,6 +552,9 @@ export function deriveThreadFacts(projection: OrchestrationV2ThreadProjection): 
             maxTokens: context.maxTokens ?? null,
             usedPercentage: context.usedPercentage,
             autoCompactThreshold: context.autoCompactThreshold ?? null,
+            inputTokens: context.inputTokens ?? null,
+            cachedInputTokens: context.cachedInputTokens ?? null,
+            outputTokens: context.outputTokens ?? null,
           },
     mergeBack:
       target === null

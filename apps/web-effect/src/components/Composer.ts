@@ -2566,6 +2566,8 @@ const isPlainCtrlEnter = (press: KeyPressLike) =>
 /** The composer's part of apps/web's getShortcutContext, which the chat's other shortcuts read. */
 const composerShortcutValues = (model: ComposerView, props: ComposerProps): ShortcutValues => ({
   modelPickerOpen: model.panel === "model",
+  // apps/web's Escape stop waits for dictation and the composer's open panels to take Escape.
+  composerTakesEscape: dictating(model) || model.panel !== "none",
   composerEmpty: composerShortcutEmpty({
     editingQueuedMessage: model.replacing !== null,
     pendingQuestion: props.pendingQuestion != null,
@@ -2837,7 +2839,9 @@ function RestingRow(
             .key("stop")
             .attr("data-chat-composer-collapsed-controls", "true")
             .class("flex shrink-0")
-            .children(StopButton(h, m, model.stopPhase === "pending"))
+            .children(
+              StopButton(h, m, model.stopPhase === "pending", stopShortcutLabel(model, props)),
+            )
         : h.button
             .key("send")
             .attr("type", "button")
@@ -2881,13 +2885,32 @@ function RestingRow(
     );
 }
 
+/** apps/web's stopShortcutLabel: a side chat's Escape stays with its own pane. */
+const stopShortcutLabel = (
+  model: { readonly catalog: ComposerView["catalog"] },
+  props: Pick<ComposerProps, "sideChat">,
+) =>
+  props.sideChat === true
+    ? null
+    : shortcutLabelForCommand("thread.stop", {
+        keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+        context: { composerEmpty: true, turnRunning: true },
+      });
+
 /** apps/web's StopGenerationButton. */
-const StopButton = (h: Html.H<ComposerMessage>, m: Messages, stopping: boolean) =>
+const StopButton = (
+  h: Html.H<ComposerMessage>,
+  m: Messages,
+  stopping: boolean,
+  shortcut: string | null,
+) =>
   WithTooltip(h, {
     id: "stop",
     label: stopping
       ? m(msg("Stopping…"))
-      : m(msg({ context: "verb, stops the running agent" })`Interrupt`),
+      : shortcut !== null
+        ? m(msg`Interrupt (${{ shortcut }})`)
+        : m(msg({ context: "verb, stops the running agent" })`Interrupt`),
     element: h.button
       .attr("type", "button")
       .attr("aria-label", stopping ? m(msg("Stopping")) : m(msg("Stop generation")))
@@ -3086,7 +3109,12 @@ function ComposerFooter(
       : props.isRunning && !editingQueued
         ? dispatchTitle
         : sendLabel);
-  const stopButton = StopButton(h, m, model.stopPhase === "pending");
+  const stopButton = StopButton(
+    h,
+    m,
+    model.stopPhase === "pending",
+    stopShortcutLabel(model, props),
+  );
   // apps/web: a first-use model download on this computer reports beside the mic.
   const setup = model.voiceSetup;
   const voiceDownload =

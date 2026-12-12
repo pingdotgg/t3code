@@ -97,6 +97,8 @@ export const makeMemory = (options?: {
           record({ _tag: "rewind", threadId, checkpointId, restoreFiles }),
         cancelQueuedRun: ({ threadId, runId }) =>
           record({ _tag: "cancelQueuedRun", threadId, runId }),
+        reorderQueuedRun: ({ threadId, runId, beforeRunId }) =>
+          record({ _tag: "reorderQueuedRun", threadId, runId, beforeRunId }),
         startQueuedRun: ({ threadId, runId }) =>
           record({ _tag: "startQueuedRun", threadId, runId }),
         editQueuedRun: ({ threadId, runId, text, edit }) =>

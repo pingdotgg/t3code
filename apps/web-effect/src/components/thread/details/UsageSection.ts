@@ -431,6 +431,18 @@ function contextRow(m: M, locale: string | undefined, usage: ContextWindow): Row
             ),
           ]
         : []),
+      ...(usage.inputTokens !== null
+        ? [
+            usage.cachedInputTokens !== null && usage.cachedInputTokens > 0
+              ? m(
+                  msg`Input: ${{ tokens: usage.inputTokens.toLocaleString(locale) }}, ${{ cached: usage.cachedInputTokens.toLocaleString(locale) }} cached`,
+                )
+              : m(msg`Input: ${{ tokens: usage.inputTokens.toLocaleString(locale) }}`),
+          ]
+        : []),
+      ...(usage.outputTokens !== null
+        ? [m(msg`Output: ${{ tokens: usage.outputTokens.toLocaleString(locale) }}`)]
+        : []),
       ...(threshold !== null && threshold > 0
         ? [
             m(

@@ -132,6 +132,12 @@ export type ThreadApiCall =
       readonly restoreFiles: boolean;
     }
   | { readonly _tag: "cancelQueuedRun"; readonly threadId: ThreadId; readonly runId: RunId }
+  | {
+      readonly _tag: "reorderQueuedRun";
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly beforeRunId: RunId | null;
+    }
   | { readonly _tag: "startQueuedRun"; readonly threadId: ThreadId; readonly runId: RunId }
   | {
       readonly _tag: "editQueuedRun";
@@ -233,6 +239,7 @@ const THREAD_API_FAILURES = {
   forkFromRun: "Fork from response failed",
   rewind: "Rewind failed",
   cancelQueuedRun: "Remove queued message failed",
+  reorderQueuedRun: "Move queued message failed",
   startQueuedRun: "Send queued message failed",
   editQueuedRun: "Edit queued message failed",
   resumeQueue: "Resume queue failed",
@@ -271,6 +278,7 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "forkFromRun",
       "rewind",
       "cancelQueuedRun",
+      "reorderQueuedRun",
       "startQueuedRun",
       "editQueuedRun",
       "resumeQueue",
@@ -386,6 +394,12 @@ export class ThreadApi extends Context.Service<
     readonly cancelQueuedRun: (input: {
       readonly threadId: ThreadId;
       readonly runId: RunId;
+    }) => Effect.Effect<void, RequestError>;
+    /** Moves a queued run before `beforeRunId`, or to the end with null. */
+    readonly reorderQueuedRun: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly beforeRunId: RunId | null;
     }) => Effect.Effect<void, RequestError>;
     /** Starts a queued run, or with `targetRunId` steers it into that active turn. */
     readonly startQueuedRun: (input: {
@@ -1421,6 +1435,11 @@ const make = Effect.gen(function* () {
       )(Operations.revertThreadCheckpoint({ threadId, checkpointId, scopeId, restoreFiles })),
     cancelQueuedRun: ({ threadId, runId }) =>
       command("cancelQueuedRun", threadId)(Operations.cancelQueuedRun({ threadId, runId })),
+    reorderQueuedRun: ({ threadId, runId, beforeRunId }) =>
+      command(
+        "reorderQueuedRun",
+        threadId,
+      )(Operations.reorderQueuedRun({ threadId, runId, beforeRunId })),
     startQueuedRun: ({ threadId, runId, targetRunId }) =>
       command(
         "startQueuedRun",

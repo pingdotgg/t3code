@@ -287,6 +287,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
    */
   PressedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   PressedCancelQueued: { runId: RunId },
+  /** apps/web QueuedRunsControl's Move up and Move down; `expand` shows the folded rest. */
+  PressedMoveQueued: { runId: RunId, beforeRunId: Schema.NullOr(RunId), expand: Schema.Boolean },
   PressedResolveGuestMessage: {
     guestMessageId: GuestMessageId,
     decision: Schema.Literals(["send", "dismiss"]),

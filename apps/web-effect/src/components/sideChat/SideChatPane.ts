@@ -208,6 +208,8 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedOperateAccess: { granted: Schema.Boolean },
   ChangedShortcutContext: { values: ShortcutValues },
   PressedCancelQueued: { runId: RunId },
+  /** apps/web QueuedRunsControl's Move up and Move down; `expand` shows the folded rest. */
+  PressedMoveQueued: { runId: RunId, beforeRunId: Schema.NullOr(RunId), expand: Schema.Boolean },
   PressedSendQueuedNow: { runId: RunId },
   PressedEditQueued: { runId: RunId, text: Schema.String },
   PressedResumeQueue: {},
@@ -450,23 +452,27 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/sideChat/Up
     threadId: ThreadId,
     /** Null for "resume", which acts on the whole queue. */
     runId: Schema.NullOr(RunId),
-    action: Schema.Literals(["cancel", "start", "edit", "resume"]),
+    action: Schema.Literals(["cancel", "start", "edit", "resume", "reorder"]),
     text: Schema.String,
     targetRunId: Schema.optional(RunId),
+    /** For "reorder": the run it moves before, or null for the end. */
+    beforeRunId: Schema.optional(Schema.NullOr(RunId)),
   },
   success: Schema.Union([SideChatPaneMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, runId, action, text, targetRunId }) =>
+      return ({ threadId, runId, action, text, targetRunId, beforeRunId }) =>
         (runId === null || action === "resume"
           ? api.resumeQueue(threadId)
           : action === "cancel"
             ? api.cancelQueuedRun({ threadId, runId })
-            : action === "start"
-              ? api.startQueuedRun({ threadId, runId, targetRunId })
-              : api.editQueuedRun({ threadId, runId, text })
+            : action === "reorder"
+              ? api.reorderQueuedRun({ threadId, runId, beforeRunId: beforeRunId ?? null })
+              : action === "start"
+                ? api.startQueuedRun({ threadId, runId, targetRunId })
+                : api.editQueuedRun({ threadId, runId, text })
         ).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
@@ -699,6 +705,16 @@ const SideChatPaneBase = Html.component({
     PressedCancelQueued: ($, { runId }) =>
       $.run(
         UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
+      ),
+    PressedMoveQueued: ($, { runId, beforeRunId, expand }) =>
+      $.evolve({ showAllQueued: (value) => value || expand }).run(
+        UpdateQueuedRun.make({
+          threadId: $.props.threadId,
+          runId,
+          action: "reorder",
+          text: "",
+          beforeRunId,
+        }),
       ),
     PressedSendQueuedNow: ($, { runId }) =>
       startQueued(
@@ -1297,6 +1313,7 @@ const SideChatPaneBase = Html.component({
                   snapshot.meta.queued.length > 0 &&
                     QueuedMessages(h, m, {
                       meta: snapshot.meta,
+                      canOperate: model.operateGranted !== false,
                       workspaceMissing: false,
                       showAll: model.showAllQueued,
                       editingRunId: model.editingQueuedRunId,
@@ -1314,6 +1331,8 @@ const SideChatPaneBase = Html.component({
                       ),
                       on: {
                         cancel: (runId) => SideChatPaneMessage.PressedCancelQueued({ runId }),
+                        move: (runId, beforeRunId, expand) =>
+                          SideChatPaneMessage.PressedMoveQueued({ runId, beforeRunId, expand }),
                         sendNow: (runId) => SideChatPaneMessage.PressedSendQueuedNow({ runId }),
                         edit: (runId, text) =>
                           SideChatPaneMessage.PressedEditQueued({ runId, text }),

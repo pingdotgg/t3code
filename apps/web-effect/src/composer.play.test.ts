@@ -1891,6 +1891,9 @@ it.effect("Stop takes Send's place while a turn runs, and waits until the stop l
     const stop = HtmlLocator.role("button", { name: "Stop generation" });
     const stopping = HtmlLocator.role("button", { name: "Stopping" });
     yield* play.expect(HtmlLocator.role("button", { name: "Steer message" })).toBeAbsent();
+    // apps/web: Escape stops the turn, which the tooltip names.
+    yield* play.focus(stop);
+    yield* play.expect(Locator.attr("data-slot", "tooltip-popup")).toHaveText("Interrupt (Esc)");
 
     yield* play.click(stop);
     yield* play.expect(stopping).toHaveAttribute("disabled", "");

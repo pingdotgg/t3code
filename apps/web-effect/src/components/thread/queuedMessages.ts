@@ -5,11 +5,12 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
+import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ArrowUp, CalendarClock, Clock3, MessagesSquare } from "lucide";
+import { ArrowUp, CalendarClock, ChevronDown, ChevronUp, Clock3, MessagesSquare } from "lucide";
 
 import type { ImageRef, ThreadMeta } from "../../domain/thread/timeline.ts";
 import type { PendingQueuedSend } from "../composer/pendingQueuedSends.ts";
@@ -22,6 +23,8 @@ import { ThreadIcons } from "./threadIcons.ts";
 /** What each queue control sends; a thread and a side chat each route them to their own queue. */
 export interface QueuedMessageHandlers<Msg> {
   readonly cancel: (runId: RunId) => Msg;
+  /** Moves the run before `beforeRunId`, or to the end; `expand` shows the folded rest. */
+  readonly move: (runId: RunId, beforeRunId: RunId | null, expand: boolean) => Msg;
   readonly sendNow: (runId: RunId) => Msg;
   readonly edit: (runId: RunId, text: string) => Msg;
   readonly resume: () => Msg;
@@ -141,6 +144,8 @@ export function QueuedMessages<Msg>(
   m: M,
   options: {
     readonly meta: ThreadMeta;
+    /** apps/web's canOperateThread: only an operator reorders the queue. */
+    readonly canOperate: boolean;
     readonly workspaceMissing: boolean;
     readonly showAll: boolean;
     readonly editingRunId: RunId | null;
@@ -161,6 +166,7 @@ export function QueuedMessages<Msg>(
   const shown = collapsible && !options.showAll ? QUEUE_VISIBLE_ROWS - 1 : total;
   const visible = meta.queued.slice(0, shown);
   const visiblePending = pending.slice(0, Math.max(0, shown - meta.queued.length));
+  const order = meta.queued.map((queued) => ({ run: { id: queued.runId } }));
   return h.section
     .key("queued")
     .attr(
@@ -245,6 +251,41 @@ export function QueuedMessages<Msg>(
                             .children(m(msg("Cancel"))),
                         ]
                       : [
+                          options.canOperate &&
+                            meta.queued.length > 1 &&
+                            h.span
+                              .key("move")
+                              .class(
+                                "flex opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100",
+                              )
+                              .children(
+                                queuedRunMoves(order, index, m).map(({ id, title, beforeRunId }) =>
+                                  Button(h, {
+                                    variant: "ghost-muted",
+                                    size: "icon-micro",
+                                    disabled: beforeRunId === undefined,
+                                    onPress:
+                                      beforeRunId === undefined
+                                        ? undefined
+                                        : on.move(
+                                            queued.runId,
+                                            beforeRunId,
+                                            id === "moveDown" &&
+                                              collapsible &&
+                                              !options.showAll &&
+                                              index === shown - 1,
+                                          ),
+                                  })
+                                    .key(id)
+                                    .attr("aria-label", title)
+                                    .attr("title", title)
+                                    .children(
+                                      LucideIcon(h, id === "moveUp" ? ChevronUp : ChevronDown, {
+                                        size: 12,
+                                      }),
+                                    ),
+                                ),
+                              ),
                           queued.send !== null &&
                             !workspaceMissing &&
                             Button(h, {

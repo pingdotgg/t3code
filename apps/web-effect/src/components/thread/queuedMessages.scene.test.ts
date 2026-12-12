@@ -42,6 +42,7 @@ const Queue = Html.component({
   view: (h) =>
     QueuedMessages(h, mFallback, {
       meta,
+      canOperate: true,
       workspaceMissing: false,
       showAll: false,
       editingRunId: null,
@@ -58,6 +59,7 @@ const Queue = Html.component({
       pending: [{ id: "queued-1", text: "And update the docs", images: [], files: ["notes.md"] }],
       on: {
         cancel: () => Message.Pressed(),
+        move: () => Message.Pressed(),
         sendNow: () => Message.Pressed(),
         edit: () => Message.Pressed(),
         resume: () => Message.Pressed(),
@@ -98,5 +100,79 @@ it.effect("the first queued message's Send now shows the send-now shortcut as ke
       .toHaveText("Send now⌃↵")
       .expect(HtmlLocator.role("button", { name: /^Send now/ }))
       .toHaveAttribute("title", "Send into the current turn (⌃↵)");
+  }),
+);
+
+const MoveMessage = UiSchema.TaggedEnum({
+  Moved: { runId: RunId, beforeRunId: Schema.NullOr(RunId) },
+  Pressed: {},
+});
+
+const queuedRun = (id: string, text: string) => ({
+  ...meta.queued[0]!,
+  runId: RunId.make(id),
+  text,
+});
+
+const MoveQueue = Html.component({
+  name: "MoveQueueHost",
+  props: Schema.Struct({ canOperate: Schema.Boolean }),
+  model: Schema.String,
+  message: MoveMessage,
+}).make({
+  init: () => "",
+  update: {
+    Moved: (_, { runId, beforeRunId }) => `${runId} before ${beforeRunId ?? "end"}`,
+    Pressed: ($) => $.model,
+  },
+  view: (h, moved) =>
+    h.div.children(
+      h.output.attr("data-moved", "").children(moved),
+      QueuedMessages(h, mFallback, {
+        meta: {
+          ...meta,
+          queued: [queuedRun("run-2", "First"), queuedRun("run-3", "Second")],
+        },
+        canOperate: h.props.canOperate,
+        workspaceMissing: false,
+        showAll: false,
+        editingRunId: null,
+        steerShortcut: null,
+        editShortcut: null,
+        editBlockedReason: null,
+        on: {
+          cancel: () => MoveMessage.Pressed(),
+          move: (runId, beforeRunId) => MoveMessage.Moved({ runId, beforeRunId }),
+          sendNow: () => MoveMessage.Pressed(),
+          edit: () => MoveMessage.Pressed(),
+          resume: () => MoveMessage.Pressed(),
+          toggleShowAll: () => MoveMessage.Pressed(),
+          cancelEdit: () => MoveMessage.Pressed(),
+        },
+      }),
+    ),
+});
+
+const queuedRow = (position: number) =>
+  HtmlLocator.role("listitem", { name: `Queued message ${position} of 2, not sent` });
+
+it.effect("an operator moves a queued message up or down the queue, as apps/web (#50351)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(MoveQueue, { canOperate: true });
+    s.expect(Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Move up" })))
+      .toBeDisabled()
+      .expect(Locator.inside(queuedRow(2), HtmlLocator.role("button", { name: "Move down" })))
+      .toBeDisabled();
+    s.click(Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Move down" })));
+    s.expect(Locator.attr("data-moved", "")).toHaveText("run-2 before end");
+    s.click(Locator.inside(queuedRow(2), HtmlLocator.role("button", { name: "Move up" })));
+    s.expect(Locator.attr("data-moved", "")).toHaveText("run-3 before run-2");
+  }),
+);
+
+it.effect("a viewer who can't operate the thread gets no move buttons, as apps/web (#50351)", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(MoveQueue, { canOperate: false });
+    s.expect(HtmlLocator.role("button", { name: "Move up" })).toBeAbsent();
   }),
 );

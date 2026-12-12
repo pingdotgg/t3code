@@ -306,7 +306,11 @@ import {
   shortcutForCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { openEscapeLayer, openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
+import {
+  openEscapeLayer,
+  openFloatingLayer,
+  queryOnScreen,
+} from "./composer/promptEditor/typeToFocus.ts";
 import { writeTerminalInput } from "./terminal/terminalInput.ts";
 import { focusedActiveElement } from "../lib/ownerWindow.ts";
 
@@ -1382,10 +1386,12 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
     threadId: ThreadId,
     /** Null for "resume", which acts on the whole queue. */
     runId: Schema.NullOr(RunId),
-    action: Schema.Literals(["cancel", "start", "edit", "resume"]),
+    action: Schema.Literals(["cancel", "start", "edit", "resume", "reorder"]),
     text: Schema.String,
     /** For "start": the active turn to steer it into, else it starts its own turn. */
     targetRunId: Schema.optional(RunId),
+    /** For "reorder": the run it moves before, or null for the end. */
+    beforeRunId: Schema.optional(Schema.NullOr(RunId)),
     /** For "edit": the message's kept and added attachments and its context, saved together. */
     edit: Schema.optional(
       Schema.Struct({
@@ -1402,16 +1408,18 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, runId, action, text, targetRunId, edit }) =>
+      return ({ threadId, runId, action, text, targetRunId, beforeRunId, edit }) =>
         (runId === null || action === "resume"
           ? api.resumeQueue(threadId)
           : action === "cancel"
             ? api.cancelQueuedRun({ threadId, runId })
-            : action === "start"
-              ? api.startQueuedRun({ threadId, runId, targetRunId })
-              : edit === undefined
-                ? api.editQueuedRun({ threadId, runId, text })
-                : saveQueuedEdit(api, { threadId, runId, text, ...edit })
+            : action === "reorder"
+              ? api.reorderQueuedRun({ threadId, runId, beforeRunId: beforeRunId ?? null })
+              : action === "start"
+                ? api.startQueuedRun({ threadId, runId, targetRunId })
+                : edit === undefined
+                  ? api.editQueuedRun({ threadId, runId, text })
+                  : saveQueuedEdit(api, { threadId, runId, text, ...edit })
         ).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
@@ -3260,6 +3268,16 @@ const ThreadViewBase = Html.component({
         $.run(
           UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
         ),
+      PressedMoveQueued: ($, { runId, beforeRunId, expand }) =>
+        $.evolve({ showAllQueued: (value) => value || expand }).run(
+          UpdateQueuedRun.make({
+            threadId: $.props.threadId,
+            runId,
+            action: "reorder",
+            text: "",
+            beforeRunId,
+          }),
+        ),
       PressedSendQueuedNow: ($, { runId }) => {
         const snapshot = snapshotOf($.queries.thread);
         const queued = snapshot?.meta.queued.find((entry) => entry.runId === runId);
@@ -3616,10 +3634,16 @@ const ThreadViewBase = Html.component({
                   : undefined;
               case "diff.toggle":
                 return props.inPopout === true ? ThreadViewMessage.PressedToggleDiff() : undefined;
-              // Bindable through the user's keymap, as in apps/web; neither has a default key.
+              // apps/web: Escape stops a running turn; regenerating a title has no default key.
               case "thread.stop": {
-                // apps/web: an Escape binding first closes an open dialog, menu or narrow panel.
-                if (press.key === "Escape" && openEscapeLayer() !== null) {
+                // apps/web: an Escape binding first closes an open dialog, menu, narrow panel or
+                // full-screen app, and leaves Escape to dictation and the composer's open panels.
+                if (
+                  press.key === "Escape" &&
+                  (openEscapeLayer() !== null ||
+                    queryOnScreen("[data-mcp-app-fullscreen]") !== null ||
+                    model.shortcutContext["composerTakesEscape"] === true)
+                ) {
                   return undefined;
                 }
                 const detail = snapshot?.detail ?? null;
@@ -3926,6 +3950,7 @@ const ThreadViewBase = Html.component({
           (meta.queued.length > 0 || queuedSends.length > 0) &&
           QueuedMessages(h, m, {
             meta,
+            canOperate: model.operateGranted !== false,
             pending: queuedSends,
             workspaceMissing: missingWorkspace !== null,
             showAll: model.showAllQueued,
@@ -3944,6 +3969,8 @@ const ThreadViewBase = Html.component({
             ),
             on: {
               cancel: (runId) => ThreadViewMessage.PressedCancelQueued({ runId }),
+              move: (runId, beforeRunId, expand) =>
+                ThreadViewMessage.PressedMoveQueued({ runId, beforeRunId, expand }),
               sendNow: (runId) => ThreadViewMessage.PressedSendQueuedNow({ runId }),
               edit: (runId, text) => ThreadViewMessage.PressedEditQueued({ runId, text }),
               resume: () => ThreadViewMessage.PressedResumeQueue(),
