@@ -5651,3 +5651,74 @@ it.effect("tells the sending thread when Stop drops its unread MCP steer", () =>
     }).pipe(Effect.provide(layer));
   }),
 );
+
+it.effect("a linked agent's queued command only holds back its own auto sends", () =>
+  Effect.gen(function* () {
+    const { steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "linked-agent-queued-command-isolation",
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const target = yield* startFirstTurn;
+      const activeRunId = (yield* orchestrator.getThreadProjection(target)).runs[0]!.id;
+      const sender = {
+        environmentId: EnvironmentId.make("one"),
+        threadId: ThreadId.make("thread:sender"),
+        title: "Sender",
+      };
+      let seq = 0;
+      const send = (
+        text: string,
+        options: {
+          readonly linkedSender?: typeof sender;
+          readonly queue?: boolean;
+        } = { linkedSender: sender },
+      ) => {
+        seq += 1;
+        return orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`linked-auto:${seq}`),
+            threadId: target,
+            messageId: MessageId.make(`message:linked-auto:${seq}`),
+            text,
+            attachments: [],
+            dispatchMode: options.queue
+              ? { type: "queue_after_active" }
+              : { type: "steer_active", targetRunId: activeRunId },
+            deliveryIntent: "auto",
+            createdBy: "agent",
+            creationSource: "mcp",
+            ...(options.linkedSender === undefined ? {} : { linkedSender: options.linkedSender }),
+          })
+          .pipe(Effect.andThen(worker.drain()));
+      };
+
+      yield* send("/context", { linkedSender: sender, queue: true });
+      yield* send("same sender", { linkedSender: { ...sender, title: "Renamed" } });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(target)).runs.map((run) => run.status),
+        ["running", "queued", "queued"],
+      );
+
+      yield* send("other thread", {
+        linkedSender: { ...sender, threadId: ThreadId.make("thread:other") },
+      });
+      yield* send("other environment", {
+        linkedSender: { ...sender, environmentId: EnvironmentId.make("two") },
+      });
+      assert.deepEqual(
+        steered.map((text) => text.split("\n").at(-1)),
+        ["other thread", "other environment"],
+      );
+
+      yield* send("/help", { queue: true });
+      yield* send("unknown sender", {});
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(target)).runs.map((run) => run.status),
+        ["running", "queued", "queued", "queued", "queued"],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
