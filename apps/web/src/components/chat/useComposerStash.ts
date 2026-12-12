@@ -17,6 +17,7 @@ import {
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
+  type DraftId,
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
@@ -36,6 +37,7 @@ import { collectComposerPromptInlineTokens } from "../../composer-editor-mention
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
+  collectInlineContextIds,
   formatInlineContextReference,
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
@@ -127,6 +129,14 @@ export function useComposerStash(input: {
     threadDraftTarget?: ChatComposerProps["composerDraftTarget"],
   ) => ReadonlyMap<string, string>;
   readonly expandMobileComposer: () => void;
+  /**
+   * Set while an open question takes a typed answer: stashing takes that answer, its attachments
+   * and the context its chips reference, and leaves the thread's hidden draft alone.
+   */
+  readonly pendingAnswer: {
+    readonly draftTarget: DraftId;
+    readonly clear: () => void;
+  } | null;
   /** Set while the composer edits a queued message: stashing moves that message to the stash. */
   readonly editingQueuedMessage?: {
     /** False when the queued message has attachments or context records the stash cannot hold. */
@@ -164,6 +174,7 @@ export function useComposerStash(input: {
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer,
+    pendingAnswer,
     editingQueuedMessage,
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
@@ -639,10 +650,7 @@ export function useComposerStash(input: {
     const attachmentDraft = readAttachmentDraft();
     const images = [...attachmentDraft.images];
     const files = [...attachmentDraft.files];
-    const stashedRecords: ComposerContextRecord[] = [
-      ...(replyTo ? [replyTo] : []),
-      ...composerThreadContexts,
-      ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
+    const chipRecords: ComposerContextRecord[] = [
       ...readTerminalContexts().map(terminalContextRecord),
       ...composerReviewComments.map(reviewCommentContextRecord),
       ...composerPreviewAnnotations.map((annotation) =>
@@ -653,6 +661,20 @@ export function useComposerStash(input: {
         }),
       ),
     ];
+    // An answer's chips can point at records the hidden draft holds (pasted context lands there
+    // during a question, and question drafts keep deleted mentions for undo), so an answer takes
+    // only the records its text references.
+    const answerReferences = new Set(pendingAnswer ? collectInlineContextIds(prompt) : []);
+    const stashedRecords: ComposerContextRecord[] = pendingAnswer
+      ? [...composerThreadContexts, ...chipRecords].filter((record) =>
+          answerReferences.has(record.contextId),
+        )
+      : [
+          ...(replyTo ? [replyTo] : []),
+          ...composerThreadContexts,
+          ...(getComposerDraft(composerDraftTarget)?.environmentContexts ?? []),
+          ...chipRecords,
+        ];
     // The snapshot only holds compressed images; a still-compressing one would land in the
     // emptied composer instead of travelling with this entry.
     if (countPreparingComposerImages(attachmentTargetKey) > 0) {
@@ -666,7 +688,7 @@ export function useComposerStash(input: {
     if (prompt.length === 0 && images.length === 0 && files.length === 0) {
       const entries = usePromptStashStore.getState().entries;
       const entry = entries.length === 1 ? entries[0] : undefined;
-      if (entry && !entry.pendingImageCount) {
+      if (entry && !entry.pendingImageCount && !pendingAnswer) {
         await restoreStashEntry(entry);
       } else {
         toggleOpen();
@@ -806,7 +828,17 @@ export function useComposerStash(input: {
           setComposerTrigger(null);
         }
       };
-      if (movedQueuedMessage) {
+      if (pendingAnswer) {
+        promptRef.current = "";
+        pendingAnswer.clear();
+        clearComposerDraftPromptAndImages(pendingAnswer.draftTarget);
+        setComposerDraftThreadContexts(pendingAnswer.draftTarget, []);
+        for (const image of images) {
+          releaseAttachmentUpload(image.id);
+        }
+        setComposerCursor(0);
+        setComposerTrigger(null);
+      } else if (movedQueuedMessage) {
         // Written before the cancel so a failed write leaves the message queued; a refused
         // cancel takes the entry back out.
         const moved = await movedQueuedMessage.onMovedToStash({
@@ -920,11 +952,11 @@ export function useComposerStash(input: {
     ) {
       return;
     }
-    if (pendingUserInputs.length > 0) {
+    if (pendingUserInputs.length > 0 && !pendingAnswer) {
       toggleOpen();
       return;
     }
-    if (projectSelectionRequired || activePendingProgress !== null) return;
+    if (projectSelectionRequired || (activePendingProgress !== null && !pendingAnswer)) return;
     if (editingQueuedMessage && !editingQueuedMessage.canMoveToStash) return;
     void stashCurrentPromptStable();
   });

@@ -3070,6 +3070,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     })(key, event, isTaskItem);
   };
 
+  const stashableAnswerQuestionId =
+    activePendingProgress?.activeQuestion?.allowCustomAnswer !== false && !activePendingIsResponding
+      ? (activePendingProgress?.activeQuestion?.id ?? null)
+      : null;
   const {
     stashQueue,
     isStashMenuOpen,
@@ -3108,6 +3112,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer: expandMobileComposerStable,
+    pendingAnswer:
+      questionAttachmentTarget !== null && stashableAnswerQuestionId !== null
+        ? {
+            draftTarget: questionAttachmentTarget,
+            clear: () =>
+              onChangeActivePendingUserInputCustomAnswer(
+                stashableAnswerQuestionId,
+                "",
+                0,
+                0,
+                false,
+              ),
+          }
+        : null,
     editingQueuedMessage:
       activeEditingQueuedAttachments !== null && onMoveEditingQueuedMessageToStash
         ? {
