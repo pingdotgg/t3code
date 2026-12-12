@@ -430,6 +430,35 @@ it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web (
 );
 
 it.effect(
+  "reaching the idle mic loads the environment's speech model, as apps/web (#53103)",
+  () => {
+    const prewarmed: Array<string> = [];
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const mic = HtmlLocator.role("button", { name: "Start voice input" });
+      yield* play.fire(mic, "pointerenter");
+      yield* play.fire(mic, "focus");
+      assert.deepStrictEqual(prewarmed, [memoryEnvironmentId, memoryEnvironmentId]);
+      yield* play.click(mic);
+      const stop = HtmlLocator.role("button", { name: "Stop voice input" });
+      yield* play.fire(stop, "pointerenter");
+      assert.strictEqual(prewarmed.length, 2);
+      yield* play.click(stop);
+      yield* play.expect(mic).toExist();
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: {
+            prewarm: (environmentId) => Effect.sync(() => void prewarmed.push(environmentId)),
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
   "the mic becomes Stop and a level row covers the draft; Skip inserts without cleanup",
   () =>
     Effect.gen(function* () {

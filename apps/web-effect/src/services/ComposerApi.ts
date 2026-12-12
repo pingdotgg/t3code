@@ -61,6 +61,7 @@ import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
+import { claimSpeechPrewarm, forgetSpeechPrewarm } from "./speechPrewarm.ts";
 import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -477,6 +478,11 @@ export class ComposerApi extends Context.Service<
       readonly status: (
         environmentId: EnvironmentId,
       ) => Effect.Effect<EnvironmentSpeechStatus | null>;
+      /**
+       * apps/web's prewarmEnvironmentSpeech: loads the environment's model when the mic is about
+       * to be pressed, at most once per interval. Never fails.
+       */
+      readonly prewarm: (environmentId: EnvironmentId) => Effect.Effect<void>;
       /** Fails with the provider's "Add your … API key" when the environment holds no key. */
       readonly requireCloudKey: (
         target: CloudVoiceTarget,
@@ -1809,8 +1815,28 @@ const make = Effect.gen(function* () {
         Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechStatus)),
         Effect.orElseSucceed(() => null),
       );
+  const prewarm = Effect.fn("ComposerApi.voice.prewarm")(function* (environmentId: EnvironmentId) {
+    const claim = claimSpeechPrewarm(environmentId, yield* Clock.currentTimeMillis);
+    if (claim === null) return;
+    const speech = yield* status(environmentId);
+    // An exclusive preparation would reject a recording started while the model loads.
+    if (speech !== null && (!speech.supported || speech.supportsConcurrentPreparation !== true))
+      return;
+    if (
+      speech === null ||
+      speech.modelUnloadTimeout === "immediately" ||
+      speech.state === "missing-model" ||
+      !claim.current()
+    )
+      return claim.release();
+    const prepared = yield* HttpClient.filterStatusOk(voiceRpc(environmentId).http)
+      .execute(HttpClientRequest.post("/api/voice/models/prepare"))
+      .pipe(Effect.timeout("2 minutes"), Effect.isSuccess);
+    if (!prepared) claim.release();
+  });
   const voice: ComposerApi["Service"]["voice"] = {
     status,
+    prewarm,
     requireCloudKey,
     start: Effect.fn("ComposerApi.voice.start")(function* (microphones, options) {
       const stream = yield* Effect.tryPromise({
@@ -1988,13 +2014,18 @@ const make = Effect.gen(function* () {
         environmentId,
       ),
     selectModel: (environmentId, modelId) =>
-      speechPost(
-        "/api/voice/models/select",
-        { modelId },
-        Schema.Unknown,
-        "download",
-        environmentId,
-      ).pipe(Effect.asVoid),
+      Effect.sync(() => forgetSpeechPrewarm(environmentId)).pipe(
+        Effect.andThen(
+          speechPost(
+            "/api/voice/models/select",
+            { modelId },
+            Schema.Unknown,
+            "download",
+            environmentId,
+          ),
+        ),
+        Effect.asVoid,
+      ),
     cancelModelDownload: (environmentId, modelId) =>
       speechPost(
         "/api/voice/models/cancel",

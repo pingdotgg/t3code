@@ -206,6 +206,8 @@ export const DictationControl = <Msg = ComposerMessage>(
     readonly buttonClass: string;
     readonly onStart: Msg;
     readonly onStop: Msg;
+    /** The pointer or focus reached the idle mic, so the model can load before a press. */
+    readonly onPrewarm?: Msg | undefined;
     /** A first-use model download beside the mic, which waits as a spinner until it ends. */
     readonly download?: VoiceDownload | null | undefined;
   },
@@ -251,7 +253,16 @@ export const DictationControl = <Msg = ComposerMessage>(
       recording && h.div.children(m(msg("Esc discards the recording"))),
     ),
     render: (trigger) =>
-      trigger(busy ? button : button.on("click", recording ? options.onStop : options.onStart)),
+      trigger(
+        busy
+          ? button
+          : voice === "idle" && download === null && options.onPrewarm !== undefined
+            ? button
+                .on("click", options.onStart)
+                .on("pointerenter", options.onPrewarm)
+                .on("focus", options.onPrewarm)
+            : button.on("click", recording ? options.onStop : options.onStart),
+      ),
   });
 };
 
@@ -333,6 +344,7 @@ export const SpeechControls = <Msg>(
     readonly onStop: Msg;
     readonly onCancel: Msg;
     readonly onSkip: Msg;
+    readonly onPrewarm?: Msg | undefined;
   },
 ) => {
   const { m } = options;
@@ -369,6 +381,7 @@ export const SpeechControls = <Msg>(
         buttonClass: buttonClass({ variant: "ghost", size: compact ? "icon-xs" : "icon-sm" }),
         onStart: options.onStart,
         onStop: options.onStop,
+        onPrewarm: options.onPrewarm,
       }),
     );
 };

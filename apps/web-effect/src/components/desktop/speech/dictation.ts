@@ -6,6 +6,7 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { Command, Component } from "effect/ui";
 import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,7 +14,7 @@ import * as Stream from "effect/Stream";
 
 import { desktopBridge } from "../../../lib/desktop.ts";
 import * as ComposerApi from "../../../services/ComposerApi.ts";
-import type * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
+import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
 import { microphoneOrder } from "../../../domain/composer/microphones.ts";
 import {
   type CoreDevicePreferences,
@@ -306,6 +307,27 @@ export const startDictation = Effect.fn("dictation.start")(function* (
   });
   return { _tag: "Recording" };
 });
+
+/** apps/web's speech prewarm on mic intent: only an environment's own model loads ahead. */
+export class PrewarmDictation extends Command.Service<PrewarmDictation>()("t3/PrewarmDictation", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return () =>
+        Effect.gen(function* () {
+          const destination = yield* voiceDestination(core);
+          if (destination._tag === "Environment") {
+            yield* api.voice.prewarm(destination.environmentId);
+          }
+          return Component.noop;
+        });
+    }),
+  );
+}
 
 /** Ends the recording `startDictation` began and transcribes it where the user chose. */
 export const finishDictation = Effect.fn("dictation.finish")(function* (

@@ -157,6 +157,7 @@ import {
   availableFrom,
   localVoiceEnvironment,
   finishDictation,
+  PrewarmDictation,
   preferredSpeechLanguages,
   retryDictation,
   startDictation,
@@ -3147,6 +3148,7 @@ function ComposerFooter(
     buttonClass: buttonClass({ variant: "ghost", size: "icon-sm" }),
     onStart: ComposerMessage.PressedVoice(),
     onStop: ComposerMessage.PressedFinishVoice(),
+    onPrewarm: ComposerMessage.ReachedVoiceMic(),
     download: voiceDownload,
   });
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
@@ -9502,6 +9504,7 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "idle" && (questionBlocksVoice($) || $.model.voiceBusyElsewhere)
         ? $.model
         : toggleVoice($),
+    ReachedVoiceMic: ($) => $.run(PrewarmDictation.make({})),
     PressedCommentVoice: ($) =>
       $.model.voice === "idle"
         ? $.model.voiceBusyElsewhere
@@ -11213,6 +11216,7 @@ export const Composer = ComposerNoDeps.pipe(
       SendQueuedMessage.layer,
       StartSideChat.layer,
       StartVoice.layer,
+      PrewarmDictation.layer,
       OpenVoiceDestinationSettings.layer,
       StopVoice.layer,
       RetryVoice.layer,

@@ -51,6 +51,7 @@ import {
   voiceAudioGrantSavedKey,
 } from "@t3tools/client-runtime/voice-input";
 import { storedJson, storedString, type StoredValue } from "../lib/storage.ts";
+import { forgetSpeechPrewarm } from "./speechPrewarm.ts";
 import {
   errorMessage,
   HiddenNavigationEntries,
@@ -1273,6 +1274,14 @@ const make = Effect.gen(function* () {
       action: CoreSpeechAction,
     ) {
       const post = (path: string, body: unknown) => speechPost(path, body, environmentId);
+      if (
+        action._tag === "Install" ||
+        action._tag === "Select" ||
+        action._tag === "Remove" ||
+        action._tag === "UnloadTimeout" ||
+        action._tag === "Unload"
+      )
+        forgetSpeechPrewarm(environmentId);
       switch (action._tag) {
         case "Download":
           return yield* post("/api/voice/models/download", { modelId: action.modelId });

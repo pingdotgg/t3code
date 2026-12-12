@@ -1170,6 +1170,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     ),
   },
   PressedVoice: {},
+  /** The pointer or focus reached an idle mic, so the environment's model can load ahead. */
+  ReachedVoiceMic: {},
   /** The citation comment editor's own dictation (apps/web's TextFieldSpeechControls). */
   PressedCommentVoice: {},
   PressedFinishVoice: {},

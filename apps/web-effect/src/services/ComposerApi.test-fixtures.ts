@@ -260,6 +260,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         disconnect: (environmentId) => options?.onDisconnect?.(environmentId) ?? Effect.void,
         voice: {
           status: () => Effect.succeed(null),
+          prewarm: () => Effect.void,
           requireCloudKey: () => Effect.void,
           activity: Stream.succeed(IDLE_ACTIVITY),
           recording: Effect.sync(() => recording),

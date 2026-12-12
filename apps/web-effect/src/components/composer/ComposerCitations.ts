@@ -152,6 +152,7 @@ const commentEditor = (
           onStop: ComposerMessage.PressedFinishVoice(),
           onCancel: ComposerMessage.CancelledVoice(),
           onSkip: ComposerMessage.PressedSkipCleanup(),
+          onPrewarm: ComposerMessage.ReachedVoiceMic(),
         }),
       confirmingDiscard &&
         h.p

@@ -17,6 +17,7 @@ import { SpeechControls } from "../composer/ComposerVoice.ts";
 import {
   dictationAvailable,
   finishDictation,
+  PrewarmDictation,
   startDictation,
 } from "../desktop/speech/dictation.ts";
 import { modelCard } from "./VoiceModelCard.ts";
@@ -42,6 +43,8 @@ export const TranscriptionTestProps = Schema.Struct({
 export const TranscriptionTestMessage = UiSchema.TaggedEnum({
   CheckedAvailable: { available: Schema.Boolean },
   PressedTest: {},
+  /** The pointer or focus reached Test model, so the model can load before the press. */
+  ReachedTest: {},
   StartedRecording: {},
   /** The environment can't transcribe; null when it has no model yet. */
   Unavailable: { reason: Schema.NullOr(Schema.String) },
@@ -162,6 +165,7 @@ export const TranscriptionTest = Html.component({
       }).run(CheckDictation.make({})),
     update: {
       CheckedAvailable: ($, { available }) => $.evolve({ available }),
+      ReachedTest: ($) => $.run(PrewarmDictation.make({})),
       PressedTest: ($) =>
         $.model.phase !== "idle"
           ? $.model
@@ -263,7 +267,10 @@ export const TranscriptionTest = Html.component({
                   size: "sm",
                   variant: "outline",
                   onPress: TranscriptionTestMessage.PressedTest(),
-                }).children(LucideIcon(h, Mic, { size: 16 }), m(msg("Test model")))
+                })
+                  .on("pointerenter", TranscriptionTestMessage.ReachedTest())
+                  .on("focus", TranscriptionTestMessage.ReachedTest())
+                  .children(LucideIcon(h, Mic, { size: 16 }), m(msg("Test model")))
               : null
             : h.span
                 .class("text-xs text-muted-foreground")
@@ -338,6 +345,7 @@ export const TranscriptionTest = Html.component({
   .pipe(
     Component.provide(CheckDictation.layer),
     Component.provide(StartTest.layer),
+    Component.provide(PrewarmDictation.layer),
     Component.provide(FinishTest.layer),
     Component.provide(CancelTest.layer),
   );
