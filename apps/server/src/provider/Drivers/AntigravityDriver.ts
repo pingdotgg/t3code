@@ -58,7 +58,6 @@ import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
-  antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -965,7 +964,7 @@ export const AntigravityDriver: ProviderDriver<
           Effect.andThen(publishCatalog(started, runtime)),
         ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
-      usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
+      authMethod: auth.authMethod,
       codeLogin,
     });
 
