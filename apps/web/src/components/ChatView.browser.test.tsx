@@ -281,25 +281,25 @@ it.each(["new", "existing"] as const)(
 
     // Enter arms the send and shows the banner plus a disabled spinner button.
     await userEvent.keyboard("check image{Enter}");
-    await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
+    await expect.element(page.getByText("Sending once the image is ready")).toBeVisible();
     const waitingButton = page.getByRole("button", { name: "Sending when ready", exact: true });
     await expect.element(waitingButton).toBeDisabled();
     await expect.element(waitingButton).toHaveAttribute("aria-busy", "true");
 
     // Typing disarms the queued send and keeps the edit.
     await userEvent.keyboard(" now");
-    await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Sending once the image is ready")).not.toBeInTheDocument();
     await expect.element(editor).toHaveTextContent("check image now");
 
     // Enter arms again; Esc cancels cleanly.
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
+    await expect.element(page.getByText("Sending once the image is ready")).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByText("Sending once image is ready")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Sending once the image is ready")).not.toBeInTheDocument();
 
     // Enter arms again; leaving the thread still sends once the image is ready.
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
+    await expect.element(page.getByText("Sending once the image is ready")).toBeVisible();
     await router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
     await expect.element(page.getByText(`Answer 0 for upload-wait-other-${kind}.`)).toBeVisible();
 

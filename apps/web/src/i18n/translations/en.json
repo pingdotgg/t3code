@@ -9457,12 +9457,12 @@
   "e037b5138d879a2a": "The agent won't see earlier messages in this thread.",
   "47d48991411b7be7": "Keep the current session",
   "fb0ed973eddc882d": "Edit or press Esc to cancel",
-  "00a790e096f9fa31": [
+  "89901e081328c145": [
     [
       "count",
       "plural",
       {
-        "one": "Sending once image is ready",
+        "one": "Sending once the image is ready",
         "other": ["Sending once ", ["count"], " images are ready"]
       }
     ]

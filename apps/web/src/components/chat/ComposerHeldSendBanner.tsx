@@ -17,7 +17,7 @@ function HeldComposerSendStatus({ draftTarget }: { readonly draftTarget: Compose
       ? gt`${plural(
           { count: preparingCount },
           {
-            one: "Sending once image is ready",
+            one: "Sending once the image is ready",
             other: part`Sending once ${{ count: preparingCount }} images are ready`,
           },
         )}`
