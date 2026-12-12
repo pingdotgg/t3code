@@ -861,6 +861,10 @@
       "types": "./src/composerEditor/codeBlock.ts",
       "default": "./src/composerEditor/codeBlock.ts"
     },
+    "./composer-editor/draft-history": {
+      "types": "./src/composerEditor/draftHistory.ts",
+      "default": "./src/composerEditor/draftHistory.ts"
+    },
     "./composer-editor/undo-grouping": {
       "types": "./src/composerEditor/undoGrouping.ts",
       "default": "./src/composerEditor/undoGrouping.ts"

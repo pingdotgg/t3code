@@ -10,7 +10,7 @@ import {
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import { Fragment, Slice, type Node as ProseMirrorNode, type NodeType } from "@tiptap/pm/model";
 import type { ResolvedPos } from "@tiptap/pm/model";
 import {
@@ -22,6 +22,10 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView, type NodeView } from "@tiptap/pm/view";
+import {
+  restoreComposerDraftEditorState,
+  saveComposerDraftEditorState,
+} from "@t3tools/client-runtime/composer-editor/draft-history";
 import { installMarkdownMathRanges } from "@t3tools/client-runtime/composer-editor/markdown-math";
 import {
   collapseShownMarkdownSource,
@@ -1250,11 +1254,40 @@ export function createPromptEditor(
   };
   host.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
 
+  const editorMode = richText ? "rich" : "plain";
+  /** Sets the draft's state aside with its undo history, as apps/web's composerDraftHistory. */
+  const saveHistory = () => {
+    if (draftKey !== null) saveComposerDraftEditorState(draftKey, editor.state, editorMode);
+  };
+  /** The draft's state with its undo history, when it was set aside showing `value`. */
+  const restoredHistory = (value: string) =>
+    draftKey === null
+      ? null
+      : restoreComposerDraftEditorState({
+          draftKey,
+          mode: editorMode,
+          expectedValue: value,
+          serialize: (saved) => serializeEditorDoc(saved.doc).value,
+          targetSchema: editor.schema,
+          targetPlugins: editor.state.plugins,
+        });
+
   /** Shows `value` with the caret at `cursor`, as apps/web's controlled-value effect. */
-  const show = (value: string, cursor: number, fresh: boolean) => {
+  const show = (
+    value: string,
+    cursor: number,
+    fresh: boolean,
+    restored = fresh ? restoredHistory(value) : null,
+  ) => {
     applying = true;
     try {
-      if (fresh) {
+      if (restored !== null) {
+        editor.view.updateState(restored);
+        // Edits elsewhere were grouped last, so the draft's next edit starts its own step.
+        editor.view.dispatch(closeHistory(editor.state.tr));
+        const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+        if (replacements.length > 0) replaceChips(replacements);
+      } else if (fresh) {
         editor.view.updateState(
           EditorState.create({
             doc: editor.schema.nodeFromJSON(docJson(value)),
@@ -1315,7 +1348,8 @@ export function createPromptEditor(
     }
     const cursor = Math.max(0, Math.min(next.value.length, next.cursor ?? next.value.length));
     if (next.draftKey !== draftKey) {
-      // A fresh state keeps undo from reaching back into the previous thread's draft.
+      // Each draft keeps its own undo, so it neither reaches into nor loses another's.
+      saveHistory();
       draftKey = next.draftKey;
       reported = [];
       show(next.value, cursor, true);
@@ -1335,11 +1369,13 @@ export function createPromptEditor(
     markOpenCitation();
   };
 
-  if (initial.cursor !== null || initial.value.length > 0) {
+  const restoredAtStart = restoredHistory(initial.value);
+  if (initial.cursor !== null || initial.value.length > 0 || restoredAtStart !== null) {
     show(
       initial.value,
       Math.min(initial.value.length, initial.cursor ?? initial.value.length),
       true,
+      restoredAtStart,
     );
   }
   markOpenCitation();
@@ -1360,6 +1396,7 @@ export function createPromptEditor(
     },
     destroy: () => {
       host.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
+      saveHistory();
       editor.destroy();
     },
   };
