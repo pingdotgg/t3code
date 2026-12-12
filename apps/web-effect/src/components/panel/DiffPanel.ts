@@ -227,6 +227,8 @@ export const DiffPanelModel = Schema.Struct({
   turns: Schema.Array(CheckpointTurn),
   /** A saved turn by its run, as apps/web keeps it, until the turns load and place it. */
   pendingRun: Schema.NullOr(Schema.String),
+  /** Opened on the default "Latest turn": a newer turn takes over until the reader picks a scope. */
+  followsLatestTurn: Schema.Boolean,
   timestampFormat: Schema.String,
   preferences: DiffPreferences,
   /** The client's stacked/split setting, which the layout toggle writes. */
@@ -297,6 +299,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   OpenedCommitMenu: {},
   DismissedCommitMenu: {},
   ObservedTurns: { turns: Schema.Array(CheckpointTurn) },
+  ObservedLatestTurn: { count: Schema.Number },
   /** `fromMenu`: the reader's pick in the scope menu, which becomes the default for other threads. */
   PickedScope: { scope: Schema.String, fromMenu: Schema.optional(Schema.Boolean) },
   PressedRefresh: {},
@@ -1420,10 +1423,10 @@ export const DiffPanelNoDeps = Html.component({
         ? null
         : { environmentId: $.props.environmentId, threadId: $.props.threadId },
     );
+    const restorable = selection !== null && restorableScope($.props, selection.scope);
+    const defaultScope = readDiffDefaultScope();
     const restored =
-      selection && restorableScope($.props, selection.scope)
-        ? selection.scope
-        : defaultScopeOf($.props, readDiffDefaultScope());
+      selection && restorable ? selection.scope : defaultScopeOf($.props, defaultScope);
     // A turn kept by its run waits on the branch until the turns load and place it.
     const pendingRun = restored.startsWith(RUN_SCOPE_PREFIX)
       ? restored.slice(RUN_SCOPE_PREFIX.length)
@@ -1463,6 +1466,7 @@ export const DiffPanelNoDeps = Html.component({
       repository:
         scope.startsWith("turn:") || pendingRun !== null ? (selection?.repository ?? "") : "",
       pendingRun,
+      followsLatestTurn: !restorable && defaultScope === "latest-turn",
       repositoryMenuOpen: false,
       gitRepositoryPath: selection?.gitRepository ?? null,
       gitRepositoryMenuOpen: false,
@@ -1510,6 +1514,17 @@ export const DiffPanelNoDeps = Html.component({
             }),
           );
     },
+    ObservedLatestTurn: ($, { count }) =>
+      !$.model.followsLatestTurn || count < 1 || $.model.scope === `turn:${count}`
+        ? $
+        : $.evolve({
+            scope: `turn:${count}`,
+            error: null,
+            commentDraft: null,
+            repository: "",
+            patchLimit: INITIAL_PATCH_COUNT,
+            jump: anchorJump($.model, `turn:${count}`),
+          }),
     ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
     // apps/web's canRefreshGitDiff: a commit never changes, a turn's diff is its checkpoint's.
     ChangedWorkspaceRevision: ($, { revision }) => {
@@ -1528,6 +1543,7 @@ export const DiffPanelNoDeps = Html.component({
       // An empty path selects the scope alone, as a commit link does.
       const requested = {
         ...$.model,
+        followsLatestTurn: $.model.followsLatestTurn && scope === $.model.scope,
         requestedPath: path === "" ? null : path,
         revealPending: path !== "",
         treeSelected: path === "" ? null : path,
@@ -1568,6 +1584,7 @@ export const DiffPanelNoDeps = Html.component({
             ? picked
             : null;
       return $.evolve({
+        followsLatestTurn: false,
         requestedPath: null,
         revealPending: false,
         treeSelected: null,
@@ -1876,6 +1893,10 @@ export const DiffPanelNoDeps = Html.component({
       Subscription.make(
         "rewound-edit",
         Stream.succeed(DiffPanelMessage.PickedScope({ scope: "branch" })),
+      ),
+    model.followsLatestTurn &&
+      Subscription.make("follow-latest-turn", [latestTurnOf(props, model)], ([count]) =>
+        Stream.succeed(DiffPanelMessage.ObservedLatestTurn({ count })),
       ),
     Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
       Stream.succeed(DiffPanelMessage.ChangedWorkspaceRevision({ revision })),

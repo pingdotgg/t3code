@@ -460,3 +460,26 @@ it("the scope picked last in the menu opens threads without their own pick, as a
     vi.unstubAllGlobals();
   }
 });
+
+it("the default Latest turn follows a newer turn while the panel stays open, as apps/web (#53158)", () => {
+  const values = new Map([["t3code.effect.diffPanel.defaultScope", "latest-turn"]]);
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
+  try {
+    const s = start({ ...props, threadId: ThreadId.make("thread-follow") });
+    s.keepPending("turnDiff");
+    assert.strictEqual(s.model.scope, "turn:1");
+    assert.include(s.subscriptions, "follow-latest-turn:1");
+    s.send(DiffPanelMessage.ObservedLatestTurn({ count: 2 }));
+    assert.strictEqual(s.model.scope, "turn:2");
+    s.keepPending("turnDiff");
+    // A scope the reader picks stays put.
+    s.send(DiffPanelMessage.PickedScope({ scope: "turn:1" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("turnDiff");
+    assert.isFalse(s.subscriptions.some((key) => key.startsWith("follow-latest-turn")));
+    s.send(DiffPanelMessage.ObservedLatestTurn({ count: 3 }));
+    assert.strictEqual(s.model.scope, "turn:1");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
