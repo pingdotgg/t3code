@@ -43,3 +43,35 @@ it.each(["textbox", "button"] as const)(
     expect(onCloseSheet).toHaveBeenCalledOnce();
   },
 );
+
+const RTL_COMMENT_WITH_CODE = "استخدم `const user = await fetchUser(id)` هنا";
+
+it("lays a right-to-left diff comment draft with inline code out right to left", async () => {
+  await using _screen = await render(
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel="3"
+      text={RTL_COMMENT_WITH_CODE}
+      focusOnMount={false}
+      onTextChange={() => {}}
+      onCancel={() => {}}
+      onComment={() => {}}
+    />,
+  );
+  await expect
+    .element(page.getByRole("textbox", { name: "Comment on lines 3" }))
+    .toHaveAttribute("dir", "rtl");
+});
+
+it("lays a right-to-left diff comment with inline code out right to left", async () => {
+  await using _screen = await render(
+    <DiffCommentAnnotation
+      kind="comment"
+      rangeLabel="3"
+      text={RTL_COMMENT_WITH_CODE}
+      onCancel={() => {}}
+      onComment={() => {}}
+    />,
+  );
+  await expect.element(page.getByText(RTL_COMMENT_WITH_CODE)).toHaveAttribute("dir", "rtl");
+});
