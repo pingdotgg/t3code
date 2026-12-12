@@ -470,7 +470,10 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 const LINE_START_TAGS = new Set(["BLOCKQUOTE", "HR", "OL", "P", "PRE", "TABLE", "UL"]);
 const startsLine = (node: Node) =>
   node.nodeType === Node.ELEMENT_NODE &&
-  (LINE_START_TAGS.has(node.nodeName) || /^H[1-6]$/.test(node.nodeName));
+  (LINE_START_TAGS.has(node.nodeName) ||
+    /^H[1-6]$/.test(node.nodeName) ||
+    // A collapsible section copies as a `<details>` block inside its wrapper.
+    (node as Element).querySelector(":scope > [data-markdown-details]") !== null);
 
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
