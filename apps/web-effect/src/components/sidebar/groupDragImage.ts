@@ -7,6 +7,20 @@ import { MessagesSquare } from "lucide";
 import { LucideIcon } from "../../ui/index.ts";
 
 const IMAGE_SELECTOR = "[data-group-drag-image]";
+const MEMBER_SELECTOR = "[data-outline-member]";
+
+/** The member rows listed under a heading, which a drag of the heading carries. */
+const membersOf = (heading: HTMLElement) => {
+  const members: Array<HTMLElement> = [];
+  for (
+    let row = heading.nextElementSibling;
+    row instanceof HTMLElement && row.matches(MEMBER_SELECTOR);
+    row = row.nextElementSibling
+  ) {
+    members.push(row);
+  }
+  return members;
+};
 
 /**
  * apps/web's ThreadContextDragGhost for a dragged group heading: the group's name and how many
@@ -60,8 +74,8 @@ const floating = (element: HTMLElement) => {
 };
 
 /**
- * apps/web's heading drag: inside the list the heading lifts and follows the pointer vertically;
- * outside it, `groupDragImage` follows instead. A native drag image is fixed at dragstart, so the
+ * apps/web's heading drag: inside the list the heading lifts with the member rows under it and
+ * follows the pointer vertically; outside it, `groupDragImage` follows instead. A native drag image is fixed at dragstart, so the
  * browser gets a blank one and both pictures are drawn on the body, out of a glass sidebar's clip.
  */
 export const GroupDragImage = Mount.make("GroupDragImage", { args: {} }, (heading: HTMLElement) =>
@@ -80,30 +94,44 @@ export const GroupDragImage = Mount.make("GroupDragImage", { args: {} }, (headin
 
         const bounds = heading.getBoundingClientRect();
         const list = heading.closest("ul") ?? heading;
-        const lifted = heading.cloneNode(true);
+        const carried = [heading, ...membersOf(heading)];
+        const height = (carried.at(-1) ?? heading).getBoundingClientRect().bottom - bounds.top;
+        const lifted = document.createElement("ul");
         const ghost = template.cloneNode(true);
-        if (!(lifted instanceof HTMLElement) || !(ghost instanceof HTMLElement)) return;
-        lifted.querySelector(IMAGE_SELECTOR)?.remove();
-        lifted.removeAttribute("draggable");
-        lifted.classList.add("rounded-md", "bg-sidebar", "text-sidebar-foreground", "shadow-lg");
+        if (!(ghost instanceof HTMLElement)) return;
+        for (const row of carried) {
+          const copy = row.cloneNode(true);
+          if (!(copy instanceof HTMLElement)) continue;
+          copy.querySelector(IMAGE_SELECTOR)?.remove();
+          copy.removeAttribute("draggable");
+          lifted.append(copy);
+        }
+        lifted.className =
+          "flex flex-col gap-px rounded-md bg-sidebar text-sidebar-foreground shadow-lg";
         floating(lifted).style.width = `${bounds.width}px`;
         floating(ghost);
+        const hide = (hidden: boolean) => {
+          for (const row of carried) {
+            if (hidden) row.style.visibility = "hidden";
+            else row.style.removeProperty("visibility");
+          }
+        };
         const grab = event.clientY - bounds.top;
         const move = (x: number, y: number) => {
           const area = list.getBoundingClientRect();
           if (x < area.left || x > area.right) {
             lifted.remove();
-            heading.style.removeProperty("visibility");
+            hide(false);
             ghost.style.transform = `translate(${x}px, ${y}px)`;
             if (!ghost.isConnected) document.body.append(ghost);
             return;
           }
           const view = scrollParent(list).getBoundingClientRect();
-          const top = Math.min(Math.max(y - grab, view.top), view.bottom - bounds.height);
+          const top = Math.min(Math.max(y - grab, view.top), view.bottom - height);
           ghost.remove();
           lifted.style.transform = `translate(${bounds.left}px, ${top}px)`;
           if (!lifted.isConnected) document.body.append(lifted);
-          heading.style.visibility = "hidden";
+          hide(true);
         };
         const over = (dragged: DragEvent) => move(dragged.clientX, dragged.clientY);
         const finish = () => end?.();
@@ -124,7 +152,7 @@ export const GroupDragImage = Mount.make("GroupDragImage", { args: {} }, (headin
           blank.remove();
           lifted.remove();
           ghost.remove();
-          heading.style.removeProperty("visibility");
+          hide(false);
         };
       };
       heading.addEventListener("dragstart", start);

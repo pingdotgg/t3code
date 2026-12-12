@@ -1532,6 +1532,7 @@ export function SlimRow(
   return (lease === null ? row : row.onMount(lease))
     .key(`${section}:${key}`)
     .attr("data-sidebar-section", section)
+    .attr("data-outline-member", outline === null ? undefined : "")
     .class("list-none", outline === null ? "" : "relative ps-5")
     .children(
       outline === null

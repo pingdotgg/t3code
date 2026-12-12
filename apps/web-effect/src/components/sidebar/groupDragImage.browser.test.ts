@@ -19,11 +19,14 @@ const Heading = Html.component({
         .draggable({ "application/x-t3-thread-group": "group:active:g1" })
         .onMount(GroupDragImage({}))
         .children(h.span.children("Launch"), groupDragImage(h, "Launch", 3)),
+      h.li.attr("data-outline-member", "").children("Plan"),
+      h.li.attr("data-outline-member", "").children("Ship"),
+      h.li.children("Elsewhere"),
     ),
 });
 
 it.live(
-  "a dragged group heading lifts inside the list, then shows its name and how many more threads come once outside, as apps/web",
+  "a dragged group heading lifts with its member rows inside the list, then shows its name and how many more threads come once outside, as apps/web",
   () =>
     Effect.gen(function* () {
       const container = yield* Effect.acquireRelease(
@@ -56,12 +59,13 @@ it.live(
           );
         await expect
           .poll(() => floating().map((element) => element.textContent))
-          .toEqual(["Launch"]);
-        expect(heading?.style.visibility).toBe("hidden");
+          .toEqual(["LaunchPlanShip"]);
+        const rows = [...container.querySelectorAll("li")];
+        expect(rows.map((row) => row.style.visibility)).toEqual(["hidden", "hidden", "hidden", ""]);
 
         document.dispatchEvent(new DragEvent("dragover", { clientX: 400, clientY: 30 }));
         expect(floating().map((element) => element.textContent)).toEqual(["Launch+2"]);
-        expect(heading?.style.visibility).toBe("");
+        expect(rows.map((row) => row.style.visibility)).toEqual(["", "", "", ""]);
 
         heading?.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
         expect(floating()).toEqual([]);
