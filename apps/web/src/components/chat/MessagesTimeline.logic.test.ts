@@ -2892,6 +2892,8 @@ it.each([false, true])(
               projectedItem: {
                 item: {
                   type: "notification",
+                  runId: RunId.make(run),
+                  status: "completed",
                   source: notice === "monitor" ? { kind: notice } : { kind: notice, taskIds: [id] },
                   outcome: "completed",
                 },
@@ -2900,14 +2902,14 @@ it.each([false, true])(
           : {}),
       },
     });
-    const answer = (id: string, run: string, second: number) => ({
+    const answer = (id: string, run: string, second: number, text = id) => ({
       kind: "message" as const,
       id,
       createdAt: time(second),
       message: {
         id: MessageId.make(id),
         role: "assistant" as const,
-        text: id,
+        text,
         runId: RunId.make(run),
         createdAt: time(second),
         updatedAt: time(second),
@@ -2926,11 +2928,12 @@ it.each([false, true])(
               item: { type: "subagent", runId: "initial", subagentId, status: "completed" },
             } as never,
           })),
-          answer("launched", "initial", 5),
+          answer("report", "initial", 4, "The migration failed. ".repeat(10)),
+          answer("launched", "initial", 5, "Waiting on the reviews."),
           work("wake-a", "wake-a", 20, "delegated_task"),
           work("monitor-notice", "wake-a", 21, "monitor"),
           work("read-a", "wake-a", 22),
-          answer("ack-a", "wake-a", 25),
+          answer("ack-a", "wake-a", 25, "Do not deploy."),
           ...intervening,
           work("wake-b", "wake-b", 40, "delegated_task"),
           work("read-b", "wake-b", 41),
@@ -2954,12 +2957,12 @@ it.each([false, true])(
     for (const hidden of ["launch-tools", "launched", "wake-a", "read-a"]) {
       expect(ids).not.toContain(hidden);
     }
+    // Keep both the report before the waiting note and the warning before the late child.
+    expect(ids).toContain("report");
+    expect(ids).toContain("ack-a");
     if (isWorking) {
-      // The wake still answering stays itemized; the reply before it stays in view.
-      expect(ids).toContain("ack-a");
       expect(ids).toContain("wake-b");
     } else {
-      expect(ids).not.toContain("ack-a");
       expect(ids).not.toContain("wake-b");
       expect(ids).toContain("summary");
       expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({

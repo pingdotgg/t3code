@@ -1457,6 +1457,8 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
         kind: "assistant",
         id: entry.id,
         text: entry.message.text,
+        runId: entry.message.runId,
+        hasAttachments: entry.message.attachments.length > 0,
         phase: assistantItem?.phase,
         delivery: assistantItem?.delivery,
       },
@@ -1502,7 +1504,11 @@ function groupFeedEntriesByRun(
   wakeEntryIds: ReadonlySet<string>;
 } {
   const promptIndexByRunId = new Map<RunId, number>();
+  const wakes = createSubagentWakeMatcher();
   for (const [index, entry] of feed.entries()) {
+    if (entry.type === "message" && entry.message.role === "assistant") {
+      wakes.recordReply(entry.message, entry.message.projectedItem?.item, index);
+    }
     if (
       entry.type !== "message" ||
       entry.message.role !== "user" ||
@@ -1519,7 +1525,6 @@ function groupFeedEntriesByRun(
   let pendingUserBoundary: string | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
   const wakeEntryIds = new Set<string>();
-  const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of feed.entries()) {
     if (entry.type === "message" && entry.message.role === "user") {
@@ -1547,7 +1552,7 @@ function groupFeedEntriesByRun(
       previousKey !== ownRunId &&
       !separateWakeRunIds.has(ownRunId) &&
       entry.type === "activity-group" &&
-      wakes.matches(entry.activities[0]?.projectedItem.item, previousKey)
+      wakes.matches(entry.activities[0]?.projectedItem.item, previousKey, index)
     ) {
       wakeTargetByRunId.set(ownRunId, previousKey);
       wakeEntryIds.add(entry.id);

@@ -1147,6 +1147,8 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
       kind: "assistant",
       id: entry.id,
       text: entry.message.text,
+      runId: entry.message.runId,
+      hasAttachments: !!entry.message.attachments?.length,
       phase: assistantItem?.phase,
       delivery: assistantItem?.delivery,
     };
@@ -1187,7 +1189,11 @@ function groupTimelineEntriesByTurn(
   separateWakeRunIds: ReadonlySet<RunId> = new Set(),
 ): { groupsByRunId: Map<RunId, TurnGroup>; runlessKey: RunId | null } {
   const promptIndexByRunId = new Map<RunId, number>();
+  const wakes = createSubagentWakeMatcher();
   for (const [index, entry] of timelineEntries.entries()) {
+    if (entry.kind === "message" && entry.message.role === "assistant") {
+      wakes.recordReply(entry.message, entry.projectedItem?.item, index);
+    }
     if (!timelineEntryStartsResponse(entry)) continue;
     const runId = responseBoundaryRunId(entry);
     if (runId !== null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
@@ -1198,7 +1204,6 @@ function groupTimelineEntriesByTurn(
   let responseKey: RunId | null = null;
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
-  const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of timelineEntries.entries()) {
     const wake =
@@ -1208,7 +1213,7 @@ function groupTimelineEntriesByTurn(
       wake?.runId != null &&
       wake.runId !== previousKey &&
       !separateWakeRunIds.has(wake.runId) &&
-      wakes.matches(wake.projectedItem?.item, previousKey)
+      wakes.matches(wake.projectedItem?.item, previousKey, index)
     ) {
       wakeTargetByRunId.set(wake.runId, previousKey);
     } else if (timelineEntryStartsResponse(entry)) {

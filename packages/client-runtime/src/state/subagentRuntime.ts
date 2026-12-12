@@ -107,17 +107,33 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
 export function createSubagentWakeMatcher() {
   const tasks = new Map<NodeId, RunId>();
   const threads = new Map<ThreadId, RunId>();
+  const lastReplyIndex = new Map<RunId, number>();
   return {
+    recordReply(
+      message: { readonly runId: RunId | null; readonly text: string; readonly streaming: boolean },
+      item: OrchestrationV2TurnItem | undefined,
+      index: number,
+    ) {
+      if (message.runId === null || message.streaming) return;
+      if (
+        item?.type === "assistant_message" &&
+        (item.delivery === "async" || item.phase === "commentary")
+      )
+        return;
+      if (/\S/.test(message.text)) lastReplyIndex.set(message.runId, index);
+    },
     record(item: OrchestrationV2TurnItem, runId: RunId) {
       if (item.type !== "subagent") return;
       tasks.set(item.subagentId, runId);
       if (item.childThreadId != null) threads.set(item.childThreadId, runId);
     },
-    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId, index: number) {
       if (
         item?.type !== "notification" ||
-        item.outcome === "updated" ||
-        item.outcome === "unknown"
+        item.status !== "completed" ||
+        item.outcome !== "completed" ||
+        item.runId === null ||
+        (lastReplyIndex.get(item.runId) ?? -1) <= index
       ) {
         return false;
       }
