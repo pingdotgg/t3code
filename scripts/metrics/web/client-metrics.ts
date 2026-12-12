@@ -1137,14 +1137,22 @@ const openPanel = Effect.fn("clientMetrics.openPanel")(function* (
   yield* browserPromise(`open the ${name} panel`, async () => {
     await page.goto(`${seeded.origin}/${seeded.environmentId}/${seeded.threads[name]}`);
     await page.waitForSelector("[data-timeline-row-id]", { timeout: 60_000 });
-    await page
-      .getByRole("button", { name: /^Toggle right panel/ })
-      .first()
-      .click();
+    const toggle = page.getByRole("button", { name: /^Toggle right panel/ }).first();
+    if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
     const launcher = page.locator('[aria-label="Open a surface"] button', {
       hasText: new RegExp(`^${label}`),
     });
-    await launcher.first().click({ timeout: 30_000 });
+    const add = page.getByRole("button", { name: "Add panel surface" });
+    await launcher.or(add).first().waitFor({ timeout: 30_000 });
+    if (await launcher.first().isVisible()) {
+      await launcher.first().click();
+    } else {
+      await add.click();
+      await page
+        .getByRole("menuitem", { name: new RegExp(`^${label}`) })
+        .first()
+        .click();
+    }
     if (name === "browser") {
       const address = page.getByRole("textbox", { name: "Search or enter URL" });
       // Disabled until the server's headless shell is installed; the first run downloads it.
@@ -1334,7 +1342,14 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
       storageState: {
         cookies: [],
         origins: [
-          { origin: seeded.origin, localStorage: [{ name: "cue:intro-splash:v2", value: "1" }] },
+          {
+            origin: seeded.origin,
+            localStorage: [
+              { name: "cue:intro-splash:v2", value: "1" },
+              // Keep the same left-sidebar click target on both builds for the working case.
+              { name: "cue:right-sidebar-widgets:v2", value: '{"working":false}' },
+            ],
+          },
         ],
       },
     }),
