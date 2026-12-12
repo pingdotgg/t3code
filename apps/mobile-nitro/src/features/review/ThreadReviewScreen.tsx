@@ -33,12 +33,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import {
-  loadPreferences,
-  preferencesAtom,
-  readPreferences,
-  savePreferences,
-} from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -450,13 +445,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               clearSelection();
               setStoredSectionId(id);
               const reviewDefaultSection = reviewDefaultSectionFor(baseSections, id);
-              // A save before load would write defaults over the saved file.
-              if (reviewDefaultSection !== null) {
-                void loadPreferences().then(() => {
-                  if (readPreferences().reviewDefaultSection !== reviewDefaultSection) {
-                    void savePreferences({ reviewDefaultSection });
-                  }
-                });
+              if (
+                reviewDefaultSection !== null &&
+                readPreferences().reviewDefaultSection !== reviewDefaultSection
+              ) {
+                void savePreferences({ reviewDefaultSection });
               }
             }
           },
