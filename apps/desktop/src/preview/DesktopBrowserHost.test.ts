@@ -1011,6 +1011,28 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
+  it.effect("gives the page back to the agent when its command waited out a local press", () =>
+    Effect.gen(function* () {
+      using _now = vi.spyOn(performance, "now").mockReturnValue(100);
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ deferFocus: true });
+      const wc = debuggee.tab.webContents;
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      expect(debuggee.focusEmulation).toEqual([true]);
+      wc.emit("before-mouse-event", {}, { type: "mouseDown" });
+      expect(host.agentLedPage(wc)).toBe(false);
+
+      const sent = debuggee.nextSend();
+      debuggee.settleFocus();
+      yield* Effect.promise(() => sent);
+      expect(host.agentLedPage(wc)).toBe(true);
+    }),
+  );
+
   // regression: #53946 local and streamed presses could lose their download to recent agent activity
   it.effect("distinguishes local and streamed presses from the agent's input", () =>
     Effect.gen(function* () {

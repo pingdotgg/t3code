@@ -636,9 +636,12 @@ export const make = Effect.gen(function* () {
       }
       const beforeDispatch = () => {
         refuseAnnotated();
-        if (!method.startsWith("Input.")) return;
-        if (agent) tab.agentLedAt = performance.now();
-        else if (!POINTER_TRAVEL.has(params["type"])) tab.agentLedAt = Number.NEGATIVE_INFINITY;
+        const input = method.startsWith("Input.");
+        // Again at dispatch: a local press may have taken the page while this waited on focus.
+        if (agent && (input || AGENT_PAGE_METHODS.has(method))) tab.agentLedAt = performance.now();
+        else if (!agent && input && !POINTER_TRAVEL.has(params["type"])) {
+          tab.agentLedAt = Number.NEGATIVE_INFINITY;
+        }
       };
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
