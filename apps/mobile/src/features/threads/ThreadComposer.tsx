@@ -371,6 +371,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       mimeType: attachment.mimeType,
       sizeBytes: String(attachment.sizeBytes),
       draftKey: composerDraftKey,
+      draftLabel: props.selectedThread.title || gt`Untitled thread`,
     });
   };
   const { onSendMessage, onChangeDraftMessage, onShowUsageLimits } = props;
@@ -479,7 +480,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               uri,
               signal,
               draftKey: composerDraftKey,
-              selection: composerMenu.selection,
+              text: draftMessage,
+              cursor: composerMenu.selection.end,
+              editThreadKey: queuedEdit ? composerOwnerKey : null,
               maxBytes: clampFileAttachmentUploadBytes(uploadLimit),
               maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - queuedEditAttachments.length,
             }),
@@ -532,7 +535,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       voiceInput.state.phase === "transcribing" ||
       voiceInput.state.phase === "post-processing");
   const dictationLevelFloats =
-    voiceInput.draftHadText && (isRecordingDictation || voiceInput.state.phase === "transcribing");
+    voiceInput.draftHadText &&
+    !voiceInput.transcribingClip &&
+    (isRecordingDictation || voiceInput.state.phase === "transcribing");
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;

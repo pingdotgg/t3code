@@ -139,6 +139,7 @@ export function useVoiceInputController(input: {
   );
   return {
     isAvailable,
+    transcribingClip: owns && global.action === "transcribe",
     recordingClip: owns && global.action === "record" && isBusy,
     state,
     audioLevels: global.audioLevels,
