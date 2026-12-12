@@ -28,6 +28,24 @@ const decodeError = Schema.decodeUnknownOption(
 );
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
 
+// A broken local npm (a loader error, a crash) should read as such, not as a registry problem.
+function lookupFailureReason(error: ProcessRunner.ProcessRunError) {
+  // The child process spawner reports a signal exit only in a nested cause's message.
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+    const signal = /receipt of signal: '(SIG[A-Z0-9]+)'/.exec(cause.message)?.[1];
+    if (signal !== undefined) return `npm was killed by ${signal}.`;
+  }
+  return "npm could not complete the lookup.";
+}
+
+function firstStderrLine(stderr: string) {
+  const line = stderr
+    .split("\n")
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  return line === undefined || line.length <= 200 ? line : `${line.slice(0, 200)}…`;
+}
+
 export class NpmRelease extends Context.Service<
   NpmRelease,
   {
@@ -94,10 +112,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
         )
         .pipe(
           Effect.tapError((error) =>
-            Effect.logInfo("npm release lookup failed", { tag: error._tag }),
+            Effect.logInfo("npm release lookup failed", { tag: error._tag, error: error.message }),
           ),
           Effect.mapError(
-            () => new ServerNpmReleaseError({ reason: "npm could not complete the lookup." }),
+            (error) => new ServerNpmReleaseError({ reason: lookupFailureReason(error) }),
           ),
         );
       if (output.timedOut || output.stdoutTruncated || output.stdoutInvalidUtf8) {
@@ -106,11 +124,18 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
       if (output.code !== 0) {
         const error = Option.getOrUndefined(decodeError(output.stdout));
         if (error?.error.code === "E404") return null;
+        const stderrLine = error === undefined ? firstStderrLine(output.stderr) : undefined;
         yield* Effect.logInfo("npm release lookup failed", {
           exitCode: output.code,
           npmErrorCode: error?.error.code,
+          stderr: stderrLine,
         });
-        return yield* new ServerNpmReleaseError({ reason: "npm could not read release metadata." });
+        return yield* new ServerNpmReleaseError({
+          reason:
+            stderrLine === undefined
+              ? "npm could not read release metadata."
+              : `npm exited with code ${output.code}: ${stderrLine}`,
+        });
       }
       return yield* toRelease(spec, output.stdout);
     }),
