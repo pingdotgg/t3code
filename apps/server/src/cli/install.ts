@@ -86,7 +86,15 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
   const current = windows
-    ? yield* fs.readFileString(link).pipe(Effect.map(generatedWindowsShimTarget), Effect.option)
+    ? yield* fs.readFileString(link).pipe(
+        Effect.map(generatedWindowsShimTarget),
+        Effect.flatMap((target) =>
+          target === undefined
+            ? Effect.undefined
+            : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+        ),
+        Effect.option,
+      )
     : yield* fs.readLink(link).pipe(
         Effect.flatMap((target) =>
           fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),

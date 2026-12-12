@@ -78,7 +78,7 @@ function RepositoriesChecklist(props: { readonly draft: NewChatDraft }) {
                   <Icon
                     name={selected.has(choice.repositoryPath) ? "checkmark.circle.fill" : "circle"}
                     size={22}
-                    color={selected.has(choice.repositoryPath) ? theme.primary : theme.iconMuted}
+                    color={selected.has(choice.repositoryPath) ? theme.icon : theme.iconMuted}
                   />
                 }
                 onPress={() => toggle(choice.repositoryPath)}

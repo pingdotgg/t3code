@@ -52,7 +52,7 @@ export function makeRelayDeviceRegistrationRequest(
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
       notifyOnApproval: true,
       notifyOnInput: true,
-      notifyOnCompletion: true,
+      notifyOnCompletion: input.preferences.notificationsOnlyWhenNeeded !== true,
       notifyOnFailure: true,
     },
     ...(input.locale ? { locale: input.locale } : {}),
