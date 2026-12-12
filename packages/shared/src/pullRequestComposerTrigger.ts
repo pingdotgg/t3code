@@ -102,10 +102,7 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
-/**
- * Case-folds completion text into NFC so decomposed accents match precomposed ones; final sigma
- * "ς" lowercases apart from "σ", so it is merged, and the dot lowercasing "İ" adds is dropped.
- */
+/** Search folding plus final sigma "ς", which lowercases apart from "σ". */
 export function foldPullRequestCompletionSearch(text: string): string {
   return foldSearchText(text).replace(/ς/g, "σ");
 }
