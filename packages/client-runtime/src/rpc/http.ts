@@ -14,6 +14,7 @@ import {
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -205,6 +206,29 @@ const failRemoteRequest = (
     }),
   );
 };
+
+const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);
+
+/**
+ * Starts one identical attempt if an idempotent request has not settled after
+ * `REMOTE_REQUEST_HEDGE_DELAY`: Tailscale can black-hole the first connection after a wake.
+ * Once both run, the first success wins; it fails only when both attempts fail.
+ */
+export const hedgeIdempotentRequest = <A, E, R>(
+  request: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.scopedWith((scope) =>
+    Effect.forkIn(request, scope, { startImmediately: true }).pipe(
+      Effect.flatMap((first) =>
+        Fiber.join(first).pipe(
+          Effect.timeoutOrElse({
+            duration: REMOTE_REQUEST_HEDGE_DELAY,
+            orElse: () => Effect.race(Fiber.join(first), request),
+          }),
+        ),
+      ),
+    ),
+  );
 
 export const executeEnvironmentHttpRequest = <A, E, R>(
   requestUrl: string,
