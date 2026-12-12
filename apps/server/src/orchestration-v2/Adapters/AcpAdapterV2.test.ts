@@ -1351,6 +1351,186 @@ describe("AcpAdapterV2", () => {
       );
     }).pipe(Effect.provide(layerTest)),
   );
+  it.live.each(["quota failure", "prompt error", "work state error"] as const)(
+    "does not offer post-settle continuations after a %s",
+    (failureKind) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-failed-no-continuation");
+        const threadId = ThreadId.make("thread-acp-failed-no-continuation");
+        const quota = {
+          class: "usage_limit",
+          message: "You have reached your Antigravity quota for this period.",
+          code: "RESOURCE_EXHAUSTED",
+          retryable: true,
+          resetAt: "2026-12-06T08:09:23.000Z",
+        } as const;
+        const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+          [];
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let permissionHandler: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+        let watchedSessionId = "";
+        let watchedCount = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          continuationRequests: {
+            offer: (request) =>
+              Effect.sync(() => {
+                continuationRequests.push(request);
+              }),
+          },
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            followAgentWorkState: failureKind === "work state error",
+            enablePostSettleContinuation: true,
+            wakeOnDetachedRequest: true,
+            watchPromptOutcome: (sessionId) =>
+              Effect.sync(() => {
+                watchedSessionId = sessionId;
+                watchedCount += 1;
+                const outcome =
+                  watchedCount === 1 && failureKind === "quota failure"
+                    ? { failure: quota, threadDisposition: "reusable" as const }
+                    : undefined;
+                return () => Effect.succeed(outcome);
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleRequestPermission: (handler) =>
+                  Effect.sync(() => {
+                    permissionHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    if (failureKind === "work state error") {
+                      yield* sessionUpdateHandler!({
+                        sessionId: watchedSessionId,
+                        update: {
+                          sessionUpdate: "user_message_chunk",
+                          content: { type: "text", text: "Start work" },
+                        },
+                      });
+                      yield* sessionUpdateHandler!({
+                        sessionId: watchedSessionId,
+                        update: {
+                          sessionUpdate: "state_update",
+                          state: "idle",
+                          stopReason: watchedCount === 1 ? "error" : "end_turn",
+                        },
+                      });
+                    }
+                    return {
+                      stopReason:
+                        watchedCount === 1 && failureKind === "prompt error" ? "error" : "end_turn",
+                    };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-failed-no-continuation"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* runtime.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            return Array.from(
+              yield* runtime.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+          });
+
+        const failed = (yield* runTurn(1)).at(-1);
+        if (failed?.type !== "turn.terminal" || failed.status !== "failed") {
+          return assert.fail("expected a failed terminal");
+        }
+        if (failureKind === "quota failure") {
+          assert.deepEqual(failed.failure, quota);
+        } else {
+          assert.equal(failed.failure?.class, "provider_error");
+        }
+        assert.isDefined(sessionUpdateHandler);
+        assert.isDefined(permissionHandler);
+
+        // A surviving subagent emitting a late tool update or permission request after a
+        // failure must not open a continuation run that overwrites the failed run as completed.
+        yield* sessionUpdateHandler!({
+          sessionId: watchedSessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "subagent-1:call_1",
+            title: "Changed files",
+            kind: "edit",
+            status: "completed",
+          },
+        });
+        assert.lengthOf(continuationRequests, 0);
+        const detachedPermission = yield* permissionHandler!(
+          {
+            sessionId: watchedSessionId,
+            toolCall: {
+              toolCallId: "subagent-1:call_2",
+              title: "Run command",
+              kind: "execute",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          },
+          { requestId: "42", method: "session/request_permission" },
+        );
+        assert.deepEqual(detachedPermission, { outcome: { outcome: "cancelled" } });
+        assert.lengthOf(continuationRequests, 0);
+
+        // Once a subsequent turn completes normally, post-settle continuations work again.
+        const completed = (yield* runTurn(2)).at(-1);
+        assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "completed");
+        yield* sessionUpdateHandler!({
+          sessionId: watchedSessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "bg-task:call_3",
+            title: "Background task",
+            kind: "execute",
+            status: "completed",
+          },
+        });
+        assert.lengthOf(continuationRequests, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
   it.live("resends a resumable outcome failure's prompt once before failing the turn", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-prompt-resume");
