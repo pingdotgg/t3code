@@ -160,6 +160,13 @@ describe("scheduledTaskDraft", () => {
       projectId: projectA,
       threadId: otherThread,
     });
+
+    const unbound = { ...task, threadMode: "continue" } as const;
+    const worktree = { ...editDraft(unbound), workspace: "worktree" } as const;
+    expect(rebaseDraftOnTask(worktree, { ...unbound, threadId: thread1 })).toMatchObject({
+      workspace: "worktree",
+      threadId: thread1,
+    });
   });
 
   it("keeps a default model saved as the alias of the provider's default", () => {
