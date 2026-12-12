@@ -140,6 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -158,6 +159,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -448,13 +450,55 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("replaces live model choices and accepts an empty catalog", () =>
+  it.effect("keeps the saved catalog until a cold resume advertises its models", () =>
+    Effect.gen(function* () {
+      const previous = yield* makeHarness();
+      yield* previous.initialize;
+      yield* previous.provider.onSessionStarted(started);
+      const saved = yield* previous.provider.snapshot.getSnapshot;
+      const h = yield* makeHarness();
+      yield* h.initialize;
+      yield* h.provider.onSessionStarted({ ...started, sessionSetupResult: {} }, "/workspace", {
+        resumed: true,
+      });
+      const resumed = mergeProviderSnapshot(saved, yield* h.provider.snapshot.getSnapshot);
+      expect(resumed.models).toEqual(saved.models);
+      const remaining = modelOptions.filter((option) => option.value === modelConfig.currentValue);
+      yield* h.provider.onConfigOptionsUpdated([{ ...modelConfig, options: remaining }]);
+      const updated = mergeProviderSnapshot(resumed, yield* h.provider.snapshot.getSnapshot);
+      expect(updated.models.map((model) => model.slug)).toEqual([modelConfig.currentValue]);
+    }),
+  );
+
+  it.effect(
+    "does not keep another account's models when a health check sees the switch first",
+    () =>
+      Effect.gen(function* () {
+        let email = "first@example.com";
+        const h = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
+        yield* h.initialize;
+        yield* h.provider.onSessionStarted(started);
+        const before = yield* h.provider.snapshot.getSnapshot;
+        email = "second@example.com";
+        yield* h.provider.snapshot.refresh;
+        yield* h.provider.onSessionStarted({ ...started, sessionSetupResult: {} }, "/workspace", {
+          resumed: true,
+        });
+        const after = mergeProviderSnapshot(before, yield* h.provider.snapshot.getSnapshot);
+        expect(after.auth.email).toBe(email);
+        expect(after.models).toEqual([]);
+      }),
+  );
+
+  it.effect("keeps models across incomplete live updates until the catalog probe clears them", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       yield* harness.initialize;
       yield* harness.provider.onSessionStarted(started, "/workspace");
       yield* harness.provider.onAvailableCommands(commands, "/workspace");
       const before = yield* harness.provider.snapshot.getSnapshot;
+      yield* harness.provider.onConfigOptionsUpdated([]);
+      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual(before.models);
       const configOptions = [
         {
           ...modelConfig,
@@ -474,7 +518,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         workspaceSnapshots: before.workspaceSnapshots,
         slashCommands: expectedCommands,
       });
-      yield* harness.provider.onConfigOptionsUpdated([]);
+      yield* harness.provider.onConfigOptionsUpdated([], { fromCatalogProbe: true });
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
     }),
   );

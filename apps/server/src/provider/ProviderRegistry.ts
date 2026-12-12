@@ -305,7 +305,9 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   // A cold OpenCode server can finish its probe as a warning before it lists any models.
   const isIncompleteInstalledProbe =
     provider.installed &&
-    (provider.status === "error" || ((isCodex || isOpenCode) && provider.status === "warning"));
+    (provider.status === "error" ||
+      (isAntigravity && provider.modelsIncomplete === true) ||
+      ((isCodex || isOpenCode) && provider.status === "warning"));
   return isPendingAntigravityAuthentication || isPendingInitialProbe || isIncompleteInstalledProbe;
 };
 
@@ -417,6 +419,17 @@ export const mergeProviderSnapshot = (
   nextProvider: ServerProvider,
 ): ServerProvider => {
   if (!previousProvider) {
+    return nextProvider;
+  }
+  if (
+    nextProvider.driver === "antigravity" &&
+    ((previousProvider.auth.email &&
+      nextProvider.auth.email &&
+      previousProvider.auth.email !== nextProvider.auth.email) ||
+      (previousProvider.auth.type &&
+        nextProvider.auth.type &&
+        previousProvider.auth.type !== nextProvider.auth.type))
+  ) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);

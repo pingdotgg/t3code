@@ -144,6 +144,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly loginRequired?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
+      readonly omitModelOptions?: boolean;
       readonly initialMode?: string;
       readonly agentVersion?: string;
     } = {},
@@ -168,6 +169,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           : [
               `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
             ]),
+        ...(options.omitModelOptions ? ["export T3_ACP_OMIT_MODEL_OPTIONS=1"] : []),
         ...(options.initialMode === undefined
           ? []
           : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
@@ -978,6 +980,46 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         }),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "keeps the shared catalog when an offline resume returns no model options",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const before = yield* h.instance.snapshot.getSnapshot;
+        const requestCount = (yield* h.readRequests).length;
+        const threadId = ThreadId.make("thread-offline-resume");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: yield* h.fs.makeTempDirectoryScoped(),
+        });
+        const resume = (model: string) =>
+          h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("session-offline-resume"),
+            initialNativeThreadId: "saved-thread",
+            runtimePolicy,
+            modelSelection: { instanceId: h.instance.instanceId, model },
+          });
+        const selected = "gemini-test-high";
+        expect(before.models.map((model) => model.slug)).toContain(selected);
+        h.controls.selected = yield* h.makeExecutable("offline", { omitModelOptions: true });
+        yield* resume(selected).pipe(Effect.flip, Effect.scoped);
+        expect((yield* h.instance.snapshot.refresh).models).toEqual(before.models);
+
+        h.controls.selected = h.first;
+        yield* resume(selected).pipe(Effect.scoped);
+        const removed = yield* resume("gemini-removed").pipe(Effect.flip, Effect.scoped);
+        expect(removed).toMatchObject({ cause: { _tag: "AcpModelSelectionError" } });
+        const requests = (yield* h.readRequests).slice(requestCount);
+        expect(requests.filter((request) => request.params?.configId === "model")).toMatchObject([
+          { params: { sessionId: "saved-thread", value: selected } },
+        ]);
+        expect(requests.some((request) => request.method === "session/prompt")).toBe(false);
+      }),
+  );
 
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
     Effect.gen(function* () {
