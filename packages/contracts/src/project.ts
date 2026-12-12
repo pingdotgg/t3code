@@ -494,6 +494,8 @@ export const ProjectReadFileResult = Schema.Struct({
   exists: Schema.optional(Schema.Boolean),
   // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
+  // Identifies the complete bytes on disk. Older servers omit it.
+  revision: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
@@ -502,6 +504,7 @@ export const ProjectFileFailure = Schema.Literals([
   "resolved_path_outside_root",
   "path_not_file",
   "binary_file",
+  "file_changed",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -558,11 +561,14 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  // Editor saves require the revision they started from. Exports have no prior read.
+  expectedRevision: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
+  revision: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 

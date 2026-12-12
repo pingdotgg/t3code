@@ -2,11 +2,11 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 
 export interface FileSaveCoordinatorOptions<A, E> {
   readonly debounceMs: number;
-  readonly canPersist?: () => boolean;
-  readonly persist: (contents: string) => Promise<AtomCommandResult<A, E>>;
+  /** A paused draft returns null and stays pending. */
+  readonly persist: (contents: string) => Promise<AtomCommandResult<A, E>> | null;
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
-  readonly onConfirmed: (contents: string) => boolean | void;
+  readonly onConfirmed: (contents: string, result: A) => boolean | void;
   /** Called for every write that does not succeed; the draft stays pending. */
   readonly onFailed?: (result: AtomCommandResult<A, E>) => void;
   /** Called when a write pass ends with nothing further scheduled. */
@@ -15,9 +15,7 @@ export interface FileSaveCoordinatorOptions<A, E> {
 
 export class FileSaveCoordinator<A = unknown, E = unknown> {
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private latestContents = "";
-  private latestRevision = 0;
-  private confirmedRevision = 0;
+  private latestContents: string | null = null;
   private lastChangeAt = 0;
   private saving = false;
   private disposed = false;
@@ -30,7 +28,6 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   change(contents: string): void {
     if (this.disposed) return;
     this.latestContents = contents;
-    this.latestRevision += 1;
     this.lastChangeAt = Date.now();
     this.options.onPendingChange(true);
     this.schedule(this.options.debounceMs);
@@ -38,7 +35,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   /** The newest contents not yet written, which is the last write this coordinator will make. */
   get unconfirmedContents(): string | null {
-    return this.latestRevision === this.confirmedRevision ? null : this.latestContents;
+    return this.latestContents;
   }
 
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
@@ -53,7 +50,13 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     this.disposed = true;
     this.clearTimer();
     this.retryFailedWrite = this.saving;
-    if (this.latestRevision > 0) void this.persistLatest();
+    if (this.latestContents !== null) void this.persistLatest();
+  }
+
+  discard(): void {
+    this.clearTimer();
+    this.latestContents = null;
+    this.options.onPendingChange(false);
   }
 
   private schedule(delay: number): void {
@@ -72,26 +75,26 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private async persistLatest(): Promise<void> {
     if (this.saving) return;
-    if (this.latestRevision === this.confirmedRevision || this.options.canPersist?.() === false) {
+    const contents = this.latestContents;
+    const write = contents !== null ? this.options.persist(contents) : null;
+    if (contents === null || write === null) {
       this.settle();
       return;
     }
-
     this.saving = true;
-    const contents = this.latestContents;
-    const revision = this.latestRevision;
-    const result = await this.options.persist(contents);
+    const result = await write;
     const succeeded = result._tag === "Success";
+    // Edits followed by undo can return to the exact text already in flight.
+    const wroteLatest = contents === this.latestContents;
     let confirmed = false;
     if (succeeded) {
-      this.confirmedRevision = revision;
-      confirmed = this.options.onConfirmed(contents) !== false;
+      if (wroteLatest) this.latestContents = null;
+      confirmed = this.options.onConfirmed(contents, result.value) !== false;
     } else {
       this.options.onFailed?.(result);
     }
 
     this.saving = false;
-    const wroteLatest = revision === this.latestRevision;
     const retry = this.retryFailedWrite && !succeeded && wroteLatest;
     // Keep the retry for the newest draft when an older write finished first.
     if (wroteLatest) this.retryFailedWrite = false;

@@ -56,7 +56,8 @@ describe("file save sessions in React", () => {
     runAtomCommand.mockReset().mockImplementation(
       () =>
         new Promise((resolve) => {
-          finishWrite = () => resolve(AsyncResult.success(undefined));
+          finishWrite = () =>
+            resolve(AsyncResult.success({ relativePath: target.relativePath, revision: "saved" }));
         }),
     );
     getUnsavedFile.mockReset().mockReturnValue(null);
@@ -68,7 +69,7 @@ describe("file save sessions in React", () => {
     );
     using _timers = fakeTimers();
     // An edit lands in the query cache, unconfirmed until its write settles.
-    getUnsavedFile.mockReturnValue({ contents: "draft" });
+    getUnsavedFile.mockReturnValue({ data: { contents: "draft", revision: "original" } });
     changeFileSaveSession(target, "draft");
 
     await screen.rerender(
@@ -83,7 +84,12 @@ describe("file save sessions in React", () => {
     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
       {
         environmentId: target.environmentId,
-        input: { cwd: "/workspace", relativePath: "README.md", contents: "draft" },
+        input: {
+          cwd: "/workspace",
+          relativePath: "README.md",
+          contents: "draft",
+          expectedRevision: "original",
+        },
       },
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);

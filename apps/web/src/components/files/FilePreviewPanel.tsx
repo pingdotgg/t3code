@@ -5,6 +5,7 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import {
   type AssetResource,
@@ -145,7 +146,11 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import {
+  changeFileSaveSession,
+  resolveFileSaveConflict,
+  useFileSaveSession,
+} from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
@@ -932,6 +937,7 @@ interface EditableFileSurfaceProps {
   relativePath: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
   contents: string;
+  revision: string;
   resolvedTheme: "light" | "dark";
   revealRequestId: number;
   wordWrap: boolean;
@@ -952,6 +958,7 @@ function EditableFileSurface({
   relativePath,
   composerDraftTarget,
   contents,
+  revision,
   resolvedTheme,
   revealRequestId,
   wordWrap,
@@ -1033,7 +1040,7 @@ function EditableFileSurface({
     }
     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
     setEditedContents(file.contents);
-    setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
+    setProjectFileQueryData(environmentId, cwd, relativePath, file.contents, revision);
     changeFileSaveSession(saveTarget, file.contents);
     if (!nextLineAnnotations) return;
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
@@ -1251,6 +1258,7 @@ function RenderedMarkdownSurface({
   cwd,
   relativePath,
   contents,
+  revision,
   threadRef,
   workspaceMutationId,
   readOnly,
@@ -1258,6 +1266,7 @@ function RenderedMarkdownSurface({
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
+  | "revision"
   | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
@@ -1267,21 +1276,30 @@ function RenderedMarkdownSurface({
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
+  revision: string | undefined;
   workspaceMutationId: string | null;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const onTaskListChange = readOnly
-    ? undefined
-    : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
-        const currentContents =
-          getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
-        const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-        if (nextContents === currentContents) return;
-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-        changeFileSaveSession(saveTarget, nextContents);
-      };
+  const onTaskListChange =
+    readOnly || !revision
+      ? undefined
+      : ({
+          markerOffset,
+          checked,
+        }: {
+          readonly markerOffset: number;
+          readonly checked: boolean;
+        }) => {
+          const currentContents =
+            getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
+            contents;
+          const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+          if (nextContents === currentContents) return;
+          setProjectFileQueryData(environmentId, cwd, relativePath, nextContents, revision);
+          changeFileSaveSession(saveTarget, nextContents);
+        };
 
   return (
     <ChunkedMarkdown
@@ -1409,6 +1427,7 @@ function FilePreviewPanelContent({
     attachment === undefined && relativePath !== null,
     m,
   );
+  const diskRevision = file.disk?.readOnly ? undefined : file.disk?.revision;
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
@@ -1507,6 +1526,7 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     !isHostFile &&
     canWriteFiles &&
+    (!file.data || file.data.revision !== undefined) &&
     file.error === null &&
     !file.data?.truncated &&
     !file.data?.readOnly &&
@@ -1853,6 +1873,65 @@ function FilePreviewPanelContent({
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
+      {relativePath &&
+      !attachment &&
+      !isHostFile &&
+      canWriteFiles &&
+      file.data &&
+      !file.data.truncated &&
+      !file.data.readOnly &&
+      !file.data.revision ? (
+        <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
+          <T>Update the server to edit files safely.</T>
+        </div>
+      ) : null}
+      {relativePath && !attachment && file.conflict ? (
+        <div className="max-h-[45%] shrink-0 overflow-auto border-b border-warning/20 bg-warning-surface px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="alert" className="mr-auto text-warning-foreground">
+              <T>File changed on disk. Autosave paused.</T>
+            </span>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                resolveFileSaveConflict(
+                  { environmentId, cwd, relativePath },
+                  handlePendingChange,
+                  "discard",
+                )
+              }
+            >
+              <T>Discard draft</T>
+            </Button>
+            {canWriteFiles ? (
+              <Button
+                size="xs"
+                variant="destructive-outline"
+                disabled={!diskRevision}
+                onClick={() =>
+                  diskRevision &&
+                  resolveFileSaveConflict(
+                    { environmentId, cwd, relativePath },
+                    handlePendingChange,
+                    { overwriteRevision: diskRevision },
+                  )
+                }
+              >
+                <T>Overwrite file</T>
+              </Button>
+            ) : null}
+          </div>
+          {file.disk && !file.disk.truncated ? (
+            <details className="mt-1">
+              <summary className="cursor-pointer">
+                <T>View file on disk</T>
+              </summary>
+              <pre className="mt-1 overflow-auto select-text">{file.disk.contents}</pre>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
       {previewPath &&
       attachment === undefined &&
       !isMedia &&
@@ -2030,6 +2109,7 @@ function FilePreviewPanelContent({
                 relativePath={relativePath}
                 threadRef={threadRef}
                 contents={file.data.contents}
+                revision={file.data.revision}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                 readOnly={
@@ -2046,6 +2126,7 @@ function FilePreviewPanelContent({
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated ||
+              !file.data.revision ||
               file.data.readOnly === true ||
               isHostFile ||
               !canWriteFiles ? (
@@ -2067,6 +2148,7 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
+                  revision={file.data.revision}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}

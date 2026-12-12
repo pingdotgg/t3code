@@ -164,7 +164,9 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
-    data: state.file,
+    data: state.file && { ...state.file, revision: "original" },
+    conflict: false,
+    disk: null,
     error: null,
     isPending: false,
     readError: state.readError,
@@ -173,14 +175,22 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     refresh: state.fileRefresh,
   }),
   getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
+  getUnsavedProjectFileQueryData: () =>
+    state.optimistic ? { saved: false, data: state.optimistic } : null,
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
     _cwd: string,
     relativePath: string,
     contents: string,
+    revision: string,
   ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+    state.optimistic = {
+      relativePath,
+      contents,
+      revision,
+      truncated: false,
+      byteLength: contents.length,
+    };
   },
   confirmProjectFileQueryData: () => true,
 }));
@@ -206,7 +216,7 @@ function setup() {
   state.diffWorkersReady = true;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
-  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.writeFile.mockReset().mockResolvedValue(AsyncResult.success({ revision: "saved" }));
   return {
     [Symbol.dispose]() {
       for (const [index, key] of keys.entries()) {
@@ -697,6 +707,7 @@ describe("rendered Markdown task saves", () => {
       input: {
         cwd: "/workspace",
         relativePath: "tasks.md",
+        expectedRevision: "original",
         contents: "- [x] Keep the rest of this file\n",
       },
     });
