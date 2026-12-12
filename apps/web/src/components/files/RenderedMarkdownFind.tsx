@@ -475,9 +475,12 @@ export function RenderedMarkdownFind(props: {
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     // React bubbles keys from portaled children (the image dialog) through this surface.
     if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     closeFind();

@@ -123,8 +123,11 @@ function FileSearchField({
         spellCheck={false}
         onChange={(event) => props.onValueChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+          if (event.key !== "Escape") return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) {
+            event.stopPropagation();
             return;
+          }
           if (props.value || event.repeat) {
             event.preventDefault();
             event.stopPropagation();

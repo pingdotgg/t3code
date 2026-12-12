@@ -667,14 +667,12 @@ export default function PdfViewer(props: {
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onKeyDown={(event) => {
-        if (
-          !ready ||
-          event.defaultPrevented ||
-          event.nativeEvent.isComposing ||
-          event.keyCode === 229
-        )
-          return;
+        if (!ready || event.defaultPrevented) return;
         if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          if (findOpen && event.key === "Escape") event.stopPropagation();
+          return;
+        }
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
