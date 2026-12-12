@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -45,11 +45,21 @@ describe("Spec: Provider Event Ingestion", () => {
   });
 
   it.effect(
-    "cancels a turn's open live question when the turn ends, but not a message-mode one",
+    "cancels live approvals and questions at turn end and keeps message questions open",
     () => {
       const t1 = Thread.ref("questions-at-turn-end");
       return story(
         Story.runningTurn(t1, "ask me things"),
+        Story.emit(
+          Provider.turnItem(t1, {
+            id: "approval-card",
+            type: "approval_request",
+            requestId: RuntimeRequestId.make("approval"),
+            requestKind: "command",
+            status: "waiting",
+          }),
+        ),
+        Story.emit(Provider.approvalRequest(t1, { id: "approval" })),
         Story.emit(Provider.userInputRequest(t1, { id: "q-live" })),
         Story.emit(Provider.userInputRequest(t1, { id: "q-message", responseMode: "message" })),
         Story.emit(Provider.turnCompleted(t1)),
@@ -60,11 +70,18 @@ describe("Spec: Provider Event Ingestion", () => {
           // The provider reported only turn.terminal; the server ended the stored provider turn from it.
           assert.equal(p.providerTurns[0]?.status, "completed");
           assert.isNotNull(p.providerTurns[0]?.completedAt);
-          // Only the provider process could answer the live question, and its turn is gone.
+          assert.equal(status("approval"), "cancelled");
+          assert.equal(
+            p.turnItems.find((item) => item.id === "approval-card")?.status,
+            "cancelled",
+          );
           assert.equal(status("q-live"), "cancelled");
           // A message-mode question is answered by the next user message, so it stays open.
           assert.equal(status("q-message"), "pending");
         }),
+        Story.when(Thread.settle(t1)),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
       );
     },
   );
