@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
@@ -74,4 +75,22 @@ it.effect("asks for a reference it can read before it resolves anything, as apps
     yield* play.expect(HtmlLocator.role("button", { name: "Local" })).toBeDisabled();
     yield* play.expect(HtmlLocator.role("button", { name: "Worktree" })).toBeDisabled();
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "keeps showing a reference it resolved earlier while a retyped one waits to settle, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(underI18n(PullRequestThreadDialog), props);
+      const field = HtmlLocator.label("pull request");
+      const title = Locator.text(RTL_TITLE);
+      yield* play.expect(title).toExist();
+      yield* play.type(field, "https://github.com/t3tools/t3code/pull/7");
+      yield* play.expect(Locator.text("Resolving pull request...")).toExist();
+      yield* TestClock.adjust("450 millis");
+      yield* play.expect(Locator.text("Resolving pull request...")).toBeAbsent();
+      yield* play.type(field, PR_URL);
+      yield* play.expect(title).toExist();
+      yield* play.expect(Locator.text("Resolving pull request...")).toBeAbsent();
+    }).pipe(Effect.provide(testLayer)),
 );

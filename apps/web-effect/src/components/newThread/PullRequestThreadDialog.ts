@@ -89,11 +89,37 @@ export const PullRequestThreadDialogEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
 });
 
-const WaitBeforeResolve = Command.make(
-  "WaitBeforeResolvePullRequest",
-  { args: { value: Schema.String }, mode: "switch" },
-  () => Effect.sleep("450 millis"),
-);
+/**
+ * Settles a typed reference once typing pauses, or at once when an earlier read already resolved
+ * it, so the dialog keeps showing that result as apps/web's cached resolution does.
+ */
+class WaitBeforeResolve extends Command.Service<WaitBeforeResolve>()(
+  "newThread/WaitBeforeResolvePullRequest",
+  {
+    args: { environmentId: EnvironmentId, cwd: Schema.NullOr(Schema.String), value: Schema.String },
+    success: PullRequestThreadDialogMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.context<Query.Cache>(),
+      (context) =>
+        ({ environmentId, cwd, value }) =>
+          Effect.gen(function* () {
+            const reference = parsePullRequestReference(value);
+            const cached =
+              cwd !== null &&
+              reference !== null &&
+              AsyncResult.isSuccess(
+                yield* ResolvePullRequest.peek({ environmentId, cwd, reference }),
+              );
+            if (!cached) yield* Effect.sleep("450 millis");
+            return Msg.SettledReference({ value });
+          }).pipe(Effect.provideContext(context)),
+    ),
+  );
+}
 
 class PreparePullRequestThread extends Command.Service<PreparePullRequestThread>()(
   "newThread/PreparePullRequestThread",
@@ -268,7 +294,11 @@ export const PullRequestThreadDialogNoDeps = Html.component({
   update: {
     UpdatedReference: ($, { value }) =>
       $.evolve({ reference: value, dirty: true }).run(
-        WaitBeforeResolve.make({ value }).pipe(Command.map(() => Msg.SettledReference({ value }))),
+        WaitBeforeResolve.make({
+          environmentId: $.props.environmentId,
+          cwd: $.props.cwd,
+          value,
+        }),
       ),
     SettledReference: ($, { value }) => $.evolve({ settledReference: value }),
     PressedCheckout: ($, { mode }) => {
@@ -509,6 +539,7 @@ export const PullRequestThreadDialogNoDeps = Html.component({
 });
 
 export const PullRequestThreadDialog = PullRequestThreadDialogNoDeps.pipe(
+  Component.provide(WaitBeforeResolve.layer),
   Component.provide(PreparePullRequestThread.layer),
   Component.provide(ResolvePullRequest.layer),
   Component.provide(GetSourceControlWriteAccess.layer),
