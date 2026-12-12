@@ -3347,10 +3347,8 @@ it.effect.each([
           stops.state.losing = false;
           yield* Queue.offer(retries.retry, undefined);
           yield* stoppedThere(a, queued!, null);
-          if (lost === "the lost answer to its own stop") {
-            const repeated = yield* a.call("task_cancel", request);
-            expect(repeated.structuredContent).toMatchObject({ status: "cancelled" });
-          }
+          const repeated = yield* a.call("task_cancel", request);
+          expect(repeated.structuredContent).toMatchObject({ status: "cancelled" });
           expect(stops.state.sent.map((stop) => [stop.runId, stop.stop])).toEqual(
             Array.from({ length: stopsSent }, () => [targetRunId, undefined]),
           );
