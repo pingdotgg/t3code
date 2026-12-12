@@ -654,11 +654,13 @@ export interface AcpAdapterV2Flavor {
    * Subagents the agent goes on running after its prompt, with no update when one ends. Asked
    * when the prompt ends and whenever a reply ends, including mid-prompt and in a steered prompt
    * that stays open; the native task ids it returns hold the turn open and the rest become idle.
+   * `runtimeStartedAt` (epoch ms): since when the current agent process alone serves the session.
    */
   readonly subagentsOutlivingPrompt?: (input: {
     readonly sessionId: string;
     readonly nativeTaskIds: ReadonlyArray<string>;
     readonly childSessionIds?: ReadonlyMap<string, string>;
+    readonly runtimeStartedAt?: number;
   }) => Effect.Effect<ReadonlyArray<string>>;
   /** Tool calls that can wake, park, or kill an outliving subagent (e.g. Antigravity swarm tools). */
   readonly toolMayChangeOutlivingSubagents?: (toolCall: AcpToolCallState) => boolean;
@@ -666,7 +668,10 @@ export interface AcpAdapterV2Flavor {
    * Outliving subagents of the session the agent reports at work, keyed by launching tool call id.
    * Ones this adapter no longer tracks (a restart or failed run lost them) rejoin the current run.
    */
-  readonly outlivingSubagentsAtWork?: (input: { readonly sessionId: string }) => Effect.Effect<
+  readonly outlivingSubagentsAtWork?: (input: {
+    readonly sessionId: string;
+    readonly runtimeStartedAt?: number;
+  }) => Effect.Effect<
     ReadonlyArray<{
       readonly nativeTaskId: string;
       readonly childSessionId: string;
@@ -4027,6 +4032,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         };
         let runtimeScope: Scope.Closeable | undefined;
         let runtimeStartedAt = 0;
+        // A replacement starts before the previous process closes. Only writes after that
+        // close prove a subagent is active in the replacement.
+        let runtimeExclusiveSince = 0;
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
@@ -6285,6 +6293,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ]);
               const atWork = yield* flavor.outlivingSubagentsAtWork({
                 sessionId: context.nativeThreadId,
+                runtimeStartedAt: runtimeExclusiveSince,
               });
               for (const child of atWork) {
                 if (
@@ -6342,6 +6351,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 sessionId: context.nativeThreadId,
                 nativeTaskIds: [...candidates.keys()],
                 ...(childSessionIds.size === 0 ? {} : { childSessionIds }),
+                runtimeStartedAt: runtimeExclusiveSince,
               }),
             );
             for (const [taskId, candidate] of candidates) {
@@ -9969,6 +9979,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           runtimeScope = yield* Scope.make();
           runtimeStartedAt = yield* Clock.currentTimeMillis;
+          runtimeExclusiveSince = runtimeStartedAt;
           runtimeThreadId = threadId;
           const mcpContext = yield* readMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
@@ -10163,6 +10174,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ),
                     );
                   }
+                  runtimeExclusiveSince = yield* Clock.currentTimeMillis;
                 }),
               ),
             )
