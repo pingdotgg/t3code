@@ -25,6 +25,7 @@ import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as Secrets from "../auth/ServerSecretStore.ts";
 import * as Events from "../orchestration-v2/EventSink.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -126,6 +127,7 @@ const setup = Effect.fn("WechatBridgeTest.setup")(function* (options?: {
   binding?: boolean;
   nested?: boolean;
   pendingLogin?: boolean;
+  updates?: (poll: number) => ReturnType<Client.WechatClient["Service"]["updates"]>;
 }) {
   const loginStarted = yield* Queue.unbounded<void>();
   const loginGate = yield* Deferred.make<never, WechatError>();
@@ -169,7 +171,9 @@ const setup = Effect.fn("WechatBridgeTest.setup")(function* (options?: {
           }),
     updates: () =>
       Effect.gen(function* () {
-        yield* Queue.offer(received, ++polls);
+        const poll = ++polls;
+        yield* Queue.offer(received, poll);
+        if (options?.updates) return yield* options.updates(poll);
         if (!options?.inbound || polls > 1) return yield* Effect.never;
         return {
           messages: [
@@ -1011,5 +1015,86 @@ it.effect(
         );
         assert.equal(fixture.secretReads(), 5);
       }).pipe(Effect.provide(fixture.layer));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect(
+  "skips store.receive write transactions on empty polls with unchanged cursor and runs them on cursor or message updates",
+  () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      const receiveSpans = () => spans.filter((span) => span.name === "WechatStore.receive");
+      const spanCountsAtPollStart: Array<number> = [];
+      const fixture = yield* setup({
+        updates: (poll) => {
+          spanCountsAtPollStart.push(receiveSpans().length);
+          switch (poll) {
+            case 1:
+              return Effect.succeed({ messages: [], cursor: "" });
+            case 2:
+              return Effect.succeed({ messages: [], cursor: "next" });
+            case 3:
+              return Effect.succeed({
+                messages: [
+                  {
+                    message_id: 10,
+                    from_user_id: "user",
+                    create_time_ms: 1,
+                    message_type: 1,
+                    item_list: [{ type: 1, text_item: { text: "hello" } }],
+                  },
+                ],
+                cursor: "next",
+              });
+            case 4:
+              return Effect.succeed({
+                messages: [
+                  {
+                    message_id: 11,
+                    from_user_id: "stranger",
+                    create_time_ms: 1,
+                    message_type: 1,
+                    item_list: [{ type: 1, text_item: { text: "ignored" } }],
+                  },
+                ],
+                cursor: "next",
+              });
+            default:
+              return Effect.never;
+          }
+        },
+      });
+      yield* Effect.gen(function* () {
+        const bridge = yield* Bridge.WechatBridge;
+        yield* bridge.start;
+        assert.equal(yield* Queue.take(fixture.received), 1);
+
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 2);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 3);
+        assert.equal((yield* fixture.store.connection)?.cursor, "next");
+
+        const input = yield* Queue.take(fixture.dispatched);
+        assert.equal(input.text, "hello");
+        yield* bridge.subscribe.pipe(
+          Stream.filter((state) => state.deliveries.some((row) => row.preview.includes("已接收"))),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 4);
+        yield* TestClock.adjust("2 seconds");
+        assert.equal(yield* Queue.take(fixture.received), 5);
+        assert.deepEqual(spanCountsAtPollStart, [0, 0, 1, 2, 2]);
+      }).pipe(Effect.provide(fixture.layer), Effect.withTracer(tracer));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );

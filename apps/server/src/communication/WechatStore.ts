@@ -128,7 +128,11 @@ const make = Effect.gen(function* () {
         }),
       )
       .pipe(Effect.asVoid, Effect.mapError(storageError)),
-    receive: Effect.fn("WechatStore.receive")(function* (generation, messages, cursor) {
+    receive: Effect.fn("WechatStore.receive", { attributes: routineSpan })(function* (
+      generation,
+      messages,
+      cursor,
+    ) {
       yield* sql.withTransaction(
         Effect.gen(function* () {
           for (const message of messages) {

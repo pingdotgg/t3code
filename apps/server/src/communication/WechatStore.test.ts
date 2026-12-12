@@ -2,12 +2,21 @@ import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Tracer from "effect/Tracer";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Store from "./WechatStore.ts";
 import { RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 
 it.effect("persists an inbox before the cursor, deduplicates replays and fences consumers", () =>
   Effect.gen(function* () {
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
     const store = yield* Store.WechatStore;
     const sql = yield* SqlClient.SqlClient;
     assert.isTrue(yield* store.lease("first", 0));
@@ -18,7 +27,12 @@ it.effect("persists an inbox before the cursor, deduplicates replays and fences 
     assert.isTrue(yield* store.lease("after-clone", 0));
     yield* sql`INSERT INTO wechat_connection (id, payload) VALUES (1, '{"generation":"g","cursor":""}')`;
     for (let n = 0; n < 2; n++)
-      yield* store.receive("g", [{ id: "message", text: "hello" }], "after");
+      yield* store
+        .receive("g", [{ id: "message", text: "hello" }], "after")
+        .pipe(Effect.withTracer(tracer));
+    const receiveSpans = spans.filter((span) => span.name === "WechatStore.receive");
+    assert.equal(receiveSpans.length, 2);
+    assert.isTrue(receiveSpans.every((span) => span.attributes.get("t3.trace.routine") === true));
     assert.equal((yield* store.inbox("g")).length, 1);
     assert.equal(
       (yield* sql<{
