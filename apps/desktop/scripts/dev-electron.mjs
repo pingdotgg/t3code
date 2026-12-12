@@ -57,6 +57,8 @@ const maxQuickExits = 3;
 const quickExitBackoffMs = 1_000;
 // Tags our launches; the app's second-instance handler does not focus the running window for them.
 const devSupervisedLaunchFlag = "--t3code-dev-supervised";
+// DesktopLifecycle exits with this code in development to ask us for a relaunch.
+const devRelaunchExitCode = 75;
 const childTreeGracePeriodMs = 1_200;
 const remoteDebuggingPort = process.env.T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone dev script has no Effect runtime.
@@ -170,6 +172,14 @@ function startApp() {
   });
 
   app.once("exit", (code, signal) => {
+    if (code === devRelaunchExitCode) {
+      onUnexpectedEnd(null);
+      if (!shuttingDown && !expectedExits.has(app)) {
+        quickExits = 0;
+        scheduleRestart();
+      }
+      return;
+    }
     const exitedAbnormally = signal !== null || code !== 0;
     onUnexpectedEnd(exitedAbnormally ? `exited (${signal ?? `code ${code}`})` : null);
   });
@@ -203,24 +213,26 @@ async function restartAfterUnexpectedExit(reason) {
 
 async function stopApp() {
   const app = currentApp;
+  if (!app) {
+    return;
+  }
+
   currentApp = null;
 
-  if (app) {
-    expectedExits.add(app);
-    const exited =
-      app.exitCode !== null || app.signalCode !== null
-        ? Promise.resolve()
-        : new Promise((resolve) => app.once("exit", resolve));
-    app.kill("SIGTERM");
-    killChildTreeByPid(app.pid, "TERM");
-    const timedOut = await Promise.race([
-      exited.then(() => false),
-      new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
-    ]);
-    if (timedOut) {
-      killChildTreeByPid(app.pid, "KILL");
-      app.kill("SIGKILL");
-    }
+  expectedExits.add(app);
+  const exited =
+    app.exitCode !== null || app.signalCode !== null
+      ? Promise.resolve()
+      : new Promise((resolve) => app.once("exit", resolve));
+  app.kill("SIGTERM");
+  killChildTreeByPid(app.pid, "TERM");
+  const timedOut = await Promise.race([
+    exited.then(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
+  ]);
+  if (timedOut) {
+    killChildTreeByPid(app.pid, "KILL");
+    app.kill("SIGKILL");
   }
 
   // Also catches copies no child handle points at, such as one orphaned by an earlier supervisor.
