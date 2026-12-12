@@ -22,7 +22,9 @@ function setup() {
     unsaved: null as string | null,
     onWritable: [] as Array<() => void>,
   };
-  const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
+  const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () =>
+    AsyncResult.success({ relativePath: target.relativePath, revision: "saved" }),
+  );
   const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
   const onPendingChange = vi.fn();
   const dismissFailure = vi.fn();
@@ -96,7 +98,8 @@ describe("file save sessions", () => {
     h.persist.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          finishWrite = () => resolve(AsyncResult.success(undefined));
+          finishWrite = () =>
+            resolve(AsyncResult.success({ relativePath: target.relativePath, revision: "saved" }));
         }),
     );
     const release = h.sessions.acquire(target, h.onPendingChange);
@@ -114,7 +117,7 @@ describe("file save sessions", () => {
 
   it("shows one failure at a time and reports again once it is dismissed", async () => {
     using h = setup();
-    const failure = AsyncResult.failure(Cause.fail("permission denied"));
+    const failure = AsyncResult.failure<never, string>(Cause.fail("permission denied"));
     h.persist
       .mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()))
       .mockResolvedValueOnce(failure)

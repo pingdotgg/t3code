@@ -158,6 +158,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
         expect(result).toEqual({
           relativePath: "src/index.ts",
+          revision: expect.any(String),
           contents: "export const answer = 42;\n",
           byteLength: 26,
           truncated: false,
@@ -169,6 +170,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* workspaceFileSystem.writeFile({
           cwd,
           relativePath: "bom.ts",
+          expectedRevision: bomRead.revision,
           contents: bomRead.contents.replace("42", "43"),
         });
         const fs = yield* FileSystem.FileSystem;
@@ -201,6 +203,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
         expect(result).toEqual({
           relativePath: absolutePath,
+          revision: expect.any(String),
           contents: "# Report\n",
           byteLength: 9,
           truncated: false,
@@ -232,6 +235,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
           expect(result).toEqual({
             relativePath,
+            revision: expect.any(String),
             contents: "# Notes\n",
             byteLength: 8,
             truncated: false,
@@ -410,6 +414,32 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    it.effect("only accepts one of two edits based on the same read, even on retry", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const target = { cwd, relativePath: "notes.txt" };
+        yield* writeTextFile(cwd, target.relativePath, "original notes");
+        const original = yield* files.readFile(target);
+        const save = (contents: string) =>
+          files.writeFile({ ...target, contents, expectedRevision: original.revision });
+        const attempts = yield* Effect.forEach(
+          ["first", "second"],
+          (contents) => save(contents).pipe(Effect.result),
+          { concurrency: "unbounded" },
+        );
+        expect(attempts.filter((result) => result._tag === "Success")).toHaveLength(1);
+        const winner = attempts[0]?._tag === "Success" ? "first" : "second";
+        const saved = yield* files.readFile(target);
+        expect(saved.contents).toBe(winner);
+        expect((yield* save(winner)).revision).toBe(saved.revision);
+
+        yield* writeTextFile(cwd, target.relativePath, "agent edit");
+        expect((yield* save(winner).pipe(Effect.flip))._tag).toBe("WorkspaceFileChangedError");
+        expect((yield* files.readFile(target)).contents).toBe("agent edit");
+      }),
+    );
+
     it.effect("rejects writes outside a known workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

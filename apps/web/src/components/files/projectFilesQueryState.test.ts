@@ -51,31 +51,26 @@ describe("project files queries", () => {
       byteLength: 20,
       truncated: false,
     } satisfies ProjectReadFileResult;
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}');
-    setProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}');
+    const target = [environmentId, "/repo", "convex.json"] as const;
+    const first = '{"nodeVersion":"220"}';
+    const latest = '{"nodeVersion":"22"}';
+    setProjectFileQueryData(...target, first, "original");
+    setProjectFileQueryData(...target, latest, "refetched");
 
-    expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
-      '{"nodeVersion":"22"}',
-    );
-
-    expect(
-      confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"220"}'),
-    ).toBe(false);
-
-    expect(resolveProjectFileQueryData(environmentId, "/repo", "convex.json", initial)).toEqual({
-      relativePath: "convex.json",
-      contents: '{"nodeVersion":"22"}',
-      byteLength: 20,
-      truncated: false,
+    expect(getOptimisticProjectFileQueryData(...target)).toMatchObject({
+      contents: latest,
+      revision: "original",
+    });
+    expect(confirmProjectFileQueryData(...target, first, "first")).toBe(false);
+    expect(resolveProjectFileQueryData(...target, initial)).toEqual({
+      ...initial,
+      contents: latest,
+      revision: "first",
     });
 
-    expect(
-      confirmProjectFileQueryData(environmentId, "/repo", "convex.json", '{"nodeVersion":"22"}'),
-    ).toBe(true);
+    expect(confirmProjectFileQueryData(...target, latest, "last")).toBe(true);
     drainRegistryTasks();
     // With no preview open, the saved overlay stays after its unsaved mount is released.
-    expect(getOptimisticProjectFileQueryData(environmentId, "/repo", "convex.json")?.contents).toBe(
-      '{"nodeVersion":"22"}',
-    );
+    expect(getOptimisticProjectFileQueryData(...target)?.contents).toBe(latest);
   });
 });
