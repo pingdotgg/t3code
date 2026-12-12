@@ -527,6 +527,15 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
   expect(webLinks).toEqual(["Elsewhere"]);
 });
 
+it("keeps a relative workflow run link in the app instead of opening a new window", async () => {
+  setup();
+  await using screen = await render(
+    <ChatMarkdown cwd={undefined} text="[Open workflow run](/workflows?env=env-1&run=run-1)" />,
+  );
+  await expect.element(screen.getByText("Open workflow run")).toBeVisible();
+  expect(screen.container.querySelectorAll("a[target=_blank]")).toHaveLength(0);
+});
+
 it("reuses the parse of a remounted message that has stable extensions", async () => {
   setup();
   const extensions = { userMessage: true };
