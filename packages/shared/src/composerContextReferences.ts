@@ -230,10 +230,11 @@ export function isInsideMarkdownCode(markdown: string, cursor: number): boolean 
 
 export function collectComposerContextReferences(
   text: string,
+  options?: { skipInlineCode: boolean },
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
-  const fences = codeRanges(text);
+  const fences = codeRanges(text, options?.skipInlineCode);
   let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
     const start = match.index;

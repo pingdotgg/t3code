@@ -991,15 +991,16 @@ function composerDraftContent({
 }
 
 export function composerFileDedupKey(
-  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name">,
+  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name" | "nativeAudio">,
 ): string {
-  return `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
+  return `${file.nativeAudio ? "recording:" : ""}${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
 }
 
 export function composerFileMatchesReattachMarker(
-  marker: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name">,
-  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name">,
+  marker: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name" | "nativeAudio">,
+  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name" | "nativeAudio">,
 ): boolean {
+  if (marker.nativeAudio !== file.nativeAudio) return false;
   if (marker.name !== file.name || marker.sizeBytes !== file.sizeBytes) return false;
   if (marker.mimeType === file.mimeType) return true;
   const normalizedMarkerMimeType = composerFileAttachmentMimeType({

@@ -291,6 +291,7 @@ import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
+import { offerRecordingDownload } from "./recordingRecovery";
 import { m as resolveMessage } from "../../i18n/messages";
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -2217,6 +2218,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
+  const readLiveComposerSelection = (): { start: number; end: number } => {
+    const prompt = promptRef.current;
+    const editorSnapshot = composerEditorRef.current?.readSnapshot();
+    if (editorSnapshot) {
+      if (editorSnapshot.value === prompt) {
+        return (
+          composerEditorRef.current?.readSelectionRange() ?? {
+            start: editorSnapshot.expandedCursor,
+            end: editorSnapshot.expandedCursor,
+          }
+        );
+      }
+      const pending = pendingPromptCursorRef.current;
+      const cursor =
+        pending?.targetKey === attachmentTargetKeyRef.current && pending.prompt === prompt
+          ? pending.expandedCursor
+          : prompt.length;
+      return { start: cursor, end: cursor };
+    }
+    const cursor = readComposerSnapshot().expandedCursor;
+    return { start: cursor, end: cursor };
+  };
+
   const voiceInputDisabled =
     !canOperateThread ||
     environmentUnavailable !== null ||
@@ -2308,12 +2332,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speechInput.audioRecordingAvailable &&
     supportsAttachmentUploads &&
     questionAttachmentTarget === null;
-  const startRecording = () => {
+  const startRecording = async () => {
+    if (countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      toastManager.add({
+        type: "error",
+        title: gt`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+      });
+      return;
+    }
     const original = promptRef.current;
     const cursor = readLiveComposerSelection().end;
     return speechInput.startAudioRecording((file, live) => {
       const target = resolveLiveComposerDraftTarget(composerDraftTarget);
-      if (target === null) return false;
+      if (target === null) {
+        offerRecordingDownload(file);
+        return false;
+      }
       const clip: ComposerFileAttachment = {
         type: "file",
         id: randomUUID(),
@@ -2325,10 +2359,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       };
       const { addedIds } = addComposerDraftFiles(target, [clip], { allowDuplicates: true });
       if (addedIds.length === 0) {
-        toastManager.add({
-          type: "error",
-          title: gt`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
-        });
+        offerRecordingDownload(file);
         return false;
       }
       const prompt = live ? promptRef.current : (getComposerDraft(target)?.prompt ?? "");
@@ -2336,34 +2367,58 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         prompt === original ? cursor : live ? readLiveComposerSelection().end : prompt.length;
       // Inside a code block the reference would become literal text.
       const position = isInsideMarkdownCode(prompt, at) ? prompt.length : at;
+      const insertion = insertInlineContextReference(prompt, position, fileContextReference(clip));
       if (!live) {
-        setComposerDraftPrompt(
-          target,
-          insertInlineContextReference(prompt, position, fileContextReference(clip)).prompt,
-        );
+        setComposerDraftPrompt(target, insertion.prompt);
         return true;
       }
       if (
-        !insertAttachmentReferences([fileContextReference(clip)], {
-          start: position,
-          end: position,
+        !applyPromptReplacementStable(0, prompt.length, insertion.prompt, {
+          expectedText: prompt,
+          expandedCursorAfterReplace: insertion.cursor,
         })
       ) {
         removeComposerDraftFile(target, clip.id);
+        offerRecordingDownload(file);
         return false;
       }
       return true;
     });
   };
-  const transcribeClip = async (clip: ComposerFileAttachment) => {
+  const editClip = async (
+    clip: ComposerFileAttachment,
+    start: number | undefined,
+    action: "remove" | "transcribe",
+  ) => {
     const contextId = fileContextReference(clip).contextId;
-    const range = collectComposerContextReferences(promptRef.current).find(
+    const occurrences = collectComposerContextReferences(promptRef.current).filter(
       (reference) => reference.contextId === contextId,
     );
-    if (clip.file && range && (await speechInput.transcribeAudioRecording(clip.file, range))) {
+    const range =
+      occurrences.length === 1 ? occurrences[0] : occurrences.find((ref) => ref.start === start);
+    if (!range) return;
+    if (action === "remove") {
+      if (occurrences.length === 1) removeComposerFileFromDraft(clip.id);
+      else applyPromptReplacement(range.start, range.end, "");
+      return;
+    }
+    if (
+      clip.file &&
+      (await speechInput.transcribeAudioRecording(clip.file, range)) &&
+      !collectComposerContextReferences(promptRef.current).some(
+        (ref) => ref.contextId === contextId,
+      )
+    ) {
       removeComposerFileFromDraft(clip.id);
     }
   };
+  const transcribeClip = useStableCallback(
+    (clip: ComposerFileAttachment, start: number | undefined) =>
+      editClip(clip, start, "transcribe"),
+  );
+  const removeClip = useStableCallback((clip: ComposerFileAttachment, start: number | undefined) =>
+    editClip(clip, start, "remove"),
+  );
   const startDictation = () => {
     if (!speechInput.available && canRecordAudio) {
       void navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
@@ -2371,6 +2426,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     void speechInput.start();
   };
+  const startRecordingStable = useStableCallback(startRecording);
+  const startDictationStable = useStableCallback(startDictation);
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -2448,7 +2505,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       canRecordAudio &&
       settings.composerMicAction === "record" &&
       speechInput.state.errorAction !== "retry"
-        ? { ...speechInput, available: true, start: startRecording }
+        ? { ...speechInput, available: true, start: startRecordingStable }
         : speechInput,
     disabled: dictationDisabled,
     terminalOpen,
@@ -2507,7 +2564,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           state={speechInput.state}
           download={speechDownload}
           disabled={dictationDisabled}
-          onStart={startDictation}
+          onStart={startDictationStable}
           onCancel={() => speechInput.cancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
@@ -2520,7 +2577,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             speechInput.isAudioRecording
               ? {
                   action: settings.composerMicAction,
-                  onRecord: startRecording,
+                  onRecord: startRecordingStable,
                   recording: speechInput.isAudioRecording,
                 }
               : undefined
@@ -2529,7 +2586,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           state={speechInput.state}
           shortcutLabel={dictationShortcutLabel}
           disabled={dictationDisabled || speechInput.busyElsewhere}
-          onStart={startDictation}
+          onStart={startDictationStable}
           onPrewarm={speechInput.prewarm}
           onStop={() => void speechInput.stop()}
           onCancel={() => speechInput.cancel()}
@@ -3422,29 +3479,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
     !projectSelectionRequired &&
     !speechInput.freezesEditor;
-
-  const readLiveComposerSelection = (): { start: number; end: number } => {
-    const prompt = promptRef.current;
-    const editorSnapshot = composerEditorRef.current?.readSnapshot();
-    if (editorSnapshot) {
-      if (editorSnapshot.value === prompt) {
-        return (
-          composerEditorRef.current?.readSelectionRange() ?? {
-            start: editorSnapshot.expandedCursor,
-            end: editorSnapshot.expandedCursor,
-          }
-        );
-      }
-      const pending = pendingPromptCursorRef.current;
-      const cursor =
-        pending?.targetKey === attachmentTargetKeyRef.current && pending.prompt === prompt
-          ? pending.expandedCursor
-          : prompt.length;
-      return { start: cursor, end: cursor };
-    }
-    const cursor = readComposerSnapshot().expandedCursor;
-    return { start: cursor, end: cursor };
-  };
 
   const insertComposerText = (
     text: string,
@@ -4887,7 +4921,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         disabled:
                           dictationDisabled || voiceInputActive || speechInput.busyElsewhere,
                         transcribe: transcribeClip,
-                        remove: removeComposerFileFromDraft,
+                        remove: removeClip,
                       },
                     }}
                   >

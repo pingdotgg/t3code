@@ -281,6 +281,7 @@ function ImageContextChip(props: {
 function FileContextChip(props: {
   record: ComposerFileAttachment;
   upload: AttachmentUploadState | undefined;
+  readStart?: (() => number | undefined) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -294,8 +295,8 @@ function FileContextChip(props: {
       <ComposerAudioChip
         file={props.record.file}
         disabled={recording.disabled}
-        onRemove={() => recording.remove(props.record.id)}
-        onTranscribe={() => recording.transcribe(props.record)}
+        onRemove={() => recording.remove(props.record, props.readStart?.())}
+        onTranscribe={() => recording.transcribe(props.record, props.readStart?.())}
       />
     );
   }
@@ -569,6 +570,7 @@ function UnresolvedContextChip(props: { label: string }) {
 
 interface ComposerContextRenderContext {
   label: string;
+  readStart?: (() => number | undefined) | undefined;
 }
 
 const composerContextPresentationRegistry = createContextPresentationRegistry<
@@ -614,7 +616,11 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === "file",
       render: (entry, context) =>
         entry.kind === "file" ? (
-          <FileContextChip record={entry.record} upload={entry.upload} />
+          <FileContextChip
+            record={entry.record}
+            upload={entry.upload}
+            readStart={context.readStart}
+          />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),
@@ -688,9 +694,11 @@ export function ComposerContextReferenceChip(props: {
   kind: string;
   contextId: string;
   label: string;
+  readStart?: () => number | undefined;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
+    readStart: props.readStart,
   });
 }

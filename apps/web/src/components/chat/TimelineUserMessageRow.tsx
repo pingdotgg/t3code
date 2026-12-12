@@ -633,20 +633,20 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
-  const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
-    (occurrence) => {
-      const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
-      return record?.kind === "file" || record?.kind === "image"
-        ? [
-            {
-              attachmentId: record.attachmentId,
-              contextId: occurrence.contextId,
-              source: occurrence.source,
-            },
-          ]
-        : [];
-    },
-  );
+  const attachmentReferences = collectComposerContextReferences(resolvedContext.text, {
+    skipInlineCode: true,
+  }).flatMap((occurrence) => {
+    const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
+    return record?.kind === "file" || record?.kind === "image"
+      ? [
+          {
+            attachmentId: record.attachmentId,
+            contextId: occurrence.contextId,
+            source: occurrence.source,
+          },
+        ]
+      : [];
+  });
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
@@ -744,17 +744,18 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           ?.trim() ?? "",
       ).trim()
     : "";
-  const mediaCopyRecords = mediaOnly
+  const copyMediaOnly = mediaOnly || (userAudio.length > 0 && !resolvedContext.text);
+  const mediaCopyRecords = copyMediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
         return (known?.kind === "image" || known?.kind === "file") &&
           (regularImages.some((image) => image.id === known.attachmentId) ||
-            userVideos.some((file) => file.id === known.attachmentId))
+            userFiles.some((file) => file.id === known.attachmentId))
           ? [known]
           : [];
       })
     : [];
-  const copyRecords = mediaOnly ? mediaCopyRecords : resolvedContext.records;
+  const copyRecords = copyMediaOnly ? mediaCopyRecords : resolvedContext.records;
   const contextClipboardFragment =
     copyRecords.length === 0
       ? null

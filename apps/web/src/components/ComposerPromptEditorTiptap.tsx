@@ -783,6 +783,12 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
         kind={(node.attrs.kind as string) ?? ""}
         contextId={(node.attrs.contextId as string) ?? ""}
         label={(node.attrs.label as string) ?? ""}
+        readStart={() => {
+          const pos = getPos();
+          if (pos === undefined) return undefined;
+          const map = serializeEditorDoc(editor.state.doc);
+          return flatToMarkdown(map, pmToFlat(map, pos));
+        }}
       />
     </NodeViewWrapper>
   );
