@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule } from "expo";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 import {
   agentActivityWidgetTimeline,
   type AgentActivityWidgetSource,
@@ -11,7 +12,7 @@ let last: { readonly source: AgentActivityWidgetSource; readonly publishedAt: nu
 
 export async function publishAgentActivityWidget(
   source: AgentActivityWidgetSource,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const publishedAt = Date.now();
   last = { source, publishedAt };

@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -257,7 +258,7 @@ function setup() {
   } as unknown as AnyRouter;
   return {
     start: () => {
-      stack.defer(startThreadNotifications(testRegistry, router));
+      stack.defer(startThreadNotifications(testRegistry, router, mSource));
     },
     setEnvironmentIds: (ids: ReadonlyArray<string>) => testRegistry.set(environmentIdsAtom, ids),
     openThread: (environmentId: string, threadId: string) => {

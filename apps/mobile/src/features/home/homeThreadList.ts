@@ -1,8 +1,9 @@
+import { mSource } from "gt-react-native";
 import * as HomeProjectScopes from "@t3tools/client-runtime/state/home-project-scopes";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export {
   findHomeProjectScope,
@@ -19,7 +20,7 @@ export function buildHomeProjectScopes(
     readonly environmentId: EnvironmentId | null;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<HomeProjectScopes.HomeProjectScope> {
   return HomeProjectScopes.buildHomeProjectScopes(input, resolve);
 }

@@ -6,8 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import * as Clock from "effect/Clock";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -70,6 +69,7 @@ const layerWakeups = Wakeups.layer({
 
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
+    const m = yield* Effect.promise(() => getMessages());
     const storage = yield* MobileStorage.MobileStorage;
     return Context.make(
       ClientCapabilities.CloudSession,
@@ -78,6 +78,7 @@ const layerCapabilities = Layer.effectContext(
           Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
         ),
         clerkToken: Effect.gen(function* () {
+          const m = yield* Effect.promise(() => getMessages());
           const session = appAtomRegistry.get(managedRelaySessionAtom);
           if (session === null) {
             return yield* new ConnectionBlockedError({

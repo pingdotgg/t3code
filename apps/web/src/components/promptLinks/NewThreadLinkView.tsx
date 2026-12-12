@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   canCreateProjectInEnvironment,
@@ -28,7 +28,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -106,6 +106,7 @@ const pullRequestThreadLookupAtom = Atom.family((key: string) => {
 const NO_PULL_REQUEST_THREAD_LOOKUP = Atom.make(null);
 
 export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
+  const m = useMessages();
   const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
   const gt = useGT();
   const navigate = useNavigate();
@@ -181,6 +182,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       opened.draftId,
       { text, hiddenCharacters: link.prompt?.hiddenCharacters ?? 0 },
       notes,
+      m,
     );
   };
 
@@ -332,7 +334,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     switch (next.kind) {
       case "thread": {
         const threadRef = scopeThreadRef(next.thread.environmentId, next.thread.id);
-        if (link.prompt !== null) placeLinkedPrompt(threadRef, link.prompt);
+        if (link.prompt !== null) placeLinkedPrompt(threadRef, link.prompt, undefined, m);
         void navigate({
           to: "/$environmentId/$threadId",
           params: { environmentId: next.thread.environmentId, threadId: next.thread.id },
@@ -410,6 +412,7 @@ function PullRequestLinkCheckout({
   readonly link: Extract<NewThreadLink, { kind: "pull-request" }>;
   readonly project: EnvironmentProject;
 }) {
+  const m = useMessages();
   const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
   const { handoff, startHandoff } = usePullRequestHandoffs({
     environmentId: project.environmentId,
@@ -425,8 +428,8 @@ function PullRequestLinkCheckout({
   useEffect(() => {
     if (warnedRef.current || link.prompt === null) return;
     warnedRef.current = true;
-    warnAboutHiddenCharacters(link.prompt);
-  }, [link.prompt]);
+    warnAboutHiddenCharacters(link.prompt, m);
+  }, [link.prompt, m]);
   const { repository, number } = link.pullRequest;
   return (
     <LinkPage

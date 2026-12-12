@@ -6,8 +6,8 @@ import {
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import type {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -140,7 +140,7 @@ function supportedImageWireMimeType(
     (type) => type === attachment.mimeType.toLowerCase() || type === inferred,
   );
   if (!mimeType) {
-    throw new Error(m(msg`Unsupported image type for '${{ name: attachment.name }}'.`));
+    throw translatableError(msg`Unsupported image type for '${{ name: attachment.name }}'.`);
   }
   return mimeType;
 }
@@ -218,6 +218,7 @@ async function uploadFileBytes(
   onProgress?: (progress: number) => void,
   onTransportFailure?: () => void,
 ): Promise<void> {
+  const m = await getMessages();
   const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
@@ -300,7 +301,7 @@ async function uploadFileBytes(
 
 function requireUploadAccess(environmentId: EnvironmentId): void {
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
-    throw new Error(m(msg("This connection cannot upload attachments.")));
+    throw translatableError(msg("This connection cannot upload attachments."));
   }
 }
 
@@ -314,6 +315,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   attachment: DraftComposerAttachment,
   onProgress?: (progress: number) => void,
 ) {
+  const m = yield* Effect.promise(() => getMessages());
   yield* Effect.try({
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,

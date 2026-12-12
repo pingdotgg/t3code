@@ -38,8 +38,8 @@ import {
   readRawAudioChoice,
   useRawAudioChoice,
 } from "./voiceConsent";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg, useMessages } from "gt-react";
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 const isEnvironmentInternalError = Schema.is(EnvironmentInternalError);
 
@@ -163,7 +163,7 @@ export class VoiceInputSession {
       getPartialText: () => this.target?.readContext().partialText ?? true,
       getTranscriptionOptions: (): SpeechTranscriptionOptions => {
         const context = this.target?.readContext();
-        if (!context) throw new Error(m(msg("Voice input has no draft to record into.")));
+        if (!context) throw translatableError(msg("Voice input has no draft to record into."));
         const settings = context.clientSettings;
         const cleanupGrant = context.cleanup ? readCleanupGrant() : null;
         const cleanupEnabled = cleanupGrant !== null;
@@ -230,7 +230,7 @@ export class VoiceInputSession {
         return null;
       if (!preferences.cleanupPrepared)
         return Promise.reject(
-          new Error(m(msg("The draft's environment is unavailable for transcript cleanup."))),
+          translatableError(msg("The draft's environment is unavailable for transcript cleanup.")),
         );
       return runEnvironmentSpeech(
         postProcessEnvironmentTranscript(
@@ -244,7 +244,6 @@ export class VoiceInputSession {
       ).then((result) => result.text);
     };
     this.controller = new VoiceInputController({
-      resolve: m,
       retryFailedRecording: true,
       recorder: platform.recorder,
       canStart: () => !this.target?.attachRecording || readRawAudioChoice() === true,
@@ -266,7 +265,8 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
-      onPostProcessingError: (error) => {
+      onPostProcessingError: async (error) => {
+        const m = await getMessages();
         const added = m(msg("The original transcript was added."));
         const detail = isEnvironmentInternalError(error) ? error.detail : undefined;
         toastManager.add({
@@ -539,10 +539,14 @@ const noSubscription = () => () => {};
 export function useVoiceInputSessionSnapshot(
   session: VoiceInputSession | null,
 ): VoiceInputSessionSnapshot {
-  return useSyncExternalStore(
+  const m = useMessages();
+  const snapshot = useSyncExternalStore(
     session?.subscribe ?? noSubscription,
     session ? session.getSnapshot : () => IDLE_SNAPSHOT,
   );
+  return snapshot.state.error === null
+    ? snapshot
+    : { ...snapshot, state: { ...snapshot.state, error: m(snapshot.state.error) } };
 }
 
 export function useVoiceInputSessionActivity<T>(

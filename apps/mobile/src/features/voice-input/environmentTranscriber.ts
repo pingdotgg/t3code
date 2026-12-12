@@ -1,6 +1,6 @@
-import { msg } from "gt-react-native";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { getMessages, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
@@ -19,7 +19,7 @@ export function createEnvironmentTranscriber(input: {
     if (!input.canSend()) {
       throw new VoiceTranscriptionError({
         code: "cancelled",
-        message: m(msg("Your transcription choice changed.")),
+        ...translatableMessage(msg("Your transcription choice changed.")),
       });
     }
   }
@@ -49,7 +49,9 @@ export function createEnvironmentTranscriber(input: {
           if (!decoded.length || decoded.length % 2) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
-              message: m(msg("This recording couldn’t be read. Try recording again.")),
+              message: (await getMessages())(
+                msg("This recording couldn’t be read. Try recording again."),
+              ),
             });
           }
           const text = await input.upload({ s16le: decoded }, signal);

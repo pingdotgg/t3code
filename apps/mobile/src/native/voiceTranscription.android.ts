@@ -1,9 +1,8 @@
 import { requireOptionalNativeModule } from "expo";
 import type { RecorderState, RecordingStatus } from "expo-audio";
-import { msg, type Msg } from "gt-react-native";
+import { getMessages, msg, type Msg } from "gt-react-native";
 import { Platform } from "react-native";
 import type { NativeVoiceRecorder } from "../features/voice-input/lazyVoiceRecorder";
-import { m } from "../i18n/messages";
 
 import {
   VoiceTranscriptionError,
@@ -82,6 +81,7 @@ async function runOperation<T>(
   fallbackCode: "preparation-failed" | "transcription-failed",
   operation: (id: number) => Promise<T>,
 ): Promise<T> {
+  const m = await getMessages();
   throwIfVoiceTranscriptionAborted(signal);
   const id = ++nextOperationId;
   let cancellation: Promise<void> | undefined;
