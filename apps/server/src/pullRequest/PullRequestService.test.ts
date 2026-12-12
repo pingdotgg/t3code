@@ -370,7 +370,9 @@ it.effect("excludes the No project scratch folder from workspace pull request li
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const tmp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-test-" });
+    const tmp = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "pr-scratch-test-" }),
+    );
     const realBaseDir = path.join(tmp, "t3-home-real");
     const linkedBaseDir = path.join(tmp, "t3-home-link");
     yield* fileSystem.makeDirectory(realBaseDir, { recursive: true });
