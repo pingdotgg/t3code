@@ -104,6 +104,12 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import type { ChangeRequest } from "@t3tools/contracts";
 
+const RevListCount = Schema.NumberFromString.check(
+  Schema.isInt(),
+  Schema.isGreaterThanOrEqualTo(0),
+);
+const decodeRevListCounts = Schema.decodeUnknownOption(Schema.Tuple([RevListCount, RevListCount]));
+
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
 }
@@ -1994,12 +2000,12 @@ export const make = Effect.gen(function* () {
             timeoutMs: 5_000,
           })
           .pipe(
-            Effect.map(({ stdout }) => {
-              const [missing, ahead] = stdout.trim().split(/\s+/).map(Number);
-              return missing === 0 && ahead !== undefined && Number.isSafeInteger(ahead)
-                ? ahead
-                : null;
-            }),
+            Effect.map(({ stdout }) =>
+              Option.match(decodeRevListCounts(stdout.trim().split(/\s+/)), {
+                onNone: () => null,
+                onSome: ([missing, ahead]) => (missing === 0 ? ahead : null),
+              }),
+            ),
             Effect.orElseSucceed(() => null),
           );
       }
