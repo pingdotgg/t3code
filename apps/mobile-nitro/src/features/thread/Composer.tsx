@@ -788,7 +788,7 @@ export function Composer(props: {
     draft.trim() !== "" ||
     attachments.length > 0 ||
     keptAttachments.length > 0 ||
-    (queuedEdit === null && reviewCommentCount > 0);
+    reviewCommentCount > 0;
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendOpen =
     !workspaceBlocked &&

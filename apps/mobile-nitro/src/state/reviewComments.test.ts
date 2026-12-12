@@ -2,19 +2,50 @@ import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   EnvironmentId,
+  MessageId,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
-import { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+const saves = vi.hoisted(() => ({
+  inputs: [] as EditQueuedRunInput[],
+  settle: [] as Array<() => void>,
+}));
+
+let uuid = 0;
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "00000000-0000-4000-8000-000000000000",
+  randomUUID: () => `00000000-0000-4000-8000-${String(uuid++).padStart(12, "0")}`,
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+vi.mock("../i18n/messages.ts", () => ({ m: (message: unknown) => String(message) }));
+vi.mock("./threads.ts", () => ({
+  threadEnvironment: { snapshotAtom: () => Atom.make(null), editQueuedRun: {} },
+  environmentThreadDetails: {
+    statusAtom: () => Atom.make("ready"),
+    quietThreadAtom: () => Atom.make(null),
+  },
+}));
+vi.mock("@t3tools/client-runtime/state/runtime", () => ({
+  runAtomCommand: (
+    _registry: unknown,
+    _command: unknown,
+    request: { readonly input: EditQueuedRunInput },
+  ) => {
+    saves.inputs.push(request.input);
+    return new Promise((resolve) => {
+      saves.settle.push(() => resolve(AsyncResult.success(undefined)));
+    });
+  },
+}));
 
 const { appAtomRegistry } = await import("./registry.ts");
 const { addReviewComment, pendingReviewCommentsAtom } = await import("./reviewComments.ts");
+const { beginQueuedRunEdit, endQueuedRunEdit, saveQueuedRunEdit } = await import("./threadRun.ts");
 
 const target: ReviewCommentTarget = {
   sectionId: "git:working-tree",
@@ -40,7 +71,7 @@ it.each([
 ])("keeps a note with %s and the quoted diff", (_, comment) => {
   const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make(comment) };
 
-  expect(addReviewComment(ref, target, comment)).toBe(true);
+  expect(addReviewComment(ref, target, comment)).toBe("added");
   expect(appAtomRegistry.get(pendingReviewCommentsAtom(ref))[0]?.record).toMatchObject({
     text: comment,
     diff: "@@ -6,0 +7,1 @@\n+const retryLimit = 4;",
@@ -68,8 +99,8 @@ it("stores oversized file quotes and notes within the draft limits", () => {
   };
   const note = "n".repeat(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS + 1);
 
-  expect(addReviewComment(ref, fileTarget, "")).toBe(true);
-  expect(addReviewComment(ref, fileTarget, note)).toBe(true);
+  expect(addReviewComment(ref, fileTarget, "")).toBe("added");
+  expect(addReviewComment(ref, fileTarget, note)).toBe("added");
   const records = appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record);
   expect(records).toMatchObject([
     { sectionTitle: "File excerpt", text: "" },
@@ -81,4 +112,46 @@ it("stores oversized file quotes and notes within the draft limits", () => {
   expect(records[0]!.diff).toMatch(/^const first = 1;\nx+\n… truncated …$/);
   expect(records[1]!.diff).toBe(records[0]!.diff);
   expect(records[1]!.text).toHaveLength(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS);
+});
+
+it("keeps a quote added while editing a queued message on that edit", async () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("queued-edit") };
+  const pending = () => appAtomRegistry.get(pendingReviewCommentsAtom(ref));
+  const open = () =>
+    beginQueuedRunEdit(ref, {
+      runId: RunId.make("run"),
+      messageId: MessageId.make("message"),
+      originalText: "Queued",
+      existingAttachments: [],
+      followsThreadSelection: true,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt" },
+    });
+  const save = async (text: string) => {
+    const saving = saveQueuedRunEdit(ref, text, [], []);
+    expect(addReviewComment(ref, target, "")).toBe("saving");
+    saves.settle.pop()!();
+    expect(await saving).toBeNull();
+    return saves.inputs.pop()!;
+  };
+
+  addReviewComment(ref, target, "For the next prompt");
+  const [draftComment] = pending();
+
+  open();
+  expect(pending()).toEqual([]);
+  addReviewComment(ref, target, "Canceled");
+  endQueuedRunEdit(ref);
+  expect(pending()).toEqual([draftComment]);
+
+  open();
+  expect(await save("Reworded")).toMatchObject({ text: "Reworded", edit: { attachments: [] } });
+  expect(saves.inputs).toEqual([]);
+
+  open();
+  addReviewComment(ref, target, "For the queued message");
+  const [editComment] = pending();
+  const saved = await save("Reworded");
+  expect(saved.text).toBe(`Reworded\n\n${editComment!.reference}`);
+  expect(saved.edit?.context?.records).toEqual([editComment!.record]);
+  expect(pending()).toEqual([draftComment]);
 });

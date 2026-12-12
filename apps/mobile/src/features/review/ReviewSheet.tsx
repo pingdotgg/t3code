@@ -498,7 +498,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const environment = useEnvironmentPresentation(environmentId);
   const retryEnvironment = useRetryEnvironment();
   const isEnvironmentReady = environment.presentation?.connection.phase === "connected";
-  const { draftMessage, draftContext } = useThreadDraftForThread({ environmentId, threadId });
+  const { draftKey, draftMessage, draftContext } = useThreadDraftForThread({
+    environmentId,
+    threadId,
+  });
   const reviewCache = useReviewCacheForThread({ environmentId, threadId });
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const topContentInset = useContentTopInset();
@@ -546,6 +549,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     cwd: selectedThreadCwd,
     selectedSection,
+    draftKey,
     draftMessage,
     draftContext,
     repositoryFilter:
