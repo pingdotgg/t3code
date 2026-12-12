@@ -937,58 +937,71 @@ describe("ApnsDeliveries", () => {
     },
   );
 
-  it.effect("acknowledges a push APNs accepted when recording the attempt fails", () => {
-    const acked: Array<string> = [];
-    let apnsRequests = 0;
-    const waiting = { ...state, phase: "waiting_for_approval" as const };
-    return Effect.gen(function* () {
-      const body = yield* signApnsDeliveryJob({
-        secret: config.apnsDeliveryJobSigningSecret,
-        payload: makeApnsDeliveryJobPayload({
-          kind: "push_notification",
-          userId: target.user_id,
-          deviceId: target.device_id,
-          token: "apns-device-token",
-          aggregate: null,
-          notification: {
-            title: "Thread",
-            body: "Approval: Project",
-            environmentId: "env",
-            threadId: "thread",
-            deepLink: "/",
-            phase: waiting.phase,
-            updatedAt: waiting.updatedAt,
-          },
-          createdAt: "1970-01-01T00:00:00.000Z",
-          expiresAt: "1970-01-01T00:10:00.000Z",
-          jobId: "job-push-unrecorded",
-        }),
-      });
-      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
-      yield* deliveries.processBatch(
-        Stream.fromIterable([{ body, ack: () => void acked.push(body.payload.jobId) }]),
-      );
+  it.effect.each([
+    { name: "a readable answer", body: () => "" },
+    {
+      name: "an answer whose body cannot be read",
+      body: () =>
+        new ReadableStream({ start: (controller) => controller.error(new Error("stream reset")) }),
+    },
+  ])(
+    "acknowledges a push APNs accepted with $name when recording the attempt fails",
+    ({ body: responseBody }) => {
+      const acked: Array<string> = [];
+      let apnsRequests = 0;
+      const waiting = { ...state, phase: "waiting_for_approval" as const };
+      return Effect.gen(function* () {
+        const body = yield* signApnsDeliveryJob({
+          secret: config.apnsDeliveryJobSigningSecret,
+          payload: makeApnsDeliveryJobPayload({
+            kind: "push_notification",
+            userId: target.user_id,
+            deviceId: target.device_id,
+            token: "apns-device-token",
+            aggregate: null,
+            notification: {
+              title: "Thread",
+              body: "Approval: Project",
+              environmentId: "env",
+              threadId: "thread",
+              deepLink: "/",
+              phase: waiting.phase,
+              updatedAt: waiting.updatedAt,
+            },
+            createdAt: "1970-01-01T00:00:00.000Z",
+            expiresAt: "1970-01-01T00:10:00.000Z",
+            jobId: "job-push-unrecorded",
+          }),
+        });
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        yield* deliveries.processBatch(
+          Stream.fromIterable([{ body, ack: () => void acked.push(body.payload.jobId) }]),
+        );
 
-      // Left unacknowledged, the job would come back with an open claim and alert a second time.
-      expect(acked).toEqual(["job-push-unrecorded"]);
-      expect(apnsRequests).toBe(1);
-    }).pipe(
-      Effect.provide(
-        layerFor({
-          attempts: [],
-          config: signingConfig,
-          currentTargets: [{ ...target, push_token: "apns-device-token" }],
-          currentActivityStates: [waiting],
-          failCompletion: () => true,
-          execute: (request) =>
-            Effect.sync(() => {
-              apnsRequests += 1;
-              return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
-            }),
-        }),
-      ),
-    );
-  });
+        // Left unacknowledged, the job would come back with an open claim and alert a second time.
+        expect(acked).toEqual(["job-push-unrecorded"]);
+        expect(apnsRequests).toBe(1);
+      }).pipe(
+        Effect.provide(
+          layerFor({
+            attempts: [],
+            config: signingConfig,
+            currentTargets: [{ ...target, push_token: "apns-device-token" }],
+            currentActivityStates: [waiting],
+            failCompletion: () => true,
+            execute: (request) =>
+              Effect.sync(() => {
+                apnsRequests += 1;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(responseBody(), { status: 200 }),
+                );
+              }),
+          }),
+        ),
+      );
+    },
+  );
 
   it.effect("skips duplicate signed queue jobs before calling APNs", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];

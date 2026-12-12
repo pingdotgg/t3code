@@ -376,7 +376,8 @@ function deliveryAttemptOutcome(result: Apns.ApnsDeliveryResult) {
 }
 
 // A request APNs never answered, or answered with a retryable status, fails so the queue
-// redelivers the job. Anything else is recorded as a finished attempt.
+// redelivers the job. Anything else is recorded as a finished attempt: a 2xx whose body could
+// not be read is still a delivery APNs accepted.
 const recoverApnsDeliveryTransportError = (
   input: {
     readonly deviceId: string;
@@ -404,17 +405,17 @@ const recoverApnsDeliveryTransportError = (
       "relay.delivery.kind": error.kind,
       ...(error.sourceJobId === null ? {} : { "relay.delivery.job_id": error.sourceJobId }),
     }),
-    Effect.andThen(
-      cause._tag === "ApnsHttpRequestError" &&
-        (cause.status === null || isRetryableApnsStatus(cause.status))
-        ? Effect.fail(error)
-        : Effect.succeed({
-            ok: false,
-            status: 0,
-            reason: cause.message,
-            apnsId: null,
-          }),
-    ),
+    Effect.andThen((): Effect.Effect<Apns.ApnsDeliveryResult, ApnsDeliveryTransportError> => {
+      const status = cause._tag === "ApnsHttpRequestError" ? cause.status : undefined;
+      if (status === null || (status !== undefined && isRetryableApnsStatus(status))) {
+        return Effect.fail(error);
+      }
+      return Effect.succeed(
+        status !== undefined && status >= 200 && status < 300
+          ? { ok: true, status, apnsId: null }
+          : { ok: false, status: 0, reason: cause.message, apnsId: null },
+      );
+    }),
   );
 };
 
