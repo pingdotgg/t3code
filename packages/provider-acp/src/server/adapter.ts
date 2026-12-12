@@ -2914,6 +2914,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
+        // The root's last `state_update` background snapshot; null while the agent reports none.
+        let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -3004,6 +3006,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             setup.initializeResult,
           );
           agentWork = null;
+          agentBackgroundWork = null;
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
@@ -3420,6 +3423,65 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           return tasks;
         });
+        // A listed terminal is live until its `terminal_update` reports an exit status.
+        const liveAgentBackgroundWork = (sessionId: string) =>
+          (agentBackgroundWork ?? []).filter(
+            (work) =>
+              work.type !== "terminal" ||
+              typeof work.terminalId !== "string" ||
+              agentTerminalsById.get(sessionScopedId(sessionId, work.terminalId))?.exitStatus ===
+                undefined,
+          );
+        const pendingAgentBackgroundTerminals = (
+          sessionId: string,
+        ): ReadonlyArray<OrchestrationV2PendingBackgroundTask> =>
+          liveAgentBackgroundWork(sessionId).flatMap((work) => {
+            if (work.type !== "terminal" || typeof work.terminalId !== "string") return [];
+            const taskId = work.terminalId.trim();
+            if (taskId === "") return [];
+            const description =
+              agentTerminalsById
+                .get(sessionScopedId(sessionId, work.terminalId))
+                ?.command?.trim() || undefined;
+            return [
+              {
+                taskId,
+                kind: "command" as const,
+                ...(description === undefined ? {} : { description }),
+              },
+            ];
+          });
+        // Between turns the root's roster follows the agent's snapshot. The run that settled
+        // the turn keeps reading while its roster lists work, so this goes to it rather than
+        // session-scoped: a session-scoped write is not ordered with that run's own snapshots.
+        const refreshSettledBackgroundRoster = Effect.fnUntraced(function* (sessionId: string) {
+          const active = yield* Ref.get(activeTurn);
+          if (active !== null && !active.finalized) return;
+          if (sessionId !== (yield* Ref.get(activeSessionId))) return;
+          const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId);
+          if (previous === undefined) return;
+          const pendingBackgroundTasks = [
+            // Awaited tool calls leave the roster on their own schedule.
+            ...(previous.pendingBackgroundTasks ?? []).filter((task) => task.awaited === true),
+            ...pendingAgentBackgroundTerminals(sessionId),
+          ];
+          if (Equal.equals(previous.pendingBackgroundTasks ?? [], pendingBackgroundTasks)) return;
+          const refreshed: OrchestrationV2ProviderThread = {
+            ...previous,
+            // The settled turn's snapshot is still cached as active; no turn runs now.
+            ...(previous.status === "active" ? { status: "idle" as const } : {}),
+            pendingBackgroundTasks,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+            new Map(current).set(sessionId, refreshed),
+          );
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver,
+            providerThread: refreshed,
+          });
+        });
         const endedDetachedBackgroundCommandLimit = 16;
         const detachedBackgroundCommandTurn = (taskId: string) =>
           Ref.get(detachedBackgroundCommands).pipe(Effect.map((turns) => turns.get(taskId)));
@@ -3706,6 +3768,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const previousCarryover = yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
+              agentBackgroundWork = null;
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
@@ -7799,6 +7862,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
           const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
           agentTerminalsById.set(terminalKey, next);
+          if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
+            yield* refreshSettledBackgroundRoster(notification.sessionId);
+          }
           if (context === null || notification.sessionId !== context.nativeThreadId) return true;
           const status =
             next.exitStatus === undefined
@@ -8148,7 +8214,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !(yield* Ref.get(stoppedRunQuarantine)) &&
             notification.sessionId === (yield* Ref.get(activeSessionId))
           ) {
-            if (update.sessionUpdate === "state_update") agentWork = update;
+            if (update.sessionUpdate === "state_update") {
+              agentWork = update;
+              agentBackgroundWork = update.background ?? null;
+              // An open turn publishes the roster when it completes.
+              yield* refreshSettledBackgroundRoster(notification.sessionId);
+            }
             if (
               update.sessionUpdate === "user_message" ||
               update.sessionUpdate === "user_message_chunk"
@@ -10971,6 +11042,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
               yield* Ref.set(stoppedRunQuarantine, true);
+              agentBackgroundWork = null;
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
               yield* Ref.set(continuationRequested, false);
@@ -11171,7 +11243,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             context.input.providerThread.goal != null || previousProviderThread?.goal != null;
           const pendingBackgroundTasks =
             settledStatus === "completed" && !directStopQuarantine
-              ? yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)
+              ? [
+                  ...(yield* pendingDetachedAwaitedTasks(context.nativeThreadId, context)),
+                  ...(context.nativeThreadId === (yield* Ref.get(activeSessionId))
+                    ? pendingAgentBackgroundTerminals(context.nativeThreadId)
+                    : []),
+                ]
               : [];
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
@@ -12623,10 +12700,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* runtimeCallbackPermit.withPermit(
                   Effect.gen(function* () {
                     const liveWork = agentWork;
+                    const liveBackgroundWork = agentBackgroundWork;
                     yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
                       discard: true,
                     });
                     agentWork = liveWork;
+                    agentBackgroundWork = liveBackgroundWork;
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
                   }),
@@ -13178,6 +13257,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
           if (yield* hasRunningDetachedOutlivingCommands(rootSessionId)) return true;
+          // Any listed work counts, including a kind this client cannot show.
+          if (rootSessionId !== null && liveAgentBackgroundWork(rootSessionId).length > 0)
+            return true;
           const carryover = yield* Ref.get(carryoverSubagents);
           if (carryover !== null && carryover.subagents.some(acpSubagentHasPendingBackgroundWork)) {
             return true;
