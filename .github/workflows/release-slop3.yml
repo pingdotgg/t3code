@@ -322,7 +322,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: repo
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            scripts/release-local
       # Best effort: GitHub refuses a tag from GITHUB_TOKEN on a commit that changes
       # workflows (no `workflows` permission). The feed is the record that matters,
       # and the next version reads it too.
@@ -340,6 +342,13 @@ jobs:
             echo "- Desktop: $FEED_URL/slop3-latest-arm64.dmg"
             echo "- Server: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | sh\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Email S3 Connect users
+        shell: bash
+        env:
+          CLERK_SECRET_KEY: ${{ secrets.SLOP3_CLERK_SECRET_KEY }}
+          CLOUDFLARE_EMAIL_TOKEN: ${{ secrets.SLOP3_CLOUDFLARE_EMAIL_TOKEN }}
+        run: node repo/scripts/release-local/email.mjs desktop/changelog.txt | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Independent of the feed: EAS builds and signs, and TestFlight distributes.
   mobile:

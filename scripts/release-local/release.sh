@@ -346,6 +346,13 @@ else
   git push -q origin "s3-v$VERSION" || echo "warning: could not push tag s3-v$VERSION" >&2
 fi
 
+if [ -f "$SECRETS/cloudflare-email-token" ] && [ -f "$SECRETS/clerk-secret-key" ]; then
+  CLOUDFLARE_EMAIL_TOKEN="$(cat "$SECRETS/cloudflare-email-token")" CLERK_SECRET_KEY="$(cat "$SECRETS/clerk-secret-key")" \
+    node scripts/release-local/email.mjs "$OUT/changelog.txt" || echo "warning: could not email S3 Connect users" >&2
+else
+  echo "warning: no cloudflare-email-token or clerk-secret-key in $SECRETS; skipped the release email" >&2
+fi
+
 log "Released S3 Code $VERSION in $(( (SECONDS - START) / 60 ))m$(( (SECONDS - START) % 60 ))s"
 echo "  Desktop: $FEED_URL/slop3-latest-arm64.dmg"
 if [ $IOS = 1 ]; then

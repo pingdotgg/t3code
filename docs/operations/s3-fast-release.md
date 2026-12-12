@@ -44,6 +44,13 @@ node scripts/release-local/testflight.ts --app-version <iOS-version> --build <bu
 Omit `--release` for a standalone iOS build. The command refuses to edit a build that already has
 an answer. Apple controls email delivery; changing notes cannot resend an earlier notification.
 
+TestFlight only emails the internal testers in App Store Connect, not S3 Connect accounts. After
+publishing, both workflows email the changelog to every S3 Connect account (verified primary
+addresses of the relay's Clerk users) from `releases@mail.bpafreereceipts.com` through Cloudflare
+Email Sending, one message per person. The account's quota is 200 messages a day. Preview the
+email and recipient count with
+`CLERK_SECRET_KEY=… node scripts/release-local/email.mjs <changelog.txt> --dry-run`.
+
 ## Adding a runner
 
 Any Apple silicon Mac with Xcode 27 can run releases; GitHub sends each one to whichever runner
@@ -65,6 +72,9 @@ the job. Rotate a key by updating its secret:
   this pipeline (EAS keeps its own). `SLOP3_IOS_PROFILES`: base64 tar.gz of the three App Store
   profiles (`ios-<bundle id>.mobileprovision`), which must name that certificate.
 - `S3_DOWNLOADS_ACCESS_KEY_ID`, `S3_DOWNLOADS_SECRET_ACCESS_KEY`: R2 upload keys.
+- `SLOP3_CLERK_SECRET_KEY`: the relay's production Clerk key, to list S3 Connect accounts.
+  `SLOP3_CLOUDFLARE_EMAIL_TOKEN`: Cloudflare token `slop3-release-email` (Email Sending only).
+  These two are read only by the publish job, not written to runners.
 
 iOS build numbers come from App Store Connect (one more than the highest upload), so they stay
 unique across runners, but EAS keeps its own counter and can collide with them.
