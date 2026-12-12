@@ -23,6 +23,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Notification,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderReplayEntry,
@@ -30,6 +31,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -1510,20 +1512,36 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       returnedRunning(tool.id),
     ];
   };
-  const childReport = (inboxID: string, text: string, description = "Sleep") =>
-    event("session.inbox.enqueued", {
-      inboxID,
-      sessionID: SESSION,
-      item: {
-        type: "synthetic",
-        payload: {
-          text: `<subagent sessionID="${CHILD}" state="completed" description="${description}">\n${text}\n</subagent>`,
-          description,
-          metadata: { source: "subagent", childID: CHILD, agent: "General", state: "completed" },
+  const childReport = (
+    inboxID: string,
+    text: string,
+    description = "Sleep",
+    tag = "completed",
+    label?: string,
+  ) =>
+    event(
+      "session.inbox.enqueued",
+      {
+        inboxID,
+        sessionID: SESSION,
+        item: {
+          type: "synthetic",
+          payload: {
+            text: `<background-result kind="subagent" sessionID="${CHILD}" state="${tag}" description="${description}">\n${text}\n</background-result>`,
+            description,
+            // OpenCode tags a report "running" only in the text; its metadata still says completed.
+            metadata: {
+              source: "subagent",
+              childID: CHILD,
+              agent: "General",
+              state: tag === "running" ? "completed" : tag,
+            },
+          },
+          delivery: "steer",
         },
-        delivery: "steer",
       },
-    });
+      label,
+    );
   const watchCalls = (
     runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
     thread: OrchestrationV2ProviderThread,
@@ -1532,11 +1550,16 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       const calls = new Map<string, { status: string; result: string | null }>();
       const callsById = new Map<string, { status: string; result: string | null }>();
       const childTurns = new Map<string, string>();
+      const attached = new Set<string>();
       const callsAtChildTurnStart = new Map<
         string,
         Record<string, { status: string; result: string | null }>
       >();
-      const state: { roster: ReadonlyArray<unknown> | undefined } = { roster: undefined };
+      const state: { roster: OrchestrationV2ProviderThread["pendingBackgroundTasks"] } = {
+        roster: undefined,
+      };
+      const childBackground: Array<boolean> = [];
+      const notifications: Array<OrchestrationV2Notification> = [];
       let wake = yield* Deferred.make<void>();
       yield* runtime.events.pipe(
         Stream.tap((event) =>
@@ -1552,9 +1575,19 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
                 status: event.subagent.status,
                 result: event.subagent.result,
               });
+              if (event.subagent.childThreadId !== null) attached.add(event.subagent.title);
             }
             if (event.type === "provider_thread.updated" && event.providerThread.id === thread.id) {
               state.roster = event.providerThread.pendingBackgroundTasks;
+            }
+            if (
+              event.type === "provider_thread.updated" &&
+              event.providerThread.nativeThreadRef?.nativeId === CHILD
+            ) {
+              childBackground.push(event.pendingBackgroundWork === true);
+            }
+            if (event.type === "turn_item.updated" && event.turnItem.type === "notification") {
+              notifications.push(event.turnItem);
             }
             const id =
               event.type === "provider_turn.updated"
@@ -1585,7 +1618,17 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
             yield* until(check);
           });
         });
-      return { calls, callsById, callsAtChildTurnStart, childTurns, state, until };
+      return {
+        calls,
+        callsById,
+        callsAtChildTurnStart,
+        childTurns,
+        attached,
+        childBackground,
+        notifications,
+        state,
+        until,
+      };
     });
   const launchedAndRunning = [
     ...backgroundLaunch(CHILD),
@@ -1754,6 +1797,2154 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       yield* watch.until(() => watch.calls.get("Again")?.status === "completed");
       assert.deepEqual(watch.calls.get("Again"), { status: "completed", result: "SECOND_OK" });
     }),
+  );
+
+  const childSaid = (text: string, run = 1) =>
+    event("session.text.ended", {
+      sessionID: CHILD,
+      assistantMessageID: `msg_child_${run}`,
+      ordinal: 0,
+      text,
+    });
+
+  const childStep = (run: number) =>
+    event("session.step.started", {
+      sessionID: CHILD,
+      assistantMessageID: `msg_child_${run}`,
+      agent: "general",
+      model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+      started: 1,
+    });
+  const settled = (status: string | undefined) => status !== undefined && status !== "running";
+  const STARTED = "TESTS_STARTED\n\nBackground work still running:\n- shell (sh_tests): npm test";
+  // The child goes idle with its own work running, and OpenCode reports it as running.
+  const reportedRunning = [
+    ...launchedAndRunning,
+    childSaid("TESTS_STARTED"),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    event("session.execution.succeeded", { sessionID: SESSION }),
+    childReport("msg_report_1", STARTED, "Sleep", "running"),
+  ];
+  const finished = (labelled = false): ReadonlyArray<ProviderReplayEntry> => [
+    event("session.execution.started", { sessionID: CHILD }),
+    childStep(2),
+    childSaid("TESTS_PASSED", 2),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    {
+      ...childReport("msg_report_2", "TESTS_PASSED", 'Review state="running" fix'),
+      ...(labelled ? { label: "final" } : {}),
+    },
+  ];
+
+  it.effect(
+    "keeps a background subagent pending while its report says its own work still runs",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["final"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...launchedAndRunning,
+            childSaid("TESTS_STARTED"),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            // The parent still works, so both reports are delivered into its turn.
+            childReport("msg_report_1", STARTED, "Sleep", "running"),
+            event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_report_1" }),
+            ...finished(true),
+            event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_report_2" }),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+          ],
+          { replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        assert.deepEqual(
+          watch.state.roster?.map((task) => task.taskId),
+          ["call-background"],
+        );
+        assert.isTrue(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+        gate.release("final");
+        yield* watch.until(
+          () =>
+            watch.calls.get("Sleep")?.status === "completed" && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_PASSED" });
+        yield* watch.until(() => watch.notifications.length === 2);
+        assert.deepEqual(
+          watch.notifications.map((notification) => [
+            notification.outcome,
+            notification.source.kind === "subagent" &&
+              notification.source.childThreadId !== undefined,
+          ]),
+          [
+            ["updated", true],
+            ["completed", true],
+          ],
+        );
+      }),
+  );
+
+  const reconnectedWithChildActive = [
+    { type: "runtime_exit", status: "success" } as const,
+    out("event.subscribe"),
+    out("session.active"),
+    replyData("session.active", { [CHILD]: { type: "running" } }),
+    out("permission.list", { sessionID: CHILD }),
+    replyData("permission.list", []),
+    out("session.form.list", { sessionID: CHILD }),
+    replyData("session.form.list", []),
+  ];
+  const quietEnd = event("session.execution.succeeded", { sessionID: CHILD });
+  // An end T3 saw no answer for waits for OpenCode's report, which follows the end event.
+  const unseenEnd = event("session.execution.succeeded", { sessionID: CHILD }, "end");
+  const kept = { status: "completed", result: "TESTS_STARTED" };
+  it.effect.each([
+    {
+      name: "writes nothing",
+      replay: [event("session.execution.started", { sessionID: CHILD }), quietEnd],
+      result: kept,
+    },
+    {
+      name: "runs a step across a reconnect and its report is lost",
+      replay: [
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(2),
+        ...reconnectedWithChildActive,
+        unseenEnd,
+      ],
+      result: kept,
+    },
+    {
+      name: "starts while the stream is down and writes nothing",
+      replay: [...reconnectedWithChildActive, unseenEnd],
+      result: kept,
+    },
+    {
+      name: "starts while the stream is down and writes an answer",
+      replay: [
+        ...reconnectedWithChildActive,
+        quietEnd,
+        childReport("msg_report_2", "TESTS_PASSED"),
+      ],
+      result: { status: "completed", result: "TESTS_PASSED" },
+    },
+    {
+      name: "starts while the stream is down and fails",
+      replay: [
+        ...reconnectedWithChildActive,
+        event("session.execution.failed", {
+          sessionID: CHILD,
+          error: { type: "unknown", message: "Cursor stream aborted" },
+        }),
+      ],
+      result: { status: "failed", result: "Cursor stream aborted" },
+    },
+  ])("settles a kept subagent whose busy period $name", ({ replay, result }) =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["end"]);
+      const { runtime, thread } = yield* resumed([...reportedRunning, ...replay], {
+        replayGate: gate,
+      });
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      if (replay.includes(unseenEnd)) {
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("end")));
+        yield* watch.until(() => watch.childBackground.at(-1) === true);
+        const before = watch.childBackground.length;
+        gate.release("end");
+        // The child stops counting as busy only once its end event has been handled.
+        yield* watch.until(() => watch.childBackground.slice(before).includes(false));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        yield* TestClock.adjust("5 seconds");
+      }
+      yield* watch.until(
+        () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(watch.calls.get("Sleep"), result);
+    }),
+  );
+
+  it.effect("settles a call that joined a kept subagent with the subagent's last report", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        childSaid("TESTS_STARTED"),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report_1", STARTED, "Sleep", "running"),
+        ...callAgain({ background: true }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(2),
+        childSaid("ALSO_DONE", 2),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport(
+          "msg_report_2",
+          "ALSO_DONE\n\nBackground work still running:\n- shell (sh_tests): npm test",
+          "Again",
+          "running",
+        ),
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(3),
+        childSaid("TESTS_PASSED", 3),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report_3", "TESTS_PASSED", "Again"),
+      ]);
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(
+        () =>
+          ["Sleep", "Again"].every((title) => settled(watch.calls.get(title)?.status)) &&
+          watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(Object.fromEntries(watch.calls), {
+        Sleep: { status: "completed", result: "TESTS_PASSED" },
+        Again: { status: "completed", result: "TESTS_PASSED" },
+      });
+    }),
+  );
+
+  it.effect("settles a call whose Stop never reached its child at the child's running report", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...backgroundLaunch(CHILD),
+        out("session.interrupt", { sessionID: CHILD }),
+        reply("session.interrupt", { status: 500, body: {} }),
+        out("session.interrupt", { sessionID: SESSION }),
+        reply("session.interrupt", { interrupted: true }),
+        event("session.execution.interrupted", { sessionID: SESSION }),
+        childReport("msg_report_1", STARTED, "Sleep", "running"),
+      ]);
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => watch.attached.has("Sleep"));
+      yield* runtime.interruptTurn({
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+        requestRuntimeRestart: true,
+      });
+      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+      assert.equal(watch.calls.get("Sleep")?.status, "interrupted");
+    }),
+  );
+
+  it.effect("matches a report of a run that wrote no text to that run", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([
+        ...launchedAndRunning,
+        ...callAgain({ background: true }),
+        childSaid("FIRST_OK"),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        ...callAgain({ background: true }, { id: "call-later", writesRules: false }),
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(2),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+        childReport("msg_report_2", "Subagent completed without a text response.", "Again"),
+      ]);
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(
+        () =>
+          ["call-background", "call-again", "call-later"].every(
+            (id) => watch.callsById.get(id)?.status === "completed",
+          ) && watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(Object.fromEntries(watch.callsById), {
+        "call-background": { status: "completed", result: "FIRST_OK" },
+        "call-again": { status: "completed", result: "FIRST_OK" },
+        "call-later": {
+          status: "completed",
+          result: "Subagent completed without a text response.",
+        },
+      });
+    }),
+  );
+
+  const GRAND = "ses_f1485c529ffeGrandchild00000";
+  const grand = { sessionID: CHILD, assistantMessageID: "msg_child_grand", id: "call-grand" };
+  const running = (body: string) =>
+    `${body}\n\nBackground work still running:\n- shell (sh_tests): npm test`;
+  // The child and its own background subagent both report while the grandchild's work runs.
+  const keptChain = [
+    ...launchedAndRunning,
+    event("session.tool.input.started", { ...grand, name: "subagent" }),
+    event("session.tool.called", {
+      ...grand,
+      name: "subagent",
+      input: { description: "Grand", prompt: "test", background: true },
+      executed: false,
+    }),
+    event("session.created", { ...childCreated(GRAND), parentID: CHILD, title: "Grand" }),
+    event("session.tool.progress", { ...grand, metadata: { sessionID: GRAND, status: "running" } }),
+    event("session.tool.success", {
+      ...grand,
+      content: [{ type: "text", text: "The subagent is working in the background." }],
+      metadata: { sessionID: GRAND, status: "running" },
+      executed: true,
+    }),
+    event("session.execution.started", { sessionID: GRAND }),
+    childSaid("CHILD_STARTED"),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    event("session.execution.succeeded", { sessionID: SESSION }),
+    childReport("msg_report_1", running("CHILD_STARTED"), "Sleep", "running"),
+    event("session.text.ended", {
+      sessionID: GRAND,
+      assistantMessageID: "msg_grand_1",
+      ordinal: 0,
+      text: "GRAND_STARTED",
+    }),
+    event("session.execution.succeeded", { sessionID: GRAND }),
+    event("session.inbox.enqueued", {
+      inboxID: "msg_grand_report",
+      sessionID: CHILD,
+      item: {
+        type: "synthetic",
+        payload: {
+          text: `<subagent sessionID="${GRAND}" state="running" description="Grand">\n${running("GRAND_STARTED")}\n</subagent>`,
+          description: "Grand",
+          metadata: { source: "subagent", childID: GRAND, agent: "General", state: "completed" },
+        },
+        delivery: "steer",
+      },
+    }),
+    event("session.execution.started", { sessionID: CHILD }),
+    childStep(2),
+    childSaid("CHILD_WAITING", 2),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    childReport("msg_report_2", running("CHILD_WAITING"), "Sleep", "running"),
+  ];
+  const settledChain = (replay: ReadonlyArray<ProviderReplayEntry>) =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(replay);
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(
+        () =>
+          ["Sleep", "Grand"].every((title) => watch.calls.get(title)?.status === "completed") &&
+          watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(Object.fromEntries(watch.calls), {
+        Sleep: { status: "completed", result: "CHILD_WAITING" },
+        Grand: { status: "completed", result: "GRAND_STARTED" },
+      });
+    });
+
+  it.effect("releases kept subagents up a chain when the deepest one's work ends quietly", () =>
+    settledChain([
+      ...keptChain,
+      event("session.execution.started", { sessionID: GRAND }),
+      event("session.execution.succeeded", { sessionID: GRAND }),
+    ]),
+  );
+
+  const grandFailed = [
+    event("session.execution.started", { sessionID: GRAND }),
+    event("session.execution.failed", {
+      sessionID: GRAND,
+      error: { type: "unknown", message: "Cursor stream aborted" },
+    }),
+  ];
+  // One step past the grace: 45 silent seconds would make the adapter resubscribe.
+  const passGrace = Effect.gen(function* () {
+    for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+    yield* TestClock.adjust("30 seconds");
+  });
+
+  it.effect("releases a kept subagent above one whose turn failed once it stays idle", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed([...keptChain, ...grandFailed]);
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => watch.calls.get("Grand")?.status === "failed");
+      yield* passGrace;
+      yield* watch.until(
+        () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "CHILD_WAITING" });
+    }),
+  );
+
+  const grandError = event("session.inbox.enqueued", {
+    inboxID: "msg_grand_error",
+    sessionID: CHILD,
+    item: {
+      type: "synthetic",
+      payload: {
+        text: `<subagent sessionID="${GRAND}" state="error" description="Grand">\nCursor stream aborted\n</subagent>`,
+        description: "Grand",
+        metadata: { source: "subagent", childID: GRAND, agent: "General", state: "error" },
+      },
+      delivery: "steer",
+    },
+  });
+  const retried = [
+    childSaid("CHILD_RETRIED", 3),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    childReport("msg_report_3", running("CHILD_RETRIED"), "Sleep", "running"),
+  ];
+  const wokenToRetry = [
+    ...grandFailed,
+    grandError,
+    event("session.execution.started", { sessionID: CHILD }),
+    childStep(3),
+    ...retried,
+  ];
+  it.effect.each([
+    {
+      name: "runs its child again",
+      reaction: [...wokenToRetry, event("session.execution.started", { sessionID: GRAND })],
+    },
+    { name: "starts work T3 can't see", reaction: wokenToRetry },
+    {
+      name: "handles it in the turn it was running",
+      reaction: [
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(3),
+        ...grandFailed,
+        grandError,
+        event("session.inbox.delivered", { sessionID: CHILD, inboxID: "msg_grand_error" }),
+        ...retried,
+      ],
+    },
+  ])("keeps a kept subagent that reacts to its own child's failure and $name", ({ reaction }) =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["final"]);
+      const { runtime, thread } = yield* resumed(
+        [
+          ...keptChain,
+          ...reaction,
+          childReport("msg_report_4", "CHILD_DONE", "Sleep", "completed", "final"),
+        ],
+        { replayGate: gate },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+      yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
+      yield* passGrace;
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+      gate.release("final");
+      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "CHILD_DONE" });
+    }),
+  );
+
+  it.effect("after a reconnect, settles a chain of kept subagents whose work all ended", () =>
+    settledChain([
+      ...keptChain,
+      { type: "runtime_exit", status: "success" } as const,
+      out("event.subscribe"),
+      out("session.active"),
+      replyData("session.active", {}),
+    ]),
+  );
+
+  const grandMessage = {
+    type: "synthetic",
+    text: `<subagent sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_OK\n</subagent>`,
+    description: "Grand",
+    metadata: { source: "subagent", childID: GRAND, agent: "General", state: "completed" },
+  };
+  // A report no call here waits for; it only opens the child's next busy period.
+  const grandReportAt = (label?: string) =>
+    event(
+      "session.inbox.enqueued",
+      {
+        inboxID: "msg_grand_report",
+        sessionID: CHILD,
+        item: {
+          type: "synthetic",
+          payload: {
+            text: grandMessage.text,
+            description: grandMessage.description,
+            metadata: grandMessage.metadata,
+          },
+          delivery: "steer",
+        },
+      },
+      label,
+    );
+  const grandReport = grandReportAt();
+  it.effect(
+    "keeps a subagent until a grandchild that runs again while the stream is down reports",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed([
+          ...keptChain,
+          event("session.inbox.enqueued", {
+            inboxID: "msg_grand_final",
+            sessionID: CHILD,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: `<subagent sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_DONE\n</subagent>`,
+                description: "Grand",
+                metadata: {
+                  source: "subagent",
+                  childID: GRAND,
+                  agent: "General",
+                  state: "completed",
+                },
+              },
+              delivery: "steer",
+            },
+          }),
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("session.active"),
+          replyData("session.active", { [GRAND]: { type: "running" } }),
+          out("permission.list", { sessionID: GRAND }),
+          replyData("permission.list", []),
+          out("session.form.list", { sessionID: GRAND }),
+          replyData("session.form.list", []),
+          // The child's quiet busy period ends while the grandchild still runs.
+          event("session.execution.started", { sessionID: CHILD }),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          event("session.inbox.enqueued", {
+            inboxID: "msg_grand_again",
+            sessionID: CHILD,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: `<background-result kind="subagent" sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_AGAIN\n</background-result>`,
+                description: "Grand",
+                metadata: {
+                  source: "subagent",
+                  childID: GRAND,
+                  agent: "General",
+                  state: "completed",
+                },
+              },
+              delivery: "steer",
+            },
+          }),
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(4),
+          childSaid("CHILD_FINAL", 4),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report_3", "CHILD_FINAL"),
+        ]);
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "completed", result: "CHILD_FINAL" },
+          Grand: { status: "completed", result: "GRAND_DONE" },
+        });
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "reports with nothing running below it",
+      reaction: [
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(3),
+        childSaid("CHILD_FINAL", 3),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report_3", "CHILD_FINAL"),
+      ],
+      reported: true,
+      result: "CHILD_FINAL",
+    },
+    {
+      name: "runs an empty busy period",
+      reaction: [
+        event("session.execution.started", { sessionID: CHILD }),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+      ],
+      reported: false,
+      result: "CHILD_WAITING",
+    },
+  ])(
+    "releases a kept grandchild whose unseen quiet end is followed by its caller that $name",
+    ({ reaction, reported, result }) =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed([
+          ...keptChain,
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("session.active"),
+          replyData("session.active", { [GRAND]: { type: "running" } }),
+          out("permission.list", { sessionID: GRAND }),
+          replyData("permission.list", []),
+          out("session.form.list", { sessionID: GRAND }),
+          replyData("session.form.list", []),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          // Something else wakes the child within the wait.
+          ...reaction,
+        ]);
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() =>
+          reported
+            ? settled(watch.calls.get("Sleep")?.status)
+            : watch.childTurns.get(`${CHILD}:turn:3`) === "completed",
+        );
+        yield* TestClock.adjust("5 seconds");
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "completed", result },
+          Grand: { status: "completed", result: "GRAND_STARTED" },
+        });
+      }),
+  );
+
+  it.effect(
+    "releases a chain whose grandchild ends unseen just before its caller reports running",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed([
+          ...keptChain,
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("session.active"),
+          replyData("session.active", { [GRAND]: { type: "running" } }),
+          out("permission.list", { sessionID: GRAND }),
+          replyData("permission.list", []),
+          out("session.form.list", { sessionID: GRAND }),
+          replyData("session.form.list", []),
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(3),
+          childSaid("CHILD_AGAIN", 3),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          // Written before the grandchild ended, so it still lists it.
+          childReport("msg_report_3", running("CHILD_AGAIN"), "Sleep", "running"),
+        ]);
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
+        yield* passGrace;
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Grand"), {
+          status: "completed",
+          result: "GRAND_STARTED",
+        });
+      }),
+  );
+
+  const jobsBelow = (
+    ...jobs: ReadonlyArray<{ kind: string; status: string; childSessionID?: string }>
+  ) => ({
+    data: jobs.map((job, index) => ({ ...job, id: `job_${index}`, sessionID: CHILD })),
+  });
+  it.effect.each([
+    {
+      name: "a Code Mode script still runs below it",
+      listed: jobsBelow({ kind: "codemode", status: "running" }),
+      result: "TESTS_PASSED",
+    },
+    {
+      name: "its quiet busy period ended unseen while a Code Mode script still runs",
+      listed: jobsBelow({ kind: "codemode", status: "running" }),
+      result: "TESTS_PASSED",
+      cut: true,
+    },
+    {
+      name: "OpenCode lists only finished jobs and a stored subagent job below it",
+      listed: jobsBelow(
+        { kind: "codemode", status: "completed" },
+        { kind: "subagent", status: "running", childSessionID: GRAND },
+      ),
+      result: "TESTS_STARTED",
+    },
+    {
+      name: "a subagent it started while the stream was down still runs",
+      listed: jobsBelow({ kind: "subagent", status: "running", childSessionID: GRAND }),
+      active: { [GRAND]: { type: "running" } },
+      result: "TESTS_PASSED",
+    },
+    {
+      name: "OpenCode's job list can't be read",
+      listed: { status: 500, body: {} },
+      result: "TESTS_STARTED",
+    },
+  ])(
+    "after a reconnect, judges a kept subagent by OpenCode's jobs when $name",
+    ({ listed, active = {}, result, cut = false }) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["late"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...reportedRunning,
+            ...(cut ? [grandReport, event("session.execution.started", { sessionID: CHILD })] : []),
+            { type: "runtime_exit", status: "success" } as const,
+            out("event.subscribe"),
+            out("rpc.call", "<any>"),
+            out("rpc.call", "<any>"),
+            reply("rpc.call", { output: null }),
+            reply("rpc.call", { output: null }),
+            out("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }),
+            reply("job.list", { data: [] }),
+            out("job.list", { sessionID: CHILD, kind: "shell", descendants: "true" }),
+            reply("job.list", { data: [] }),
+            out("session.active"),
+            replyData("session.active", active),
+            ...(cut
+              ? [
+                  out("message.list", { sessionID: CHILD, order: "desc", limit: "50" }),
+                  reply("message.list", {
+                    data: [
+                      {
+                        id: "msg_idle_2",
+                        time: { created: 4 },
+                        type: "idle",
+                        outcome: "succeeded",
+                      },
+                      { ...grandMessage, id: "msg_grand_report", time: { created: 3 } },
+                    ],
+                    cursor: {},
+                  }),
+                ]
+              : []),
+            out("job.list", { sessionID: CHILD, descendants: "true" }),
+            reply("job.list", listed),
+            // The reconnect has finished before this arrives; only a call it kept takes it.
+            childReport("msg_report_2", "TESTS_PASSED", "Sleep", "completed", "late"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("late")));
+        // Nothing the reconnect kept may be released on a timer it scheduled.
+        yield* TestClock.adjust("5 seconds");
+        gate.release("late");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result });
+      }),
+  );
+
+  const reconnectBelow = (
+    active: Record<string, unknown>,
+    listed: ReturnType<typeof jobsBelow>,
+  ): ReadonlyArray<ProviderReplayEntry> => [
+    { type: "runtime_exit", status: "success" } as const,
+    out("event.subscribe"),
+    out("rpc.call", "<any>"),
+    out("rpc.call", "<any>"),
+    reply("rpc.call", { output: null }),
+    reply("rpc.call", { output: null }),
+    out("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }),
+    reply("job.list", { data: [] }),
+    out("job.list", { sessionID: CHILD, kind: "shell", descendants: "true" }),
+    reply("job.list", { data: [] }),
+    out("session.active"),
+    replyData("session.active", active),
+    out("job.list", { sessionID: CHILD, descendants: "true" }),
+    reply("job.list", listed),
+  ];
+  const grandJob = jobsBelow({ kind: "subagent", status: "running", childSessionID: GRAND });
+  it.effect.each([
+    {
+      name: "reports once it ends",
+      ends: true,
+      after: [
+        grandReport,
+        event("session.execution.started", { sessionID: CHILD }),
+        childStep(3),
+        childSaid("TESTS_PASSED", 3),
+        event("session.execution.succeeded", { sessionID: CHILD }),
+        childReport("msg_report_2", "TESTS_PASSED"),
+      ],
+      result: "TESTS_PASSED",
+    },
+    { name: "stays idle once it ends", ends: true, after: [], result: "TESTS_STARTED" },
+    {
+      name: "a later reconnect finds it gone",
+      ends: false,
+      after: reconnectBelow({}, grandJob),
+      result: "TESTS_STARTED",
+    },
+  ])(
+    "after a reconnect, keeps a quiet subagent while a subagent it started unseen runs, and $name",
+    ({ ends, after, result }) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["grand-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...reportedRunning,
+            ...reconnectBelow({ [GRAND]: { type: "running" } }, grandJob),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            ...(ends
+              ? [event("session.execution.succeeded", { sessionID: GRAND }, "grand-end")]
+              : []),
+            ...after,
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        if (ends) {
+          assert.isTrue(yield* Effect.promise(() => gate.waitForReached("grand-end")));
+          yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+          yield* passGrace;
+          assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+          gate.release("grand-end");
+        }
+        if (after.length === 0) yield* passGrace;
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result });
+      }),
+  );
+
+  it.effect(
+    "keeps a subagent running across a reconnect while a subagent it started unseen runs",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["grand-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...launchedAndRunning,
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            { type: "runtime_exit", status: "success" } as const,
+            out("event.subscribe"),
+            out("rpc.call", "<any>"),
+            out("rpc.call", "<any>"),
+            reply("rpc.call", { output: null }),
+            reply("rpc.call", { output: null }),
+            out("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }),
+            reply("job.list", { data: [] }),
+            out("job.list", { sessionID: CHILD, kind: "shell", descendants: "true" }),
+            reply("job.list", { data: [] }),
+            out("session.active"),
+            replyData("session.active", {
+              [CHILD]: { type: "running" },
+              [GRAND]: { type: "running" },
+            }),
+            out("job.list", { sessionID: CHILD, descendants: "true" }),
+            reply("job.list", grandJob),
+            out("permission.list", { sessionID: CHILD }),
+            replyData("permission.list", []),
+            out("session.form.list", { sessionID: CHILD }),
+            replyData("session.form.list", []),
+            childSaid("TESTS_STARTED"),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_1", STARTED, "Sleep", "running"),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: GRAND }, "grand-end"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("grand-end")));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+        yield* passGrace;
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("grand-end");
+        yield* passGrace;
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), {
+          status: "completed",
+          result: "TESTS_STARTED",
+        });
+      }),
+  );
+
+  const unseenGrandKept = [
+    ...reportedRunning,
+    ...reconnectBelow({ [GRAND]: { type: "running" } }, grandJob),
+  ];
+  const advance = (duration: Duration.Input) =>
+    Effect.gen(function* () {
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+      yield* TestClock.adjust(duration);
+    });
+
+  it.effect(
+    "releases a kept subagent after a subagent it started unseen ends, though its own report written before that end arrives after it",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(2),
+            childSaid("TESTS_RUNNING", 2),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            childReport("msg_report_2", running("TESTS_RUNNING"), "Sleep", "running"),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+        yield* passGrace;
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), {
+          status: "completed",
+          result: "TESTS_RUNNING",
+        });
+      }),
+  );
+
+  it.effect(
+    "keeps a kept subagent while a subagent it started unseen runs again within the wait",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["restart", "end", "report"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            event("session.execution.started", { sessionID: GRAND }, "restart"),
+            event("session.execution.succeeded", { sessionID: GRAND }, "end"),
+            grandReportAt("report"),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(2),
+            childSaid("TESTS_PASSED", 2),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_2", "TESTS_PASSED"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("restart")));
+        yield* advance("1 second");
+        gate.release("restart");
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("end")));
+        yield* advance("3900 millis");
+        gate.release("end");
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("report")));
+        yield* advance("1200 millis");
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("report");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_PASSED" });
+      }),
+  );
+
+  // The kept child calls the subagent it started unseen again by its session.
+  const callsGrandAgain: ReadonlyArray<ProviderReplayEntry> = [
+    event("session.execution.started", { sessionID: CHILD }),
+    childStep(2),
+    event("session.tool.input.started", { ...grand, name: "subagent" }),
+    event("session.tool.called", {
+      ...grand,
+      name: "subagent",
+      input: { description: "Grand", prompt: "again", background: true },
+      executed: false,
+    }),
+    event("session.tool.progress", {
+      ...grand,
+      metadata: { sessionID: GRAND, status: "running" },
+    }),
+    out("session.update", { sessionID: GRAND, permissions: "<any>" }),
+    reply("session.update", null),
+    event("session.tool.success", {
+      ...grand,
+      content: [{ type: "text", text: "The subagent is working in the background." }],
+      metadata: { sessionID: GRAND, status: "running" },
+      executed: true,
+    }),
+    childSaid("CHILD_AGAIN", 2),
+    event("session.execution.succeeded", { sessionID: CHILD }),
+    childReport("msg_report_2", running("CHILD_AGAIN"), "Sleep", "running"),
+  ];
+  it.effect("gives a subagent started unseen and then called again the failure grace", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          ...unseenGrandKept,
+          ...callsGrandAgain,
+          // A call to a running subagent steers its run, so no start comes first.
+          ...grandFailed.slice(1),
+        ],
+        { version: "2.2.6" },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => watch.calls.get("Grand")?.status === "failed");
+      yield* advance("6 seconds");
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+      yield* passGrace;
+      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "CHILD_AGAIN" });
+    }),
+  );
+
+  it.effect(
+    "releases a kept chain once a subagent started unseen below one called again ends quietly",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...reportedRunning,
+            ...reconnectBelow(
+              { [GREAT]: { type: "running" } },
+              {
+                data: [
+                  {
+                    kind: "subagent",
+                    status: "running",
+                    childSessionID: GREAT,
+                    id: "job_great",
+                    sessionID: GRAND,
+                  },
+                ],
+              },
+            ),
+            ...callsGrandAgain,
+            event("session.execution.started", { sessionID: GRAND }),
+            event("session.text.ended", {
+              sessionID: GRAND,
+              assistantMessageID: "msg_grand_2",
+              ordinal: 0,
+              text: "GRAND_WAITING",
+            }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_running",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<background-result kind="subagent" sessionID="${GRAND}" state="running" description="Grand">\n${running("GRAND_WAITING")}\n</background-result>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: GREAT }),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
+        yield* passGrace;
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "completed", result: "CHILD_AGAIN" },
+          Grand: { status: "completed", result: "GRAND_WAITING" },
+        });
+      }),
+  );
+
+  const grandLine = `- subagent (General, sessionID: ${GRAND}): Grand`;
+  const unseenGrandEnd = [event("session.execution.succeeded", { sessionID: GRAND })];
+  it.effect.each([
+    {
+      name: "a subagent it started unseen ended quietly",
+      before: unseenGrandKept,
+      grandEnd: unseenGrandEnd,
+      run: 2,
+      listed: [grandLine],
+      result: "CHILD_RUNNING",
+    },
+    {
+      name: "its kept subagent ended quietly",
+      before: keptChain,
+      grandEnd: [
+        event("session.execution.started", { sessionID: GRAND }),
+        event("session.execution.succeeded", { sessionID: GRAND }),
+      ],
+      run: 3,
+      listed: [grandLine],
+      result: "CHILD_RUNNING",
+    },
+    {
+      name: "a subagent it started unseen ended, while its own Code Mode script runs",
+      before: unseenGrandKept,
+      grandEnd: unseenGrandEnd,
+      run: 2,
+      listed: [grandLine, "- Code Mode script (job_1)"],
+      result: "CHILD_DONE",
+    },
+  ])(
+    "judges a kept subagent that reports running after $name during its run",
+    ({ before, grandEnd, run, listed, result }) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["final"]);
+        const kept = result === "CHILD_DONE";
+        const { runtime, thread } = yield* resumed(
+          [
+            ...before,
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(run),
+            ...grandEnd,
+            childSaid("CHILD_RUNNING", run),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            // Written before the end above, so it still names that work.
+            childReport(
+              "msg_report_9",
+              `CHILD_RUNNING\n\nBackground work still running:\n${listed.join("\n")}`,
+              "Sleep",
+              "running",
+            ),
+            ...(kept
+              ? [childReport("msg_report_10", "CHILD_DONE", "Sleep", "completed", "final")]
+              : []),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        if (kept) assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:${run}`) === "completed");
+        yield* passGrace;
+        if (kept) {
+          assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+          gate.release("final");
+        }
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result });
+      }),
+  );
+
+  it.effect("stops a subagent started unseen below a kept subagent, and clears pending work", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          ...reportedRunning,
+          ...reconnectBelow({ [GRAND]: { type: "running" } }, grandJob),
+          out("session.interrupt", { sessionID: CHILD }),
+          reply("session.interrupt", { interrupted: true }),
+          out("session.interrupt", { sessionID: GRAND }),
+          reply("session.interrupt", { interrupted: true }),
+        ],
+        { version: "2.2.6" },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => watch.state.roster?.length === 1);
+      yield* passGrace;
+      yield* runtime.interruptTurn({
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+        requestRuntimeRestart: true,
+      });
+      yield* watch.until(
+        () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "interrupted", result: null });
+      assert.isFalse(yield* runtime.hasPendingBackgroundWorkForThread!(thread));
+    }),
+  );
+
+  it.effect("leaves a finished subagent started unseen alone on a later Stop", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [
+          ...unseenGrandKept,
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          grandReport,
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(2),
+          childSaid("TESTS_PASSED", 2),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report_2", "TESTS_PASSED"),
+        ],
+        { version: "2.2.6" },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(
+        () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+      );
+      yield* runtime.interruptTurn({
+        providerThread: thread,
+        providerTurnId: yield* providerTurnId,
+        requestRuntimeRestart: true,
+      });
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_PASSED" });
+    }),
+  );
+
+  it.effect(
+    "keeps a kept subagent stopped when a subagent it started unseen reports its stop",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            out("session.interrupt", { sessionID: CHILD }),
+            reply("session.interrupt", { interrupted: true }),
+            out("session.interrupt", { sessionID: GRAND }),
+            event("session.execution.interrupted", { sessionID: GRAND }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_cancelled",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<subagent sessionID="${GRAND}" state="cancelled" description="Grand">\nSubagent cancelled\n</subagent>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "cancelled",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            out("session.interrupt", { sessionID: CHILD }),
+            reply("session.interrupt", { interrupted: true }),
+            reply("session.interrupt", { interrupted: true }),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.state.roster?.length === 1);
+        yield* passGrace;
+        yield* runtime.interruptTurn({
+          providerThread: thread,
+          providerTurnId: yield* providerTurnId,
+          requestRuntimeRestart: true,
+        });
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "interrupted", result: null });
+        assert.isFalse(watch.childTurns.has(`${CHILD}:turn:2`));
+      }),
+  );
+
+  const GREAT = "ses_f1485c529ffeGreatgrandchild0";
+  const greatJob = {
+    data: [
+      {
+        kind: "subagent",
+        status: "running",
+        childSessionID: GREAT,
+        id: "job_great",
+        sessionID: GRAND,
+      },
+    ],
+  };
+  const chainReconnect = (
+    active: Record<string, unknown>,
+    childJobs: unknown,
+    grandJobs: unknown,
+  ): ReadonlyArray<ProviderReplayEntry> => [
+    { type: "runtime_exit", status: "success" } as const,
+    out("event.subscribe"),
+    out("rpc.call", "<any>"),
+    out("rpc.call", "<any>"),
+    out("rpc.call", "<any>"),
+    reply("rpc.call", { output: null }),
+    reply("rpc.call", { output: null }),
+    reply("rpc.call", { output: null }),
+    out("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }),
+    reply("job.list", { data: [] }),
+    out("job.list", { sessionID: CHILD, kind: "shell", descendants: "true" }),
+    reply("job.list", { data: [] }),
+    out("job.list", { sessionID: GRAND, kind: "shell", descendants: "true" }),
+    reply("job.list", { data: [] }),
+    out("session.active"),
+    replyData("session.active", active),
+    out("job.list", { sessionID: CHILD, descendants: "true" }),
+    out("job.list", { sessionID: GRAND, descendants: "true" }),
+    reply("job.list", childJobs),
+    reply("job.list", grandJobs),
+  ];
+  // The same reconnect after the grandchild's own call settled, so only the child's jobs are read.
+  const chainReconnectChildOnly = (
+    active: Record<string, unknown>,
+    childJobs: unknown,
+  ): ReadonlyArray<ProviderReplayEntry> => [
+    ...chainReconnect(active, childJobs, undefined).slice(0, -3),
+    reply("job.list", childJobs),
+  ];
+  const unseenGreatKept: ReadonlyArray<ProviderReplayEntry> = [
+    ...keptChain,
+    ...chainReconnect({ [GREAT]: { type: "running" } }, greatJob, greatJob),
+  ];
+  it.effect("releases a kept chain once a subagent started unseen below both ends quietly", () =>
+    Effect.gen(function* () {
+      const { runtime, thread } = yield* resumed(
+        [...unseenGreatKept, event("session.execution.succeeded", { sessionID: GREAT })],
+        { version: "2.2.6" },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => watch.state.roster?.length === 2);
+      yield* passGrace;
+      yield* watch.until(
+        () =>
+          ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+          watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(Object.fromEntries(watch.calls), {
+        Sleep: { status: "completed", result: "CHILD_WAITING" },
+        Grand: { status: "completed", result: "GRAND_STARTED" },
+      });
+    }),
+  );
+
+  it.effect(
+    "gives a kept subagent the failure grace when its child fails after a subagent it started unseen ends",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGreatKept,
+            event("session.execution.succeeded", { sessionID: GREAT }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_great_report",
+              sessionID: GRAND,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<subagent sessionID="${GREAT}" state="completed" description="Great">\nGREAT_OK\n</subagent>`,
+                  description: "Great",
+                  metadata: {
+                    source: "subagent",
+                    childID: GREAT,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            ...grandFailed,
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.calls.get("Grand")?.status === "failed");
+        yield* advance("6 seconds");
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        yield* passGrace;
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), {
+          status: "completed",
+          result: "CHILD_WAITING",
+        });
+      }),
+  );
+
+  it.effect(
+    "releases a kept subagent that was running when a subagent it started unseen ended only on its own report",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["child-end", "report"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(2),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            childSaid("TESTS_PASSED", 2),
+            event("session.execution.succeeded", { sessionID: CHILD }, "child-end"),
+            childReport("msg_report_2", "TESTS_PASSED", "Sleep", "completed", "report"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("child-end")));
+        yield* advance("4900 millis");
+        gate.release("child-end");
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("report")));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+        yield* advance("200 millis");
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("report");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_PASSED" });
+      }),
+  );
+
+  const PARENT = "ses_f1485c529ffeUnseenParent000";
+  const reportFrom = (inboxID: string, to: string, from: string) =>
+    event("session.inbox.enqueued", {
+      inboxID,
+      sessionID: to,
+      item: {
+        type: "synthetic",
+        payload: {
+          text: `<background-result kind="subagent" sessionID="${from}" state="completed" description="Unseen">\nUNSEEN_OK\n</background-result>`,
+          description: "Unseen",
+          metadata: { source: "subagent", childID: from, agent: "General", state: "completed" },
+        },
+        delivery: "steer",
+      },
+    });
+  it.effect(
+    "keeps a kept subagent while an unseen subagent above one it started unseen runs again",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["parent-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...reportedRunning,
+            // The unseen parent already reported once, so OpenCode lists only its own subagent's job.
+            ...reconnectBelow(
+              { [GREAT]: { type: "running" } },
+              {
+                data: [
+                  {
+                    kind: "subagent",
+                    status: "running",
+                    childSessionID: GREAT,
+                    id: "job_great",
+                    sessionID: PARENT,
+                  },
+                ],
+              },
+            ),
+            event("session.execution.succeeded", { sessionID: GREAT }),
+            reportFrom("msg_great_report", PARENT, GREAT),
+            event("session.execution.started", { sessionID: PARENT }),
+            event("session.execution.succeeded", { sessionID: PARENT }, "parent-end"),
+            reportFrom("msg_parent_report", CHILD, PARENT),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(2),
+            childSaid("TESTS_PASSED", 2),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_2", "TESTS_PASSED"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("parent-end")));
+        yield* passGrace;
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("parent-end");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_PASSED" });
+      }),
+  );
+
+  it.effect(
+    "keeps a kept subagent whose quiet run ends between the end and the report of a subagent it started unseen",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            grandReport,
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(3),
+            childSaid("TESTS_PASSED", 3),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_2", "TESTS_PASSED"),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "TESTS_PASSED" });
+      }),
+  );
+
+  const GRAND2 = "ses_f1485c529ffeGrandchild22222";
+  const SIBLING = "ses_f1485c529ffeUnseenSibling00";
+  it.effect(
+    "waits for the report of a subagent started unseen when a quiet end below its caller walks up",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...keptChain,
+            ...chainReconnect(
+              { [SIBLING]: { type: "running" } },
+              {
+                data: [
+                  {
+                    kind: "subagent",
+                    status: "running",
+                    childSessionID: SIBLING,
+                    id: "job_sibling",
+                    sessionID: CHILD,
+                  },
+                ],
+              },
+              { data: [] },
+            ),
+            event("session.execution.succeeded", { sessionID: SIBLING }),
+            event("session.execution.started", { sessionID: GRAND }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            reportFrom("msg_sibling_report", CHILD, SIBLING),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(3),
+            childSaid("SIBLING_DONE", 3),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_3", "SIBLING_DONE"),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "SIBLING_DONE" });
+        yield* passGrace;
+        yield* watch.until(() => settled(watch.calls.get("Grand")?.status));
+        assert.deepEqual(watch.calls.get("Grand"), {
+          status: "completed",
+          result: "GRAND_STARTED",
+        });
+      }),
+  );
+
+  it.effect(
+    "keeps a kept subagent whose later report, held with an earlier one naming only an ended subagent, names a Code Mode script",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["final"]);
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const offered = yield* Deferred.make<void>();
+        const delivered = (inboxID: string) =>
+          event("session.inbox.delivered", { sessionID: SESSION, inboxID });
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(2),
+            ...unseenGrandEnd,
+            childSaid("CHILD_TURN2", 2),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            // The parent wakes, and T3 holds its events until the continuation starts.
+            event("session.execution.started", { sessionID: SESSION }),
+            childReport(
+              "msg_report_2",
+              `CHILD_TURN2\n\nBackground work still running:\n${grandLine}`,
+              "Sleep",
+              "running",
+            ),
+            delivered("msg_report_2"),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(3),
+            childSaid("STARTED_CODEMODE", 3),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport(
+              "msg_report_3",
+              "STARTED_CODEMODE\n\nBackground work still running:\n- Code Mode script (job_1)",
+              "Sleep",
+              "running",
+            ),
+            delivered("msg_report_3"),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            childReport("msg_report_4", "CHILD_DONE", "Sleep", "completed", "final"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        ).pipe(
+          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+            offer: (request) =>
+              Effect.suspend(() => {
+                offers.push(request);
+                return Deferred.succeed(offered, undefined).pipe(Effect.asVoid);
+              }),
+            take: Effect.never,
+          }),
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+        yield* Deferred.await(offered);
+        yield* runtime.startTurn(continuationTurn(thread, offers[0]!));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
+        yield* passGrace;
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("final");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "CHILD_DONE" });
+      }).pipe(Effect.scoped, Effect.provide(IdAllocator.layer)),
+  );
+
+  it.effect(
+    "leaves a held report naming only an ended subagent to its kept subagent's run when that is running again",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["child-end", "final"]);
+        const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+        const offered = yield* Deferred.make<void>();
+        const { runtime, thread } = yield* resumed(
+          [
+            ...unseenGrandKept,
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(2),
+            ...unseenGrandEnd,
+            childSaid("CHILD_TURN2", 2),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.execution.started", { sessionID: SESSION }),
+            childReport(
+              "msg_report_2",
+              `CHILD_TURN2\n\nBackground work still running:\n${grandLine}`,
+              "Sleep",
+              "running",
+            ),
+            event("session.inbox.delivered", { sessionID: SESSION, inboxID: "msg_report_2" }),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(3),
+            childSaid("CHILD_DONE", 3),
+            event("session.execution.succeeded", { sessionID: CHILD }, "child-end"),
+            childReport("msg_report_3", "CHILD_DONE", "Sleep", "completed", "final"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        ).pipe(
+          Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+            offer: (request) =>
+              Effect.suspend(() => {
+                offers.push(request);
+                return Deferred.succeed(offered, undefined).pipe(Effect.asVoid);
+              }),
+            take: Effect.never,
+          }),
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("child-end")));
+        yield* Deferred.await(offered);
+        yield* runtime.startTurn(continuationTurn(thread, offers[0]!));
+        yield* advance("4900 millis");
+        gate.release("child-end");
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+        yield* advance("200 millis");
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("final");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "CHILD_DONE" });
+      }).pipe(Effect.scoped, Effect.provide(IdAllocator.layer)),
+  );
+
+  it.effect("tracks a subagent that one started unseen starts while the stream is up", () =>
+    Effect.gen(function* () {
+      const greatLine = `- subagent (General, sessionID: ${GREAT}): Great`;
+      const gate = makeProviderReplayGate(["great-end"]);
+      const { runtime, thread } = yield* resumed(
+        [
+          ...unseenGrandKept,
+          event("session.created", { ...childCreated(GREAT), parentID: GRAND, title: "Great" }),
+          event("session.execution.started", { sessionID: GREAT }),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          event("session.inbox.enqueued", {
+            inboxID: "msg_grand_running",
+            sessionID: CHILD,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: `<background-result kind="subagent" sessionID="${GRAND}" state="running" description="Grand">\nGRAND_WAITING\n\nBackground work still running:\n${greatLine}\n</background-result>`,
+                description: "Grand",
+                metadata: {
+                  source: "subagent",
+                  childID: GRAND,
+                  agent: "General",
+                  state: "completed",
+                },
+              },
+              delivery: "steer",
+            },
+          }),
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(2),
+          childSaid("CHILD_WAIT_GREAT", 2),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport(
+            "msg_report_2",
+            `CHILD_WAIT_GREAT\n\nBackground work still running:\n${greatLine}`,
+            "Sleep",
+            "running",
+          ),
+          event("session.execution.succeeded", { sessionID: GREAT }, "great-end"),
+        ],
+        { version: "2.2.6", replayGate: gate },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("great-end")));
+      yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+      yield* passGrace;
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+      gate.release("great-end");
+      yield* passGrace;
+      yield* watch.until(
+        () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+      );
+      assert.deepEqual(watch.calls.get("Sleep"), {
+        status: "completed",
+        result: "CHILD_WAIT_GREAT",
+      });
+    }),
+  );
+
+  it.effect(
+    "tracks a subagent that a kept subagent starts in a busy period that began while the stream was down",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["grand-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...reportedRunning,
+            ...reconnectBelow({ [CHILD]: { type: "running" } }, { data: [] }),
+            out("permission.list", { sessionID: CHILD }),
+            replyData("permission.list", []),
+            out("session.form.list", { sessionID: CHILD }),
+            replyData("session.form.list", []),
+            event("session.created", { ...childCreated(GRAND), parentID: CHILD, title: "Grand" }),
+            event("session.execution.started", { sessionID: GRAND }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport(
+              "msg_report_2",
+              `CHILD_LAUNCHED_GRAND\n\nBackground work still running:\n${grandLine}`,
+              "Sleep",
+              "running",
+            ),
+            event("session.execution.succeeded", { sessionID: GRAND }, "grand-end"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("grand-end")));
+        yield* passGrace;
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+        gate.release("grand-end");
+        yield* passGrace;
+        yield* watch.until(
+          () => settled(watch.calls.get("Sleep")?.status) && watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(watch.calls.get("Sleep"), {
+          status: "completed",
+          result: "CHILD_LAUNCHED_GRAND",
+        });
+      }),
+  );
+
+  it.effect("leaves the Code Mode agents of a subagent started unseen to its script", () =>
+    Effect.gen(function* () {
+      const WORKER = "ses_f1485c529ffeCodeModeWorker0";
+      const gate = makeProviderReplayGate(["final"]);
+      const { runtime, thread } = yield* resumed(
+        [
+          ...unseenGrandKept,
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          event("session.inbox.enqueued", {
+            inboxID: "msg_grand_running",
+            sessionID: CHILD,
+            item: {
+              type: "synthetic",
+              payload: {
+                text: `<background-result kind="subagent" sessionID="${GRAND}" state="running" description="Grand">\nGRAND_WAITING\n\nBackground work still running:\n- Code Mode script (job_cm)\n</background-result>`,
+                description: "Grand",
+                metadata: {
+                  source: "subagent",
+                  childID: GRAND,
+                  agent: "General",
+                  state: "completed",
+                },
+              },
+              delivery: "steer",
+            },
+          }),
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(2),
+          childSaid("CHILD_WAIT_CM", 2),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport(
+            "msg_report_2",
+            `CHILD_WAIT_CM\n\nBackground work still running:\n- Code Mode script (job_cm, in ${GRAND})`,
+            "Sleep",
+            "running",
+          ),
+          event("session.created", {
+            ...childCreated(WORKER),
+            parentID: GRAND,
+            metadata: { codemodeAgent: { childID: WORKER, structured: false, kind: "agent" } },
+          }),
+          event("session.execution.started", { sessionID: WORKER }),
+          event("session.execution.succeeded", { sessionID: WORKER }),
+          childReport("msg_report_3", "CHILD_DONE", "Sleep", "completed", "final"),
+        ],
+        { version: "2.2.6", replayGate: gate },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("final")));
+      yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:2`) === "completed");
+      yield* passGrace;
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+      gate.release("final");
+      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "CHILD_DONE" });
+    }),
+  );
+
+  const UNSEEN_MID = "ses_f1485c529ffeUnseenMiddle000";
+  const subagentJob = (child: string, parent: string) => ({
+    kind: "subagent",
+    status: "running",
+    childSessionID: child,
+    id: `job_${child}`,
+    sessionID: parent,
+  });
+  const again = { sessionID: CHILD, assistantMessageID: "msg_child_again", id: "call-grand-again" };
+  it.effect(
+    "keeps a subagent called again while what it started unseen, two levels deep, still runs",
+    () =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["great-end"]);
+        const { runtime, thread } = yield* resumed(
+          [
+            ...keptChain,
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_done",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<background-result kind="subagent" sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_DONE\n</background-result>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(3),
+            childSaid("CHILD_WAITING_2", 3),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_3", running("CHILD_WAITING_2"), "Sleep", "running"),
+            ...chainReconnectChildOnly(
+              { [UNSEEN_MID]: { type: "running" }, [GREAT]: { type: "running" } },
+              { data: [subagentJob(UNSEEN_MID, GRAND), subagentJob(GREAT, UNSEEN_MID)] },
+            ),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(4),
+            event("session.tool.input.started", { ...again, name: "subagent" }),
+            event("session.tool.called", {
+              ...again,
+              name: "subagent",
+              input: { description: "Grand", prompt: "again", background: true },
+              executed: false,
+            }),
+            event("session.tool.progress", {
+              ...again,
+              metadata: { sessionID: GRAND, status: "running" },
+            }),
+            out("session.update", { sessionID: GRAND, permissions: "<any>" }),
+            reply("session.update", null),
+            event("session.tool.success", {
+              ...again,
+              content: [{ type: "text", text: "The subagent is working in the background." }],
+              metadata: { sessionID: GRAND, status: "running" },
+              executed: true,
+            }),
+            childSaid("CHILD_AGAIN", 4),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_4", running("CHILD_AGAIN"), "Sleep", "running"),
+            event("session.execution.started", { sessionID: GRAND }),
+            event("session.text.ended", {
+              sessionID: GRAND,
+              assistantMessageID: "msg_grand_again",
+              ordinal: 0,
+              text: "GRAND_WAITING_2",
+            }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_running_2",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<background-result kind="subagent" sessionID="${GRAND}" state="running" description="Grand">\nGRAND_WAITING_2\n\nBackground work still running:\n- subagent (General, sessionID: ${UNSEEN_MID}): Mid\n</background-result>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: UNSEEN_MID }),
+            event("session.execution.succeeded", { sessionID: GREAT }, "great-end"),
+          ],
+          { version: "2.2.6", replayGate: gate },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("great-end")));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:5`) === "completed");
+        yield* passGrace;
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "running", result: null },
+          Grand: { status: "running", result: null },
+        });
+        gate.release("great-end");
+        yield* passGrace;
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "completed", result: "CHILD_AGAIN" },
+          Grand: { status: "completed", result: "GRAND_WAITING_2" },
+        });
+      }),
+  );
+
+  it.effect(
+    "moves a chain started unseen under a subagent called again, though OpenCode lists the idle middle one only as stored",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...reportedRunning,
+            ...reconnectBelow(
+              { [GREAT]: { type: "running" } },
+              { data: [subagentJob(UNSEEN_MID, GRAND), subagentJob(GREAT, UNSEEN_MID)] },
+            ),
+            ...callsGrandAgain,
+            event("session.execution.started", { sessionID: GRAND }),
+            event("session.text.ended", {
+              sessionID: GRAND,
+              assistantMessageID: "msg_grand_2",
+              ordinal: 0,
+              text: "GRAND_WAITING",
+            }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_running",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<background-result kind="subagent" sessionID="${GRAND}" state="running" description="Grand">\nGRAND_WAITING\n\nBackground work still running:\n- subagent (General, sessionID: ${GREAT}): Great\n</background-result>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: GREAT }),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:3`) === "completed");
+        yield* passGrace;
+        yield* watch.until(
+          () =>
+            ["Sleep", "Grand"].every((title) => settled(watch.calls.get(title)?.status)) &&
+            watch.state.roster?.length === 0,
+        );
+        assert.deepEqual(Object.fromEntries(watch.calls), {
+          Sleep: { status: "completed", result: "CHILD_AGAIN" },
+          Grand: { status: "completed", result: "GRAND_WAITING" },
+        });
+      }),
+  );
+
+  it.effect(
+    "waits for the report of a subagent started unseen below a finished subagent when its caller ends quietly",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            ...keptChain,
+            event("session.inbox.enqueued", {
+              inboxID: "msg_grand_done",
+              sessionID: CHILD,
+              item: {
+                type: "synthetic",
+                payload: {
+                  text: `<background-result kind="subagent" sessionID="${GRAND}" state="completed" description="Grand">\nGRAND_DONE\n</background-result>`,
+                  description: "Grand",
+                  metadata: {
+                    source: "subagent",
+                    childID: GRAND,
+                    agent: "General",
+                    state: "completed",
+                  },
+                },
+                delivery: "steer",
+              },
+            }),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(3),
+            childSaid("CHILD_WAITING_2", 3),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_3", running("CHILD_WAITING_2"), "Sleep", "running"),
+            ...chainReconnectChildOnly(
+              { [GREAT]: { type: "running" } },
+              { data: [subagentJob(GREAT, GRAND)] },
+            ),
+            event("session.execution.succeeded", { sessionID: GREAT }),
+            event("session.execution.started", { sessionID: CHILD }),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            reportFrom("msg_great_report", GRAND, GREAT),
+            event("session.execution.started", { sessionID: GRAND }),
+            event("session.text.ended", {
+              sessionID: GRAND,
+              assistantMessageID: "msg_grand_again",
+              ordinal: 0,
+              text: "GRAND_AGAIN",
+            }),
+            event("session.execution.succeeded", { sessionID: GRAND }),
+            reportFrom("msg_grand_again", CHILD, GRAND),
+            event("session.execution.started", { sessionID: CHILD }),
+            childStep(5),
+            childSaid("CHILD_GOT_GREAT", 5),
+            event("session.execution.succeeded", { sessionID: CHILD }),
+            childReport("msg_report_5", "CHILD_GOT_GREAT"),
+          ],
+          { version: "2.2.6" },
+        );
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => watch.childTurns.get(`${CHILD}:turn:4`) === "completed");
+        yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+        assert.deepEqual(watch.calls.get("Sleep"), {
+          status: "completed",
+          result: "CHILD_GOT_GREAT",
+        });
+      }),
+  );
+
+  it.effect("keeps a kept subagent until the last of two subagents it started unseen ends", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["second-end", "report"]);
+      const { runtime, thread } = yield* resumed(
+        [
+          ...reportedRunning,
+          ...reconnectBelow(
+            { [GRAND]: { type: "running" }, [GRAND2]: { type: "running" } },
+            jobsBelow(
+              { kind: "subagent", status: "running", childSessionID: GRAND },
+              { kind: "subagent", status: "running", childSessionID: GRAND2 },
+            ),
+          ),
+          event("session.execution.succeeded", { sessionID: GRAND }),
+          event("session.execution.succeeded", { sessionID: GRAND2 }, "second-end"),
+          grandReportAt("report"),
+          event("session.execution.started", { sessionID: CHILD }),
+          childStep(2),
+          childSaid("BOTH_DONE", 2),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report_2", "BOTH_DONE"),
+        ],
+        { version: "2.2.6", replayGate: gate },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("second-end")));
+      yield* advance("4900 millis");
+      gate.release("second-end");
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("report")));
+      yield* advance("200 millis");
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "running", result: null });
+      gate.release("report");
+      yield* watch.until(() => settled(watch.calls.get("Sleep")?.status));
+      assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result: "BOTH_DONE" });
+    }),
+  );
+
+  it.effect.each([
+    { name: "nothing runs below it", active: {}, result: "TESTS_STARTED" },
+    {
+      name: "its session holds only an unread report",
+      before: [grandReport],
+      active: {},
+      result: "TESTS_STARTED",
+    },
+    {
+      name: "its child runs again",
+      active: { [CHILD]: { type: "running" } },
+      result: "TESTS_PASSED",
+    },
+  ])(
+    "after a reconnect, judges a kept subagent by its sessions when $name",
+    ({ before = [], active, result }) =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed([
+          ...reportedRunning,
+          ...before,
+          { type: "runtime_exit", status: "success" } as const,
+          out("event.subscribe"),
+          out("session.active"),
+          replyData("session.active", active),
+          ...(CHILD in active
+            ? [
+                out("permission.list", { sessionID: CHILD }),
+                replyData("permission.list", []),
+                out("session.form.list", { sessionID: CHILD }),
+                replyData("session.form.list", []),
+                childStep(2),
+                childSaid("TESTS_PASSED", 2),
+                event("session.execution.succeeded", { sessionID: CHILD }),
+                childReport("msg_report_2", "TESTS_PASSED"),
+              ]
+            : []),
+        ]);
+        const watch = yield* watchCalls(runtime, thread);
+        yield* runtime.startTurn(withLineage(thread));
+        yield* watch.until(() => {
+          const status = watch.calls.get("Sleep")?.status;
+          return status !== undefined && status !== "running" && watch.state.roster?.length === 0;
+        });
+        assert.deepEqual(watch.calls.get("Sleep"), { status: "completed", result });
+      }),
   );
 
   const MIDDLE = "ses_middle0000000000000000000";
