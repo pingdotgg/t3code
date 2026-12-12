@@ -2499,13 +2499,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             `#!/bin/sh\necho "${sshMessage}" >&2\nexit 255\n`,
           );
           yield* fileSystem.chmod(fakeSsh, 0o755);
+          // Git runs GIT_SSH_COMMAND through sh, so a temp path with spaces or backslashes needs quoting.
+          const shellQuotedFakeSsh = `'${fakeSsh.replaceAll("'", `'\\''`)}'`;
 
           const error = yield* driver
             .execute({
               operation: "GitVcsDriver.test.sshRefusal",
               cwd,
               args: ["fetch", "origin"],
-              env: { LC_ALL: "C", GIT_SSH_COMMAND: fakeSsh },
+              env: { LC_ALL: "C", GIT_SSH_COMMAND: shellQuotedFakeSsh },
             })
             .pipe(Effect.flip);
 
