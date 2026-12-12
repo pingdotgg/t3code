@@ -15321,24 +15321,11 @@
   "4b45e056cfaefaf6": "Aus dem Thread entfernen",
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
-  "7079fde621bea037": [
-    [
-      "openCount",
-      "plural",
-      {
-        "one": [["openCount"], " offen"],
-        "other": [["openCount"], " offen"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "one": [["linkCount"], " verknüpft"],
-        "other": [["linkCount"], " verknüpft"]
-      }
-    ]
+  "d2645d42c8609ac7": [
+    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+  ],
+  "5b244ccb8a5d771e": [
+    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",

@@ -16578,26 +16578,27 @@
   "4b45e056cfaefaf6": "Odrzuć z wątku",
   "5f029a6440de2840": "Powiązane elementy są niedostępne",
   "f4c3f09d10b451b3": "Środowisko tego wątku jest niedostępne.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "few": [["openCount"], " otwarte"],
-        "many": [["openCount"], " otwartych"],
-        "one": [["openCount"], " otwarte"],
-        "other": [["openCount"], " otwartych"]
+        "few": [["count"], " powiązane"],
+        "many": [["count"], " powiązanych"],
+        "one": [["count"], " powiązany"],
+        "other": [["count"], " powiązanego"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "few": [["linkCount"], " powiązane"],
-        "many": [["linkCount"], " powiązanych"],
-        "one": [["linkCount"], " powiązane"],
-        "other": [["linkCount"], " powiązanych"]
+        "few": [["count"], " otwarte"],
+        "many": [["count"], " otwartych"],
+        "one": [["count"], " otwarty"],
+        "other": [["count"], " otwartego"]
       }
     ]
   ],

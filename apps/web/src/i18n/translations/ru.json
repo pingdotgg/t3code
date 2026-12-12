@@ -16418,26 +16418,27 @@
   "4b45e056cfaefaf6": "Убрать из треда",
   "5f029a6440de2840": "Привязанные элементы недоступны",
   "f4c3f09d10b451b3": "Окружение треда недоступно.",
-  "7079fde621bea037": [
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "few": [["openCount"], " открыто"],
-        "many": [["openCount"], " открыто"],
-        "one": [["openCount"], " открыт"],
-        "other": [["openCount"], " открыто"]
+        "few": ["Привязано: ", ["count"]],
+        "many": ["Привязано: ", ["count"]],
+        "one": ["Привязано: ", ["count"]],
+        "other": ["Привязано: ", ["count"]]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "few": [["linkCount"], " привязано"],
-        "many": [["linkCount"], " привязано"],
-        "one": [["linkCount"], " привязан"],
-        "other": [["linkCount"], " привязано"]
+        "few": ["Открыто: ", ["count"]],
+        "many": ["Открыто: ", ["count"]],
+        "one": ["Открыто: ", ["count"]],
+        "other": ["Открыто: ", ["count"]]
       }
     ]
   ],

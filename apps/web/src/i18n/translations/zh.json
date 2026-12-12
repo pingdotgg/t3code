@@ -14152,23 +14152,8 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "7079fde621bea037": [
-    [
-      "openCount",
-      "plural",
-      {
-        "other": [["openCount"], " 个开放"]
-      }
-    ],
-    " · ",
-    [
-      "linkCount",
-      "plural",
-      {
-        "other": [["linkCount"], " 个已关联"]
-      }
-    ]
-  ],
+  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
+  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",

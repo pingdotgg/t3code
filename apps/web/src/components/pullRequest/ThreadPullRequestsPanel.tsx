@@ -644,32 +644,38 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           className="min-h-0 flex-1 overscroll-contain p-1.5"
         />
         <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
-          <span>
-            {linkCount > 0
-              ? gt`${plural(
-                  { openCount },
-                  {
-                    one: part`${{ openCount }} open`,
-                    other: part`${{ openCount }} open`,
-                  },
-                )} · ${plural(
-                  { linkCount },
-                  {
-                    one: part`${{ linkCount }} linked`,
-                    other: part`${{ linkCount }} linked`,
-                  },
-                )}`
-              : null}
-            {lastSynced ? (
+          <span className="flex min-w-0 flex-wrap gap-x-2">
+            {linkCount > 0 ? (
               <>
-                {" · "}
+                <span>
+                  {gt`${plural(
+                    { count: linkCount },
+                    {
+                      one: part`${{ count: linkCount }} linked`,
+                      other: part`${{ count: linkCount }} linked`,
+                    },
+                  )}`}
+                </span>
+                <span>
+                  {gt`${plural(
+                    { count: openCount },
+                    {
+                      one: part`${{ count: openCount }} open`,
+                      other: part`${{ count: openCount }} open`,
+                    },
+                  )}`}
+                </span>
+              </>
+            ) : null}
+            {lastSynced ? (
+              <span>
                 <T context="followed by a relative time such as 5m ago or just now">
                   synced{" "}
                   <Var>
                     <RelativeTime timestamp={lastSynced} />
                   </Var>
                 </T>
-              </>
+              </span>
             ) : null}
           </span>
           <Button size="xs" variant="ghost" onClick={openLinkDialog}>
