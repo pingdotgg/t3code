@@ -140,6 +140,34 @@ function applySnooze(
       };
 }
 
+type PendingCascade = {
+  environmentId: EnvironmentId;
+  message: string;
+  retry: () => Promise<void>;
+};
+
+// Native dialogs replace one another. Keep concurrent results together, including
+// the ones still pending after the user retries the batch.
+export function createArchiveBatch(
+  show: (message: string, retry: () => Promise<void>) => void,
+  refresh: (environmentId: EnvironmentId) => void,
+) {
+  const pending: PendingCascade[] = [];
+  function present(failure?: string) {
+    if (pending.length === 0) return false;
+    const batch = pending.splice(0);
+    const messages = new Set(batch.map((notice) => notice.message));
+    if (failure) messages.add(failure);
+    show([...messages].join("\n\n"), async () => {
+      await Promise.all(batch.map((notice) => notice.retry()));
+      for (const id of new Set(batch.map((notice) => notice.environmentId))) refresh(id);
+      present();
+    });
+    return true;
+  }
+  return { collect: (notice: PendingCascade) => pending.push(notice), present };
+}
+
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
@@ -148,11 +176,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
-  onPendingCascade?: (notice: {
-    environmentId: EnvironmentId;
-    message: string;
-    retry: () => Promise<void>;
-  }) => void,
+  onPendingCascade?: (notice: PendingCascade) => void,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -600,13 +624,17 @@ export function createThreadEnvironmentAtoms<R, E>(
   };
   // The parent has committed. Keep its normal navigation and undo, and retry only
   // the original command, even after its row disappears from the current list.
-  const archiveAction = (command: typeof sent.archive): typeof sent.archive =>
+  type ArchiveTarget = Parameters<typeof sent.archive.run>[1] & {
+    readonly onPendingCascade?: (notice: PendingCascade) => void;
+  };
+  const archiveAction = (command: typeof sent.archive) =>
     rowAction({
       label: command.label,
-      run: (registry, target) =>
+      run: (registry, target: ArchiveTarget) =>
         command.run(registry, target).pipe(
           Effect.catch((error) => {
-            if (!onPendingCascade || !isDispatchError(error) || !error.pendingCascade)
+            const notify = target.onPendingCascade ?? onPendingCascade;
+            if (!notify || !isDispatchError(error) || !error.pendingCascade)
               return Effect.fail(error);
             const { environmentId } = target;
             const retry = async () => {
@@ -621,14 +649,14 @@ export function createThreadEnvironmentAtoms<R, E>(
               );
               if (result._tag === "Failure") {
                 const failure = squashAtomCommandFailure(result);
-                onPendingCascade({
+                notify({
                   environmentId,
                   message: failure instanceof Error ? failure.message : error.message,
                   retry,
                 });
               }
             };
-            onPendingCascade({ environmentId, message: error.message, retry });
+            notify({ environmentId, message: error.message, retry });
             return Effect.succeed(error.pendingCascade);
           }),
         ),

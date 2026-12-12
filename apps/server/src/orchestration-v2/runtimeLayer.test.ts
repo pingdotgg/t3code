@@ -6038,9 +6038,9 @@ describe("subagent lifecycle cascade", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "reports incomplete child delivery and resumes an exhausted cascade after restart",
-    () =>
+  it.effect.each(["restart", "manual retry", "restore"] as const)(
+    "reports incomplete child delivery and handles an exhausted cascade on %s",
+    (recovery) =>
       Effect.gen(function* () {
         const f = yield* fixture;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6068,9 +6068,26 @@ describe("subagent lifecycle cascade", () => {
           }
           assert.equal((yield* f.cascade).status, "failed");
         }
+        if (recovery === "restore") {
+          yield* f.commit("unarchive");
+          assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 0);
+          assert.equal((yield* f.cascade).status, "cancelled");
+          const claim = f.outbox.claimNext({ workerId: "restored" });
+          const next = [Option.getOrThrow(yield* claim), Option.getOrThrow(yield* claim)];
+          assert.sameMembers(
+            next.map((job) => job.threadId),
+            [side, parent],
+          );
+          return;
+        }
         const healthy = yield* receipt("archive:parent:subagent:native");
-        assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 1);
-        yield* f.drain;
+        if (recovery === "restart") {
+          assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 1);
+          yield* f.drain;
+        } else {
+          assert.isTrue((yield* f.run("archive")).replayed);
+          assert.equal((yield* f.outbox.reconcileAfterProcessLoss).requeued, 0);
+        }
         assert.equal((yield* f.cascade).status, "succeeded");
         assert.equal(yield* f.archived(parent, app, grandchild, native, side, child), "111111");
         assert.deepEqual(yield* receipt("archive:parent:subagent:native"), healthy);

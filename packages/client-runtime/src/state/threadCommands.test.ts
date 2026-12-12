@@ -40,7 +40,7 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import type { EnvironmentShellState, EnvironmentShellStatus } from "./shell.ts";
-import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import { createArchiveBatch, createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
@@ -266,6 +266,69 @@ it.effect("retries the committed archive after the parent leaves the list", () =
     );
     expect(Exit.isFailure(yield* Fiber.join(rejected))).toBe(true);
     expect(notices).toHaveLength(0);
+  }),
+);
+
+it.effect("offers one bulk retry for pending archives, leaving refused commands alone", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness();
+    const refreshed: EnvironmentId[] = [];
+    let retry: () => Promise<void>;
+    let message = "";
+    const batch = createArchiveBatch(
+      (detail, action) => {
+        message = detail;
+        retry = action;
+      },
+      (id) => refreshed.push(id),
+    );
+    const other = EnvironmentId.make("other");
+    const archive = Effect.fn("test.archive")(function* (
+      environmentId: EnvironmentId,
+      pending: boolean,
+    ) {
+      const action = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.archive.run(h.registry, {
+            environmentId,
+            input: { threadId: pending ? THREAD_ID : ThreadId.make("refused") },
+            onPendingCascade: batch.collect,
+          }),
+        ),
+      );
+      const { command, reply } = yield* Queue.take(h.requests);
+      const error = new OrchestrationV2DispatchCommandError({
+        commandId: command.commandId,
+        commandType: command.type,
+        message: pending ? "Pending" : "Refused",
+        ...(pending ? { pendingCascade: { sequence: 42 } } : {}),
+      });
+      yield* Deferred.fail(reply, error);
+      expect(Exit.isSuccess(yield* Fiber.join(action))).toBe(pending);
+      return { command, error };
+    });
+    const first = yield* archive(ENVIRONMENT_ID, true);
+    const second = yield* archive(other, true);
+    const refused = yield* archive(ENVIRONMENT_ID, false);
+    expect(message).toBe("");
+    expect(batch.present(refused.error.message)).toBe(true);
+    expect(message).toContain("Refused");
+    const attempt = retry!();
+    for (const original of [first, second]) {
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toEqual(original.command);
+      if (original === first) yield* Deferred.succeed(request.reply, { sequence: 42 });
+      else yield* Deferred.fail(request.reply, second.error);
+    }
+    yield* Effect.promise(() => attempt);
+    expect(refreshed).toEqual([ENVIRONMENT_ID, other]);
+    expect(message).toBe("Pending");
+    const again = retry!();
+    const last = yield* Queue.take(h.requests);
+    expect(last.command).toEqual(second.command);
+    yield* Deferred.succeed(last.reply, { sequence: 42 });
+    yield* Effect.promise(() => again);
+    expect(refreshed).toEqual([ENVIRONMENT_ID, other, other]);
   }),
 );
 

@@ -627,7 +627,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               updated_at = ${now},
               last_error = ${reason}
             WHERE thread_id IN ${sql.in(targetThreadIds)}
-              AND status IN ('pending', 'running')
+              AND (status IN ('pending', 'running')
+                OR (status = 'failed' AND effect_type = 'subagent-threads.cascade'))
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id
           `;
