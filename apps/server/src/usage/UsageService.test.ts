@@ -2695,7 +2695,10 @@ describe("UsageService", () => {
         yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
         const { transcript, settings, home } = yield* setup;
         yield* Effect.promise(() =>
-          NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5")),
+          NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 5, "claude-fable-5") + claudeLine(2, 5, "claude-new-6"),
+          ),
         );
         const releaseFetch = yield* Deferred.make<void>();
         const fetchStarted = yield* Deferred.make<void>();
@@ -2727,14 +2730,25 @@ describe("UsageService", () => {
         const first = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
         const initial = yield* first.readSummary(WINDOW);
         assert.strictEqual(initial.pricing.status, "fresh");
-        assert.closeTo(initial.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+        assert.closeTo(
+          initial.buckets.find((b) => b.model === "claude-fable-5")?.costUsd ?? -1,
+          0.00035,
+          1e-12,
+        );
 
+        // A model the table does not list is checked on this first scan; later scans must not
+        // force a refetch that waits behind the slow background refresh.
+        assert.strictEqual(fetchCount, 1);
         // Advance past the 24h TTL: the next scan answers immediately with cached rates while
         // the slow network refresh completes in the background.
         yield* TestClock.adjust(Duration.hours(25));
         const stale = yield* first.readSummary(WINDOW);
         assert.strictEqual(stale.pricing.status, "cached");
-        assert.closeTo(stale.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+        assert.closeTo(
+          stale.buckets.find((b) => b.model === "claude-fable-5")?.costUsd ?? -1,
+          0.00035,
+          1e-12,
+        );
 
         yield* Deferred.await(fetchStarted);
         // A concurrent read while the background fetch holds ratesLock also answers immediately
@@ -2744,7 +2758,11 @@ describe("UsageService", () => {
           sinceDay: UsageDay.make("2026-08-01"),
         });
         assert.strictEqual(concurrent.pricing.status, "cached");
-        assert.closeTo(concurrent.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+        assert.closeTo(
+          concurrent.buckets.find((b) => b.model === "claude-fable-5")?.costUsd ?? -1,
+          0.00035,
+          1e-12,
+        );
 
         yield* Deferred.succeed(releaseFetch, undefined);
         // Waiting on refreshRates synchronizes on ratesLock without triggering a third HTTP fetch.
@@ -2753,7 +2771,11 @@ describe("UsageService", () => {
         assert.strictEqual(fetchCount, 2);
         const after = yield* first.readSummary(WINDOW);
         assert.strictEqual(after.pricing.status, "fresh");
-        assert.closeTo(after.buckets[0]?.costUsd ?? -1, 0.0007, 1e-12);
+        assert.closeTo(
+          after.buckets.find((b) => b.model === "claude-fable-5")?.costUsd ?? -1,
+          0.0007,
+          1e-12,
+        );
       }),
   );
 

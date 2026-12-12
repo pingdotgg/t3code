@@ -659,6 +659,11 @@ export const make = Effect.gen(function* () {
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
     );
     if (unlisted.length === 0) return;
+    // A running background refresh is this retry; forcing one would wait on its lock and stall the scan.
+    if (backgroundRatesRefreshRunning) {
+      for (const model of unlisted) checkedUnlistedModels.add(model);
+      return;
+    }
     yield* ensureRates(true);
     // A failed fetch leaves the models unchecked, so a later scan tries again.
     if (ratesFetchedAtMs === null || ratesLastFailedAtMs !== null) return;
