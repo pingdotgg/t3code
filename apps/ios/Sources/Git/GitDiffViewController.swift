@@ -786,6 +786,8 @@ final class DiffColumns: CodeColumns {
 
     func reset() {
         wraps = ReadingPreferences().wrapsCode
+        // A reload builds rows at zero even when we restore the same horizontal offset.
+        previousX = 0
         contentOffset = .zero
         contentSize = .zero
     }
@@ -841,8 +843,10 @@ final class GitLineCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard let columns, !columns.wraps else { return }
-        let width = ceil(code.bounds.width + bounds.width - clip.bounds.width)
+        guard let columns, !columns.wraps, clip.bounds.width > 0 else { return }
+        // Reused labels still have the old bounds while UIKit sizes the row.
+        let textWidth = code.sizeThatFits(CGSize(width: CodeColumns.maximumWidth, height: .greatestFiniteMagnitude)).width
+        let width = ceil(textWidth + bounds.width - clip.bounds.width)
         if width > columns.contentSize.width { columns.contentSize.width = width }
         alignCode()
     }
