@@ -8,6 +8,7 @@ import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
   isWildcardHost,
+  normalizeHostname,
 } from "@t3tools/shared/hostClassification";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
@@ -17,6 +18,10 @@ import { isElectron } from "~/env";
 import { readPreparedConnection } from "~/state/session";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+
+// RFC 6761 keeps every *.localhost name on the loopback of whichever machine resolves it.
+const isLocalhostSubdomain = (host: string): boolean =>
+  normalizeHostname(host).endsWith(".localhost");
 
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
@@ -41,7 +46,9 @@ const resolveEnvironmentPortTarget = (
   const normalizedEnvironmentHost = environmentUrl.hostname.replace(/^\[|\]$/g, "");
   // Keep explicit loopback hosts on web; fall back to localhost so Chromium reaches IPv4 or IPv6.
   const resolvedHost = isLocalLoopbackHost(normalizedEnvironmentHost)
-    ? !isElectron && sourceUrl && isLocalLoopbackHost(sourceUrl.hostname)
+    ? sourceUrl &&
+      (isLocalhostSubdomain(sourceUrl.hostname) ||
+        (!isElectron && isLocalLoopbackHost(sourceUrl.hostname)))
       ? sourceUrl.hostname
       : "localhost"
     : normalizedEnvironmentHost.includes(":")
@@ -81,7 +88,11 @@ const resolveLoopbackUrlOrThrow = (
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
-  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host))) return normalizedUrl;
+  if (
+    tunnelled ||
+    (!isLoopbackHost(host) && !isWildcardHost(host) && !isLocalhostSubdomain(host))
+  )
+    return normalizedUrl;
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
   return resolveEnvironmentPortTarget(
