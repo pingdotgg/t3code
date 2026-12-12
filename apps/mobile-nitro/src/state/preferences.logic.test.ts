@@ -56,6 +56,7 @@ describe("decodePreferences", () => {
       terminalFontSize: 12.5,
       androidNavigationStyle: "one-ui",
       followUpBehavior: "queue",
+      reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
