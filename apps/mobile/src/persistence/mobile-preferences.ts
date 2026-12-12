@@ -180,6 +180,7 @@ export interface Preferences {
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;
+  readonly recordComposerAudio?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -291,6 +292,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
     dictationEnabled?: boolean;
+    recordComposerAudio?: boolean;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
@@ -455,6 +457,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.resizeImageAttachments = parsed.resizeImageAttachments;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (typeof parsed.recordComposerAudio === "boolean") {
+    preferences.recordComposerAudio = parsed.recordComposerAudio;
+  }
   if (typeof parsed.dictationEnabled === "boolean") {
     preferences.dictationEnabled = parsed.dictationEnabled;
   }

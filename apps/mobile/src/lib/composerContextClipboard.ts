@@ -293,5 +293,11 @@ async function persistImportedAttachment(
         previewUri: fileUri,
         ...(record.source ? { source: record.source } : {}),
       }
-    : { ...common, type: "file" };
+    : {
+        ...common,
+        type: "file",
+        ...(record.nativeAudio && record.mimeType === "audio/wav" && /\.wav$/i.test(record.name)
+          ? { nativeAudio: true }
+          : {}),
+      };
 }

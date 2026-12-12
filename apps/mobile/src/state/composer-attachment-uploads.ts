@@ -109,7 +109,8 @@ export function composerAttachmentUploadRequests(input: {
     ...Object.entries(input.drafts).flatMap(([key, draft]) =>
       uploadable(
         composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued, draft),
-        draft.attachments,
+        // Recordings stay on the phone until the user sends the message.
+        draft.attachments.filter((file) => file.type !== "file" || !file.nativeAudio),
       ),
     ),
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that

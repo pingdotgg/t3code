@@ -84,7 +84,13 @@ function EdgeDictationPill() {
         }}
       >
         <Pressable
-          accessibilityLabel={isError ? gt`Dismiss voice input error` : gt`Cancel dictation`}
+          accessibilityLabel={
+            isError
+              ? gt`Dismiss voice input error`
+              : voice.action
+                ? gt`Cancel`
+                : gt`Cancel dictation`
+          }
           accessibilityRole="button"
           className="size-[30px] items-center justify-center active:opacity-70"
           onPress={voice.cancel}
@@ -108,7 +114,7 @@ function EdgeDictationPill() {
                 {presentation.statusLabel}
               </Text>
             </Pressable>
-            {voice.isAvailable || openSettings ? (
+            {(voice.isAvailable && !voice.action) || openSettings ? (
               <Pressable
                 accessibilityLabel={
                   openSettings ? gt`Open microphone settings` : gt`Retry dictation`
@@ -142,16 +148,26 @@ function EdgeDictationPill() {
             </Pressable>
             {phase === "recording" ? (
               <Pressable
-                accessibilityLabel={gt`Stop voice input`}
+                accessibilityLabel={
+                  voice.action === "record" ? gt`Finish recording` : gt`Stop voice input`
+                }
                 accessibilityRole="button"
                 className="size-[30px] items-center justify-center active:opacity-70"
                 onPress={voice.stop}
               >
-                <SymbolView name="stop.fill" size={14} tintColorClassName="accent-icon" />
+                <SymbolView
+                  name={voice.action === "record" ? "checkmark" : "stop.fill"}
+                  size={14}
+                  tintColorClassName="accent-icon"
+                />
               </Pressable>
             ) : (
               <View
-                accessibilityLabel={presentation.statusLabel ?? undefined}
+                accessibilityLabel={
+                  voice.action === "record" && phase === "transcribing"
+                    ? gt`Saving…`
+                    : (presentation.statusLabel ?? undefined)
+                }
                 className="size-[30px] items-center justify-center"
               >
                 <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />

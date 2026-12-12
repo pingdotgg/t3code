@@ -211,7 +211,7 @@ import { prepareQueuedMessageAttachments } from "./threadOutboxDelivery";
 const environmentId = EnvironmentId.make("environment-1");
 const draftKey = "environment-1:thread-1";
 const draftsUri = "file:///documents/composer-drafts/drafts.json";
-const config = { environment: { capabilities: {} } };
+const config = { environment: { capabilities: { fileAttachments: { maxUploadBytes: 1024 } } } };
 const image: DraftComposerAttachment = {
   id: "image-1",
   type: "image",
@@ -305,6 +305,40 @@ function uploadState() {
     composerAttachmentUploadKey(environmentId, image.id)
   ];
 }
+
+it.effect("keeps a microphone clip local until Send and delivers it as native audio", () =>
+  Effect.gen(function* () {
+    const fileUri = "file:///documents/t3-composer-attachments/recording.wav";
+    native.files.set(fileUri, Buffer.from("abc"));
+    const clip = {
+      id: "clip-1",
+      type: "file",
+      name: "recording.wav",
+      fileUri,
+      sizeBytes: 3,
+      mimeType: "audio/wav",
+      nativeAudio: true,
+    } as const;
+    appAtomRegistry.set(drafts.composerDraftsAtom, {
+      [draftKey]: { text: "", attachments: [clip] },
+    });
+    const queue = worker();
+    yield* Effect.promise(() => queue.settled());
+    expect(native.transfer).not.toHaveBeenCalled();
+    const message = queuedMessage();
+    yield* Effect.promise(() => enqueueThreadOutboxMessage(message));
+    yield* Effect.promise(() => queue.settled());
+    const [queued] = flattenQueuedThreadMessages(
+      appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    );
+    const result = yield* prepareQueuedMessageAttachments(queued!);
+    expect(result).toMatchObject({
+      status: "ready",
+      prepared: { attachments: [{ id: "pending-1", nativeAudio: true }] },
+    });
+    expect(native.transfer).toHaveBeenCalledOnce();
+  }),
+);
 
 it.effect("uploads again at send time when the server swept a finished upload", () =>
   Effect.gen(function* () {

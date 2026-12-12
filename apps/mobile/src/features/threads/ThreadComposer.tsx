@@ -13,6 +13,7 @@ import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/at
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
+  COMPOSER_CONTEXT_MAX_RECORDS,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type EnvironmentId,
@@ -117,6 +118,9 @@ import {
   ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
+import { saveComposerRecording } from "../voice-input/composerRecording";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
@@ -458,7 +462,31 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
   });
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const capabilities = props.serverConfig?.environment.capabilities;
+  const uploadLimit = capabilities?.fileAttachments?.maxUploadBytes;
+  const recording =
+    hasEnvironmentVoiceCapture &&
+    capabilities?.attachmentUploads &&
+    uploadLimit !== undefined &&
+    AsyncResult.isSuccess(preferences) &&
+    preferences.value.dictationEnabled !== false
+      ? {
+          selected: preferences.value.recordComposerAudio === true,
+          save: (uri: string, signal: AbortSignal) =>
+            saveComposerRecording({
+              uri,
+              signal,
+              draftKey: composerDraftKey,
+              selection: composerMenu.selection,
+              maxBytes: clampFileAttachmentUploadBytes(uploadLimit),
+              maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - queuedEditAttachments.length,
+            }),
+        }
+      : undefined;
   const voiceInput = useVoiceInputController({
+    recording,
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt`Untitled thread`,
     readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
@@ -467,9 +495,34 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: composerMenu.onSelectionChange,
   });
+  const startVoiceInput = () => {
+    if (recording?.selected) {
+      if (
+        draftAttachments.length + queuedEditAttachments.length >=
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ) {
+        Dialog.alert(
+          gt`Too many attachments`,
+          gt`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }}.`,
+        );
+        return;
+      }
+      if ((draftContext?.records.length ?? 0) >= COMPOSER_CONTEXT_MAX_RECORDS) {
+        Dialog.alert(
+          gt`Too much context`,
+          gt`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS - 1 }}.`,
+        );
+        return;
+      }
+    }
+    voiceInput.start();
+  };
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, messages);
+  const voiceStatus =
+    voiceInput.recordingClip && voiceInput.state.phase === "transcribing"
+      ? gt`Saving…`
+      : resolveVoiceComposerPresentation(voiceInput.state, messages).statusLabel;
   const isRecordingDictation = voiceInput.state.phase === "recording";
   // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
   // placeholder. A draft that already had text stays readable, and its level floats above instead.
@@ -941,9 +994,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 accessible={dictationCoversDraft || undefined}
                 // The editor is locked here, so the label names the dictation state, not a typing hint.
                 accessibilityLabel={
-                  dictationCoversDraft
-                    ? (voicePresentation.statusLabel ?? editorPlaceholder)
-                    : undefined
+                  dictationCoversDraft ? (voiceStatus ?? editorPlaceholder) : undefined
                 }
                 style={compactEditor.editorStyle}
               >
@@ -1160,12 +1211,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationButton
+                  mode={
+                    recording || voiceInput.recordingClip
+                      ? {
+                          record: voiceInput.isBusy
+                            ? voiceInput.recordingClip
+                            : !!recording?.selected,
+                          select: (recordComposerAudio) =>
+                            void savePreferences({ recordComposerAudio }),
+                        }
+                      : undefined
+                  }
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
-                  statusLabel={voicePresentation.statusLabel}
+                  statusLabel={voiceStatus}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked}
-                  onStart={voiceInput.start}
+                  onStart={startVoiceInput}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
                 />

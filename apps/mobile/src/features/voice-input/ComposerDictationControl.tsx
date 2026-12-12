@@ -19,6 +19,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
+import { Menu } from "../../components/ui/Menu";
 import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -160,7 +161,13 @@ export function ComposerDictationLevelPill(props: {
   );
 }
 
+interface ComposerVoiceMode {
+  readonly record: boolean;
+  readonly select: (record: boolean) => void;
+}
+
 function VoiceActionButton(props: {
+  readonly mode?: ComposerVoiceMode | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
@@ -175,9 +182,13 @@ function VoiceActionButton(props: {
   const touchIcon = useRef<AppSymbolName | null>(null);
   const iconSize = Math.round((props.size === "large" ? 24 : 20) * scale);
 
-  return (
+  const mode = props.mode;
+  const button = (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={
+        mode ? gt`Long press to switch between dictation and recording` : undefined
+      }
       accessibilityRole="button"
       accessibilityState={{ busy: props.loading, disabled: props.disabled && !loading }}
       className={cn(
@@ -185,9 +196,14 @@ function VoiceActionButton(props: {
         !props.disabled && "active:opacity-70",
       )}
       accessibilityActions={
-        props.onCancel ? [{ name: "cancel", label: gt`Cancel dictation` }] : undefined
+        mode
+          ? [{ name: "switch", label: mode.record ? gt`Dictate text` : gt`Record audio` }]
+          : props.onCancel
+            ? [{ name: "cancel", label: gt`Cancel` }]
+            : undefined
       }
       onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "switch") mode?.select(!mode.record);
         if (event.nativeEvent.actionName === "cancel") props.onCancel?.();
       }}
       onLongPress={props.onCancel}
@@ -214,6 +230,19 @@ function VoiceActionButton(props: {
         />
       )}
     </Pressable>
+  );
+  if (!mode || props.disabled) return button;
+  return (
+    <Menu
+      shouldOpenOnLongPress
+      actions={[
+        { id: "dictate", title: gt`Dictate text`, image: "mic" },
+        { id: "record", title: gt`Record audio`, image: "waveform" },
+      ]}
+      onPressAction={({ nativeEvent }) => mode.select(nativeEvent.event === "record")}
+    >
+      {button}
+    </Menu>
   );
 }
 
@@ -280,6 +309,7 @@ export function ComposerDictationError(props: {
  * and a non-tappable spinner while preparing or finishing.
  */
 export function ComposerDictationButton(props: {
+  readonly mode?: ComposerVoiceMode | undefined;
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
@@ -313,17 +343,30 @@ export function ComposerDictationButton(props: {
   return (
     <VoiceActionButton
       size={props.size}
+      mode={busy || recording ? undefined : props.mode}
       accessibilityLabel={
         busy
           ? (props.statusLabel ?? gt`Preparing voice input`)
           : recording
-            ? gt`Stop voice input`
+            ? props.mode?.record
+              ? gt`Finish recording`
+              : gt`Stop voice input`
             : openSettings
               ? gt`Open microphone settings`
-              : gt`Start dictation`
+              : props.mode?.record
+                ? gt`Record audio`
+                : gt`Start dictation`
       }
       disabled={busy || (!recording && props.disabled)}
-      icon={recording ? "stop.fill" : "mic"}
+      icon={
+        recording
+          ? props.mode?.record
+            ? "checkmark"
+            : "stop.fill"
+          : props.mode?.record
+            ? "waveform"
+            : "mic"
+      }
       loading={busy}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={

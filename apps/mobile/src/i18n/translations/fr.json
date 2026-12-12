@@ -14166,5 +14166,10 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "34c4efcb32381974": "Transcrire",
+  "fb3692e31c480e22": "Enregistrer un audio",
+  "81a8a5c96f72c08e": "Terminer l’enregistrement",
+  "14392977eaabf32d": "Dicter du texte",
+  "dec43353c03a5112": "Appuyez longuement pour passer de la dictée à l’enregistrement et inversement"
 }
