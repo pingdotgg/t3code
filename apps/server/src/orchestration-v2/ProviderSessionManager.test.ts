@@ -1791,6 +1791,48 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
   }),
 );
 
+it.effect("ProviderSessionManagerV2 replaces a credential another instance took on reuse", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-instance-switch");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const heldInstance = Effect.gen(function* () {
+        const held = yield* mcpSessions.read(threadId);
+        const scope = yield* registry.resolve(held!.authorizationHeader.replace(/^Bearer\s+/, ""));
+        return scope?.thread.providerInstanceId;
+      });
+
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* open;
+      // What a turn on another instance's session does to this thread's credential.
+      yield* registry.revokeThread(threadId);
+      const other = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      });
+      yield* mcpSessions.set(other.config);
+      yield* open;
+
+      assert.strictEqual(yield* heldInstance, modelSelection.instanceId);
+    });
+
+    yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+  }),
+);
+
 it.effect.each([
   { name: "default load key", normalizeThreadLoadModelSelection: undefined },
   {

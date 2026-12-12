@@ -2152,6 +2152,23 @@ export const layerWithOptions = (
           return updated;
         });
 
+      // Another instance's turn on this thread replaces its credential; an attached session
+      // would open its next query with that one, and every guarded tool would refuse it.
+      const mcpCredentialMovedAway = Effect.fnUntraced(function* (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+        readonly providerInstanceId: ProviderInstanceId;
+      }) {
+        const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+        if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) return false;
+        const existing = yield* mcpSessions.read(input.threadId);
+        if (existing === undefined) return false;
+        const resolved = yield* mcpSessionRegistry.resolve(
+          existing.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        return resolved?.thread.providerInstanceId !== input.providerInstanceId;
+      });
+
       const ensureThreadAttached = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
@@ -2174,7 +2191,7 @@ export const layerWithOptions = (
               Effect.tap((runtime) => Effect.sync(() => (attachedTo = runtime))),
               Effect.uninterruptible,
             );
-            if (attached !== undefined) {
+            if (attached !== undefined || (yield* mcpCredentialMovedAway(input))) {
               const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
@@ -2197,7 +2214,7 @@ export const layerWithOptions = (
                 }
               }
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-              if (entry !== undefined) {
+              if (attached !== undefined && entry !== undefined) {
                 yield* withActivityError(
                   input.providerSessionId,
                   writeProviderSessionEvents({
