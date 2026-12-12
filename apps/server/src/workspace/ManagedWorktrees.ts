@@ -842,7 +842,9 @@ const make = Effect.gen(function* () {
     },
   );
   const { hasSubmoduleFiles, isDisposableIgnoredEntry } = yield* makeWorktreeFileInspection;
-  const hasProtectedWorktreeFiles = Effect.fn("ManagedWorktrees.hasProtectedFiles")(function* (
+  const hasProtectedWorktreeFiles = Effect.fn("ManagedWorktrees.hasProtectedFiles", {
+    attributes: routineSpan,
+  })(function* (
     cwd: string,
     entries: ReadonlyArray<string>,
     keepWhen: WorktreeKeepWhen | undefined,

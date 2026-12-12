@@ -1,6 +1,7 @@
 import { GitCommandError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { tryUnquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -20,7 +21,9 @@ export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
  * directory, so its symlinks into `.git/annex` resolve. Git then refuses to remove it.
  */
-const annexedAdminDir = Effect.fn("WorktreeRemoval.annexedAdminDir")(
+const annexedAdminDir = Effect.fn("WorktreeRemoval.annexedAdminDir", {
+  attributes: routineSpan,
+})(
   function* (worktreePath: string) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -41,9 +44,9 @@ const annexedAdminDir = Effect.fn("WorktreeRemoval.annexedAdminDir")(
   Effect.orElseSucceed(() => Option.none<string>()),
 );
 
-export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(function* (
-  worktreePath: string,
-) {
+export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree", {
+  attributes: routineSpan,
+})(function* (worktreePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return (
