@@ -3,8 +3,10 @@ import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
+import { composerParagraphDirections } from "../lib/composerParagraphDirections";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
@@ -185,10 +187,21 @@ export function ComposerEditor({
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
+  const editorTokens = useMemo(
+    () => composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens),
+    [props.value, tokens, skillLabels, modelTokens],
+  );
+  const paragraphDirections = useMemo(
+    () =>
+      hasRightToLeftLetter(props.value)
+        ? composerParagraphDirections(props.value, editorTokens)
+        : undefined,
+    [props.value, editorTokens],
+  );
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
+      editorTokens.map((token) => {
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
         const record =
           token.type === "context"
@@ -231,12 +244,10 @@ export function ComposerEditor({
       }),
     );
   }, [
-    props.value,
-    tokens,
+    editorTokens,
     props.context,
     skillLabels,
     modelsBySource,
-    modelTokens,
     theme,
     chipTextColor,
     messages,
@@ -266,6 +277,7 @@ export function ComposerEditor({
     value: props.value,
     selection: isNativeEcho ? null : (selection ?? null),
     tokensJson,
+    paragraphDirections,
     mostRecentEventCount: controlledEventCount,
     isNativeEcho,
   });

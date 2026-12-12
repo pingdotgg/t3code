@@ -17,6 +17,8 @@ import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristic
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -43,6 +45,7 @@ import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.ceil
 import kotlin.math.max
@@ -252,6 +255,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       tokensJson = nextTokensJson
       tokens = nextTokens
       applyTokenSpans()
+      editor.setParagraphDirections(document.optJSONArray("paragraphDirections"))
       if (requestedSelection != null) {
         applySelection(
           requestedSelection.optInt("start", previousSelectionStart),
@@ -660,6 +664,73 @@ internal class SelectionAwareEditText(
   private var touchDownScrollX = 0
   private var touchDownScrollY = 0
   private var touchDownCaret = -1
+  private var paragraphOverrides: Map<String, Boolean> = emptyMap()
+  private var paragraphHeuristic: TextDirectionHeuristic? = null
+
+  override fun getTextDirectionHeuristic(): TextDirectionHeuristic =
+    paragraphHeuristic ?: platformTextDirection()
+
+  private fun platformTextDirection(): TextDirectionHeuristic =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      super.getTextDirectionHeuristic()
+    } else if (layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+      TextDirectionHeuristics.FIRSTSTRONG_RTL
+    } else {
+      TextDirectionHeuristics.FIRSTSTRONG_LTR
+    }
+
+  fun setParagraphDirections(ranges: JSONArray?) {
+    val draft = text ?: return
+    val overrides = ranges?.let {
+      paragraphDirectionOverrides(draft, it, platformTextDirection())
+    }.orEmpty()
+    if (overrides == paragraphOverrides) return
+    paragraphOverrides = overrides
+    paragraphHeuristic = overrides.takeIf { it.isNotEmpty() }?.let {
+      object : TextDirectionHeuristic {
+        override fun isRtl(chars: CharSequence, start: Int, count: Int): Boolean =
+          overrides[TextUtils.substring(chars, start, start + count)]
+            ?: platformTextDirection().isRtl(chars, start, count)
+
+        override fun isRtl(chars: CharArray, start: Int, count: Int): Boolean =
+          overrides[chars.concatToString(start, start + count)]
+            ?: platformTextDirection().isRtl(chars, start, count)
+      }
+    }
+    onRtlPropertiesChanged(layoutDirection)
+  }
+
+  private fun paragraphDirectionOverrides(
+    draft: Editable,
+    ranges: JSONArray,
+    defaultDirection: TextDirectionHeuristic
+  ): Map<String, Boolean> {
+    val layoutText = draft.toString().toCharArray()
+    draft.getSpans(0, draft.length, ReplacementSpan::class.java).forEach { span ->
+      layoutText.fill('\uFFFC', draft.getSpanStart(span), draft.getSpanEnd(span))
+    }
+    val directions = mutableMapOf<String, Boolean?>()
+    repeat(ranges.length()) { index ->
+      val paragraph = ranges.optJSONObject(index) ?: return@repeat
+      val start = paragraph.optInt("start", -1)
+      val end = paragraph.optInt("end", -1)
+      if (start < 0 || end <= start || end > draft.length) return@repeat
+      val rtl = when (paragraph.optString("direction")) {
+        "rtl" -> true
+        "ltr" -> false
+        else -> return@repeat
+      }
+      val key = layoutText.concatToString(start, end)
+      directions[key] = if (key !in directions || directions[key] == rtl) rtl else null
+    }
+    return buildMap {
+      directions.forEach { (paragraph, rtl) ->
+        if (rtl != null && rtl != defaultDirection.isRtl(paragraph, 0, paragraph.length)) {
+          put(paragraph, rtl)
+        }
+      }
+    }
+  }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
