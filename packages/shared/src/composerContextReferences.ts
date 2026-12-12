@@ -183,14 +183,14 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // context. Completion includes unfinished fences. Display follows all code nodes in the rendered Markdown.
 function codeRanges(
   markdown: string,
-  mode: "closed" | "examples" | "completion" | "display" = "closed",
+  mode: "closed" | "examples" | "completion" | "insertion" | "display" = "closed",
 ) {
   const inline = mode !== "closed";
-  const ranges: Array<{ start: number; end: number; closedFence?: true }> = [];
+  const ranges: Array<{ start: number; end: number; block?: true }> = [];
   if (
     !markdown.includes(inline ? "`" : "```") &&
     !markdown.includes("~~~") &&
-    !(mode === "display" && / {4}|\t/.test(markdown))
+    !((mode === "display" || mode === "insertion") && / {4}|\t/.test(markdown))
   )
     return ranges;
   // Remark omits the leading BOM from its offsets.
@@ -219,8 +219,10 @@ function codeRanges(
         closer.length >= opener.length &&
         valueLines + 2 <= sourceLines
       ) {
-        ranges.push({ start, end, closedFence: true });
-      } else if (mode === "completion" && opener !== undefined) {
+        ranges.push({ start, end, block: true });
+      } else if (mode === "insertion" && opener === undefined) {
+        ranges.push({ start, end, block: true });
+      } else if ((mode === "completion" || mode === "insertion") && opener !== undefined) {
         // Include the end offset: the caret sits there while typing in the fence.
         ranges.push({ start, end: end + 1 });
       }
@@ -241,16 +243,20 @@ export function isInsideMarkdownCode(markdown: string, cursor: number): boolean 
 
 /** A chip inside code is literal text. At an unfinished fence even the end of the draft is code. */
 export function contextInsertionPoint(prompt: string, cursor: number) {
-  const ranges = codeRanges(prompt, "completion");
-  const inside = ranges.some(({ start, end }) => start < cursor && cursor < end);
+  const ranges = codeRanges(prompt, "insertion");
+  const inside = ranges.some(
+    ({ start, end, block }) => start < cursor && (cursor < end || (block && cursor === end)),
+  );
   if (!inside && cursor !== prompt.length) return { prompt, cursor };
   const last = ranges.at(-1);
-  // Non-whitespace on a closing fence's line turns it back into code.
-  if (last?.closedFence && last.end === prompt.length) {
+  // Keep the chip off the final indented line or closing fence.
+  if (last?.block && last.end === prompt.length) {
     return { prompt: prompt + "\n", cursor: prompt.length + 1 };
   }
   if (last && last.end > prompt.length) {
-    const before = prompt.lastIndexOf("\n", last.start - 1) + 1;
+    const before =
+      Math.max(prompt.lastIndexOf("\n", last.start - 1), prompt.lastIndexOf("\r", last.start - 1)) +
+      1;
     return { prompt: prompt.slice(0, before) + "\n" + prompt.slice(before), cursor: before };
   }
   return { prompt, cursor: prompt.length };

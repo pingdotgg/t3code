@@ -99,9 +99,13 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const CODEX_PERMISSION_PROFILE_REJECTION =
   /managed requirements do not allow `(:?[A-Za-z][\w-]{0,63})`/u;
 
-const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
+const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string | { known: string }> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
+  recording_unreadable: { known: "Could not read the voice recording. Record the clip again." },
+  recordings_too_large: {
+    known: "Voice recordings exceed the 50 MiB audio limit. Send fewer clips at a time.",
+  },
 };
 
 /**
@@ -229,11 +233,13 @@ function curatedCauseMessages(cause: unknown): {
         case "ProviderAdapterProtocolError": {
           const typedReason = (cause as Record<string, unknown>).reason;
           if (
-            category !== undefined &&
             typeof typedReason === "string" &&
             Object.hasOwn(PROVIDER_FAILURE_REASONS, typedReason)
           ) {
-            reason ??= PROVIDER_FAILURE_REASONS[typedReason as ProviderAdapterFailureReason];
+            const message = PROVIDER_FAILURE_REASONS[typedReason as ProviderAdapterFailureReason];
+            if (typeof message !== "string")
+              return { known: message.known, category: categoryMessage() };
+            if (category !== undefined) reason ??= message;
           }
           break;
         }
