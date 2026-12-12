@@ -30,7 +30,7 @@ import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
   pierreTreeStyle,
-  titleClippedPierreTreeRow,
+  useClippedPierreTreeTooltip,
 } from "~/pierre-tree-theme";
 
 import { joinHostPath } from "./filePath";
@@ -185,6 +185,7 @@ export default function FileBrowserPanel({
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
+  const clippedRowTooltip = useClippedPierreTreeTooltip();
   const panelPath = (relativePath: string) =>
     hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
   const gt = useGT();
@@ -769,7 +770,7 @@ export default function FileBrowserPanel({
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}
           style={pierreTreeStyle(resolvedTheme)}
-          onPointerOver={titleClippedPierreTreeRow}
+          {...clippedRowTooltip}
         />
       )}
     </div>

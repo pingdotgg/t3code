@@ -71,7 +71,7 @@ export function ThreadChipHoverCard(props: {
       {shell?.branch ? (
         <div className="flex min-w-0 items-center gap-2">
           <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-          <MiddleTruncate value={shell.branch} className="flex" />
+          <MiddleTruncate value={shell.branch} className="flex" showTitle={false} />
         </div>
       ) : null}
       {provider && modelLabel ? (

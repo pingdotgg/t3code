@@ -36,6 +36,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
@@ -417,19 +418,24 @@ export function SidebarProjectScopeMenu({
                       ) : null
                     }
                     settings={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        title={gt`Project settings for ${{ project: project.displayName }}`}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                          handleProjectSettings(event, project);
-                        }}
+                      <SharedTooltipTrigger
+                        disableHoverablePopup
+                        label={gt`Project settings for ${{ project: project.displayName }}`}
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            tabIndex={-1}
+                            aria-hidden="true"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              handleProjectSettings(event, project);
+                            }}
+                          />
+                        }
                       >
                         <SettingsIcon className="size-3.5" />
-                      </Button>
+                      </SharedTooltipTrigger>
                     }
                   />
                 ) : (

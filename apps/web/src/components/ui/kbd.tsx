@@ -7,6 +7,7 @@ function Kbd({
   variant = "default",
   ...props
 }: React.ComponentProps<"kbd"> & {
+  title?: never;
   /** `outline` draws a physical key, so the hint stays distinct inside surrounding text. */
   variant?: "default" | "outline";
 }) {

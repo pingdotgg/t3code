@@ -18,6 +18,7 @@ import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Kbd } from "../ui/kbd";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -237,15 +238,19 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         setCollapsedQuestionId(open ? null : activeQuestion.id);
       }}
     >
-      <CollapsibleTrigger
-        render={<ComposerBanner.Row render={<button type="button" />} />}
-        title={
+      <SharedTooltipTrigger
+        label={
           isCollapsed
             ? gt`Show the question and its options`
             : gt`Hide the question and its options`
         }
-        data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
-        className="px-4 py-1.5"
+        render={
+          <CollapsibleTrigger
+            render={<ComposerBanner.Row render={<button type="button" />} />}
+            data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
+            className="px-4 py-1.5"
+          />
+        }
       >
         <ComposerBanner.Content>
           <span
@@ -277,27 +282,32 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           ) : null}
           <ComposerBanner.ToggleIcon expanded={!isCollapsed} />
           {prompt.dismissible ? (
-            <ComposerBanner.Dismiss
-              render={<span role="button" tabIndex={0} />}
-              aria-label={gt`Dismiss question without answering`}
-              title={gt`Dismiss question without answering`}
-              disabled={isResponding}
-              data-pending-user-input-dismiss
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onDismiss(prompt.requestId);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                event.stopPropagation();
-                onDismiss(prompt.requestId);
-              }}
+            <SharedTooltipTrigger
+              label={gt`Dismiss question without answering`}
+              render={
+                <ComposerBanner.Dismiss
+                  render={<span role="button" tabIndex={0} />}
+                  aria-label={gt`Dismiss question without answering`}
+                  disabled={isResponding}
+                  data-pending-user-input-dismiss
+                  onFocus={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onDismiss(prompt.requestId);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onDismiss(prompt.requestId);
+                  }}
+                />
+              }
             />
           ) : null}
         </ComposerBanner.Actions>
-      </CollapsibleTrigger>
+      </SharedTooltipTrigger>
       <CollapsiblePanel>
         <ComposerBanner.Scroll>
           <ComposerBanner.Body className="ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5">

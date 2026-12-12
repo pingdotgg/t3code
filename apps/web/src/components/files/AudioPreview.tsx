@@ -7,6 +7,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { Spinner } from "../ui/spinner";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
@@ -125,12 +126,16 @@ function AudioChip(props: AudioPreviewProps) {
         : PlayIcon;
 
   return (
-    <ContextChip
-      kind="file"
-      {...(props.failed ? { state: "invalid" as const } : {})}
-      {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
-      className="relative isolate overflow-hidden"
-      title={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
+    <SharedTooltipTrigger
+      label={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
+      render={
+        <ContextChip
+          kind="file"
+          {...(props.failed ? { state: "invalid" as const } : {})}
+          {...(props.variant === "bubble" ? { shape: "bubble" as const } : {})}
+          className="relative isolate overflow-hidden"
+        />
+      }
     >
       <span
         aria-hidden
@@ -220,6 +225,6 @@ function AudioChip(props: AudioPreviewProps) {
           }}
         />
       ) : null}
-    </ContextChip>
+    </SharedTooltipTrigger>
   );
 }

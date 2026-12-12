@@ -27,6 +27,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
 import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
@@ -175,19 +176,23 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     const unavailableConnection = activeEnvironmentUnavailableState?.connection ?? null;
     const disconnectAction =
       canDisconnectActiveEnvironment && activeEnvironmentUnavailableState ? (
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={disconnectingEnvironment}
-          title={gt`Hide this server's threads. Switch it on again in Environments.`}
-          onClick={() =>
-            void handleDisconnectActiveEnvironmentStable(
-              activeEnvironmentUnavailableState.environmentId,
-            )
+        <SharedTooltipTrigger
+          label={gt`Hide this server's threads. Switch it on again in Environments.`}
+          render={
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={disconnectingEnvironment}
+              onClick={() =>
+                void handleDisconnectActiveEnvironmentStable(
+                  activeEnvironmentUnavailableState.environmentId,
+                )
+              }
+            />
           }
         >
           <T>Disconnect server</T>
-        </Button>
+        </SharedTooltipTrigger>
       ) : undefined;
     const environmentReconnecting =
       unavailableConnection !== null &&

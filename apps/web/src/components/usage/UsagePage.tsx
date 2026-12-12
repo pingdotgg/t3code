@@ -77,6 +77,7 @@ import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -440,9 +441,13 @@ export function UsagePage() {
             }}
           >
             {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+              <SharedTooltipTrigger
+                key={option.days}
+                label={shortcutTitle(option)}
+                render={<Toggle value={String(option.days)} />}
+              >
                 {m(option.label)}
-              </Toggle>
+              </SharedTooltipTrigger>
             ))}
           </ToggleGroup>
         )}
@@ -456,9 +461,13 @@ export function UsagePage() {
           }}
         >
           {METRIC_OPTIONS.map((option) => (
-            <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
+            <SharedTooltipTrigger
+              key={option.value}
+              label={shortcutTitle(option)}
+              render={<Toggle value={option.value} />}
+            >
               {m(option.label)}
-            </Toggle>
+            </SharedTooltipTrigger>
           ))}
         </ToggleGroup>
         <Button
@@ -485,13 +494,15 @@ export function UsagePage() {
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
+                <SharedTooltipTrigger
                   key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
+                  side="left"
+                  disableHoverablePopup
+                  label={shortcutTitle(option)}
+                  render={<SelectItem value={String(option.days)} />}
                 >
                   {m(option.label)}
-                </SelectItem>
+                </SharedTooltipTrigger>
               ))}
             </SelectPopup>
           </Select>
@@ -512,9 +523,15 @@ export function UsagePage() {
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {METRIC_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
+              <SharedTooltipTrigger
+                key={option.value}
+                side="left"
+                disableHoverablePopup
+                label={shortcutTitle(option)}
+                render={<SelectItem value={option.value} />}
+              >
                 {m(option.label)}
-              </SelectItem>
+              </SharedTooltipTrigger>
             ))}
           </SelectPopup>
         </Select>

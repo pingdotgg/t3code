@@ -43,6 +43,7 @@ interface SharedTooltipContent {
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
+  readonly disableHoverablePopup?: boolean;
   readonly holdPositionOnExit?: boolean;
   readonly variant?: TooltipVariant;
   readonly className?: string;
@@ -250,7 +251,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const active = current.current;
         const isOwnActive = active?.anchor === anchor && active.open;
         const isOwnPending = pending.current?.anchor === anchor;
-        if (isOwnActive && popupRef.current) {
+        if (isOwnActive && !active.disableHoverablePopup && popupRef.current) {
           // A sidebar badge can move when the pointer enters its popup and the row loses hover.
           active.positionAnchor?.freeze();
           const floating = popupRef.current;
@@ -317,6 +318,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           active.side === content.side &&
           active.align === content.align &&
           active.sideOffset === content.sideOffset &&
+          active.disableHoverablePopup === content.disableHoverablePopup &&
           active.variant === content.variant &&
           active.className === content.className
         ) {
@@ -376,6 +378,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       {state ? (
         <Tooltip
           open={state.open}
+          disableHoverablePopup={state.disableHoverablePopup}
           onOpenChange={(open) => {
             if (!open) api.hide(state.anchor);
           }}
@@ -389,7 +392,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             sideOffset={state.sideOffset ?? 4}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
-            className={cn("pointer-events-auto", state.className)}
+            className={cn(!state.disableHoverablePopup && "pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
@@ -420,6 +423,7 @@ export interface SharedTooltipTriggerProps {
 export function useSharedTooltip(
   ownContent: SharedTooltipContent,
   enabled = true,
+  shouldShow?: (anchor: HTMLElement) => boolean,
 ): SharedTooltipTriggerProps | null {
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
@@ -449,6 +453,7 @@ export function useSharedTooltip(
     onPointerEnter: (event) => {
       if (event.pointerType === "touch" || !enabled) return;
       const trigger = event.currentTarget;
+      if (shouldShow && !shouldShow(trigger)) return;
       anchorRef.current = trigger;
       // Scrolling the timeline closes it, as it does a TooltipTrigger's.
       api.hover(trigger, content, () =>
@@ -467,13 +472,89 @@ export function useSharedTooltip(
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
-      if (enabled && focused.matches(":focus-visible")) {
+      if (
+        enabled &&
+        focused.matches(":focus-visible") &&
+        (!shouldShow || shouldShow(event.currentTarget))
+      ) {
         anchorRef.current = event.currentTarget;
         api.show(event.currentTarget, content, true);
       }
     },
     onBlur: (event) => api.hide(event.currentTarget),
     onPointerDown: (event) => api.dismiss(event.currentTarget),
+  };
+}
+
+export function useDelegatedSharedTooltip(
+  getAnchor: (event: PointerEvent<HTMLElement>) => HTMLElement | undefined,
+  getLabel: (anchor: HTMLElement) => string | null,
+) {
+  const api = use(SharedTooltipContext);
+  const hovered = useRef<{ anchor: HTMLElement; stopListening?: () => void } | null>(null);
+  // Entering the popup leaves the row but keeps its tooltip open.
+  const tooltipAnchor = useRef<HTMLElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared popup when the delegated DOM subtree unmounts
+  useEffect(
+    () => () => {
+      hovered.current?.stopListening?.();
+      if (tooltipAnchor.current) api?.release(tooltipAnchor.current);
+      tooltipAnchor.current = null;
+      hovered.current = null;
+    },
+    [api],
+  );
+
+  return {
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      if (!api || event.pointerType === "touch") return;
+      const anchor = getAnchor(event);
+      const previous = hovered.current?.anchor;
+      if (anchor === previous) return;
+      if (previous) {
+        hovered.current?.stopListening?.();
+        // Moving between rows never leaves the container that owns the pointer handlers.
+        api.leave(previous, {
+          type: "pointerleave",
+          clientX: event.clientX,
+          clientY: event.clientY,
+          target: previous,
+          relatedTarget: anchor ?? event.target,
+        });
+      }
+      if (!anchor) {
+        hovered.current = null;
+        return;
+      }
+      const label = getLabel(anchor);
+      if (!label) {
+        hovered.current = { anchor };
+        return;
+      }
+      // Scroll events inside the tree's shadow root never reach the React host.
+      const root = anchor.getRootNode();
+      const release = () => {
+        api.release(anchor);
+        if (tooltipAnchor.current === anchor) tooltipAnchor.current = null;
+        hovered.current = null;
+      };
+      root.addEventListener("scroll", release, { capture: true, once: true });
+      hovered.current = {
+        anchor,
+        stopListening: () => root.removeEventListener("scroll", release, true),
+      };
+      api.hover(anchor, { render: () => label, contentKey: label }, () => {
+        tooltipAnchor.current = anchor;
+      });
+    },
+    onPointerLeave(event: PointerEvent<HTMLElement>) {
+      hovered.current?.stopListening?.();
+      if (hovered.current) api?.leave(hovered.current.anchor, event);
+      hovered.current = null;
+    },
+    onPointerDown() {
+      if (hovered.current) api?.dismiss(hovered.current.anchor);
+    },
   };
 }
 
@@ -519,6 +600,7 @@ export function SharedTooltipTrigger({
   side = "top",
   align,
   sideOffset,
+  disableHoverablePopup = false,
   holdPositionOnExit = false,
   variant,
   className,
@@ -530,6 +612,7 @@ export function SharedTooltipTrigger({
   side?: SharedTooltipContent["side"];
   align?: SharedTooltipContent["align"];
   sideOffset?: SharedTooltipContent["sideOffset"];
+  disableHoverablePopup?: boolean;
   holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
@@ -541,6 +624,7 @@ export function SharedTooltipTrigger({
       render: () => label,
       contentKey: label,
       side,
+      disableHoverablePopup,
       holdPositionOnExit,
       ...(align ? { align } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
@@ -551,7 +635,7 @@ export function SharedTooltipTrigger({
   );
   if (tooltip) return withSharedTooltip(render, tooltip, children);
   return (
-    <Tooltip disabled={inactive}>
+    <Tooltip disabled={inactive} disableHoverablePopup={disableHoverablePopup}>
       <TooltipTrigger render={render}>{children}</TooltipTrigger>
       <TooltipPopup
         side={side}
