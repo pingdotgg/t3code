@@ -1,4 +1,5 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
+import { LegendList } from "@legendapp/list/react";
 import type {
   EnvironmentId,
   ProjectId,
@@ -13,7 +14,12 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useMessages } from "gt-react";
-import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
+import {
+  useState,
+  type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -35,6 +41,46 @@ import {
 } from "../ThreadStatusIndicators";
 
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
+
+const MAX_UNVIRTUALIZED_LINKED_PR_ROWS = 8;
+
+function scrollParentOf(node: HTMLElement): HTMLElement | null {
+  for (let element = node.parentElement; element; element = element.parentElement) {
+    const { overflowY } = getComputedStyle(element);
+    if (overflowY === "auto" || overflowY === "scroll") return element;
+  }
+  return null;
+}
+
+/** Mounts only the rows near the surrounding scroller's viewport, since each row reads detail and checks. */
+function VirtualizedLinkRows({
+  links,
+  renderLink,
+}: {
+  links: ReadonlyArray<ThreadPullRequestLink>;
+  renderLink: (link: ThreadPullRequestLink) => ReactNode;
+}) {
+  // Scrolls with the card instead of nesting a scroller, so a long list keeps the card's layout.
+  const [scroller, setScroller] = useState<HTMLElement | "window">();
+  const findScroller = (node: HTMLDivElement | null) => {
+    if (node) setScroller(scrollParentOf(node) ?? "window");
+  };
+  return (
+    <div ref={findScroller} data-thread-details-pr-list>
+      {scroller === undefined ? null : (
+        <LegendList
+          data={links}
+          keyExtractor={threadPullRequestKeyOf}
+          renderItem={({ item }) => renderLink(item)}
+          extraData={renderLink}
+          estimatedItemSize={28}
+          recycleItems={false}
+          {...(scroller === "window" ? { useWindowScroll: true } : { scrollElement: scroller })}
+        />
+      )}
+    </div>
+  );
+}
 
 function ThreadDetailsPrLinkRow({
   environmentId,
@@ -121,24 +167,30 @@ function ThreadDetailsPrRows({
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
   if (rest.length === 0) return currentRow;
 
+  const renderLink = (link: ThreadPullRequestLink) => (
+    <ThreadDetailsPrLinkRow
+      key={threadPullRequestKeyOf(link)}
+      environmentId={row.environmentId}
+      projectId={projectId}
+      link={link}
+      onOpen={(event) => onOpenLink(event, link.url)}
+      onActed={row.onActed}
+      onStopWatching={stopWatching(link)}
+      composerTarget={row.composerTarget}
+    />
+  );
+
   return (
     <>
       {currentRow}
       {expanded ? (
-        <div data-thread-details-pr-list className="flex flex-col">
-          {rest.map((link) => (
-            <ThreadDetailsPrLinkRow
-              key={threadPullRequestKeyOf(link)}
-              environmentId={row.environmentId}
-              projectId={projectId}
-              link={link}
-              onOpen={(event) => onOpenLink(event, link.url)}
-              onActed={row.onActed}
-              onStopWatching={stopWatching(link)}
-              composerTarget={row.composerTarget}
-            />
-          ))}
-        </div>
+        rest.length > MAX_UNVIRTUALIZED_LINKED_PR_ROWS ? (
+          <VirtualizedLinkRows links={rest} renderLink={renderLink} />
+        ) : (
+          <div data-thread-details-pr-list className="flex flex-col">
+            {rest.map(renderLink)}
+          </div>
+        )
       ) : null}
       <ThreadDetailsMoreButton
         expanded={expanded}
