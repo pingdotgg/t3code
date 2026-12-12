@@ -145,4 +145,64 @@ describe("IssueTrackerConnections", () => {
       expect(secrets.size).toBe(1);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("does not report a tracker that could not be reached once as a rejected key", () => {
+    const secrets = new Map([["issue-tracker-bGluZWFy-token", "work"]]);
+    let failures = 1;
+    const tracker = {
+      kind: LINEAR,
+      standalone: {
+        tracker: LINEAR,
+        host: "linear.app",
+        credential: { label: "API key", helpUrl: null },
+      },
+      // The first connection after idle times out; the next one answers.
+      probeCredential: () =>
+        failures-- > 0
+          ? Effect.fail(
+              new IssueTrackerError({
+                tracker: LINEAR,
+                operation: "viewer",
+                reason: "failed",
+                detail: "Linear could not be reached.",
+              }),
+            )
+          : Effect.succeed({ account: "user-work", scopes: [] }),
+    } as unknown as StandaloneIssueTrackerApi;
+    const layer = IssueTrackerConnections.layer.pipe(
+      Layer.provideMerge(IssueTrackerBindings.layer),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers([tracker]),
+          ),
+          Layer.mock(ServerSecretStore.ServerSecretStore)({
+            get: (name) =>
+              Effect.succeed(
+                Option.map(Option.fromNullishOr(secrets.get(name)), (value) =>
+                  new TextEncoder().encode(value),
+                ),
+              ),
+          }),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      expect((yield* connections.list).trackers).toMatchObject([
+        { tracker: LINEAR, connected: true, account: "user-work" },
+      ]);
+      // Still unreachable after the retry: the key could not be checked, which is not a refusal.
+      failures = 2;
+      expect((yield* connections.list).trackers).toMatchObject([
+        { tracker: LINEAR, connected: true, account: null, unverified: true },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
 });
