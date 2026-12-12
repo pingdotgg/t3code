@@ -274,19 +274,19 @@ describe("rankPlacementProfile", () => {
   it("moves a thread before its weekly limit runs out at the measured weekly pace", () => {
     const decision = rank({
       entries: [{ selection: david, enabled: true }],
-      accounts: [account("claude-david.json", david.model, windows(20, 98))],
+      accounts: [account("claude-david.json", david.model, windows(20, 96))],
       load: () => ({ running: 2, burnPerThreadPerHour: 10, weeklyBurnPerThreadPerHour: 3 }),
     });
-    // Two threads at 3% per hour leave 2% for 20 minutes; at 5% per hour, 12.
+    // Two threads at 3%/h need 3.6% reserve (4% left stays); at 10%/h they need 5% (4% triggers).
     expect(decision.ranked[0]?.state).not.toBe("over_threshold");
     const faster = rank({
       entries: [{ selection: david, enabled: true }],
-      accounts: [account("claude-david.json", david.model, windows(20, 98))],
-      load: () => ({ running: 2, burnPerThreadPerHour: 10, weeklyBurnPerThreadPerHour: 5 }),
+      accounts: [account("claude-david.json", david.model, windows(20, 96))],
+      load: () => ({ running: 2, burnPerThreadPerHour: 10, weeklyBurnPerThreadPerHour: 10 }),
     });
     expect(faster.ranked[0]).toMatchObject({
       state: "over_threshold",
-      reason: expect.stringContaining("weekly limit is at 98%"),
+      reason: expect.stringContaining("weekly limit is at 96%"),
     });
   });
 
