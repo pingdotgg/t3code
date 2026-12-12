@@ -4404,10 +4404,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     taskId: NodeId,
   }),
   /**
-   * Completes a delegated task that ran in a linked environment, with what its
-   * thread there ended as. The parent wakes exactly as for a child here. A
-   * task that already has a result keeps it; `stoppedThere` is still recorded,
-   * and without it (a Stop or cancel here) the task owes a stop there instead.
+   * Completes a delegated task that ran in a linked environment. The parent wakes as for a local
+   * task. A task that already has a result keeps that first result. On such a task `stoppedThere`
+   * is still recorded, and a Stop or cancel without it adds a pending stop for the whole peer
+   * thread. A run-only cancel adds one only as `stopScope` describes.
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.complete"),
@@ -4431,7 +4431,11 @@ const OrchestrationV2InternalCommand = Schema.Union([
      * knows, so the result this report records wakes no one, as for a cancelled task here.
      */
     disposeDelivery: Schema.optional(Schema.Literal(true)),
-    /** Recorded as `remoteChild.stopScope` on a task this report completes with a stop owed. */
+    /**
+     * Recorded as `remoteChild.stopScope` on a task this report completes with a pending stop.
+     * Also recorded, with a new pending stop, on an already failed task when the follower could
+     * not confirm that the peer run ended and no other stop is pending.
+     */
     stopScope: Schema.optional(Schema.Literal("run")),
   }),
   /**

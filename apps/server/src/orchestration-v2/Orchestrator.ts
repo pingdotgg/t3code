@@ -11871,8 +11871,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // the dispatcher refuses. A stop there after the result is still recorded, but
     // a run that ended by itself does not settle a stop the task here still owes.
     if (task.result !== null) {
-      // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
+        // A run-only cancel that arrives after the first result adds no stop. The peer thread may
+        // now run another task, and a stop that is already pending stays as it is. The exception is
+        // a failed local task with no pending stop whose follower could not confirm that the peer
+        // run ended. It gets a pending stop for the peer run alone, which its follower sends.
+        if (
+          command.stopScope === "run" &&
+          (task.status !== "failed" || task.remoteChild?.stoppedThere !== undefined)
+        )
+          return;
+        // Any other Stop or cancel after the result adds a pending stop for the whole peer thread.
         return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
       }
       const owesStop =
@@ -12100,8 +12109,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     remoteChild: OrchestrationV2RemoteTaskChild,
   ) {
     const now = yield* DateTime.now;
-    // A stop owed after the result is for whatever the thread there runs now, not one run.
+    // A pending stop added after the result covers whatever the peer thread runs now. Only a
+    // run-only cancel limits it to the task's peer run.
     const { stopScope: _stopScope, ...wholeThread } = remoteChild;
+    const runAlone =
+      command.type === "delegated_task.remote.complete" && command.stopScope !== undefined
+        ? { stopScope: command.stopScope }
+        : {};
     yield* emit(
       events,
       command,
@@ -12116,6 +12130,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         remoteChild: {
           ...wholeThread,
+          ...runAlone,
           stoppedThere: false,
           stopCount: (remoteChild.stopCount ?? 0) + 1,
         },
