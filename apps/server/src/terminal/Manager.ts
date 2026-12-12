@@ -83,7 +83,10 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
-import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import {
+  inspectCodexShadowHome,
+  resolveCodexHomeLayout,
+} from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2063,6 +2066,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 )(function* (input: {
   readonly deriveProviderInstanceConfigMap: typeof deriveProviderInstanceConfigMap;
   readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+  readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly rawProviderInstanceId: string;
   readonly env: Record<string, string> | undefined;
@@ -2082,8 +2086,22 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isSome(config)) {
       vendorCli = config.value.setupMode !== "managed";
-      const layout = yield* resolveCodexHomeLayout(config.value).pipe(
+      const environmentHome =
+        vendorCli && config.value.shadowHomePath.trim() && !config.value.homePath.trim()
+          ? (yield* mergeProviderInstanceEnvironment(
+              instance.environment,
+              yield* HostProcess.Environment,
+            )).CODEX_HOME
+          : undefined;
+      const layout = yield* resolveCodexHomeLayout(
+        environmentHome?.trim() ? { ...config.value, homePath: environmentHome } : config.value,
+      ).pipe(
+        Effect.tap(inspectCodexShadowHome),
         Effect.provideService(Path.Path, input.path),
+        Effect.provideService(FileSystem.FileSystem, input.fileSystem),
+        Effect.mapError(
+          (cause) => new TerminalProviderEnvironmentError({ providerInstanceId, cause }),
+        ),
       );
       if (layout.effectiveHomePath)
         resolved = { ...resolved, CODEX_HOME: layout.effectiveHomePath };
@@ -2132,12 +2150,14 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
   const resolveProviderInstanceEnvironment = Effect.fn(
     "terminal.resolveProviderInstanceEnvironment",
   )((rawProviderInstanceId: string, env: Record<string, string> | undefined) =>
     resolveProviderInstanceTerminalEnvironment({
       deriveProviderInstanceConfigMap: deriveConfigMap,
       serverSettings,
+      fileSystem,
       path,
       rawProviderInstanceId,
       env,
