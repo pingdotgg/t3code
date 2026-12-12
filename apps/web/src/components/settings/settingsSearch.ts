@@ -669,6 +669,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
   },
   {
+    id: "composer-mic-action",
+    title: msg("Composer mic"),
+    to: "/settings/voice",
+    searchTerms: [msg("Microphone"), msg("Dictate text"), msg("Record audio")],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/voice",
@@ -694,7 +700,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "dictation-shortcut-mode",
-    title: msg("Dictation shortcut"),
+    title: msg("Voice shortcut"),
     to: "/settings/voice",
     searchTerms: [msg("speech voice keyboard hotkey hold toggle auto")],
   },

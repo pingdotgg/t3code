@@ -17378,7 +17378,7 @@
   "e576e5296c0e150a": "Editor: iniciar em segundo plano",
   "306462f7543ee037": "Editor: enviar e iniciar nova thread",
   "bc2de252931791fe": "Editor: enviar e ir para a próxima thread",
-  "b5bff551bd7a6858": "Editor: iniciar ou terminar ditado",
+  "86e15cdeb0b7c786": "Editor: iniciar ou encerrar a entrada de voz",
   "2f33fd4ba878579a": "Fila: enviar primeira mensagem da fila",
   "f86dc7ceaa1160a9": "Fila: editar última mensagem da fila",
   "7becdc6f3255bcdb": "Barra lateral: alternar",
@@ -20876,8 +20876,8 @@
   ],
   "d72471303c3d1414": "Reconhecimento",
   "c24ee4d1a8a1787a": "A entrada de voz usa o primeiro microfone conectado desta lista.",
-  "6b881c141776e1a9": "Atalho de ditado",
-  "e8cf331376ab432d": "Modo do atalho de ditado",
+  "60da774fd634e7ca": "Atalho de voz",
+  "98b31100eb544877": "Modo do atalho de voz",
   "f48607f0cd00eb41": "Transcrição",
   "4bd49aa9ad3673e4": "Transcrever com",
   "d8f0cf01b570f653": [
@@ -23434,5 +23434,18 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "8d1c6891e1419f3b": "Microfone do editor",
+  "14392977eaabf32d": "Ditar texto",
+  "fb3692e31c480e22": "Gravar áudio",
+  "81a8a5c96f72c08e": "Concluir gravação",
+  "b4c15e949ebb04e8": "Transcrever",
+  "805537ddccc46a90": [["modifier"], " + clique para gravar áudio"],
+  "9e05e67f7fb76c37": [["modifier"], " + clique para ditar texto"],
+  "05bb0694bd6e4fe6": "Transcreva ou remova a gravação antes de guardar esta mensagem.",
+  "aa97aa1a6b42ca34": [
+    "Gravar áudio adiciona um clipe ao rascunho. Use ",
+    ["modifier"],
+    " + clique para executar a outra ação."
+  ]
 }

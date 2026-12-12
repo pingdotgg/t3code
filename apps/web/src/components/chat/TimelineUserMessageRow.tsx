@@ -595,9 +595,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const userAudio = userFiles.filter(
     (file) => file.downloadable !== false && filePreviewKind(file) === "audio",
   );
-  const otherUserFiles = userFiles.filter(
-    (file) => !isVideoAttachment(file) && !userAudio.includes(file),
-  );
   const unknownAttachments = (row.message.attachments ?? []).filter(
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
@@ -654,6 +651,17 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     attachmentReferences.map((reference) => reference.attachmentId),
   );
   const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
+  // The inline chip also represents a pending audio upload until it can play.
+  const otherUserFiles = userFiles.filter(
+    (file) =>
+      !isVideoAttachment(file) &&
+      !userAudio.includes(file) &&
+      !(
+        file.downloadable === false &&
+        chippedAttachmentIds.has(file.id) &&
+        filePreviewKind(file) === "audio"
+      ),
+  );
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
@@ -816,10 +824,32 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     }
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
+  const standaloneAudio = audioOnly
+    ? userAudio
+    : userAudio.filter((file) => !chippedAttachmentIds.has(file.id));
+  const renderAudio = (file: ChatFileAttachment, copyMarkdown?: string) => (
+    <InlineAudioPreview
+      key={file.id}
+      name={file.name}
+      variant={audioOnly ? "bubble" : "chip"}
+      environmentId={ctx.activeThreadEnvironmentId}
+      resource={{
+        _tag: "attachment",
+        attachmentId: file.id,
+        fileName: file.name,
+        mimeType: file.mimeType,
+        disposition: "inline",
+      }}
+      {...(copyMarkdown ? { copyMarkdown } : {})}
+      onOpen={() => onFileOpen(file)}
+    />
+  );
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
-    if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
-      return null;
+    if (record?.kind === "file") {
+      const audio = userAudio.find((file) => file.id === record.attachmentId);
+      if (audio) return renderAudio(audio, formatComposerContextReference(record));
+    }
     const annotationImage =
       record?.kind === "preview-annotation"
         ? (annotationImages.get(record.contextId) ?? null)
@@ -1126,24 +1156,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             )}
           >
             {!mediaAboveText && mediaBlock}
-            {userAudio.length > 0 ? (
+            {standaloneAudio.length > 0 ? (
               <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
-                {userAudio.map((file) => (
-                  <InlineAudioPreview
-                    key={file.id}
-                    name={file.name}
-                    variant={audioOnly ? "bubble" : "chip"}
-                    environmentId={ctx.activeThreadEnvironmentId}
-                    resource={{
-                      _tag: "attachment",
-                      attachmentId: file.id,
-                      fileName: file.name,
-                      mimeType: file.mimeType,
-                      disposition: "inline",
-                    }}
-                    onOpen={() => ctx.onFileOpen(file)}
-                  />
-                ))}
+                {standaloneAudio.map((file) => renderAudio(file))}
               </div>
             ) : null}
             {fileCardsOnly ? (

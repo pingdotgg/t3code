@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { ComposerFileAttachment } from "~/composerDraftStore";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {
@@ -8,6 +9,11 @@ export interface ComposerContextActions {
   expandImage: (imageId: string) => void;
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;
+  recording?: {
+    disabled: boolean;
+    transcribe: (clip: ComposerFileAttachment) => void;
+    remove: (id: string) => void;
+  };
   retryFileUpload?: (fileId: string) => void;
   openMention: (path: string) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;

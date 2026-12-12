@@ -64,7 +64,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } fr
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import {
   listAudioInputs,
   updateMicrophoneOrder,
@@ -1386,6 +1386,7 @@ export function VoiceSettingsPanel() {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
+  const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
@@ -1527,6 +1528,31 @@ export function VoiceSettingsPanel() {
       }}
     >
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
+        <SettingsRow
+          {...setting("composer-mic-action")}
+          title={gt`Composer mic`}
+          description={gt`Record audio adds a clip to your draft. ${{ modifier }}-click to use the other action.`}
+          control={
+            <Select
+              value={settings.composerMicAction}
+              onValueChange={(value) => {
+                if (value === "dictate" || value === "record") {
+                  void updateClientSettings({ composerMicAction: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Composer mic`}>
+                <SelectValue>
+                  {settings.composerMicAction === "record" ? gt`Record audio` : gt`Dictate text`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="dictate">{gt`Dictate text`}</SelectItem>
+                <SelectItem value="record">{gt`Record audio`}</SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
         <SettingsRow
           {...setting("voice-transcription-destination")}
           devicePreference
@@ -1829,7 +1855,7 @@ export function VoiceSettingsPanel() {
             />
             <SettingsRow
               {...setting("dictation-shortcut-mode")}
-              title={gt`Dictation shortcut`}
+              title={gt`Voice shortcut`}
               description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
               control={
                 <Select
@@ -1839,7 +1865,7 @@ export function VoiceSettingsPanel() {
                       void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt`Dictation shortcut mode`}>
+                  <SelectTrigger size="sm" aria-label={gt`Voice shortcut mode`}>
                     <SelectValue>
                       {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
                     </SelectValue>

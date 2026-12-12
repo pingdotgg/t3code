@@ -4,13 +4,18 @@ import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-reposito
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
+  attachmentContextRecord,
   environmentContextRecord,
   environmentContextReference,
+  fileContextReference,
   reviewCommentContextRecord,
   terminalContextRecord,
   threadContextReference,
 } from "../lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  projectComposerContextForProvider,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
@@ -28,7 +33,10 @@ import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
-import { ensureInlineContextReferences } from "../lib/composerContextReferences";
+import {
+  ensureInlineContextReferences,
+  formatInlineContextReference,
+} from "../lib/composerContextReferences";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -1055,6 +1063,37 @@ describe("snapshotComposerSend", () => {
     threadContexts: [],
     environmentContexts: [],
     replyTo: null,
+  });
+
+  it("keeps the recording reference between the words for the provider and omits it for voice alone", () => {
+    const clip = {
+      type: "file",
+      id: "clip",
+      name: "recording.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 48,
+      nativeAudio: true,
+      file: new File(["data"], "recording.wav"),
+    } as const;
+    const marker = formatInlineContextReference(fileContextReference(clip));
+    const prompt = `before ${marker} after`;
+    const snapshot = snapshotComposerSend({ ...contents(prompt), files: [clip] });
+    expect(snapshot.draftText).toBe(prompt);
+    const projected = projectComposerContextForProvider({
+      text: snapshot.messageText,
+      records: [attachmentContextRecord({ attachment: clip, attachmentId: "uploaded-clip" })],
+    });
+    expect(projected).toContain("before [File: recording.wav; ref=file_clip] after");
+    expect(projected).toContain("attachmentId: uploaded-clip");
+    expect(snapshot.attachments).toEqual([clip]);
+    const intro = { ...clip, id: "intro" };
+    const introMarker = formatInlineContextReference(fileContextReference(intro));
+    const reordered = snapshotComposerSend({
+      ...contents(`${introMarker} then ${marker}`),
+      files: [clip, intro],
+    });
+    expect(reordered.attachments).toEqual([intro, clip]);
+    expect(snapshotComposerSend({ ...contents(marker), files: [clip] }).messageText).toBe("");
   });
 
   it("keeps the first line's indentation of a multi-line message", () => {

@@ -1,4 +1,6 @@
+import { speechWav } from "@t3tools/shared/speech";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import {
   makeProviderTextDeltaCoalescer,
   type ProviderTextDeltaUpdate,
@@ -6,6 +8,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
   CommandId,
   CheckpointId,
   CodexSettings,
@@ -783,7 +786,9 @@ function codexReplayPreamble(input: {
         params: {
           threadId: input.nativeThreadId,
           input: [
-            { type: "text", text: input.sentPrompt ?? input.prompt },
+            ...(input.sentPrompt === ""
+              ? []
+              : [{ type: "text" as const, text: input.sentPrompt ?? input.prompt }]),
             ...(input.attachments ?? []),
           ],
           cwd: "/workspace",
@@ -1616,6 +1621,55 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
     });
+
+  it.effect(
+    "sends a voice-only prompt as native audio without the placeholder or a file reference",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "native-audio";
+        const sentInput: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: codexReplayPreamble({
+              nativeThreadId: "audio-thread",
+              nativeTurnId: "audio-turn",
+              prompt: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+              sentPrompt: "",
+              attachments: sentInput,
+            }),
+          }),
+        );
+        const input = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(scenario),
+          text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        });
+        const attachment = {
+          type: "file",
+          nativeAudio: true,
+          id: ChatAttachmentId.make("clip"),
+          name: "voice.wav",
+          mimeType: "audio/wav",
+          sizeBytes: 1024,
+        } as const;
+        // The harness creates a fresh attachments directory for every replay.
+        const path = resolveAttachmentPath({
+          attachmentsDir: harness.serverConfig.attachmentsDir,
+          attachment,
+        });
+        assert.isNotNull(path);
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFile(path!, new Uint8Array(speechWav(new Float32Array(490))));
+        sentInput.push({ type: "localAudio", path: path! });
+        yield* harness.runtime.startTurn({
+          ...input,
+          message: { ...input.message, attachments: [attachment] },
+        });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>

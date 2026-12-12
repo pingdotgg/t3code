@@ -326,6 +326,7 @@ function clearStaleFileUploadMetadata(
 }
 
 export const PersistedComposerFileAttachment = Schema.Struct({
+  nativeAudio: Schema.optionalKey(Schema.Literal(true)),
   id: Schema.String,
   name: Schema.String,
   mimeType: Schema.String,
@@ -338,6 +339,7 @@ export type PersistedComposerFileAttachment = typeof PersistedComposerFileAttach
 
 /** File handles cannot serialize; metadata-only markers hydrate as needs-reattach rows. */
 export const PersistedComposerDraftFileAttachment = Schema.Struct({
+  nativeAudio: Schema.optionalKey(Schema.Literal(true)),
   id: Schema.String,
   name: Schema.String,
   mimeType: Schema.String,
@@ -2509,10 +2511,20 @@ export function partializeComposerDraftStoreState(
     }
     const hasModelData =
       Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
+    // A local recording can't be reattached from disk after reload.
+    let prompt = draft.prompt;
+    const files: ComposerFileAttachment[] = [];
+    for (const file of draft.files) {
+      if (file.nativeAudio && !(file.uploadedAttachmentId && file.uploadEnvironmentId)) {
+        prompt = removeInlineContextReference(prompt, fileContextReference(file).contextId).prompt;
+      } else {
+        files.push(file);
+      }
+    }
     if (
-      draft.prompt.length === 0 &&
+      prompt.length === 0 &&
       draft.persistedAttachments.length === 0 &&
-      draft.files.length === 0 &&
+      files.length === 0 &&
       draft.terminalContexts.length === 0 &&
       draft.previewAnnotations.length === 0 &&
       draft.reviewComments.length === 0 &&
@@ -2526,16 +2538,17 @@ export function partializeComposerDraftStoreState(
       continue;
     }
     const persistedDraft: DeepMutable<PersistedComposerThreadDraftState> = {
-      prompt: draft.prompt,
+      prompt,
       attachments: draft.persistedAttachments,
-      ...(draft.files.length > 0
+      ...(files.length > 0
         ? {
-            files: draft.files.map((file) => ({
+            files: files.map((file) => ({
               id: file.id,
               name: file.name,
               mimeType: file.mimeType,
               sizeBytes: file.sizeBytes,
               ...(file.source ? { source: file.source } : {}),
+              ...(file.nativeAudio ? { nativeAudio: file.nativeAudio } : {}),
               ...(file.uploadedAttachmentId && file.uploadEnvironmentId
                 ? {
                     attachmentId: file.uploadedAttachmentId,
@@ -2836,6 +2849,7 @@ function toHydratedThreadDraft(
       sizeBytes: file.sizeBytes,
       file: null,
       ...(file.source ? { source: file.source } : {}),
+      ...(file.nativeAudio ? { nativeAudio: file.nativeAudio } : {}),
       ...(file.attachmentId !== undefined && file.environmentId !== undefined
         ? { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: file.environmentId }
         : {}),

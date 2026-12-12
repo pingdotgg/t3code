@@ -1,14 +1,17 @@
+import { ContextMenu } from "@base-ui/react/context-menu";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { ClientSettings } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { AudioLinesIcon, CheckIcon, MicIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
+import { composerFloatingLayerProps } from "./composerEventScope";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
   SILENT_LEVEL_HISTORY,
@@ -16,6 +19,7 @@ import {
   useVoiceInputSessionActivity,
 } from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
+import { MenuItem, MenuPopup } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -76,8 +80,15 @@ export function StopGlyph() {
   );
 }
 
+type AudioInput = {
+  action: ClientSettings["composerMicAction"];
+  recording: boolean;
+  onRecord(): void;
+};
+
 type SpeechControlsProps = {
   state: VoiceInputState;
+  audioInput?: AudioInput | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -95,6 +106,79 @@ type SpeechControlsProps = {
   onPrewarm?: (() => void) | undefined;
 };
 
+function ComposerMicButton({
+  audioInput,
+  onStart,
+  shortcutLabel,
+}: Pick<SpeechControlsProps, "onStart" | "shortcutLabel"> & { audioInput: AudioInput }) {
+  const gt = useGT();
+  const mac = isMacPlatform(navigator.platform);
+  const modifier = mac ? "⌘" : "Ctrl";
+  const recordByDefault = audioInput.action === "record";
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const shortcut = shortcutLabel ? ` (${shortcutLabel})` : "";
+
+  return (
+    <ContextMenu.Root open={open} onOpenChange={setOpen}>
+      <SharedTooltipTrigger
+        disabled={open}
+        render={
+          <ContextMenu.Trigger
+            render={
+              <Button
+                ref={anchor}
+                className="shrink-0"
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={recordByDefault ? gt`Record audio` : gt`Start voice input`}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onPointerDown={keepFocus}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setOpen(true);
+                  }
+                }}
+                onClick={(event) => {
+                  if (open) return;
+                  const alternate = mac ? event.metaKey : event.ctrlKey;
+                  if (recordByDefault !== alternate) audioInput.onRecord();
+                  else onStart();
+                }}
+              />
+            }
+          />
+        }
+        label={
+          <>
+            <div>{(recordByDefault ? gt`Record audio` : gt`Start voice input`) + shortcut}</div>
+            <div>
+              {recordByDefault
+                ? gt`${{ modifier }}-click to dictate text`
+                : gt`${{ modifier }}-click to record audio`}
+            </div>
+          </>
+        }
+      >
+        {recordByDefault ? <AudioLinesIcon /> : <MicIcon />}
+      </SharedTooltipTrigger>
+      <MenuPopup anchor={anchor} side="top" align="end" {...composerFloatingLayerProps}>
+        <MenuItem onClick={onStart}>
+          <MicIcon />
+          {gt`Dictate text`}
+        </MenuItem>
+        <MenuItem onClick={audioInput.onRecord}>
+          <AudioLinesIcon />
+          {gt`Record audio`}
+        </MenuItem>
+      </MenuPopup>
+    </ContextMenu.Root>
+  );
+}
+
 /**
  * The one dictation control: a mic that becomes Stop while it records and a spinner while
  * dictation starts or the transcript is on its way. It never moves or grows.
@@ -109,18 +193,35 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries = phase === "error" && props.state.errorCode === "transcription-failed";
+  const retries =
+    phase === "error" &&
+    props.state.errorCode === "transcription-failed" &&
+    props.state.errorAction === "retry";
+  if (idle && !retries && !props.disabled && props.audioInput) {
+    return (
+      <ComposerMicButton
+        audioInput={props.audioInput}
+        onStart={props.onStart}
+        shortcutLabel={props.shortcutLabel}
+      />
+    );
+  }
+  const recordingAudio = recording && props.audioInput?.recording;
   const label = idle
     ? retries
       ? gt`Retry transcription`
       : gt`Start voice input`
     : recording
-      ? gt`Stop voice input`
-      : (resolveSpeechPresentation(
-          download ? { ...props.state, phase: "preparing" } : props.state,
-          download,
-          m,
-        ).status ?? "");
+      ? recordingAudio
+        ? gt`Finish recording`
+        : gt`Stop voice input`
+      : props.audioInput?.recording && phase === "transcribing"
+        ? gt`Saving…`
+        : (resolveSpeechPresentation(
+            download ? { ...props.state, phase: "preparing" } : props.state,
+            download,
+            m,
+          ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
   const onClick = () => {
     if (recording) props.onStop();
@@ -155,7 +256,15 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        <MicIcon />
+      ) : recordingAudio ? (
+        <CheckIcon />
+      ) : recording ? (
+        <StopGlyph />
+      ) : (
+        <Spinner aria-hidden size="sm" />
+      )}
     </SharedTooltipTrigger>
   );
 }

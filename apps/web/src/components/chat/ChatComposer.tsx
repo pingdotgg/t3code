@@ -194,7 +194,9 @@ import {
   type TerminalContextSelection,
 } from "../../lib/terminalContext";
 import {
+  collectComposerContextReferences,
   formatComposerContextReference,
+  isInsideMarkdownCode,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -224,6 +226,7 @@ import {
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
+  fileContextReference,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
   reviewCommentContextId,
@@ -1065,7 +1068,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             pendingApprovals.some((approval) => !heldRequestIds.has(approval.requestId))
           ? attachmentUploadBlockReason(
               {
-                imageIds: [...composerImages, ...composerFiles].map((attachment) => attachment.id),
+                imageIds: [
+                  ...composerImages,
+                  ...composerFiles.filter((file) => !file.nativeAudio),
+                ].map((attachment) => attachment.id),
                 uploadsByImageId,
                 environmentId,
               },
@@ -1123,7 +1129,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     for (const attachment of attachmentsToReleaseOnUploadCapabilityLoss(invalidFiles)) {
       releaseAttachmentUpload(attachment.id);
     }
-    const uploadableFiles = composerFiles.filter(fitsLimit);
+    // A mic clip stays on this device until Send starts its upload.
+    const uploadableFiles = composerFiles.filter((file) => !file.nativeAudio && fitsLimit(file));
     const uploadableAttachments = [...composerImages, ...uploadableFiles];
     for (const attachment of uploadableAttachments) {
       if (attachment.type === "file" && composerFileNeedsReattach(attachment)) {
@@ -2281,7 +2288,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         expectedText: snapshot.value,
         focusEditorAfterReplace: false,
       });
-      if (!applied) return;
+      if (!applied) return false;
       const cursor = collapseExpandedComposerCursor(text, selection.start, isLiteralPendingAnswer);
       setComposerCursor(cursor);
       if (!hiddenThreadRef.current) {
@@ -2292,6 +2299,69 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  const canRecordAudio =
+    speechInput.audioRecordingAvailable &&
+    supportsAttachmentUploads &&
+    questionAttachmentTarget === null;
+  const startRecording = () => {
+    const original = promptRef.current;
+    const cursor = readLiveComposerSelection().end;
+    return speechInput.startAudioRecording((file) => {
+      const target = resolveLiveComposerDraftTarget(composerDraftTarget);
+      if (target === null) return false;
+      const clip: ComposerFileAttachment = {
+        type: "file",
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+        nativeAudio: true,
+      };
+      const { addedIds } = addComposerDraftFiles(target, [clip], { allowDuplicates: true });
+      if (addedIds.length === 0) {
+        toastManager.add({
+          type: "error",
+          title: gt`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+        });
+        return false;
+      }
+      const prompt = promptRef.current;
+      const at = prompt === original ? cursor : readLiveComposerSelection().end;
+      // Inside a code block the reference would become literal text.
+      const position = isInsideMarkdownCode(prompt, at) ? prompt.length : at;
+      if (
+        !insertAttachmentReferences([fileContextReference(clip)], {
+          start: position,
+          end: position,
+        })
+      ) {
+        removeComposerDraftFile(target, clip.id);
+        return false;
+      }
+      // Send can finish a recording and read getSendContext before the next React commit.
+      if (attachmentTargetKeyRef.current === attachmentTargetKey) {
+        composerFilesRef.current = getComposerDraft(target)?.files ?? [];
+      }
+      return true;
+    });
+  };
+  const transcribeClip = async (clip: ComposerFileAttachment) => {
+    const contextId = fileContextReference(clip).contextId;
+    const range = collectComposerContextReferences(promptRef.current).find(
+      (reference) => reference.contextId === contextId,
+    );
+    if (clip.file && range && (await speechInput.transcribeAudioRecording(clip.file, range))) {
+      removeComposerFileFromDraft(clip.id);
+    }
+  };
+  const startDictation = () => {
+    if (!speechInput.available && canRecordAudio) {
+      void navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
+      return;
+    }
+    void speechInput.start();
+  };
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -2355,13 +2425,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-    (speechInput.preparing ? gt`Preparing voice input` : null);
+    (speechInput.isTranscribingAudioRecording
+      ? gt`Transcribing…`
+      : speechInput.preparing
+        ? gt`Preparing voice input`
+        : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
-    speech: speechInput,
+    speech:
+      canRecordAudio && settings.composerMicAction === "record"
+        ? { ...speechInput, available: true, start: startRecording }
+        : speechInput,
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
@@ -2409,24 +2486,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
   const speechControls =
     // Another draft's recording dims this mic in place, so the footer keeps its width.
-    speechInput.available || speechDownload || speechInput.busyElsewhere ? (
+    speechInput.available ||
+    canRecordAudio ||
+    speechInput.isAudioRecording ||
+    speechDownload ||
+    speechInput.busyElsewhere ? (
       <>
         <ComposerSpeechNotice
           state={speechInput.state}
           download={speechDownload}
           disabled={dictationDisabled}
-          onStart={() => void speechInput.start()}
+          onStart={startDictation}
           onCancel={() => speechInput.cancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
         <ComposerSpeechControls
           floatingStatus
+          audioInput={
+            canRecordAudio || speechInput.isAudioRecording
+              ? {
+                  action: settings.composerMicAction,
+                  onRecord: startRecording,
+                  recording: speechInput.isAudioRecording,
+                }
+              : undefined
+          }
           download={speechDownload}
           state={speechInput.state}
           shortcutLabel={dictationShortcutLabel}
           disabled={dictationDisabled || speechInput.busyElsewhere}
-          onStart={() => void speechInput.start()}
+          onStart={startDictation}
           onPrewarm={speechInput.prewarm}
           onStop={() => void speechInput.stop()}
           onCancel={() => speechInput.cancel()}
@@ -2698,6 +2788,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
+    if (speechInput.isTranscribingAudioRecording) {
+      event?.preventDefault();
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2814,7 +2908,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     // An empty draft has nothing to send; Enter does what the Resume thread button does.
-    if (showResumeAction && !activePendingProgress && promptRef.current.trim().length === 0) {
+    if (
+      showResumeAction &&
+      !activePendingProgress &&
+      promptRef.current.trim().length === 0 &&
+      !composerDraftHasUserContent(getComposerDraft(composerDraftTarget))
+    ) {
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
@@ -4761,7 +4860,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {/* The draft keeps its place and height under the level row; only its text hides.
                     Opacity, not visibility: a hidden editor hands a thread switch's focus to Attach. */}
                 <div className={cn(dictationCoversDraft && "opacity-0")}>
-                  <ComposerContextActionsContext value={composerContextActions}>
+                  <ComposerContextActionsContext
+                    value={{
+                      ...composerContextActions,
+                      recording: {
+                        disabled:
+                          dictationDisabled || voiceInputActive || speechInput.busyElsewhere,
+                        transcribe: transcribeClip,
+                        remove: removeComposerFileFromDraft,
+                      },
+                    }}
+                  >
                     <ComposerPromptEditor
                       draftKey={composerDraftTargetKey}
                       answeringQuestion={activePendingProgress !== null}
@@ -4938,8 +5047,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     sendDisabledReason={primaryActionSendDisabledReason}
                     isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
-                    hasSendableContent={hasMessageToSend || voiceInputActive}
-                    canResume={showResumeAction}
+                    hasSendableContent={
+                      hasMessageToSend ||
+                      (voiceInputActive && (!speechInput.isAudioRecording || !canInterrupt))
+                    }
+                    canResume={showResumeAction && !speechInput.isAudioRecording}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}

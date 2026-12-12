@@ -15,6 +15,7 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 
+import { speechWav } from "@t3tools/shared/speech";
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
@@ -339,6 +340,21 @@ it.each([["nothing is configured", {}]])(
     expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
   },
 );
+
+it("transcribes an inline clip in place even when the caret is at the end", async () => {
+  setup({ destination: "env-a" });
+  mocks.draft = "before [clip] after";
+  await using _screen = await render(<Probe />);
+  const file = new File([speechWav(new Float32Array([0.5]))], "recording.wav");
+  await act(async () => {
+    expect(await mocks.voice.transcribeAudioRecording(file, { start: 7, end: 13 })).toBe(true);
+  });
+  expect(mocks.microphoneRequests).toEqual([]);
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("before dictated after", {
+    start: 15,
+    end: 15,
+  });
+});
 
 it.each([true])(
   "sends audio with silence filtering %s only to the chosen environment",

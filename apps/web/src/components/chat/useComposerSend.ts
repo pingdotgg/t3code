@@ -749,8 +749,10 @@ export function useComposerSend(input: ComposerSendInput) {
           releaseDraftAttachments(snapshot.attachments);
         }
         // A restore clones the images first, so the sent previews can go either way.
-        if (!startedOk)
+        if (!startedOk) {
+          releaseDraftAttachments(snapshot.files.filter((file) => file.nativeAudio && file.file));
           restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
+        }
         for (const image of snapshot.images) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
@@ -1766,6 +1768,9 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     if (failure !== null) {
+      releaseDraftAttachments(
+        composerFilesSnapshot.filter((file) => file.nativeAudio && file.file),
+      );
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
         restoreFailedDraftThread(

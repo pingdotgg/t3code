@@ -41,6 +41,7 @@ import {
   type AgentFeedbackMode,
   CodexSettings,
   defaultInstanceIdForDriver,
+  isNativeAudioAttachment,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
@@ -56,6 +57,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -4573,9 +4575,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           model: string,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          const { attachments, text: prompt } = message;
+          const pathAttachments = attachments.filter(
+            (attachment) => !isNativeAudioAttachment(attachment),
+          );
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(message.text),
-            attachments: message.attachments,
+            text: codexSkillMentionText(
+              pathAttachments.length < attachments.length &&
+                pathAttachments.every(isProviderNativeImageAttachment)
+                ? stripAttachmentOnlyBootstrapPrompt(prompt)
+                : prompt,
+            ),
+            attachments: pathAttachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -4591,6 +4602,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
           let sendAudio: boolean | undefined;
           let audioBytes = 0;
+          let recordingBytes = 0;
+          const recordingPaths = new Set<string>();
           for (const attachment of message.attachments) {
             if (isProviderNativeImageAttachment(attachment)) {
               inputItems.push(yield* resolveCodexAttachment(attachment));
@@ -4598,25 +4611,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             if (attachment.type !== "file" || attachmentFileExtension(attachment.name) !== ".wav")
               continue;
-            sendAudio ??=
-              adapterOptions.models !== undefined &&
-              (yield* adapterOptions.models).some(
-                (candidate) => candidate.slug === model && candidate.supportsAudioInput,
-              );
-            if (!sendAudio) continue;
+            const recording = isNativeAudioAttachment(attachment);
+            if (!recording) {
+              sendAudio ??=
+                adapterOptions.models !== undefined &&
+                (yield* adapterOptions.models).some(
+                  (candidate) => candidate.slug === model && candidate.supportsAudioInput,
+                );
+              if (!sendAudio) continue;
+            }
             const path = resolveAttachmentPath({
               attachmentsDir: serverConfig.attachmentsDir,
               attachment,
             });
-            if (path === null) continue;
-            const size = yield* wavBytes(path);
-            if (size === 0) continue;
+            const size = path === null ? 0 : yield* wavBytes(path);
+            if (path === null || size === 0) {
+              if (recording) return yield* toProtocolError("Could not read voice recording.");
+              continue;
+            }
+            if (recording) {
+              recordingBytes += size;
+              recordingPaths.add(path);
+            }
             audioBytes += size;
             inputItems.push({ type: "localAudio", path });
           }
           // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
           if (audioBytes > 50 * 1024 * 1024) {
-            return inputItems.filter((item) => item.type !== "localAudio");
+            if (recordingBytes > 50 * 1024 * 1024)
+              return yield* toProtocolError("Voice recordings exceed the 50 MiB audio limit.");
+            return inputItems.filter(
+              (item) => item.type !== "localAudio" || recordingPaths.has(item.path),
+            );
           }
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");

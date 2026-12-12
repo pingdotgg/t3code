@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isNativeAudioAttachment,
   type EnvironmentId,
   type ModelSelection,
   type ScopedThreadRef,
@@ -288,7 +289,11 @@ export async function rewindToMessage(input: {
         images.push(image);
         reference = imageContextReference(image);
       } else {
-        const restoredFile = { ...attachment, type: "file" as const };
+        const restoredFile = {
+          ...attachment,
+          type: "file" as const,
+          ...(original && isNativeAudioAttachment(original) ? { nativeAudio: true as const } : {}),
+        };
         restoredFiles.push(restoredFile);
         reference = fileContextReference(restoredFile);
       }

@@ -2,6 +2,8 @@ import * as FileSystem from "effect/FileSystem";
 import {
   ChatAttachmentId,
   getProviderAttachmentLimitError,
+  isNativeAudioAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ChatAttachment,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -29,6 +31,16 @@ export const validateAttachmentLimits = Effect.fn("AttachmentClaims.validateAtta
   function* (attachments: ReadonlyArray<ChatAttachment>) {
     const error = getProviderAttachmentLimitError(attachments);
     if (error) return yield* new AttachmentClaimError({ message: error });
+    for (const attachment of attachments) {
+      if (!isNativeAudioAttachment(attachment)) continue;
+      if (
+        attachment.mimeType.toLowerCase() !== "audio/wav" ||
+        !attachment.name.toLowerCase().endsWith(".wav") ||
+        attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+      ) {
+        return yield* new AttachmentClaimError({ message: "Invalid voice recording." });
+      }
+    }
   },
 );
 
