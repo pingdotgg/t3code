@@ -2,6 +2,7 @@ import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
+import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import { Combobox as KitCombobox, type ComboboxEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -203,7 +204,10 @@ export const Item = <M>(
           keepMounted: true,
         })
         ?.children(Icons.check(h, 12)) ?? null,
-      h.span.class("col-start-2 min-w-0 truncate").children(options.label),
+      h.span
+        .class("col-start-2 min-w-0 truncate")
+        .attr("dir", hasRightToLeftLetter(options.label) ? textDirection(options.label) : undefined)
+        .children(options.label),
     );
 
 /** The "nothing matches" line; the kit hides it while the list has items. */

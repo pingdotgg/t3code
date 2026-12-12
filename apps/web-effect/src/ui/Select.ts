@@ -1,5 +1,6 @@
 import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import { Select as KitSelect, type SelectEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -185,6 +186,11 @@ export const Item = <M>(
         .itemText(
           h.div
             .attr("data-slot", "select-item-text")
+            // A right-to-left name, such as a Hebrew project, reads right to left as apps/web.
+            .attr(
+              "dir",
+              hasRightToLeftLetter(options.label) ? textDirection(options.label) : undefined,
+            )
             .class(
               "min-w-0 flex-1",
               options.icon

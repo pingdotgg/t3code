@@ -322,7 +322,7 @@ it.effect(
         ...props,
         projects: [
           ...props.projects,
-          { ...props.projects[0]!, id: ProjectId.make("proj-2"), title: "docs-site" },
+          { ...props.projects[0]!, id: ProjectId.make("proj-2"), title: "אתר תיעוד" },
         ],
       });
       yield* play.click(HtmlLocator.role("button", { name: "New task" }));
@@ -336,7 +336,9 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Actions for Nightly audit" }));
       yield* play.click(HtmlLocator.role("menuitem", { name: "Edit" }));
       yield* play.click(HtmlLocator.role("combobox", { name: "Project" }));
-      yield* play.click(HtmlLocator.role("option", { name: "docs-site" }));
+      // A right-to-left project name reads right to left in the picker.
+      yield* play.expect(Locator.text("אתר תיעוד")).toHaveAttribute("dir", "rtl");
+      yield* play.click(HtmlLocator.role("option", { name: "אתר תיעוד" }));
       yield* play.expect(HtmlLocator.label("Checkout path")).toHaveValue("");
       yield* play.click(HtmlLocator.role("combobox", { name: "Project" }));
       yield* play.click(HtmlLocator.role("option", { name: "codething-mvp" }));
