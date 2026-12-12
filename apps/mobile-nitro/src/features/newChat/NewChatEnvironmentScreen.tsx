@@ -10,6 +10,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -44,17 +45,23 @@ function EnvironmentRow(props: {
   const [expanded, setExpanded] = useState(false);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
   const state = connectionState(useAtomValue(environmentCatalog.stateAtom(props.environmentId)));
-  const diagnosis = connectionDiagnosis(presentation, state, m);
+  const updateState = useAtomValue(serverEnvironment.updateStateAtom(props.environmentId));
+  const updatingServer =
+    presentation?.entry.enabled === true &&
+    updateState.status === "running" &&
+    presentation.connection.phase !== "connected";
+  const diagnosis = updatingServer ? null : connectionDiagnosis(presentation, state, m);
   const connection = presentation?.connection;
-  const status =
-    diagnosis?.headline ??
-    (connection === undefined
-      ? m(msg("Offline"))
-      : // An unsupported client's error is its explanation; other errors show in the details.
-        environmentStatusText(
-          connection.phase === "unsupported" ? connection : { ...connection, error: null },
-          m,
-        ));
+  const status = updatingServer
+    ? m(msg("Updating server"))
+    : (diagnosis?.headline ??
+      (connection === undefined
+        ? m(msg("Offline"))
+        : // An unsupported client's error is its explanation; other errors show in the details.
+          environmentStatusText(
+            connection.phase === "unsupported" ? connection : { ...connection, error: null },
+            m,
+          )));
   return (
     <View>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -95,11 +102,19 @@ function EnvironmentRow(props: {
               <View
                 layout={{ width: 6, height: 6 }}
                 style={{
-                  background: phaseColor(theme, connection?.phase ?? "offline"),
+                  background: phaseColor(
+                    theme,
+                    updatingServer ? "connecting" : (connection?.phase ?? "offline"),
+                  ),
                   cornerRadius: 3,
                 }}
               />
-              <Text fontSize={12} color={theme.muted} numberOfLines={2} layout={{ flexShrink: 1 }}>
+              <Text
+                fontSize={12}
+                color={theme.muted}
+                numberOfLines={updatingServer ? 1 : 2}
+                layout={{ flexShrink: 1 }}
+              >
                 {status}
               </Text>
             </View>
@@ -118,13 +133,20 @@ function EnvironmentRow(props: {
           />
         </Pressable>
         <Pressable
-          onPress={() => setExpanded(!expanded)}
+          onPress={() => {
+            if (!updatingServer) setExpanded(!expanded);
+          }}
           layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+          style={{ opacity: updatingServer ? 0.4 : 1 }}
         >
-          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={13} color={theme.iconMuted} />
+          <Icon
+            name={expanded && !updatingServer ? "chevron.up" : "chevron.down"}
+            size={13}
+            color={theme.iconMuted}
+          />
         </Pressable>
       </View>
-      {expanded ? (
+      {expanded && !updatingServer ? (
         <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingBottom: 16 }}>
           {diagnosis === null ? (
             <Text fontSize={14} color={theme.muted} numberOfLines={0}>

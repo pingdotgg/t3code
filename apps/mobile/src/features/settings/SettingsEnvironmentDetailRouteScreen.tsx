@@ -254,7 +254,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 environmentId={environmentId}
                 label={environment.environmentLabel}
               />
-            ) : !connected ? (
+            ) : running ? null : !connected ? (
               <Text className="px-2 text-sm text-foreground-muted">
                 <T>Connect this environment to manage it.</T>
               </Text>
@@ -302,7 +302,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       <Text className="text-sm text-foreground-muted">
                         {updateState.stage === "resuming"
                           ? gt`Restarting and reconnecting…`
-                          : gt`Downloading update…`}
+                          : updateState.stage === "installing"
+                            ? gt`Installing update…`
+                            : gt`Downloading update…`}
                       </Text>
                     ) : updateState.status === "failed" ? (
                       <Text selectable className="text-sm text-danger-foreground">

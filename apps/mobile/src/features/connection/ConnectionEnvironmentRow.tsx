@@ -80,21 +80,28 @@ export function ConnectionEnvironmentRow(props: {
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
-  const { diagnosis, state: connectionState } = useConnectionDiagnosis(
-    props.environment.environmentId,
-    presentation,
-  );
+  const {
+    diagnosis,
+    state: connectionState,
+    updatingServer,
+  } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
-  const statusLabel = connectionStatusLabel(props.environment, m);
-  const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
-  const hasConnectionFailure = enabled && props.environment.connectionError !== null;
-  const freeze = enabled
-    ? hostFreezeNotice(props.environment.environmentLabel, serverConfig?.lastEventLoopStall, m)
-    : null;
+  const statusLabel = updatingServer
+    ? gt`Updating server`
+    : connectionStatusLabel(props.environment, m);
+  const statusTraceId =
+    enabled && !updatingServer ? props.environment.connectionErrorTraceId : null;
+  const hasConnectionFailure =
+    enabled && !updatingServer && props.environment.connectionError !== null;
+  const freeze =
+    enabled && !updatingServer
+      ? hostFreezeNotice(props.environment.environmentLabel, serverConfig?.lastEventLoopStall, m)
+      : null;
   const isRetrying =
-    enabled &&
-    (props.environment.connectionState === "connecting" ||
-      props.environment.connectionState === "reconnecting");
+    updatingServer ||
+    (enabled &&
+      (props.environment.connectionState === "connecting" ||
+        props.environment.connectionState === "reconnecting"));
   const handleSave = async () => {
     const trimmedUrl = url.trim();
     const result = await props.onUpdate(props.environment.environmentId, {
@@ -132,7 +139,13 @@ export function ConnectionEnvironmentRow(props: {
         >
           <View className="flex-row items-center gap-1.5">
             <ConnectionStatusDot
-              state={enabled || unsupported ? props.environment.connectionState : "available"}
+              state={
+                updatingServer
+                  ? "connecting"
+                  : enabled || unsupported
+                    ? props.environment.connectionState
+                    : "available"
+              }
               pulse={isRetrying}
               size={8}
             />
@@ -168,8 +181,8 @@ export function ConnectionEnvironmentRow(props: {
                 "text-xs",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
               )}
-              numberOfLines={props.expanded ? undefined : 1}
-              selectable={props.expanded}
+              numberOfLines={updatingServer || !props.expanded ? 1 : undefined}
+              selectable={props.expanded && !updatingServer}
             >
               {statusLabel}
               {statusTraceId ? (
