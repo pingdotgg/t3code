@@ -402,8 +402,14 @@ export const removeEnvironmentSpeechModel = (prepared: PreparedConnection, model
     run: ({ client, headers }) => client.removeModel({ headers, payload: { modelId } }),
   });
 
-const prepareEnvironmentSpeechModel = (prepared: PreparedConnection, canSend: () => boolean) =>
-  request({
+const prewarmEnvironmentSpeechModel = Effect.fn(
+  "clientRuntime.voiceInput.prewarmEnvironmentSpeechModel",
+)(function* (prepared: PreparedConnection, canSend: () => boolean) {
+  const status = yield* getEnvironmentSpeechStatus(prepared);
+  // An exclusive preparation would reject a recording started while the model loads.
+  if (!status.supported || !status.supportsConcurrentPreparation) return true;
+  if (status.state === "missing-model") return false;
+  yield* request({
     group: "voice",
     prepared,
     canSend,
@@ -412,17 +418,8 @@ const prepareEnvironmentSpeechModel = (prepared: PreparedConnection, canSend: ()
     path: (urls) => urls.prepareModel(),
     run: ({ client, headers }) => client.prepareModel({ headers }),
   });
-
-// An exclusive preparation would reject a recording started while the model loads.
-// A missing model returns false so the next attempt can check again.
-const prewarmEnvironmentSpeechModel = (prepared: PreparedConnection, canSend: () => boolean) =>
-  getEnvironmentSpeechStatus(prepared).pipe(
-    Effect.flatMap((status) => {
-      if (!status.supported || !status.supportsConcurrentPreparation) return Effect.succeed(true);
-      if (status.state === "missing-model") return Effect.succeed(false);
-      return Effect.as(prepareEnvironmentSpeechModel(prepared, canSend), true);
-    }),
-  );
+  return true;
+});
 
 const PREWARM_INTERVAL_MS = 2 * 60_000;
 const prewarms = new WeakMap<PreparedConnection, { readonly startedAt: number }>();
