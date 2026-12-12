@@ -2670,9 +2670,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sidebarListItems.flatMap((item) =>
       item.kind === "thread" && item.key === routeRowThreadKey ? [item.section] : [],
     )[0] ?? null;
+  const routeRowPlacedRef = useRef<{ key: string; section: SidebarSection } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the active row visible as layout changes until the user scrolls.
   useEffect(() => {
     if (routeRowThreadKey === null || routeRowSection === null || isSearchingThreads) return;
+    const placed = routeRowPlacedRef.current;
+    routeRowPlacedRef.current = { key: routeRowThreadKey, section: routeRowSection };
+    // Settling or snoozing the open thread parks it on a shelf; the list stays where the user is.
+    if (
+      placed?.key === routeRowThreadKey &&
+      placed.section !== routeRowSection &&
+      (routeRowSection === "settled" || routeRowSection === "snoozed")
+    ) {
+      return;
+    }
     if (routeReveal.quietKey === routeRowThreadKey) return;
     const list = threadListRef.current;
     const viewport = list?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
