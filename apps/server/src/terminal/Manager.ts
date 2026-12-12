@@ -1428,14 +1428,9 @@ const INHERITED_INPUT_RESET =
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
 
-// The saved log ends on the old shell's idle prompt, and a new shell draws its
-// first prompt at the cursor without returning to column 0.
-const INHERITED_PROMPT_ERASE = "\r\u001b[K";
-
 function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes: number): string {
   // Scan exactly the cold replay window, reserving the entire longest reset so
   // neither the server nor the client can trim away the entry after we choose its exit.
-  // The prompt erase is shorter than the alternate-screen exit it stands in for.
   const resetBytes = history.includes("\u001b")
     ? Buffer.byteLength(INHERITED_INPUT_RESET + "\u001b7\u001b[?1049l")
     : 0;
@@ -1460,10 +1455,9 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
   }
   // A client may trim away the entry, leaving us on main: save its current
   // cursor before exiting. On alternate this saves only the alternate cursor.
-  // Leaving the alternate screen restores a main cursor the program moved past its prompt.
-  return alternateScreen === undefined
-    ? history + INHERITED_INPUT_RESET + INHERITED_PROMPT_ERASE
-    : `${history}\u001b7\u001b[?${alternateScreen}l${INHERITED_INPUT_RESET}`;
+  const leaveAlternateScreen =
+    alternateScreen === undefined ? "" : `\u001b7\u001b[?${alternateScreen}l`;
+  return history + leaveAlternateScreen + INHERITED_INPUT_RESET;
 }
 
 function isCsiFinalByte(codePoint: number): boolean {
