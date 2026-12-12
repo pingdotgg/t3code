@@ -49,6 +49,20 @@ const isAfter = (ts: SlackTs, current: string | null) =>
     onSome: (stored) => compareSlackTs(ts, stored) > 0,
   });
 
+// Slack escapes & < > and wraps auto-linked URLs as <url> or <url|label>, so a message read back
+// never equals the text that was sent. Mentions (<@U...>) are left as they are on both sides.
+// Unescaping comes first so the sent text and the read-back text take the same path: a literal
+// "<draft>" the user typed and the "&lt;draft&gt;" Slack returns both end up as "draft".
+const comparable = (text: string) =>
+  text
+    .trim()
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&")
+    .replace(/<([^<>|]+)(?:\|[^<>]*)?>/g, (whole, target: string) =>
+      /^[@#!]/.test(target) ? whole : target,
+    );
+
 const unconfirmed = () =>
   new SlackSendUnconfirmed({
     message: "Slack did not confirm the message, and it was not found in the conversation.",
@@ -103,10 +117,15 @@ export const make = Effect.gen(function* () {
       });
       return undefined;
     }
+    const wanted = comparable(input.text);
     for (const message of response.success.messages ?? []) {
       const ts = Option.getOrUndefined(decodeTs(message.ts));
       if (ts === undefined || message.user !== who.userId || ts === input.threadTs) continue;
-      if ([message.text, message.text_resolved].some((text) => text?.trim() === input.text)) {
+      if (
+        [message.text, message.text_resolved].some(
+          (text) => text !== undefined && comparable(text) === wanted,
+        )
+      ) {
         return ts;
       }
     }
@@ -143,9 +162,10 @@ export const make = Effect.gen(function* () {
       },
     ]);
 
+    const conversation = (yield* store.conversations([input.channelId])).get(input.channelId);
+
     // A thread reply does not move the channel's newest message or its read marker.
     if (input.threadTs === undefined) {
-      const conversation = (yield* store.conversations([input.channelId])).get(input.channelId);
       if (conversation !== undefined) {
         const newer = (current: string | null) => (isAfter(ts, current) ? ts : current);
         yield* store.upsertConversations([
@@ -164,7 +184,12 @@ export const make = Effect.gen(function* () {
     const tab: SlackListTab | undefined =
       input.threadTs !== undefined
         ? "threads"
-        : input.channelId.startsWith("D") || input.channelId.startsWith("G")
+        : // The id prefix cannot tell a group DM from a legacy private channel, both start with G.
+          (
+              conversation === undefined
+                ? input.channelId.startsWith("D")
+                : conversation.kind === "dm" || conversation.kind === "group-dm"
+            )
           ? "dms"
           : undefined;
     if (tab === undefined) return;

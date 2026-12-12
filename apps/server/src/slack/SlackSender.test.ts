@@ -361,6 +361,80 @@ describe("SlackSender", () => {
     },
   );
 
+  it.effect("finds a sent message that Slack returns escaped and with its URL wrapped", () => {
+    const found = SlackTs.make("1700000101.000006");
+    const setup = harness({
+      outcome: unknownOutcome,
+      respond: () =>
+        Effect.succeed({
+          messages: [
+            { ts: "1700000101.000007", user: ME, text: "Docs &amp; notes" },
+            {
+              ts: found,
+              user: ME,
+              text: "Docs &amp; notes &lt;draft&gt; at <https://example.com/a?b=1&amp;c=2|example.com/a> cc <@U0000000002>",
+            },
+          ],
+        }),
+    });
+    return run(
+      setup,
+      Effect.gen(function* () {
+        const result = yield* (yield* SlackSender.SlackSender).send({
+          channelId: DM,
+          text: "Docs & notes <draft> at https://example.com/a?b=1&c=2 cc <@U0000000002>",
+        });
+        expect(result.message.ts).toBe(found);
+      }),
+    );
+  });
+
+  it.effect("does not match a different message that only shares an escaped prefix", () => {
+    const setup = harness({
+      outcome: unknownOutcome,
+      respond: () =>
+        Effect.succeed({
+          messages: [
+            {
+              ts: "1700000101.000001",
+              user: ME,
+              text: "Docs &amp; notes at <https://example.com/b>",
+            },
+            { ts: "1700000101.000002", user: ME, text: "Docs &amp; notes at <@U0000000002>" },
+          ],
+        }),
+    });
+    return run(
+      setup,
+      Effect.gen(function* () {
+        const error = yield* (yield* SlackSender.SlackSender)
+          .send({ channelId: DM, text: "Docs & notes at https://example.com/a" })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("SlackSendUnconfirmed");
+        expect(yield* topLevel(DM)).toEqual([]);
+      }),
+    );
+  });
+
+  it.effect("keeps a legacy private channel out of dms and lists a group DM there", () => {
+    const setup = harness({ outcome: posted });
+    return run(
+      setup,
+      Effect.gen(function* () {
+        const store = yield* SlackStore;
+        yield* store.upsertConversations([
+          { ...conversation(GROUP), kind: "private-channel" },
+          { ...conversation(DM), id: SlackChannelId.make("G0000000002"), kind: "group-dm" },
+        ]);
+        const sender = yield* SlackSender.SlackSender;
+        yield* sender.send({ channelId: GROUP, text: "Private" });
+        expect(yield* allEntries).toEqual({ dms: [], threads: [], channels: [] });
+        yield* sender.send({ channelId: SlackChannelId.make("G0000000002"), text: "Group" });
+        expect((yield* allEntries).dms.map(({ channelId }) => channelId)).toEqual(["G0000000002"]);
+      }),
+    );
+  });
+
   it.effect("reads the thread back, not the channel, and skips the thread's parent", () => {
     const found = SlackTs.make("1700000101.000005");
     const setup = harness({
