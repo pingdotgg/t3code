@@ -55,6 +55,7 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
   setAboutPanelOptions: () => Effect.void,
   setAppUserModelId: () => Effect.void,
   getAppMetrics: Effect.succeed([]),
+  resolveSystemProxy: () => Effect.die("unexpected resolveSystemProxy"),
   setAsDefaultProtocolClient: () => Effect.succeed(true),
   setDesktopName: () => Effect.void,
   setDockIcon: () => Effect.void,

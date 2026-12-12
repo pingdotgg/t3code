@@ -62,6 +62,8 @@ export class ElectronApp extends Context.Service<
     ) => Effect.Effect<void>;
     readonly setAppUserModelId: (id: string) => Effect.Effect<void>;
     readonly getAppMetrics: Effect.Effect<ReadonlyArray<Electron.ProcessMetric>>;
+    /** The system's proxy chain for `url`, as a PAC-style list such as `PROXY a:8080; DIRECT`. */
+    readonly resolveSystemProxy: (url: string) => Effect.Effect<string>;
     readonly setAsDefaultProtocolClient: (
       protocol: string,
       path?: string,
@@ -199,6 +201,10 @@ export const make = ElectronApp.of({
     });
   }),
   getAppMetrics: Effect.sync(() => Electron.app.getAppMetrics()),
+  // The default session keeps the system's proxy settings; preview sessions may not.
+  resolveSystemProxy: Effect.fn("ElectronApp.resolveSystemProxy")((url) =>
+    Effect.promise(() => Electron.session.defaultSession.resolveProxy(url).catch(() => "DIRECT")),
+  ),
   setAsDefaultProtocolClient: Effect.fn("ElectronApp.setAsDefaultProtocolClient")(
     function (protocol, path, args) {
       return Effect.sync(() => {
