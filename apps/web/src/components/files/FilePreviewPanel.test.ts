@@ -418,7 +418,7 @@ describe("document preview contents", () => {
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
     expect(result.cells[0]!.outputs).toEqual([
-      { kind: "image", text: `data:image/jpeg;base64,${jpeg}` },
+      { kind: "image", text: `data:image/jpeg;base64,${jpeg}`, fallback: "<Figure>" },
       { kind: "text", text: "<Big>" },
     ]);
   });

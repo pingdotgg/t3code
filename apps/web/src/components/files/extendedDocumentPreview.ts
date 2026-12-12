@@ -749,7 +749,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             const base64 = notebookText(data[mime], 4 * 1024 * 1024, "").replaceAll(/\s/g, "");
             if (base64ImageFits(base64)) {
               const type = mime === "image/jpg" ? "image/jpeg" : mime;
-              return { kind: "image" as const, text: `data:${type};base64,${base64}` };
+              // Kept so the client can show the saved text if the browser cannot decode the image.
+              const fallback = notebookPlainText(notebookText(data["text/plain"], 256_000, ""));
+              return { kind: "image" as const, text: `data:${type};base64,${base64}`, fallback };
             }
           }
         }
