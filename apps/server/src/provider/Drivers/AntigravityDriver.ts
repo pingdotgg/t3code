@@ -781,9 +781,15 @@ export const AntigravityDriver: ProviderDriver<
       return {
         ...runtime,
         setMode: (modeId: string) =>
-          runtime.getModeState.pipe(
-            Effect.flatMap((modeState) =>
-              runtime.setMode(antigravitySessionMode(modeId, modeState)),
+          Effect.all([runtime.getModeState, provider.snapshot.getSnapshot]).pipe(
+            Effect.flatMap(([modeState, snapshot]) =>
+              runtime.setMode(
+                antigravitySessionMode(
+                  modeId,
+                  modeState,
+                  snapshot.supportedRuntimeModes?.includes("auto") === true,
+                ),
+              ),
             ),
           ),
         start: () =>

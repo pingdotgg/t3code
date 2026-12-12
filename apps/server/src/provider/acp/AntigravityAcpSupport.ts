@@ -211,11 +211,13 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 export function antigravitySessionMode(
   modeId: string,
   modeState: AcpSessionModeState | undefined,
+  supportsAutoWhenOmitted = false,
 ): string {
   if (modeId === "auto") {
-    return modeState?.availableModes.some((mode) => mode.id === "auto") === true
-      ? "auto"
-      : "default";
+    if (modeState === undefined) {
+      return supportsAutoWhenOmitted ? "auto" : "default";
+    }
+    return modeState.availableModes.some((mode) => mode.id === "auto") ? "auto" : "default";
   }
   return modeId === "yolo" || modeId === "auto_edit" ? "default" : modeId;
 }

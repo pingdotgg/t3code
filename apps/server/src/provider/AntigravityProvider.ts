@@ -257,21 +257,57 @@ interface AntigravityProviderOptions {
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
 }
 
+const RUNTIME_MODES_WITH_AUTO = [
+  "approval-required",
+  "auto-accept-edits",
+  "auto",
+  "full-access",
+] as const;
+
 const RUNTIME_MODES_WITHOUT_AUTO = [
   "approval-required",
   "auto-accept-edits",
   "full-access",
 ] as const;
 
-/** Auto is offered only where the session advertises agy's own Auto; elsewhere it runs Supervised. */
+function advertisedModeIds(
+  sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
+): ReadonlyArray<string> | undefined {
+  if (sessionSetupResult.modes != null) {
+    return sessionSetupResult.modes.availableModes.flatMap((mode) => {
+      const id = mode.id.trim();
+      return id && mode.name.trim() ? [id] : [];
+    });
+  }
+  const modeConfig = sessionSetupResult.configOptions?.find(
+    (option) => option.category === "mode" && option.type === "select",
+  );
+  if (modeConfig?.type !== "select") {
+    return undefined;
+  }
+  return modeConfig.options
+    .flatMap((option) => ("options" in option ? option.options : [option]))
+    .flatMap((option) => {
+      const id = option.value.trim();
+      return id && option.name.trim() ? [id] : [];
+    });
+}
+
+/** Auto is offered only where the session advertises agy's own Auto; omitted mode state leaves the last answer intact. */
 function antigravityRuntimeModes(
   sessionSetupResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
-): ReadonlyArray<RuntimeMode> {
-  return parseSessionModeState(sessionSetupResult)?.availableModes.some(
-    (mode) => mode.id === "auto",
-  )
-    ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
-    : RUNTIME_MODES_WITHOUT_AUTO;
+): ReadonlyArray<RuntimeMode> | undefined {
+  const modeState = parseSessionModeState(sessionSetupResult);
+  if (modeState !== undefined) {
+    return modeState.availableModes.some((mode) => mode.id === "auto")
+      ? RUNTIME_MODES_WITH_AUTO
+      : RUNTIME_MODES_WITHOUT_AUTO;
+  }
+  const modeIds = advertisedModeIds(sessionSetupResult);
+  if (modeIds === undefined) {
+    return undefined;
+  }
+  return modeIds.includes("auto") ? RUNTIME_MODES_WITH_AUTO : RUNTIME_MODES_WITHOUT_AUTO;
 }
 
 export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
@@ -610,7 +646,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             defaultModel: defaultModelSlug,
             authoritative,
           }),
-          supportedRuntimeModes,
+          ...(supportedRuntimeModes !== undefined ? { supportedRuntimeModes } : {}),
           supportsTextGeneration,
           ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
           ...(cwd
@@ -659,7 +695,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
         )
       : storeSession;
-    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (supportedRuntimeModes !== undefined) {
+      yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    }
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }

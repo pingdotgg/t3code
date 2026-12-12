@@ -94,6 +94,13 @@ describe("Antigravity Auto", () => {
       availableModes: offered.map((id) => ({ id, name: id })),
     };
     expect(antigravitySessionMode("auto", modeState)).toBe(expected);
+    expect(antigravitySessionMode("auto", modeState, true)).toBe(expected);
+  });
+
+  it("keeps Auto when a resumed session omits mode state only if the provider still advertises Auto", () => {
+    expect(antigravitySessionMode("auto", undefined)).toBe("default");
+    expect(antigravitySessionMode("auto", undefined, false)).toBe("default");
+    expect(antigravitySessionMode("auto", undefined, true)).toBe("auto");
   });
 
   it.each(["execute"] as const)("asks about the %s requests agy's Auto sends", (kind) => {

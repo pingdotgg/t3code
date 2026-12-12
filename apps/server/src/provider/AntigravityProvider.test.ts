@@ -333,6 +333,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         Effect.map((snapshot) => snapshot.supportedRuntimeModes),
       );
       const withoutAuto = ["approval-required", "auto-accept-edits", "full-access"];
+      const withAuto: ReadonlyArray<RuntimeMode> = [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access",
+      ];
       const startedWithAuto = {
         ...started,
         sessionSetupResult: {
@@ -346,25 +352,31 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           },
         },
       };
+      const startedWithoutModeState = {
+        ...started,
+        sessionSetupResult: {
+          sessionId: "session-resumed",
+          models: sessionSetupResult.models,
+          configOptions: [modelConfig],
+        },
+      };
+      expect(yield* supportedModes).toEqual(withoutAuto);
+      yield* harness.provider.onSessionStarted(startedWithoutModeState, undefined, {
+        resumed: true,
+      });
       expect(yield* supportedModes).toEqual(withoutAuto);
       yield* harness.provider.onSessionStarted(startedWithAuto);
-      expect(yield* supportedModes).toEqual([
-        "approval-required",
-        "auto-accept-edits",
-        "auto",
-        "full-access",
-      ]);
+      expect(yield* supportedModes).toEqual(withAuto);
+      // A session that omits mode state leaves the last advertised modes and saved file intact.
+      yield* harness.provider.onSessionStarted(startedWithoutModeState, undefined, {
+        resumed: true,
+      });
+      expect(yield* supportedModes).toEqual(withAuto);
       yield* harness.provider.onSessionStarted(started);
       expect(yield* supportedModes).toEqual(withoutAuto);
       yield* harness.provider.onSessionStarted(startedWithAuto);
       yield* harness.provider.onSignedOut;
       expect(yield* supportedModes).toEqual(withoutAuto);
-      const withAuto: ReadonlyArray<RuntimeMode> = [
-        "approval-required",
-        "auto-accept-edits",
-        "auto",
-        "full-access",
-      ];
       expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
         withAuto,
         withoutAuto,
@@ -372,13 +384,146 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         withoutAuto,
       ]);
 
-      // A restart offers what the last session advertised before any session starts.
+      // A restart offers what the last session advertised before any session starts,
+      // and keeps it when a resumed session omits mode state.
       const restarted = yield* makeHarness({ rememberedRuntimeModes: withAuto });
       yield* restarted.initialize;
       expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
         supportedRuntimeModes: withAuto,
       });
+      yield* restarted.provider.onSessionStarted(startedWithoutModeState, undefined, {
+        resumed: true,
+      });
+      expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
+        supportedRuntimeModes: withAuto,
+      });
+      expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([]);
+      // An explicit empty mode list still removes Auto and persists the list without it.
+      yield* restarted.provider.onSessionStarted({
+        ...started,
+        sessionSetupResult: {
+          ...sessionSetupResult,
+          modes: { currentModeId: "default", availableModes: [] },
+        },
+      });
+      expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
+        supportedRuntimeModes: withoutAuto,
+      });
+      expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([withoutAuto]);
+      yield* restarted.provider.onSessionStarted(startedWithAuto);
+      yield* restarted.provider.onSessionStarted(started);
+      expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
+        supportedRuntimeModes: withoutAuto,
+      });
+      expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([
+        withoutAuto,
+        withAuto,
+        withoutAuto,
+      ]);
     }),
+  );
+
+  it.effect(
+    "preserves Auto when explicit mode state advertises auto with a blank current mode",
+    () =>
+      Effect.gen(function* () {
+        const withoutAuto = ["approval-required", "auto-accept-edits", "full-access"];
+        const withAuto: ReadonlyArray<RuntimeMode> = [
+          "approval-required",
+          "auto-accept-edits",
+          "auto",
+          "full-access",
+        ];
+        const harness = yield* makeHarness({ rememberedRuntimeModes: withAuto });
+        yield* harness.initialize;
+
+        // Blank currentModeId in explicit modes still inspects availableModes.
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            modes: {
+              currentModeId: "",
+              availableModes: [
+                { id: "default", name: "Default" },
+                { id: "auto", name: "Auto" },
+              ],
+            },
+          },
+        });
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          supportedRuntimeModes: withAuto,
+        });
+        expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([]);
+
+        // Explicit empty availableModes still removes Auto.
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            modes: { currentModeId: "", availableModes: [] },
+          },
+        });
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          supportedRuntimeModes: withoutAuto,
+        });
+        expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([withoutAuto]);
+
+        // Blank currentValue in a mode-category select configOption still inspects advertised options.
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            sessionId: "session-config-auto",
+            models: sessionSetupResult.models,
+            configOptions: [
+              modelConfig,
+              {
+                id: "mode",
+                name: "Session Mode",
+                category: "mode",
+                type: "select",
+                currentValue: "",
+                options: [
+                  {
+                    groupId: "standard",
+                    name: "Standard",
+                    options: [{ value: "default", name: "Default" }],
+                  },
+                  {
+                    groupId: "automated",
+                    name: "Automated",
+                    options: [{ value: "auto", name: "Auto" }],
+                  },
+                ],
+              },
+            ],
+          },
+        });
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          supportedRuntimeModes: withAuto,
+        });
+        expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([withoutAuto, withAuto]);
+
+        // Explicit mode list advertising only blank-named auto does not offer Auto.
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            modes: {
+              currentModeId: "",
+              availableModes: [{ id: "auto", name: "   " }],
+            },
+          },
+        });
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          supportedRuntimeModes: withoutAuto,
+        });
+        expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
+          withoutAuto,
+          withAuto,
+          withoutAuto,
+        ]);
+      }),
   );
 
   it.effect("publishes session metadata and native commands without another health probe", () =>
