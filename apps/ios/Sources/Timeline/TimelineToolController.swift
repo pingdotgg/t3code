@@ -37,6 +37,7 @@ final class TimelineToolController: OutputReaderController {
     var statusText: String? { status.text }
     private let load: ((String) async throws -> JSON)?
     private var output: NSAttributedString?
+    private var spaciousLines = false
     private lazy var copyOutput = UIBarButtonItem(image: UIImage(systemName: "doc.on.doc"), primaryAction:
         UIAction(title: String(localized: "Copy")) { [weak self] _ in self?.copyText() })
 
@@ -69,6 +70,10 @@ final class TimelineToolController: OutputReaderController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: name, object: nil)
+        }
+        updateLineSpacing()
         text.accessibilityOpenURL = { [weak self] url in
             guard let self, let image = attachment(at: url) else { return }
             openAttachment?(image, images)
@@ -234,6 +239,32 @@ final class TimelineToolController: OutputReaderController {
         if textView.selectedRange.length > 0 { pause() }
     }
 
+    // Each line is a separate reading stop with Copy and Select actions.
+    // Space the actual text out so adjacent touch regions don't overlap.
+    private func presented(_ value: NSAttributedString) -> NSAttributedString {
+        guard spaciousLines else { return value }
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = 44
+        let text = NSMutableAttributedString(attributedString: value)
+        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        return text
+    }
+
+    override func updateFont() {
+        updateLineSpacing()
+        super.updateFont()
+    }
+
+    private func updateLineSpacing() {
+        let spaced = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ||
+            UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        guard spaced != spaciousLines else { return }
+        spaciousLines = spaced
+        guard let output else { return }
+        text.replaceOutput(presented(output), in: view)
+        if mode == .following { showEnd() }
+    }
+
     private func showLive(_ tail: CommandTail) {
         guard !Task.isCancelled else { return }
         resumePosition = nil
@@ -242,8 +273,8 @@ final class TimelineToolController: OutputReaderController {
         let content = [item.text, tail.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let result = NSAttributedString(string: content, attributes: [.font: outputFont, .foregroundColor: UIColor.label])
         output = result
-        if text.parts == nil { text.attributedText = result }
-        else { text.replaceOutput(result, in: view) }
+        if text.parts == nil { text.attributedText = presented(result) }
+        else { text.replaceOutput(presented(result), in: view) }
         copyOutput.isEnabled = !content.isEmpty
         showEnd()
     }
@@ -324,7 +355,7 @@ final class TimelineToolController: OutputReaderController {
                 images = result.images
                 if output != result.text {
                     output = result.text
-                    text.replaceOutput(result.text, in: view)
+                    text.replaceOutput(presented(result.text), in: view)
                 }
                 if followed { showEnd() }
                 else if let saved = resumePosition, saved.matches(item), saved.offset > 0,
