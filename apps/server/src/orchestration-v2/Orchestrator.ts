@@ -464,6 +464,8 @@ type DispatchCommand =
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
+  /** Null means an empty launch. An older receipt may have no known outcome. */
+  readonly launchRunId?: RunId | null;
   /** The command id was already accepted; analytics skip it. */
   readonly replayed?: true;
 }
@@ -719,6 +721,61 @@ export function threadHasUnfinishedWork(records: {
         run.status !== "rolled_back",
     ) || records.runtimeRequests.some((request) => request.status === "pending")
   );
+}
+
+function launchThreadId(command: OrchestrationV2ServerCommand) {
+  if (
+    command.type === "thread.create" ||
+    (command.type === "message.dispatch" &&
+      command.dispatchMode.type === "defer_start" &&
+      command.dispatchMode.workspaceStrategy !== undefined)
+  ) {
+    return command.threadId;
+  }
+}
+
+function launchReceiptFields(
+  command: OrchestrationV2ServerCommand,
+  events: ReadonlyArray<OrchestrationV2DomainEvent>,
+) {
+  const threadId = launchThreadId(command);
+  if (threadId === undefined) return {};
+  if (command.type === "thread.create" && command.initialMessage === undefined) {
+    return { launchRunId: null };
+  }
+  for (const event of events) {
+    if (event.type === "run.created" && event.threadId === threadId) {
+      return { launchRunId: event.payload.id };
+    }
+  }
+  return {};
+}
+
+function launchDispatchFields(
+  command: OrchestrationV2ServerCommand,
+  receipt: CommandReceiptV2,
+  storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+) {
+  if (command.type !== receipt.commandType || launchThreadId(command) === undefined) return {};
+  if (receipt.launchRunId !== undefined) return { launchRunId: receipt.launchRunId };
+
+  // A pruned log can still prove an old launch was empty if creation (and
+  // optionally its native thread import) accounts for the entire commit.
+  let creationSequence: number | undefined;
+  for (const { event, sequence } of storedEvents) {
+    if (event.threadId !== receipt.threadId || sequence > receipt.resultSequence) continue;
+    if (event.type === "run.created") return { launchRunId: event.payload.id };
+    if (command.type !== "thread.create") continue;
+    if (event.type === "thread.created") creationSequence = sequence;
+    if (
+      sequence === receipt.resultSequence &&
+      (creationSequence === sequence ||
+        (event.type === "provider-thread.updated" && creationSequence === sequence - 1))
+    ) {
+      return { launchRunId: null };
+    }
+  }
+  return {};
 }
 
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
@@ -18463,6 +18520,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return {
       sequence: receipt.resultSequence,
+      ...launchDispatchFields(command, receipt, storedEvents),
       storedEvents,
       replayed: true,
     } satisfies OrchestratorV2DispatchResult;
@@ -18669,6 +18727,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
+        ...launchReceiptFields(command, plan.events),
         acceptedAt,
         events:
           cancelledTask === undefined
@@ -18781,6 +18840,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     return {
       sequence: committed.receipt.resultSequence,
+      ...launchDispatchFields(command, committed.receipt, committed.storedEvents),
       storedEvents: committed.storedEvents,
       ...(committed.committed ? {} : { replayed: true as const }),
     } satisfies OrchestratorV2DispatchResult;

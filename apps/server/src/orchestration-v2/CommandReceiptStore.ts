@@ -1,4 +1,4 @@
-import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "@t3tools/contracts";
+import { CommandId, NonNegativeInt, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -43,6 +43,7 @@ export type CommandReceiptV2Status = typeof CommandReceiptV2Status.Type;
 export const CommandReceiptV2 = Schema.Struct({
   commandId: CommandId,
   threadId: ThreadId,
+  launchRunId: Schema.optionalKey(Schema.NullOr(RunId)),
   commandType: Schema.String,
   acceptedAt: Schema.DateTimeUtc,
   resultSequence: NonNegativeInt,
@@ -103,6 +104,10 @@ function fromApplicationReceipt(receipt: OrchestrationCommandReceipts.Orchestrat
   return decodeReceipt({
     commandId: receipt.commandId,
     threadId: receipt.aggregateId,
+    // SQLite NULL is unknown. An empty string records a command that created no run.
+    ...(receipt.launchRunId === null
+      ? {}
+      : { launchRunId: receipt.launchRunId === "" ? null : receipt.launchRunId }),
     commandType: receipt.commandType,
     acceptedAt: receipt.acceptedAt,
     resultSequence: receipt.resultSequence,
@@ -121,6 +126,7 @@ function toApplicationReceipt(
       : { aggregateKind: "thread" as const, aggregateId: receipt.threadId }),
     commandType: receipt.commandType,
     acceptedAt: DateTime.formatIso(receipt.acceptedAt),
+    launchRunId: "launchRunId" in receipt ? (receipt.launchRunId ?? "") : null,
     resultSequence: receipt.resultSequence,
     status: receipt.status,
     error: receipt.error,

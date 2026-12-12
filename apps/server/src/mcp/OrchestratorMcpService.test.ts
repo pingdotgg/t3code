@@ -44,6 +44,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -51,6 +52,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
@@ -2771,6 +2773,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.provideMerge(layerSettings),
         );
         const layerTest = layerOrchestratorService.pipe(
+          Layer.provideMerge(ProjectionMaintenance.layer.pipe(Layer.provideMerge(layerDatabase))),
           Layer.provideMerge(layerThreads),
           Layer.provide(
             Layer.mergeAll(
@@ -2863,10 +2866,11 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(rejected.code, "runtime_mode_escalation_denied");
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
-          const emojiAtLimit = yield* service.createThreads(scope, {
+          const prompted = {
             threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
             clientRequestId: "emoji-title",
-          });
+          };
+          const emojiAtLimit = yield* service.createThreads(scope, prompted);
           const titled = yield* orchestrator.getThreadProjection(emojiAtLimit.threads[0]!.threadId);
           assert.equal(titled.thread.title, `${"a".repeat(76)}...`);
           // One commit holds a prompted thread and its run, so no client sees it idle between.
@@ -2929,6 +2933,28 @@ describe("OrchestratorMcpService provider resolution", () => {
             );
             assert.equal(projection.thread.title, titleCase.expected);
           }
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("later:send"),
+            threadId: titled.thread.id,
+            messageId: MessageId.make("later:message"),
+            text: "A later message",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+          });
+          const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+          yield* maintenance.pruneEventStore();
+          yield* TestClock.adjust("25 hours");
+          yield* maintenance.pruneEventStore();
+          const sql = yield* SqlClient.SqlClient;
+          assert.isEmpty(
+            yield* sql`SELECT 1 FROM orchestration_events WHERE sequence = ${promptedCommits[1]!.sequence}`,
+          );
+          assert.deepEqual(yield* service.createThreads(scope, prompted), emojiAtLimit);
+          assert.lengthOf((yield* orchestrator.getThreadProjection(titled.thread.id)).runs, 2);
 
           yield* settings.updateSettings({
             projectSettingsOverrides: {

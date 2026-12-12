@@ -44,11 +44,13 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -1889,7 +1891,16 @@ it.effect("does not run a message in the project root after an empty worktree la
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("replays a server-allocated launch", () =>
+const pruneLaunchEvents = Effect.gen(function* () {
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const sql = yield* SqlClient.SqlClient;
+  yield* maintenance.pruneEventStore();
+  yield* TestClock.adjust("25 hours");
+  yield* maintenance.pruneEventStore();
+  assert.isEmpty(yield* sql`SELECT 1 FROM orchestration_events WHERE event_type = 'run.created'`);
+}).pipe(Effect.provide(ProjectionMaintenance.layer));
+
+it.effect("replays a server-allocated launch before and after event pruning", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();
     const allowSetup = yield* Deferred.make<void>();
@@ -1947,12 +1958,23 @@ it.effect("replays a server-allocated launch", () =>
         ),
         Stream.runHead,
       );
+      yield* pruneLaunchEvents;
       const settled = yield* launches.launch(rest);
+      assert.equal(settled.sequence, first.sequence);
+      assert.lengthOf(settled.projection.runs, 1);
       assert.equal(settled.threadId, first.threadId);
       assert.isTrue(settled.resumed);
       assert.equal(settled.projection.messages[0]?.id, first.projection.messages[0]?.id);
       assert.equal(settled.projection.runs[0]?.id, first.projection.runs[0]?.id);
       assert.equal(harness.runSetup.mock.calls.length, 1);
+
+      // An older server recorded the sequence but no outcome. The surviving
+      // thread.created alone cannot prove this launch was empty.
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_command_receipts SET launch_run_id = NULL WHERE command_id = ${rest.commandId}`;
+      const unknown = yield* launches.launch(rest).pipe(Effect.flip);
+      assert.equal(unknown._tag, "ThreadLaunchError");
+      assert.lengthOf((yield* threads.getThreadProjection(first.threadId)).runs, 1);
     }).pipe(Effect.provide(harness.layer));
   }),
 );
@@ -2146,6 +2168,7 @@ it.effect(
         });
         const preparing = yield* threads.getThreadProjection(input.threadId);
         assert.equal(preparing.runs[0]?.status, "preparing");
+        yield* pruneLaunchEvents;
 
         const [first, second] = yield* Effect.all(
           [launches.launch(input), launches.launch(input)],
