@@ -1419,7 +1419,12 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
             type: "subagent.updated",
             threadId: parentThreadId,
             occurredAt: now,
-            payload: { ...task, completionDelivery: { state, observedByRunId: null } },
+            payload: {
+              ...task,
+              // The child's question can reach the store before the task leaves idle.
+              status: "idle",
+              completionDelivery: { state, observedByRunId: null },
+            },
           },
         ],
       });
