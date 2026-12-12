@@ -294,21 +294,6 @@ it.live.each(ENVIRONMENT_PICKERS)(
           await userEvent.keyboard("{ArrowDown}");
         }
         expect(buildBoxRow().hasAttribute("data-highlighted")).toBe(true);
-        const a = document.activeElement;
-        console.log("DBGACTIVE", a?.tagName, a?.getAttribute("role"), a?.textContent?.slice(0, 40));
-        document.addEventListener(
-          "keydown",
-          (e) =>
-            console.log(
-              "DBGDOC",
-              e.key,
-              e.metaKey,
-              e.shiftKey,
-              e.target instanceof Element ? e.target.outerHTML.slice(0, 120) : "",
-            ),
-          true,
-        );
-        window.addEventListener("keydown", (e) => console.log("DBGBUBBLE", e.key), false);
         await userEvent.keyboard("{Shift>}{ControlOrMeta>}p{/ControlOrMeta}{/Shift}");
         await expect.element(page.getByRole("button", { name: "Unpin Build box" })).toBeVisible();
       });
