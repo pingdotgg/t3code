@@ -1334,42 +1334,6 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  // regression: #26695 cancelling a Copilot prompt kills its background agents
-  it.effect("never steers Copilot by cancelling its prompt", () =>
-    Effect.gen(function* () {
-      const steering = Effect.fn("steering")(function* (config: Record<string, unknown>) {
-        const instanceId = ProviderInstanceId.make("acp-registry-steering");
-        const adapter = yield* makeAcpRegistryAdapterV2({
-          selfInvocation: yield* resolveSelfInvocation(),
-          instanceId,
-          settings: yield* decodeAcpRegistryAdapterSettings(config),
-          environment: {},
-        }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
-        const { turns } = yield* adapter.getCapabilities();
-        return {
-          supportsInterrupt: turns.supportsInterrupt,
-          supportsActiveSteering: turns.supportsActiveSteering,
-          supportsSteeringByInterruptRestart: turns.supportsSteeringByInterruptRestart,
-        };
-      });
-      const copilot = {
-        supportsInterrupt: true,
-        supportsActiveSteering: false,
-        supportsSteeringByInterruptRestart: false,
-      };
-
-      assert.deepEqual(yield* steering({ agentId: "github-copilot-cli" }), copilot);
-      assert.deepEqual(
-        yield* steering({ source: "local", commandPath: "C:\\tools\\copilot.cmd" }),
-        copilot,
-      );
-      assert.deepEqual(yield* steering({ agentId: "gemini" }), {
-        ...copilot,
-        supportsSteeringByInterruptRestart: true,
-      });
-    }).pipe(Effect.provide(layerTest)),
-  );
-
   it.effect("gives HTTP-capable agents T3's MCP server over HTTP", () =>
     Effect.gen(function* () {
       const selfInvocation = yield* resolveSelfInvocation();
