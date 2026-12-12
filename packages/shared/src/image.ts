@@ -2,6 +2,7 @@
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   ["gif", "image/gif"],
   ["jpeg", "image/jpeg"],
+  ["jfif", "image/jpeg"],
   ["jpg", "image/jpeg"],
   ["png", "image/png"],
   ["webp", "image/webp"],
