@@ -659,12 +659,16 @@ function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs"
   return projection.runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1;
 }
 
+/** A wake this long after the previous run ended starts a new work clock: the thread went idle. */
+const WAKE_WORK_CONTINUES_FOR = Duration.minutes(5);
+
 /**
  * Stamp at wake start; queued prompts lack start times and delegated results jump the queue.
  * Auto-drained agent messages continue active work; explicit queue starts reset it.
  */
 function wakeWorkStartedAt(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">,
+  requestedAt: DateTime.Utc,
   trigger: Pick<
     OrchestrationV2ConversationMessage,
     "createdBy" | "creationSource" | "senderThreadId"
@@ -699,7 +703,17 @@ function wakeWorkStartedAt(
       (left, right) =>
         DateTime.Order(right.startedAt, left.startedAt) || right.run.ordinal - left.run.ordinal,
     )[0]?.run;
-  return previous === undefined ? {} : { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
+  if (
+    previous === undefined ||
+    (previous.completedAt !== null &&
+      DateTime.isLessThan(
+        previous.completedAt,
+        DateTime.subtractDuration(requestedAt, WAKE_WORK_CONTINUES_FOR),
+      ))
+  ) {
+    return {};
+  }
+  return { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
@@ -3357,6 +3371,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         contextHandoffId: activeHandoff?.id ?? null,
         ...wakeWorkStartedAt(
           projection,
+          queuedRun.requestedAt,
           {
             createdBy: queuedMessage.createdBy,
             creationSource: queuedMessage.creationSource,
@@ -9540,7 +9555,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...wakeWorkStartedAt(projection, command),
+        ...wakeWorkStartedAt(projection, now, command),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
       };
@@ -10392,7 +10407,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-      ...wakeWorkStartedAt(projection, command),
+      ...wakeWorkStartedAt(projection, now, command),
       ...output,
     };
     const attempt: OrchestrationV2RunAttempt = {

@@ -3016,6 +3016,89 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
+  it.effect("starts a wake's work clock fresh after the thread went idle", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make("runtime-layer-idle-wake-thread");
+      const messageId = (key: string) => MessageId.make(`runtime-layer-idle-wake-${key}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-idle-wake-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-idle-wake-project"),
+        title: "Idle wake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const dispatch = (key: string, wake: boolean) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: wake ? "agent" : "user",
+          creationSource: wake ? "provider" : "web",
+          ...(wake
+            ? {
+                notification: {
+                  source: { kind: "background_task" as const },
+                  outcome: "updated" as const,
+                  summary: "Background activity updated",
+                },
+              }
+            : {}),
+          commandId: CommandId.make(`runtime-layer-idle-wake-${key}`),
+          threadId,
+          messageId: messageId(key),
+          text: key,
+          attachments: [],
+          modelSelection,
+          dispatchMode: wake ? { type: "queue_after_active" } : { type: "start_immediately" },
+        });
+      const runFor = (key: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => {
+          const run = runs.find((candidate) => candidate.userMessageId === messageId(key));
+          assert.isDefined(run);
+          return run;
+        });
+      const settle = (key: string, at: DateTime.Utc) =>
+        Effect.gen(function* () {
+          const run = yield* runFor(key);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`runtime-layer-idle-wake-${key}-completed`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: at,
+                payload: { ...run, status: "completed", startedAt: at, completedAt: at },
+              },
+            ],
+          });
+        });
+      const millis = (value: DateTime.Utc | undefined) =>
+        value === undefined ? undefined : DateTime.toEpochMillis(value);
+      const now = yield* DateTime.now;
+
+      // The prompt finished hours before the background task woke the thread.
+      yield* dispatch("prompt", false);
+      yield* settle("prompt", DateTime.subtract(now, { hours: 3 }));
+      yield* dispatch("idle-wake", true);
+      assert.isUndefined((yield* runFor("idle-wake")).workStartedAt);
+
+      // A wake right after the previous run still continues its work clock.
+      yield* settle("idle-wake", now);
+      yield* dispatch("follow-up-wake", true);
+      assert.equal(millis((yield* runFor("follow-up-wake")).workStartedAt), millis(now));
+    }),
+  );
+
   it.effect("deleting a thread deletes nested and archived subagent threads", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
