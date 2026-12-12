@@ -760,6 +760,23 @@ it.layer(layerTest)("checkOpenCodeProviderStatus with configured server URL", (i
     }),
   );
 
+  it.effect("points a 1.x user to OpenCode 2 when its database looks converted by 2.x", () =>
+    Effect.gen(function* () {
+      for (const error of [
+        // 1.19.6 against a database 2.5.1 converted.
+        "OpenCode server exited before startup completed (code: 1).\nstderr:\nError: Unexpected error\n\nDatabase is not empty and has no session table",
+        // 1.14.19 against the same database.
+        "DrizzleError: Failed to run the query 'CREATE TABLE `project` ( `id` text PRIMARY KEY );'",
+      ]) {
+        runtimeMock.state.inventoryError = new Error(error);
+        const snapshot = yield* checkProvider(makeOpenCodeSettings());
+        NodeAssert.equal(snapshot.status, "error");
+        NodeAssert.match(snapshot.message ?? "", /install OpenCode 2/);
+        NodeAssert.ok(snapshot.message?.endsWith(error.split("\n").at(-1)!));
+      }
+    }),
+  );
+
   it.effect("reports a version the policy rates broken before loading inventory", () =>
     Effect.gen(function* () {
       const snapshot = yield* checkProvider(

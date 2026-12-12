@@ -666,9 +666,33 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       for (const generation of ["v1", "v2"] as const) {
         assert.isNull((yield* resolveUpdate(generation, launcher)).update);
         const update = (yield* resolveUpdate(generation, native)).update;
-        assert.deepStrictEqual(update?.args, ["upgrade", "--method", "curl"]);
+        assert.deepStrictEqual(update?.args.slice(-2), ["--method", "curl"]);
         assert.strictEqual(update?.env?.HOME, root);
       }
+    }),
+);
+
+// A bare `opencode upgrade` from older 1.x builds resolves "latest" to 2.x, which the 1.x
+// curl installer refuses, and still exits 0.
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "names a 1.x target when upgrading a native OpenCode 1.x install",
+  () =>
+    Effect.gen(function* () {
+      const root = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-opencode-update-")),
+      );
+      const native = NodePath.join(root, ".opencode", "bin", "opencode");
+      NodeFS.mkdirSync(NodePath.dirname(native), { recursive: true });
+      NodeFS.writeFileSync(native, "#!/bin/sh\n");
+      NodeFS.chmodSync(native, 0o755);
+      const capabilities = yield* resolveUpdate("v1", native);
+      const args = capabilities.update?.args ?? [];
+      assert.strictEqual(args[0], "upgrade");
+      const target = args.slice(1).find((arg) => !arg.startsWith("-") && arg !== "curl");
+      assert.isDefined(target, `expected a 1.x target version in ${JSON.stringify(args)}`);
+      assert.match(target ?? "", /^1\./);
+      // T3 must not offer a newer release than the one this command installs.
+      assert.strictEqual(capabilities.latestVersion, target);
     }),
 );
 
