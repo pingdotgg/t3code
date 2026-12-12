@@ -3,6 +3,7 @@ import type { M } from "gt-i18n";
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadFamily,
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -15,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
@@ -401,10 +402,15 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
-  /** Whether the environment's shell is live: connected, with its current snapshot loaded. */
+  /** Whether the environment's shell is live, and the threads it saw removed this generation. */
   readonly shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<EnvironmentShellState, "status" | "removedAt">>;
+  /** The current shell generation's family read for a thread (`createThreadFamilyAtoms`). */
+  readonly threadFamilyAtom: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
@@ -926,22 +932,23 @@ export function createEnvironmentThreadShellAtoms(input: {
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
   // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // One whose continuation is gone stays hidden only on evidence that it was archived or
-  // deleted: the shell saw it removed, or a live snapshot that cut no older settled threads
-  // lacks it. Otherwise the copy stays listed, so the conversation stays reachable.
-  const removedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
-  );
-  const listsEveryUnarchivedThreadAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      if (get(input.shellStateAtom(environmentId)).status !== "live") return false;
-      const snapshot = get(input.snapshotAtom(environmentId));
+  // Shells leave out older settled threads, so a missing continuation hides its copy only while
+  // the destination is live and either removed it this generation or reads its family without
+  // it. Otherwise the copy stays listed, so the conversation stays reachable.
+  const continuationGoneAtom = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const shell = get(input.shellStateAtom(environmentId));
+      if (shell.status !== "live") return false;
+      if (shell.removedAt.has(threadId)) return true;
+      const family = get(input.threadFamilyAtom(environmentId, threadId));
       return (
-        snapshot !== null &&
-        !(snapshot.olderSettled?.counts.some((entry) => entry.count > 0) ?? false)
+        !family.waiting &&
+        AsyncResult.isSuccess(family) &&
+        !family.value.threads.some((thread) => thread.id === threadId)
       );
-    }),
-  );
+    });
+  });
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
@@ -953,8 +960,11 @@ export function createEnvironmentThreadShellAtoms(input: {
           handoff?.state === "departed" &&
           enabled.has(handoff.environmentId) &&
           !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          (get(removedThreadsAtom(handoff.environmentId)).has(handoff.threadId) ||
-            get(listsEveryUnarchivedThreadAtom(handoff.environmentId)))
+          get(
+            continuationGoneAtom(
+              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+            ),
+          )
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
