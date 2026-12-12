@@ -1405,13 +1405,12 @@ const make = Effect.gen(function* () {
                     }
                   }
                   const ended = yield* stopRequest(runAlone);
-                  // Send now already cancelled our queued run. Stop following the shared answer
-                  // without cancelling the run that took our message or waking for its result.
-                  if (
-                    ended !== undefined &&
-                    !(ended === "cancelled" && remote.answeringRunId !== undefined)
-                  ) {
-                    return { ended, unstopped: undefined };
+                  if (ended !== undefined) {
+                    // Send now and result wakes can leave the task waiting on another live run.
+                    // Cancel that wait locally. A finished answer still belongs to the follower.
+                    const answer =
+                      remote.answeringRunId === undefined ? null : yield* runState(scope, task);
+                    if (!answer?.active) return { ended, unstopped: undefined };
                   }
                   yield* keepStopped;
                   return { ended: undefined, unstopped: undefined };
@@ -1491,6 +1490,7 @@ const make = Effect.gen(function* () {
       const blocks = read.thread.activeRunId === runId;
       return {
         status,
+        active: blocks,
         pendingRequestCount: blocks
           ? (read.thread.blockingRequestCount ?? read.thread.pendingRequestCount)
           : 0,
