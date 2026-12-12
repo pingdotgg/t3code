@@ -307,9 +307,8 @@ describe("GitLabIssueTracker", () => {
       });
       const target = { cwd: "/w", host: "gitlab.com", scope: "acme/web", key: "42" };
       yield* api.setState!({ ...target, state: "Closed" });
-      yield* api.setState!({ ...target, state: "Open" });
-      // The category is not a state name: nothing is sent for it.
-      const error = yield* Effect.flip(api.setState!({ ...target, state: "closed" }));
+      yield* api.setState!({ ...target, state: "open" });
+      const error = yield* Effect.flip(api.setState!({ ...target, state: "Merged" }));
       expect(error).toMatchObject({ operation: "setState", reason: "failed" });
       expect(writes).toEqual([
         ["projects/acme%2Fweb/issues/42", { state_event: "close" }],

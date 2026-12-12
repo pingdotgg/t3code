@@ -659,7 +659,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         ),
 
       setState: (input) => {
-        const wanted = ISSUE_STATES.find((state) => state.name === input.state);
+        const wanted = ISSUE_STATES.find(
+          (state) => state.name.toLowerCase() === input.state.toLowerCase(),
+        );
         if (wanted === undefined) {
           return Effect.fail(refused("setState", `A Forgejo issue has no "${input.state}" state.`));
         }
