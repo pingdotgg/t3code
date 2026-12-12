@@ -31,18 +31,19 @@ export const primaryEnvironmentOf = (
 
 /**
  * The machine whose config stands for the app (its keymap, models and server summary): the
- * primary, or on a client with none (the hosted app) the first connected one, as apps/web's
- * settings then read the connected machines.
+ * primary, or on a client with none this computer's own service while it is connected (a desktop
+ * with Local off), else the first connected one, as apps/web's shortcut keybindings.
  */
 export const homeEnvironmentOf = (
   model: Pick<AppModel, "environments">,
 ): Option.Option<EnvironmentId> =>
-  Option.orElse(primaryEnvironmentOf(model), () =>
-    Option.map(
-      Option.fromUndefinedOr(model.environments.find((env) => env.phase === "connected")),
+  Option.orElse(primaryEnvironmentOf(model), () => {
+    const connected = model.environments.filter((env) => env.phase === "connected");
+    return Option.map(
+      Option.fromUndefinedOr(connected.find((env) => env.host === true) ?? connected[0]),
       (env) => env.environmentId,
-    ),
-  );
+    );
+  });
 
 /**
  * Thread views stay mounted off-screen after the user leaves them, so switching back paints at

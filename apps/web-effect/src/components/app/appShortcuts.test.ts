@@ -14,7 +14,7 @@ import { paletteShortcut } from "../CommandPalette.ts";
 import { CheckAuth } from "./appCommands.ts";
 import { AppMessage, type AppModel } from "./appSchema.ts";
 import { stateOf } from "./appShells.ts";
-import { emptyStore } from "./appState.ts";
+import { emptyStore, homeEnvironmentOf } from "./appState.ts";
 import { shortcutOf } from "./appShortcuts.ts";
 
 const noShells = Object.assign([], { get: () => Option.none() });
@@ -195,4 +195,30 @@ describe("App shortcuts", () => {
       assert.isNull(inPalette(false));
     }),
   );
+});
+
+describe("homeEnvironmentOf", () => {
+  const entry = (id: string, extra: { host?: boolean; primary?: boolean } = {}) => ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    primary: extra.primary ?? false,
+    ...(extra.host === undefined ? {} : { host: extra.host }),
+    phase: "connected",
+    error: null,
+    address: null,
+  });
+
+  it("with Local off, shortcuts follow this computer's service ahead of another machine, as apps/web (#53884)", () => {
+    const home = (environments: ReadonlyArray<ReturnType<typeof entry>>) =>
+      Option.getOrNull(homeEnvironmentOf({ environments }));
+    assert.strictEqual(home([entry("remote"), entry("host", { host: true })]), "host");
+    assert.strictEqual(
+      home([entry("remote"), { ...entry("host", { host: true }), phase: "connecting" }]),
+      "remote",
+    );
+    assert.strictEqual(
+      home([entry("host", { host: true }), entry("primary", { primary: true })]),
+      "primary",
+    );
+  });
 });
