@@ -1,5 +1,12 @@
 import UIKit
 
+extension UIFont {
+    // A navigation bar has two fixed rows even at accessibility text sizes.
+    static var navigationCaption: UIFont {
+        .systemFont(ofSize: min(15, preferredFont(forTextStyle: .footnote).pointSize))
+    }
+}
+
 extension UINavigationItem {
     func setTitle(_ name: String, machine: String, count: String? = nil) {
         let owner = count.map { machine + " · " + $0 } ?? machine
@@ -36,8 +43,7 @@ extension AttributedString {
     @MainActor mutating func emphasizeMachine(_ machine: String) {
         guard let range = range(of: machine) else { return }
         self[range].foregroundColor = UIColor.label
-        let font = UIFont.preferredFont(forTextStyle: .footnote)
-        self[range].font = UIFont.boldSystemFont(ofSize: font.pointSize)
+        self[range].font = UIFont.boldSystemFont(ofSize: UIFont.navigationCaption.pointSize)
     }
 }
 

@@ -122,6 +122,8 @@ final class ChatController: UIViewController {
     private let empty = UILabel()
     private lazy var heading: UIButton = {
         let button = UIButton(type: .system)
+        button.showsLargeContentViewer = true
+        button.addInteraction(UILargeContentViewerInteraction())
         button.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
         return button
     }()
@@ -1118,7 +1120,7 @@ final class ChatController: UIViewController {
         config.titleAlignment = .leading
         config.titleLineBreakMode = .byTruncatingMiddle
         config.subtitleLineBreakMode = .byTruncatingTail
-        let size = UIFont.preferredFont(forTextStyle: .subheadline).pointSize
+        let size = min(18, UIFont.preferredFont(forTextStyle: .subheadline).pointSize)
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
             .font(UIFont.systemFont(ofSize: size, weight: .semibold)).foregroundColor(UIColor.label))
         // On a compact phone the project already sits beside Send.
@@ -1127,7 +1129,7 @@ final class ChatController: UIViewController {
             detail = host + " · " + (warning?.title ?? status ?? thread?.branch ?? project.title)
         } else { detail = subtitle }
         var caption = AttributedString(detail, attributes: AttributeContainer()
-            .font(UIFont.preferredFont(forTextStyle: .footnote)).foregroundColor(UIColor.secondaryLabel))
+            .font(UIFont.navigationCaption).foregroundColor(UIColor.secondaryLabel))
         if let host { caption.emphasizeMachine(host) }
         config.attributedSubtitle = caption
         heading.configuration = config
@@ -1141,6 +1143,7 @@ final class ChatController: UIViewController {
         heading.isUserInteractionEnabled = thread != nil
         heading.accessibilityTraits = thread == nil ? .header : [.button, .header]
         heading.accessibilityLabel = [title, subtitle].joined(separator: ", ")
+        heading.largeContentTitle = [title, subtitle].joined(separator: "\n")
         heading.accessibilityHint = thread == nil ? nil : String(localized: "Your messages")
     }
 

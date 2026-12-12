@@ -34,11 +34,16 @@ final class SourceKeys: UIScrollView {
         translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(self)
         resume.isHidden = true
+        resume.maximumContentSizeCategory = .extraExtraLarge
+        resume.showsLargeContentViewer = true
+        resume.addInteraction(UILargeContentViewerInteraction())
         resume.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(resume)
 
         let row = UIStackView()
         row.distribution = .fillEqually
+        row.maximumContentSizeCategory = .large
+        row.addInteraction(UILargeContentViewerInteraction())
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         func action(_ run: @escaping (InlineSourceTextView) -> Void) -> UIAction {
@@ -55,6 +60,8 @@ final class SourceKeys: UIScrollView {
             config.title = title
             button.configuration = config
             button.accessibilityLabel = label
+            button.largeContentTitle = label
+            button.showsLargeContentViewer = true
             button.tintColor = .label
             row.addArrangedSubview(button)
         }
@@ -126,8 +133,10 @@ final class SourceKeys: UIScrollView {
     func updateHistory(_ history: UndoManager?) {
         undo.isEnabled = history?.canUndo == true
         redo.isEnabled = history?.canRedo == true
-        undo.accessibilityLabel = history?.undoMenuItemTitle
-        redo.accessibilityLabel = history?.redoMenuItemTitle
+        undo.accessibilityLabel = history?.undoMenuItemTitle ?? String(localized: "Undo")
+        redo.accessibilityLabel = history?.redoMenuItemTitle ?? String(localized: "Redo")
+        undo.largeContentTitle = undo.accessibilityLabel
+        redo.largeContentTitle = redo.accessibilityLabel
     }
 
     private func fitKeys(width: CGFloat, file: SourceFileViewController?) {
