@@ -222,6 +222,8 @@ export default function ProjectScriptsControl({
   const scriptItems = (
     <>
       {scripts.map((script) => {
+        const label = projectScriptMenuLabel(script, messages);
+        const nameStart = label.indexOf(script.name);
         const shortcutLabel = shortcutLabelForCommand(
           keybindings,
           commandForProjectScript(script.id),
@@ -235,8 +237,16 @@ export default function ProjectScriptsControl({
             onClick={() => onRunScript?.(script)}
           >
             <ScriptIcon icon={script.icon} className="size-4" />
-            <MenuItemLabel dir={textDirection(script.name)}>
-              {projectScriptMenuLabel(script, messages)}
+            <MenuItemLabel>
+              {nameStart < 0 ? (
+                label
+              ) : (
+                <>
+                  {label.slice(0, nameStart)}
+                  <bdi dir={textDirection(script.name)}>{script.name}</bdi>
+                  {label.slice(nameStart + script.name.length)}
+                </>
+              )}
             </MenuItemLabel>
             <span className="relative ms-auto flex h-6 min-w-6 items-center justify-end">
               {shortcutLabel &&
