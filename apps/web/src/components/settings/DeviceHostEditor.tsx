@@ -1,5 +1,5 @@
 import { T, useGT, plural, part } from "gt-react";
-import { useState } from "react";
+import { type Ref, useRef, useState } from "react";
 import * as Option from "effect/Option";
 import type { SshDeviceHostConfig } from "@t3tools/contracts";
 import { CheckIcon, ChevronDownIcon, MonitorIcon, XIcon } from "lucide-react";
@@ -44,6 +44,8 @@ export function DeviceHostEditor({
   onSave: (host: SshDeviceHostConfig) => void;
   onClose: () => void;
 }) {
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const nameInputRef = useRef<HTMLInputElement>(null);
   return (
     <Dialog
       open
@@ -52,8 +54,9 @@ export function DeviceHostEditor({
       }}
     >
       {/* The form owns the draft so a keystroke re-renders it, not the dialog chrome. */}
-      <DialogPopup showCloseButton={!busy}>
+      <DialogPopup showCloseButton={!busy} initialFocus={nameInputRef}>
         <DeviceHostEditorForm
+          nameInputRef={nameInputRef}
           host={host}
           isNew={isNew}
           removed={removed}
@@ -68,6 +71,7 @@ export function DeviceHostEditor({
 }
 
 function DeviceHostEditorForm({
+  nameInputRef,
   host,
   isNew,
   removed,
@@ -83,6 +87,7 @@ function DeviceHostEditorForm({
   busy: boolean;
   onSave: (host: SshDeviceHostConfig) => void;
   onClose: () => void;
+  nameInputRef: Ref<HTMLInputElement>;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(host);
@@ -133,7 +138,7 @@ function DeviceHostEditorForm({
             <T>Name</T>
           </span>
           <Input
-            autoFocus
+            ref={nameInputRef}
             required
             value={draft.label}
             disabled={busy}

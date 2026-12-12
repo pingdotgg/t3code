@@ -13,7 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -302,6 +302,8 @@ function TextGeneratorWizard({
   const existing = editing === "new" ? null : editing.config;
   const [step, setStep] = useState(0);
   const [preset, setPreset] = useState(TEXT_GENERATOR_PRESETS[0]!);
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const keyInputRef = useRef<HTMLInputElement>(null);
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? preset.baseUrl);
   const [label, setLabel] = useState(existing?.label ?? "");
   const secretSources = useSecretSources(environmentId);
@@ -372,7 +374,9 @@ function TextGeneratorWizard({
         if (!open) onClose();
       }}
     >
-      <WizardPopup>
+      <WizardPopup
+        {...(existing === null && preset.id !== "custom" ? { initialFocus: keyInputRef } : {})}
+      >
         <WizardHeader
           title={
             existing
@@ -477,7 +481,7 @@ function TextGeneratorWizard({
                       setCheckError(null);
                     }}
                     onSecretChange={(secret) => setKeyDraft(secret ?? "")}
-                    autoFocus={existing === null && preset.id !== "custom"}
+                    ref={keyInputRef}
                     onValidityChange={setKeyValid}
                   />
                 </div>

@@ -318,6 +318,8 @@ export function LinkEnvironmentDialog({
   const [manualFor, setManualFor] = useState<string | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
   const [busy, setBusy] = useState(false);
+  // Not autoFocus: that runs before Base UI records the opener, so closing would send focus to <body>.
+  const addressInputRef = useRef<HTMLInputElement>(null);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
   // Enter then a click can both run before a re-render; this guard is synchronous.
@@ -557,7 +559,10 @@ export function LinkEnvironmentDialog({
       }}
     >
       {trigger}
-      <DialogPopup className="max-w-md">
+      <DialogPopup
+        className="max-w-md"
+        {...(machines.length === 0 ? { initialFocus: addressInputRef } : {})}
+      >
         <DialogHeader>
           <DialogTitle>
             {source === null ? (
@@ -623,7 +628,7 @@ export function LinkEnvironmentDialog({
                   }}
                   placeholder="https://box.example.ts.net"
                   disabled={busy}
-                  autoFocus={machines.length === 0}
+                  ref={addressInputRef}
                   nativeInput
                   spellCheck={false}
                 />

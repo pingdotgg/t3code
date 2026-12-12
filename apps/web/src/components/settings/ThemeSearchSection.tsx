@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { ExternalLinkIcon, PackagePlusIcon, PaletteIcon, SearchIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 import {
   importOpenVsxThemeExtension,
   searchOpenVsxThemes,
@@ -233,9 +233,11 @@ export function createThemeSearch(
 
 export function ThemeSearchSection({
   signal,
+  inputRef,
   onInstalled,
 }: {
   signal: AbortSignal;
+  inputRef: Ref<HTMLInputElement>;
   onInstalled: (themes: ReadonlyArray<ThemeDefinition>, context: { updated: boolean }) => void;
 }) {
   const messages = useMessages();
@@ -325,7 +327,7 @@ export function ThemeSearchSection({
         {/* Native search inputs clear on Escape even during IME composition. */}
         <InputGroupInput
           aria-label={gt`Search Open VSX themes`}
-          autoFocus
+          ref={inputRef}
           onChange={(event) => changeQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
