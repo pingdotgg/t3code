@@ -214,6 +214,12 @@ describe("Muse launch", () => {
         "C:\\Windows\\System32\\cmd.exe",
       );
       expect(yield* onWindows(undefined)).toEqual({ command: "muse", args: [] });
+      expect(
+        yield* museLaunch("C:\\Muse\\muse.cmd", { ComSpec: CMD, PATHEXT: ".EXE" }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(SpawnExecutableResolution, () => undefined),
+        ),
+      ).toEqual({ command: CMD, args: ["/d", "/c", "C:\\Muse\\muse.cmd"] });
     }),
   );
 
