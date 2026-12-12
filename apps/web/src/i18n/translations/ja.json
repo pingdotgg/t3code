@@ -22396,5 +22396,9 @@
   "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
   "4dfea773d58f15a8": ["入力: ", ["tokens"]],
   "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
-  "eaf3beb8101eccd9": "選択なし"
+  "eaf3beb8101eccd9": "選択なし",
+  "95377cf241a5fea4": "Persistent モードを無効にする",
+  "55f2deb56e535185": "Persistent モードを有効にする",
+  "386fd67faa16dcaa": "このモデルでは Persistent モードを利用できません。",
+  "c7bffee86239bed9": "複数のステップにわたって作業を続けます。利用上限に早く達する場合があります。"
 }

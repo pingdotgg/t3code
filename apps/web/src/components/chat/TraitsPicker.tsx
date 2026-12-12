@@ -267,7 +267,12 @@ export function getReasoningTraitStep(input: {
   );
   if (selected.modelIsUnavailable || selected.ultrathinkInBodyText) return null;
   const descriptor = selected.selectDescriptors.find(isReasoningSelect);
-  const choices = descriptor ? selectableProviderOptionChoices(descriptor) : [];
+  // Cycling effort should never opt a thread into a long-running mode.
+  const choices = descriptor
+    ? selectableProviderOptionChoices(descriptor).filter(
+        (choice) => descriptor.id !== "reasoningEffort" || choice.id !== "persistent",
+      )
+    : [];
   if (!descriptor || choices.length < 2) return null;
   const isPrimary = descriptor.id === selected.primarySelectDescriptor?.id;
   const current =
@@ -339,7 +344,9 @@ export function useTraitsSelection({
     setProviderModelOptions(threadTarget, provider, nextOptions, {
       ...(instanceId ? { instanceId } : {}),
       model,
-      persistSticky: true,
+      persistSticky: !nextOptions?.some(
+        (option) => option.id === "reasoningEffort" && option.value === "persistent",
+      ),
     });
     persistence.onDraftModelOptionsChange?.();
   };

@@ -1,3 +1,4 @@
+import { persistentModeDescription } from "@t3tools/client-runtime/model-traits";
 import { useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -77,6 +78,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  persistentActive,
   compactSlashCommandAvailable,
   slashCommandAtPromptStart,
   selectedProvider,
@@ -98,6 +100,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly persistentActive: boolean | null;
   readonly compactSlashCommandAvailable: boolean;
   readonly slashCommandAtPromptStart: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -276,6 +279,17 @@ export function useComposerMenuItems({
           label: "/model",
           description: gt`Switch response model for this thread`,
         },
+        ...(persistentActive !== null
+          ? ([
+              {
+                id: "slash:persistent",
+                type: "slash-command",
+                command: "persistent",
+                label: "/persistent",
+                description: persistentModeDescription(persistentActive, messages),
+              },
+            ] as const)
+          : []),
         ...(sideChatAvailable
           ? ([
               {

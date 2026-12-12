@@ -13286,5 +13286,8 @@
   ],
   "c868b348e6b2f4b0": "대기열에서 제거",
   "a8edc9a3b31cf829": "대기열에서 제거?",
-  "eaf3beb8101eccd9": "선택한 항목 없음"
+  "eaf3beb8101eccd9": "선택한 항목 없음",
+  "95377cf241a5fea4": "Persistent 모드 끄기",
+  "55f2deb56e535185": "Persistent 모드 켜기",
+  "386fd67faa16dcaa": "이 모델에서는 Persistent 모드를 사용할 수 없습니다."
 }

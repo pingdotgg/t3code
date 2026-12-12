@@ -1,3 +1,10 @@
+import {
+  getPersistentMode,
+  parsePersistentCommand,
+  pickPersistentMode,
+  persistentUnavailable,
+  type PreviousEffort,
+} from "@t3tools/client-runtime/model-traits";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -1262,6 +1269,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const previousEffort = useRef<PreviousEffort>(null);
+  const persistentMode =
+    multipleModelSelections === null && !activePendingProgress && !isEditingQueuedMessage
+      ? getPersistentMode(selectedProviderStatus, selectedModelSelection, reportedModelSelection)
+      : null;
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -1452,6 +1464,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    persistentActive: persistentMode?.active ?? null,
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
     selectedProvider,
@@ -2454,6 +2467,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     };
   };
 
+  const applyPersistentMode = (hasTask: boolean) => {
+    if (!persistentMode) return;
+    const pick = pickPersistentMode(
+      persistentMode,
+      composerDraftTargetKey,
+      previousEffort,
+      hasTask,
+    );
+    useComposerDraftStore
+      .getState()
+      .setProviderModelOptions(composerDraftTarget, selectedProvider, pick.options, {
+        instanceId: pick.instanceId,
+        model: pick.model,
+      });
+    if (!hasTask) void applyThreadModelPick(composerDraftTarget);
+  };
+
   const { onUsageLimitsCommand } = props;
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (composerSelectLockRef.current) return;
@@ -2488,6 +2518,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) {
           setComposerHighlightedItemId(null);
           setIsComposerModelPickerOpen(true);
+        }
+        return;
+      }
+      if (item.command === "persistent") {
+        if (!persistentMode || !isTriggerAtPromptStart(snapshot.value, trigger)) return;
+        if (
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          })
+        ) {
+          setComposerHighlightedItemId(null);
+          applyPersistentMode(false);
         }
         return;
       }
@@ -2825,6 +2867,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
       return true;
+    }
+    const command =
+      selectedProvider === "codex" && !activePendingProgress
+        ? parsePersistentCommand(promptRef.current)
+        : null;
+    if (command) {
+      if (!persistentMode) {
+        event?.preventDefault();
+        setProviderInputSubmissionError({
+          message: m(persistentUnavailable),
+          inputs: providerInputSignature(promptRef.current),
+        });
+        return false;
+      }
+      const hasTask = command.prompt.length > 0;
+      // onSend reads the committed model selection through the composer handle in this same event.
+      flushSync(() => {
+        applyPromptReplacement(0, promptRef.current.length, command.prompt);
+        applyPersistentMode(hasTask);
+      });
+      if (!hasTask) {
+        event?.preventDefault();
+        return false;
+      }
     }
     const submission = submitComposerDraft({
       prompt: promptRef.current,

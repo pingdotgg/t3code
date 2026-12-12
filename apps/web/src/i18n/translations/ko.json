@@ -22229,5 +22229,9 @@
   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
   "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
-  "eaf3beb8101eccd9": "선택한 항목 없음"
+  "eaf3beb8101eccd9": "선택한 항목 없음",
+  "95377cf241a5fea4": "Persistent 모드 끄기",
+  "55f2deb56e535185": "Persistent 모드 켜기",
+  "386fd67faa16dcaa": "이 모델에서는 Persistent 모드를 사용할 수 없습니다.",
+  "c7bffee86239bed9": "여러 단계에 걸쳐 작업을 계속합니다. 사용 한도에 더 빨리 도달할 수 있습니다."
 }

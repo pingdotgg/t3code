@@ -109,7 +109,19 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
+import {
+  getPersistentMode,
+  parsePersistentCommand,
+  pickPersistentMode,
+  persistentUnavailable,
+  type PreviousEffort,
+} from "@t3tools/client-runtime/model-traits";
+import {
+  environmentProjects,
+  environmentThreadShells,
+  selectThreadModel,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -633,6 +645,11 @@ export function Composer(props: {
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
   const picks = useThreadPicks(props.threadRef);
+  const previousEffort = useRef<PreviousEffort>(null);
+  const persistentMode =
+    queuedEdit === null && !props.run?.approvals.length
+      ? getPersistentMode(local.provider, picks.selection)
+      : null;
   const { cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined);
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = new Map(
@@ -707,7 +724,14 @@ export function Composer(props: {
 
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
   useLayoutEffect(() => {
-    latestMenuEdit.current = (menuTrigger, replacement) => {
+    latestMenuEdit.current = (menuTrigger, replacement, togglePersistent) => {
+      if (togglePersistent) {
+        if (!persistentMode) return;
+        selectThreadModel(
+          props.threadRef,
+          pickPersistentMode(persistentMode, composerKey, previousEffort, false),
+        );
+      }
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
@@ -718,8 +742,7 @@ export function Composer(props: {
     };
   });
   const [menuEdit] = useState(() => {
-    const edit: ComposerMenuEdit = (menuTrigger, replacement) =>
-      latestMenuEdit.current(menuTrigger, replacement);
+    const edit: ComposerMenuEdit = (...args) => latestMenuEdit.current(...args);
     return edit;
   });
 
@@ -853,7 +876,28 @@ export function Composer(props: {
     if (!canSend) return;
     setError(null);
     const sending = attachments;
-    const text = trimMessageText(draftRef.current);
+    const draftText = trimMessageText(draftRef.current);
+    const command =
+      local.provider?.driver === "codex" && !props.run?.approvals.length
+        ? parsePersistentCommand(draftText)
+        : null;
+    let modelSelection = picks.selection;
+    if (command) {
+      if (!persistentMode) {
+        setError(m(persistentUnavailable));
+        return;
+      }
+      modelSelection = pickPersistentMode(
+        persistentMode,
+        composerKey,
+        previousEffort,
+        command.prompt.length > 0,
+      );
+      selectThreadModel(props.threadRef, modelSelection);
+      replaceDraft(command.prompt);
+      if (!command.prompt) return;
+    }
+    const text = command?.prompt ?? draftText;
     const records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
@@ -1025,7 +1069,7 @@ export function Composer(props: {
       ...(controls ? { canSteer: controls.canSteer } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
-      modelSelection: picks.selection,
+      modelSelection,
     });
     const failure =
       result === null
@@ -1334,6 +1378,7 @@ export function Composer(props: {
         trigger={dictating || !editable ? null : trigger}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
+        persistentActive={persistentMode?.active ?? null}
         onEdit={menuEdit}
       />
       {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}

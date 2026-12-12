@@ -25084,5 +25084,9 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "95377cf241a5fea4": "Wyłącz tryb Persistent",
+  "55f2deb56e535185": "Włącz tryb Persistent",
+  "386fd67faa16dcaa": "Tryb Persistent jest niedostępny dla tego modelu.",
+  "c7bffee86239bed9": "Kontynuuje pracę przez wiele etapów. Limity użycia mogą zostać osiągnięte szybciej."
 }

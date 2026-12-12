@@ -12981,5 +12981,8 @@
   ],
   "c868b348e6b2f4b0": "移出队列",
   "a8edc9a3b31cf829": "移出队列？",
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "95377cf241a5fea4": "关闭 Persistent 模式",
+  "55f2deb56e535185": "开启 Persistent 模式",
+  "386fd67faa16dcaa": "此模型不支持 Persistent 模式。"
 }

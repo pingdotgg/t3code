@@ -13369,5 +13369,8 @@
   ],
   "c868b348e6b2f4b0": "キューから削除",
   "a8edc9a3b31cf829": "キューから削除？",
-  "eaf3beb8101eccd9": "選択なし"
+  "eaf3beb8101eccd9": "選択なし",
+  "95377cf241a5fea4": "Persistent モードを無効にする",
+  "55f2deb56e535185": "Persistent モードを有効にする",
+  "386fd67faa16dcaa": "このモデルでは Persistent モードを利用できません。"
 }

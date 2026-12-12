@@ -1,8 +1,11 @@
-import type { ModelSelection, ProviderOptionDescriptor } from "@t3tools/contracts";
+import type { ModelSelection, ProviderOptionDescriptor, ServerProvider } from "@t3tools/contracts";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  getProviderOptionStatedValue,
+  resolveSelectableModel,
+  trimMessageText,
   isClaudeUltrathinkPrompt,
 } from "@t3tools/shared/model";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
@@ -67,6 +70,68 @@ export function selectableProviderOptionChoices(
   return descriptor.options.filter(
     (option) => !descriptor.promptInjectedValues?.includes(option.id),
   );
+}
+
+export function parsePersistentCommand(text: string) {
+  const match = /^\/persistent(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
+}
+
+export function getPersistentMode(
+  provider: Pick<ServerProvider, "driver" | "models"> | null,
+  selection: ModelSelection | null,
+  reported?: ModelSelection | null,
+) {
+  if (provider?.driver !== "codex" || !selection) return null;
+  const slug = resolveSelectableModel(provider.driver, selection.model, provider.models);
+  const descriptor = provider.models
+    .find((model) => model.slug === slug)
+    ?.capabilities?.optionDescriptors?.find((option) => option.id === "reasoningEffort");
+  if (descriptor?.type !== "select") return null;
+  const choices = selectableProviderOptionChoices(descriptor);
+  if (!choices.some((choice) => choice.id === "persistent")) return null;
+  const ordinary = choices.filter((choice) => choice.id !== "persistent");
+  const fallback =
+    ordinary.find((choice) => choice.isDefault) ??
+    ordinary.find((choice) => choice.id === descriptor.currentValue) ??
+    ordinary[0];
+  if (!fallback) return null;
+  const effort =
+    getProviderOptionStatedValue(descriptor.id, selection, reported) ??
+    getProviderOptionCurrentValue(descriptor);
+  return { selection, effort, active: effort === "persistent", ordinary, fallback };
+}
+
+export function persistentModeDescription(active: boolean, resolve: M) {
+  return active ? resolve(msg("Disable Persistent mode")) : resolve(msg("Enable Persistent mode"));
+}
+
+export const persistentUnavailable = msg("Persistent mode is unavailable for this model.");
+
+export type PreviousEffort = { key: string; effort: string } | null;
+
+/** A task always enables the mode. Only a bare command toggles it off. */
+export function pickPersistentMode(
+  mode: NonNullable<ReturnType<typeof getPersistentMode>>,
+  threadKey: string,
+  previous: { current: PreviousEffort },
+  hasTask: boolean,
+): ModelSelection {
+  const { selection, effort, active, ordinary, fallback } = mode;
+  const key = JSON.stringify([threadKey, selection.instanceId, selection.model]);
+  if (!active && typeof effort === "string") previous.current = { key, effort };
+  const saved = previous.current?.key === key ? previous.current.effort : null;
+  const value =
+    active && !hasTask
+      ? (ordinary.find((choice) => choice.id === saved) ?? fallback).id
+      : "persistent";
+  return {
+    ...selection,
+    options: [
+      ...(selection.options ?? []).filter((option) => option.id !== "reasoningEffort"),
+      { id: "reasoningEffort", value },
+    ],
+  };
 }
 
 export function getPromptControlledTraits(

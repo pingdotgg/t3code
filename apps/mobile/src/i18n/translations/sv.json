@@ -13982,5 +13982,8 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "95377cf241a5fea4": "Stäng av Persistent-läget",
+  "55f2deb56e535185": "Aktivera Persistent-läget",
+  "386fd67faa16dcaa": "Persistent-läget är inte tillgängligt för den här modellen."
 }
