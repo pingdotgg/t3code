@@ -5052,10 +5052,12 @@ describe("PiAdapterV2", () => {
       yield* fake.takeRequest("prompt");
       for (const [id, title, requestKind] of [
         ["ui-edit", "Allow edit?", "file-change"],
+        ["ui-write", "Allow write?", "file-change"],
         ["ui-bash", "Allow bash?", "command"],
         ["ui-ext", "Deploy to staging?", "command"],
       ] as const) {
         yield* fake.emit({ type: "extension_ui_request", id, method: "confirm", title });
+        const request = yield* takeEvent((event) => event.type === "runtime_request.updated");
         const item = yield* takeEvent(
           (event) =>
             event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
@@ -5065,6 +5067,11 @@ describe("PiAdapterV2", () => {
             item.turnItem.type === "approval_request" &&
             item.turnItem.requestKind === requestKind,
           `${title} should be ${requestKind}`,
+        );
+        assert.equal(
+          request.type === "runtime_request.updated" ? request.runtimeRequest.kind : undefined,
+          requestKind,
+          `${title} runtime request kind`,
         );
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),

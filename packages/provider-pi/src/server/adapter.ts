@@ -2063,7 +2063,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           nodeId,
           providerTurnId,
           nativeRequestRef: providerRef(nativeRequestId),
-          kind: method === "confirm" ? "command" : "user_input",
+          kind: method === "confirm" ? piApprovalRequestKind(title) : "user_input",
           status: "pending",
           responseCapability: { type: "live", providerSessionId: input.providerSessionId },
           createdAt,
