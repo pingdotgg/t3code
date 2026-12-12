@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - readdir with file types avoids an lstat per child
+// oxlint-disable effecttsgo/node-builtin-import -- readdir with file types avoids an lstat per child
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";

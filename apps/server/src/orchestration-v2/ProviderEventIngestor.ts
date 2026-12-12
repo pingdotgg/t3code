@@ -1,10 +1,12 @@
 import {
   NodeId,
   CommandId,
+  isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2ProviderTurn,
   ProviderInstanceId,
@@ -472,6 +474,54 @@ export const layer: Layer.Layer<
               title === thread.title ? "thread.model-selection-updated" : "thread.metadata-updated",
             threadId: thread.id,
             payload: { ...thread, modelSelection, title, updatedAt: now },
+            occurredAt: now,
+          });
+          return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
+        }),
+      );
+    });
+
+    /** A native child has no runs, so the run-start unsettle never reaches it when its parent resumes the task. */
+    const unsettleResumedSubagentThread = Effect.fn(
+      "ProviderEventIngestor.unsettleResumedSubagentThread",
+    )(function* (input: ProviderEventIngestInput, subagent: OrchestrationV2Subagent) {
+      const { childThreadId, startedAt } = subagent;
+      if (
+        subagent.origin !== "provider_native" ||
+        childThreadId === null ||
+        startedAt === null ||
+        !isOrchestrationV2WorkActive(subagent.status)
+      ) {
+        return [];
+      }
+      // Settled after the work started means the user settled it mid-task; keep that.
+      const settledThread = projections.getThread(childThreadId).pipe(
+        Effect.map((thread) =>
+          thread.settledOverride === "settled" &&
+          thread.settledAt !== null &&
+          DateTime.isLessThanOrEqualTo(thread.settledAt, startedAt)
+            ? thread
+            : null,
+        ),
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+      );
+      if ((yield* settledThread) === null) return [];
+      return yield* threadCommands.withLock(
+        childThreadId,
+        Effect.gen(function* () {
+          const thread = yield* settledThread;
+          if (thread === null) return [];
+          const now = yield* DateTime.now;
+          const event = yield* makeDomainEvent(input, {
+            type: "thread.unsettled",
+            threadId: thread.id,
+            payload: {
+              ...thread,
+              settledOverride: null,
+              settledAt: null,
+              unsettledAt: now,
+              updatedAt: now,
+            },
             occurredAt: now,
           });
           return yield* eventSink.write({ events: [event] }).pipe(retryLockTimeout);
@@ -974,12 +1024,15 @@ export const layer: Layer.Layer<
                   ),
                 ),
               ),
-              // @effect-diagnostics-next-line flatMapConditionalToFilterOrFail:off - The predicate narrows the captured event for the subagent update.
+              // oxlint-disable-next-line effecttsgo/flat-map-conditional-to-filter-or-fail -- The predicate narrows the captured event for the subagent update.
               Effect.flatMap((storedEvents) =>
                 storedEvents.length === 0 || input.event.type !== "subagent.updated"
                   ? Effect.succeed(storedEvents)
-                  : syncSubagentThreadMetadata(input, input.event).pipe(
-                      Effect.map((synced) => [...storedEvents, ...synced]),
+                  : Effect.all([
+                      syncSubagentThreadMetadata(input, input.event),
+                      unsettleResumedSubagentThread(input, input.event.subagent),
+                    ]).pipe(
+                      Effect.map((written) => [...storedEvents, ...written.flat()]),
                       Effect.mapError(
                         (cause) =>
                           new ProviderEventPublishError({

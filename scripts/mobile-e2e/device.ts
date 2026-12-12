@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - Host-side device automation uses Node subprocess and timing APIs directly.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Host-side device automation uses Node subprocess and timing APIs directly.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";

@@ -404,13 +404,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     return nil
   }
 
-  /// Matches apps/mobile's nativeHeaderScrollEdgeEffects: automatic top edge blur and hidden bottom
+  /// Matches apps/mobile's nativeHeaderScrollEdgeEffects: soft top edge blur and hidden bottom
   /// edge effect on tabbed screens (kept automatic when a pushed screen hosts a bottom search bar).
   /// Never copies a static ancestor color onto scrollView.backgroundColor so live Light/Dark and
   /// custom theme switches recolor immediately without stale backgrounds.
   private func applyScrollEdgeEffects(to scrollView: UIScrollView) {
     if #available(iOS 26.0, *) {
-      scrollView.topEdgeEffect.style = .automatic
+      scrollView.topEdgeEffect.style = .soft
       if ownsBottomSearchToolbar {
         scrollView.bottomEdgeEffect.isHidden = false
         scrollView.bottomEdgeEffect.style = .automatic

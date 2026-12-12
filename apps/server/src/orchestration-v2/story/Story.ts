@@ -18,6 +18,7 @@ export const Story = {
   fail: Step.fail,
   emit: Step.emit,
   projection: Step.projection,
+  shell: Step.shell,
   events: Step.events,
   runs: Step.runs,
   absent: Step.absent,
@@ -37,6 +38,7 @@ export const Provider = {
   steerError: ProviderOps.steerError,
   steerDeclined: ProviderOps.steerDeclined,
   startError: ProviderOps.startError,
+  openSessionError: ProviderOps.openSessionError,
   interruptError: ProviderOps.interruptError,
   forkError: ProviderOps.forkError,
 };
