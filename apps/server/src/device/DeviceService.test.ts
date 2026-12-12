@@ -147,6 +147,7 @@ const fixture = Effect.fn("fixture")(function* (
   inspectError = false,
   installTool?: Parameters<typeof DeviceService.makeWithHosts>[3],
   options: {
+    readonly beforeBootResponse?: Effect.Effect<void>;
     readonly endsDevices?: boolean;
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
@@ -231,6 +232,7 @@ const fixture = Effect.fn("fixture")(function* (
       if (request.url.endsWith("/boot")) {
         yield* onBoot;
         booted = true;
+        yield* options.beforeBootResponse ?? Effect.void;
         return HttpClientResponse.fromWeb(
           request,
           Response.json(
@@ -638,6 +640,34 @@ it.effect.each([
     yield* service.list;
     expect((yield* service.state).sessions).toHaveLength(kept);
   }),
+);
+
+it.effect("does not publish a cold Android open after its returned runtime serial shuts down", () =>
+  Effect.gen(function* () {
+    const booted = yield* Deferred.make<void>();
+    const finishBoot = yield* Deferred.make<void>();
+    const { service } = yield* fixture(Effect.void, undefined, false, undefined, false, undefined, {
+      beforeBootResponse: Deferred.succeed(booted, undefined).pipe(
+        Effect.andThen(Deferred.await(finishBoot)),
+      ),
+    });
+    yield* service.configure({ enabled: true });
+    const opening = yield* service
+      .open({
+        platform: "android",
+        deviceId: "Pixel_API_35",
+        threadId: ThreadId.make("cold-android"),
+      })
+      .pipe(Effect.result, Effect.forkChild);
+    yield* Deferred.await(booted);
+    yield* service.shutdown({ platform: "android", deviceId: "emulator-5554" });
+    yield* Deferred.succeed(finishBoot, undefined);
+    expect(yield* Fiber.join(opening)).toMatchObject({ failure: { _tag: "DeviceNotFoundError" } });
+    const state = yield* service.state;
+    expect(state.sessions).toEqual([]);
+    expect(state.bootingDevices).toEqual([]);
+    expect(state.devices.map(({ id, booted }) => [id, booted])).toEqual([["Pixel_API_35", false]]);
+  }).pipe(Effect.scoped),
 );
 
 describe("device discovery after server restart", () => {

@@ -1026,10 +1026,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         // Retained entries predate the boot, so only a complete listing confirms the booted device.
         device = status?.incompletePlatforms?.includes(bootedPlatform)
           ? undefined
-          : bootedPlatform === "android" && status?.androidDiscoveryIncomplete === true
-            ? findDevice(state, host.id, bootedId)
-            : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-        if (!device) {
+          : findDevice(state, host.id, bootedId);
+        if (!device?.booted) {
           return yield* missingAfterRefresh(state, host.id, bootedId, bootedPlatform);
         }
       } else if (device.booted) {
