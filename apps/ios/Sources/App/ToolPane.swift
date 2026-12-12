@@ -1,5 +1,91 @@
 import UIKit
 
+// The first page of a tool has no pop gesture. Use the Thread tab's return
+// path, with UIKit's snapshot of the outgoing pane only for the duration
+// of the drag. This keeps one navigation bar in charge of the chat scroll.
+final class ToolReturnGesture: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    private weak var workspace: WorkspaceController?
+    private var animation: UIViewPropertyAnimator?
+
+    init(workspace: WorkspaceController) {
+        self.workspace = workspace
+        super.init(target: nil, action: nil)
+        maximumNumberOfTouches = 1
+        delaysTouchesBegan = true
+        delegate = self
+        addTarget(self, action: #selector(slide))
+    }
+
+    private var pane: ToolPane? {
+        guard let workspace, let tools = workspace.chat?.threadTools, workspace.ownsInspector(tools),
+              let pane = tools.parent as? ToolPane, pane.showsThread, tools.viewControllers.count == 1,
+              tools.transitionCoordinator == nil, tools.presentedViewController == nil,
+              workspace.presentedViewController == nil else { return nil }
+        return pane
+    }
+
+    private var isRTL: Bool { view?.effectiveUserInterfaceLayoutDirection == .rightToLeft }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard animation == nil, let content = pane?.viewIfLoaded,
+              touch.view?.isDescendant(of: content) == true else { return false }
+        let x = touch.location(in: content).x
+        return (isRTL ? content.bounds.maxX - x : x - content.bounds.minX) <= 36
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let velocity = velocity(in: view)
+        return pane != nil && (isRTL ? -velocity.x : velocity.x) > abs(velocity.y)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other === (other.view as? UIScrollView)?.panGestureRecognizer
+    }
+
+    @objc private func slide() {
+        guard let view else { return }
+        let distance = max(1, view.bounds.width) * (isRTL ? -1 : 1)
+        switch state {
+        case .began:
+            guard let pane, let source = workspace?.chat, let tools = source.threadTools,
+                  let surface = pane.view.snapshotView(afterScreenUpdates: false) else { return }
+            surface.frame = pane.view.convert(pane.view.bounds, to: view)
+            view.addSubview(surface)
+            if let file = tools.topViewController as? SourceFileViewController, file.isTyping {
+                file.switchToChat()
+            } else { pane.showThread() }
+            view.bringSubviewToFront(surface)
+            let animator = UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
+                surface.transform = CGAffineTransform(translationX: distance, y: 0)
+            }
+            animation = animator
+            animator.addCompletion { [weak self, weak source, weak tools] position in
+                defer { surface.removeFromSuperview() }
+                self?.animation = nil
+                guard position == .start, let workspace = self?.workspace, let source,
+                      workspace.chat === source, let tools, source.threadTools === tools,
+                      workspace.hiddenTool == tools.selected else { return }
+                workspace.resumeTool()
+            }
+            animator.pauseAnimation()
+        case .changed:
+            animation?.fractionComplete = min(1, max(0, translation(in: view).x / distance))
+        case .ended, .cancelled, .failed:
+            guard let animation else { return }
+            let projected = animation.fractionComplete + velocity(in: view).x / distance * 0.16
+            animation.isReversed = state != .ended || projected < 0.5
+            let remaining = animation.isReversed ? animation.fractionComplete : 1 - animation.fractionComplete
+            animation.continueAnimation(withTimingParameters: nil, durationFactor: max(0.2, remaining))
+        default: break
+        }
+    }
+
+    func cancelReturn() {
+        animation?.stopAnimation(false)
+        animation?.finishAnimation(at: .start)
+    }
+}
+
 // UIKit can put a nested navigation toolbar across both columns. Keep the
 // switcher in the same pane as the tools and give them the remaining space.
 final class ToolPane: UIViewController {

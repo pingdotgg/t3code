@@ -180,6 +180,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var savedSidebarMode: DisplayMode?
     private var wideSidebarMode: DisplayMode = .oneBesideSecondary
     private var columns: ChatColumns?
+    private lazy var toolReturn = ToolReturnGesture(workspace: self)
     private var lastReview: (project: Project, column: WorkspaceColumn)?
     private var lastUsage: WorkspaceColumn?
     private var inspector: WorkspaceColumn? { columns?.inspector }
@@ -405,6 +406,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .appBackground
+        view.addGestureRecognizer(toolReturn)
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
             view.addInteraction(UIHingeInteraction { [weak self] _, update in
@@ -423,6 +425,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        toolReturn.cancelReturn()
         // A display change can interrupt the keyboard before the next draft flush.
         ComposerDrafts.persist()
         super.viewWillTransition(to: size, with: coordinator)

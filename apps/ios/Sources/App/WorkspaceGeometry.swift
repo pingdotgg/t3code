@@ -89,7 +89,8 @@ private final class BackSwipeObserver: UITapGestureRecognizer, UIGestureRecogniz
         let x = touch.location(in: view).x
         let leading = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.maxX - x : x - view.bounds.minX
         guard leading <= 36, let navigation, let page = navigation.topViewController,
-              navigation.viewControllers.first !== page || (page as? ChatController)?.workspace?.isCollapsed == true,
+              navigation.viewControllers.first !== page || (page as? ChatController)?.workspace?.isCollapsed == true ||
+                (navigation.parent as? ToolPane)?.showsThread == true,
               let content = page.viewIfLoaded, let target = touch.view, target.isDescendant(of: content)
         else { return false }
         var ancestor: UIView? = target
