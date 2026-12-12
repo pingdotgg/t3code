@@ -161,6 +161,38 @@ describe("Spec: Delegated Completion Delivery", () => {
     },
   );
 
+  it.effect(
+    "bounds the report bytes inlined across separate completion wakes in one thread",
+    () => {
+      const parent = Thread.ref("inline-budget-parent");
+      const rounds = Array.from({ length: 5 }, (_, index) => ({
+        child: Thread.ref(`inline-budget-child-${index}`),
+        prompt: `report ${index}`,
+        report: `REPORT_${index}_`.padEnd(4_000, "x"),
+      }));
+      return story(
+        Story.runningTurn(parent, "start reports"),
+        ...rounds.flatMap(({ child, prompt, report }, index) => [
+          Story.when(Thread.delegate(parent, prompt, { as: child, completionWake: "always" })),
+          Story.turnStarts(child, new RegExp(prompt)),
+          Story.emit(Provider.turnCompleted(parent)),
+          Story.emit(Provider.assistantMessage(child, report)),
+          Story.emit(Provider.turnCompleted(child)),
+          Story.turnStarts(parent, /Delegated task .*\[completed\]/),
+          ...(index === rounds.length - 1 ? [Story.emit(Provider.turnCompleted(parent))] : []),
+        ]),
+        Story.projection(parent, (p) => {
+          const inlinedBytes = p.messages
+            .filter((message) => message.text.startsWith("Delegated task "))
+            .flatMap((message) => rounds.filter(({ report }) => message.text.includes(report)))
+            .reduce((total, { report }) => total + Buffer.byteLength(report), 0);
+          // Each wake is retained as user input, so the inline budget must hold across wakes.
+          assert.isAtMost(inlinedBytes, 16_000);
+        }),
+      );
+    },
+  );
+
   it.effect("waits for a child's self-queued run before settling and waking the parent", () => {
     const parent = Thread.ref("self-queued-parent");
     const child = Thread.ref("self-queued-child");
