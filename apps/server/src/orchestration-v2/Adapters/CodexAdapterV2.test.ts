@@ -7091,6 +7091,168 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     },
   ];
 
+  it.effect("recovers a persisted background command result on metadata-only resume", () =>
+    Effect.gen(function* () {
+      const runningSibling = {
+        ...backgroundCommandItem("inProgress"),
+        id: "call-codex-bg-still-running",
+        processId: "4243",
+      };
+      const failed = {
+        ...backgroundCommandItem("completed"),
+        status: "failed",
+        exitCode: -1,
+        aggregatedOutput: "Command terminated\n",
+      };
+      const exchange = (id: number, method: string, params: unknown, result: unknown) => [
+        { type: "expect_outbound" as const, label: method, frame: { id, method, params } },
+        { type: "emit_inbound" as const, label: method, frame: { id, result } },
+      ];
+      const notifyItem = (method: string, item: unknown) => ({
+        type: "emit_inbound" as const,
+        label: method,
+        frame: { method, params: { item, threadId: BG_NATIVE_THREAD, turnId: BG_NATIVE_TURN } },
+      });
+      const historyParams = {
+        threadId: BG_NATIVE_THREAD,
+        turnId: BG_NATIVE_TURN,
+        limit: 32,
+        sortDirection: "desc",
+      };
+      const backgroundTerminalsRequested = yield* Deferred.make<void>();
+      const releaseLiveCompletions = yield* Deferred.make<void>();
+      const historyRequests: unknown[] = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-bg-resume-result",
+          entries: [
+            ...backgroundExecTranscript.entries.slice(0, -3),
+            notifyItem("item/started", runningSibling),
+            ...backgroundExecTranscript.entries.slice(-3, -1),
+            ...backgroundTerminalLive(4).map((entry) =>
+              entry.type === "emit_inbound"
+                ? {
+                    ...entry,
+                    frame: {
+                      id: 4,
+                      result: {
+                        data: [{ processId: "4242" }, { processId: "4243" }],
+                        nextCursor: null,
+                      },
+                    },
+                  }
+                : entry,
+            ),
+            ...exchange(
+              5,
+              "thread/resume",
+              {
+                threadId: BG_NATIVE_THREAD,
+                excludeTurns: true,
+                config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+              },
+              codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
+            ),
+            ...exchange(6, "thread/items/list", historyParams, {
+              data: [{ turnId: BG_NATIVE_TURN, item: runningSibling }],
+              nextCursor: "older-items",
+            }),
+            ...exchange(
+              7,
+              "thread/items/list",
+              { ...historyParams, cursor: "older-items" },
+              {
+                data: [{ turnId: BG_NATIVE_TURN, item: failed }],
+                nextCursor: null,
+              },
+            ),
+            notifyItem("item/completed", failed),
+            notifyItem("item/completed", { ...runningSibling, status: "completed", exitCode: 0 }),
+          ],
+        }),
+        undefined,
+        (method, params) => {
+          if (method === "thread/backgroundTerminals/list") {
+            return Deferred.succeed(backgroundTerminalsRequested, undefined).pipe(Effect.asVoid);
+          }
+          return Effect.sync(() => {
+            if (method === "thread/items/list") historyRequests.push(params);
+          });
+        },
+        undefined,
+        (entry) =>
+          entry.label === "item/completed" ? Deferred.await(releaseLiveCompletions) : Effect.void,
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-bg-resume-result"),
+          text: BG_PROMPT,
+        }),
+      );
+      yield* harness.firstTerminal;
+      yield* Deferred.await(backgroundTerminalsRequested);
+      const commands = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+            ? [event.turnItem]
+            : [],
+        );
+      const started = commands().find((item) => item.nativeItemRef?.nativeId === BG_COMMAND_ITEM);
+      assert.equal(started?.status, "running");
+      yield* harness.runtime.resumeThread({ providerThread: harness.providerThread });
+      assert.deepEqual(historyRequests, [
+        historyParams,
+        { ...historyParams, cursor: "older-items" },
+      ]);
+      const results = () => commands().filter((item) => item.id === started?.id);
+      yield* harness.until(() => results().some((item) => item.status === "failed"));
+      assert.deepEqual(
+        results().map(({ status }) => status),
+        ["running", "failed"],
+      );
+      assert.include(results()[1] ?? {}, {
+        runId: started?.runId,
+        providerTurnId: started?.providerTurnId,
+        ordinal: started?.ordinal,
+        output: "Command terminated\n",
+        exitCode: -1,
+      });
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      assert.deepEqual(
+        commands()
+          .filter((item) => item.nativeItemRef?.nativeId === runningSibling.id)
+          .map((item) => item.status),
+        ["running"],
+      );
+      yield* Deferred.succeed(releaseLiveCompletions, undefined);
+      yield* harness.until(() =>
+        commands().some(
+          (item) =>
+            item.nativeItemRef?.nativeId === runningSibling.id && item.status === "completed",
+        ),
+      );
+      assert.deepEqual(
+        results().map(({ status }) => status),
+        ["running", "failed"],
+      );
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      yield* harness.until(() => harness.continuationRequests.length >= 2);
+      assert.lengthOf(harness.continuationRequests, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("marks a root command it wakes the agent for once the command finishes", () =>
     Effect.gen(function* () {
       const harness = yield* makeCodexReplayHarness({

@@ -1571,6 +1571,7 @@ interface ActiveCodexTurnContext {
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   closedCommandItemIds?: ReadonlySet<string>;
+  reconciledCommandItemIds?: Set<string>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
@@ -6572,6 +6573,164 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
         );
 
+        const completeCommandItem = Effect.fn("CodexAdapterV2.completeCommandItem")(function* (
+          context: ActiveCodexTurnContext,
+          nativeTurnId: string,
+          item: Extract<
+            CodexSchema.V2ItemCompletedNotification__ThreadItem,
+            { type: "commandExecution" }
+          >,
+          settled: boolean,
+        ) {
+          // Other tools can retain the context after thread closure.
+          if (
+            context.closedCommandItemIds?.has(item.id) ||
+            context.reconciledCommandItemIds?.has(item.id)
+          ) {
+            return;
+          }
+          const turnDrained = yield* clearRunningCommandItem(nativeTurnId, item.id);
+          const userStopped = yield* Ref.modify(userStoppedCommandItemIds, (current) => {
+            const updated = new Set(current);
+            return [updated.delete(item.id), updated] as const;
+          });
+          // Its run stopped listening once the command settled, so the result is session-scoped.
+          const settledUnknown = yield* Ref.modify(unknownOutcomeCommandItemsByTurn, (current) => {
+            const items = current.get(nativeTurnId);
+            if (items === undefined || !items.has(item.id)) {
+              return [false, current] as const;
+            }
+            const remaining = new Set(items);
+            remaining.delete(item.id);
+            const updated = new Map(current);
+            if (remaining.size === 0) updated.delete(nativeTurnId);
+            else updated.set(nativeTurnId, remaining);
+            return [true, updated] as const;
+          });
+          const artifacts = yield* buildCommandExecutionArtifacts(context, item);
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CODEX_PROVIDER,
+            node: artifacts.node,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: artifacts.turnItem,
+            ...(settledUnknown ? { sessionScoped: true } : {}),
+          });
+          if (settled) {
+            if (
+              context.subagent === null &&
+              continuationRequests !== undefined &&
+              !userStopped &&
+              !(yield* Ref.get(interruptingNativeTurns)).has(nativeTurnId)
+            ) {
+              const alreadyOffered = yield* Ref.modify(
+                offeredContinuationItemsByTurn,
+                (current) => {
+                  const items = current.get(nativeTurnId);
+                  if (items !== undefined && items.has(item.id)) {
+                    return [true, current] as const;
+                  }
+                  const updated = new Map(current);
+                  const updatedItems = new Set(items ?? []);
+                  updatedItems.add(item.id);
+                  updated.set(nativeTurnId, updatedItems);
+                  return [false, updated] as const;
+                },
+              );
+              if (!alreadyOffered) {
+                yield* continuationRequests.offer({
+                  threadId: context.projectionThreadId,
+                  providerThreadId: context.providerThread.id,
+                  driver: CODEX_PROVIDER,
+                  // Codex starts a new turn from this text, so nothing is buffered.
+                  delivery: "message_text",
+                  detail: codexBackgroundCommandDetail(item),
+                  notification: {
+                    ...backgroundWorkNotification([
+                      {
+                        kind: "command",
+                        label: item.command,
+                        outcome:
+                          item.exitCode === 0
+                            ? "completed"
+                            : item.exitCode == null
+                              ? "unknown"
+                              : "failed",
+                        exitCode: item.exitCode ?? undefined,
+                      },
+                    ]),
+                    detail: item.command,
+                  },
+                });
+              }
+            }
+            if (turnDrained) {
+              yield* releaseSettledTurnIfIdle(nativeTurnId);
+            }
+          }
+        });
+
+        const reconcilePendingCommandItems = Effect.fn(
+          "CodexAdapterV2.reconcilePendingCommandItems",
+        )(
+          function* (nativeThreadId: string) {
+            let pagesRemaining = 4;
+            const running = yield* Ref.get(runningCommandItemsByTurn);
+            const settled = yield* Ref.get(settledTurns);
+            for (const [turnId, commands] of running) {
+              const context = settled.get(turnId);
+              if (context?.providerThread.nativeThreadRef?.nativeId !== nativeThreadId) continue;
+              const remaining = new Set(commands.keys());
+              let cursor: string | undefined;
+              while (remaining.size > 0 && pagesRemaining > 0) {
+                pagesRemaining -= 1;
+                const page: CodexSchema.V2ThreadItemsListResponse = yield* client.request(
+                  "thread/items/list",
+                  {
+                    threadId: nativeThreadId,
+                    turnId,
+                    limit: 32,
+                    sortDirection: "desc",
+                    ...(cursor === undefined ? {} : { cursor }),
+                  },
+                );
+                yield* turnTerminalizationPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    for (const entry of page.data) {
+                      const { item } = entry;
+                      if (
+                        entry.turnId !== turnId ||
+                        item.type !== "commandExecution" ||
+                        !remaining.delete(item.id)
+                      ) {
+                        continue;
+                      }
+                      if (item.status === "inProgress") continue;
+                      // A live completion can win while the page is in flight.
+                      if (!(yield* Ref.get(runningCommandItemsByTurn)).get(turnId)?.has(item.id)) {
+                        continue;
+                      }
+                      yield* completeCommandItem(context, turnId, item, true);
+                      (context.reconciledCommandItemIds ??= new Set()).add(item.id);
+                    }
+                  }).pipe(Effect.uninterruptible),
+                );
+                if (page.nextCursor == null || page.nextCursor === cursor) break;
+                cursor = page.nextCursor;
+              }
+              if (pagesRemaining === 0) break;
+            }
+          },
+          Effect.timeout("3 seconds"),
+          // Older Codex builds may not support paginated item history.
+          Effect.catch((cause) =>
+            Effect.logDebug("orchestration-v2.codex-command-reconciliation-failed", { cause }),
+          ),
+        );
+
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
             if (payload.item.type === "contextCompaction")
@@ -6629,93 +6788,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             if (payload.item.type === "commandExecution") {
-              // Other tools can retain the context after thread closure.
-              if (context.closedCommandItemIds?.has(payload.item.id)) return;
-              const turnDrained = yield* clearRunningCommandItem(payload.turnId, payload.item.id);
-              const userStopped = yield* Ref.modify(userStoppedCommandItemIds, (current) => {
-                const updated = new Set(current);
-                return [updated.delete(payload.item.id), updated] as const;
-              });
-              // Its run stopped listening once the command settled, so the result is session-scoped.
-              const settledUnknown = yield* Ref.modify(
-                unknownOutcomeCommandItemsByTurn,
-                (current) => {
-                  const items = current.get(payload.turnId);
-                  if (items === undefined || !items.has(payload.item.id)) {
-                    return [false, current] as const;
-                  }
-                  const remaining = new Set(items);
-                  remaining.delete(payload.item.id);
-                  const updated = new Map(current);
-                  if (remaining.size === 0) updated.delete(payload.turnId);
-                  else updated.set(payload.turnId, remaining);
-                  return [true, updated] as const;
-                },
-              );
-              const artifacts = yield* buildCommandExecutionArtifacts(context, payload.item);
-              yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: artifacts.turnItem,
-                ...(settledUnknown ? { sessionScoped: true } : {}),
-              });
-              if (settled) {
-                if (
-                  context.subagent === null &&
-                  continuationRequests !== undefined &&
-                  !userStopped &&
-                  !(yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)
-                ) {
-                  const alreadyOffered = yield* Ref.modify(
-                    offeredContinuationItemsByTurn,
-                    (current) => {
-                      const items = current.get(payload.turnId);
-                      if (items !== undefined && items.has(payload.item.id)) {
-                        return [true, current] as const;
-                      }
-                      const updated = new Map(current);
-                      const updatedItems = new Set(items ?? []);
-                      updatedItems.add(payload.item.id);
-                      updated.set(payload.turnId, updatedItems);
-                      return [false, updated] as const;
-                    },
-                  );
-                  if (!alreadyOffered) {
-                    yield* continuationRequests.offer({
-                      threadId: context.projectionThreadId,
-                      providerThreadId: context.providerThread.id,
-                      driver: CODEX_PROVIDER,
-                      // Codex starts a new turn from this text, so nothing is buffered.
-                      delivery: "message_text",
-                      detail: codexBackgroundCommandDetail(payload.item),
-                      notification: {
-                        ...backgroundWorkNotification([
-                          {
-                            kind: "command",
-                            label: payload.item.command,
-                            outcome:
-                              payload.item.exitCode === 0
-                                ? "completed"
-                                : payload.item.exitCode == null
-                                  ? "unknown"
-                                  : "failed",
-                            exitCode: payload.item.exitCode ?? undefined,
-                          },
-                        ]),
-                        detail: payload.item.command,
-                      },
-                    });
-                  }
-                }
-                if (turnDrained) {
-                  yield* releaseSettledTurnIfIdle(payload.turnId);
-                }
-              }
+              yield* completeCommandItem(context, payload.turnId, payload.item, settled);
               return;
             }
 
@@ -9608,6 +9681,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               } satisfies OrchestrationV2ProviderThread;
               rootProviderThreads.set(nativeThreadId, resumed);
               yield* releaseGoalUpdates(nativeThreadId);
+              yield* reconcilePendingCommandItems(nativeThreadId);
               return rootProviderThreads.get(nativeThreadId) ?? resumed;
             },
             (effect, threadInput) =>
