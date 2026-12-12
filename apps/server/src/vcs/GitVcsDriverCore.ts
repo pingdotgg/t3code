@@ -99,6 +99,15 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+// Git reports paths in the case on disk; FileSystem.realPath keeps the case it is given.
+const realPathOnDisk = (target: string) =>
+  Effect.callback<string, NodeJS.ErrnoException>((resume) => {
+    NodeFS.realpath.native(target, (error, resolved) => {
+      resume(error ? Effect.fail(error) : Effect.succeed(resolved));
+    });
+  });
+
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 /**
@@ -10087,8 +10096,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : [];
     });
     if (candidates.length === 0) return [];
-    const commonDir = yield* readGitCommonDir(cwd);
-    if (commonDir === null) return [];
+    const projectCommonDir = yield* readGitCommonDir(cwd);
+    if (projectCommonDir === null) return [];
+    const commonDir = yield* realPathOnDisk(projectCommonDir).pipe(
+      Effect.orElseSucceed(() => projectCommonDir),
+    );
 
     const valid = yield* Effect.filter(
       candidates,
@@ -10096,7 +10108,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.gen(function* () {
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
           // directory as the main worktree. Probe the current directory before granting access.
-          const physical = yield* fileSystem.realPath(worktree);
+          const physical = yield* realPathOnDisk(worktree);
           const result = yield* executeGit(
             "GitVcsDriver.validateWorktreePath",
             physical,
@@ -10113,10 +10125,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           const root = result.stdout.slice(prefix.length).replace(/\n$/, "");
           if (!path.isAbsolute(root)) return false;
-          const physicalRoot = yield* fileSystem.realPath(root);
+          const physicalRoot = yield* realPathOnDisk(root);
           if (path.relative(physicalRoot, physical) !== "") return false;
           const candidateCommonDir = yield* readGitCommonDir(physical);
-          if (candidateCommonDir === null || path.relative(commonDir, candidateCommonDir) !== "") {
+          if (
+            candidateCommonDir === null ||
+            path.relative(commonDir, yield* realPathOnDisk(candidateCommonDir)) !== ""
+          ) {
             return false;
           }
 
@@ -10128,7 +10143,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
           const gitDirPath = gitDir.stdout.replace(/\n$/, "");
           if (gitDir.stdoutTruncated || !path.isAbsolute(gitDirPath)) return false;
-          const adminDir = yield* fileSystem.realPath(gitDirPath);
+          const adminDir = yield* realPathOnDisk(gitDirPath);
           if (main) return path.relative(commonDir, adminDir) === "";
           // Git lists the main entry first. A linked entry must point back from its own admin dir.
           if (path.relative(path.join(commonDir, "worktrees"), path.dirname(adminDir)) !== "") {
@@ -10137,7 +10152,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const gitFile = yield* fileSystem.readFileString(path.join(adminDir, "gitdir"));
           const registered = path.resolve(adminDir, gitFile.replace(/\r?\n$/, ""));
           if (path.basename(registered) !== ".git") return false;
-          const registeredRoot = yield* fileSystem.realPath(path.dirname(registered));
+          const registeredRoot = yield* realPathOnDisk(path.dirname(registered));
           return path.relative(registeredRoot, physical) === "";
         }).pipe(Effect.orElseSucceed(() => false)),
       { concurrency: 8 },
