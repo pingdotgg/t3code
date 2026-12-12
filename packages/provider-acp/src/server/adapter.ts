@@ -12819,11 +12819,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     // The request map drops an answer before the transport sends it. Its
                     // acknowledgement spans both phases. Wait outside both runtime permits.
                     if (blockedByRequest !== undefined) {
+                      const stopped = () =>
+                        context.interrupted || context.finalized || superseded();
                       while (true) {
                         if (
-                          context.interrupted ||
-                          context.finalized ||
-                          superseded() ||
+                          stopped() ||
                           (yield* Ref.get(runtimeCallbackGeneration)) !== generation
                         ) {
                           return { stopReason: "cancelled" as const };
@@ -12832,6 +12832,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         if (response === undefined) break;
                         yield* Deferred.await(response.acknowledgement).pipe(
                           Effect.raceFirst(Deferred.await(context.completed)),
+                          // A failed write can leave the agent waiting for the answer.
+                          Effect.tapError(() =>
+                            runRuntimeCallbackAtGeneration(
+                              generation,
+                              Effect.suspend(() =>
+                                stopped() ? Effect.void : requireRuntimeRestart,
+                              ),
+                            ),
+                          ),
                         );
                       }
                     }
