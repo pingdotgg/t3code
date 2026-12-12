@@ -1,5 +1,6 @@
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -72,33 +73,179 @@ const readableText = (row: string) =>
 
 // A file mention stores `__init__.py` as `[\_\_init\_\_.py](...)`; the index
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
-// may hold balanced brackets, an address balanced or escaped parentheses, or spaces inside <...>
-// (as file citations and image embeds write it), and either address may carry a "title".
-export const MARKDOWN_LINK =
-  /(!?\[)((?:[^[\]\n]|\[[^[\]\n]*\])*)(\]\((?:<(?:\\.|[^<>\\\n])*>|(?:\\\S|[^()\s\\]|\([^()\s]*\))*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\))/g;
+// may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
+// inside <...> (as file citations and image embeds write it), and either address may carry a "title".
+const decodeLinkLabel = (label: string) =>
+  label.replace(
+    /\\([!-/:-@[-`{-~])|&#9(1|3);/g,
+    (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
+  );
+
+const indexLineBackticks = (text: string, start: number, limit: number) => {
+  const runs = new Map<number, number[]>();
+  let j = start;
+  while (j < limit) {
+    j = text.indexOf("`", j);
+    if (j === -1 || j >= limit) break;
+    let end = j + 1;
+    while (end < limit && text[end] === "`") end += 1;
+    const len = end - j;
+    const list = runs.get(len);
+    if (list) list.push(j);
+    else runs.set(len, [j]);
+    j = end;
+  }
+  return runs;
+};
+
+const decodeSearchText = (text: string) => {
+  const base = assistantCitationsToPlainText(text);
+  if (!base.includes("[")) return { plain: base, stored: base !== text ? base : null };
+
+  // Resolve inline links and images on raw Markdown with a delimiter stack before decoding
+  // escapes, treating matched inline code spans as opaque so nested syntax strips cleanly and
+  // decoded labels are never reparsed.
+  const tokens: Array<{ text: string; isRaw: boolean }> = [];
+  const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
+  const activeLinks: Array<{ active: boolean }> = [];
+  const backtickCursors = new Map<number, number>();
+  let lineBackticks: Map<number, number[]> | null = null;
+  let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
+  let nextLf = -2;
+  let nextCr = -2;
+  let decodedLink = false;
+  let sliceStart = 0;
+
+  const flushRaw = (end: number) => {
+    if (end > sliceStart) tokens.push({ text: base.slice(sliceStart, end), isRaw: true });
+  };
+
+  const currentLineEnd = (from: number) => {
+    if (nextLf === -2 || (nextLf !== -1 && nextLf < from)) {
+      nextLf = base.indexOf("\n", from);
+    }
+    if (nextCr === -2 || (nextCr !== -1 && nextCr < from)) {
+      nextCr = base.indexOf("\r", from);
+    }
+    if (nextLf === -1) return nextCr === -1 ? base.length : nextCr;
+    return nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
+  };
+
+  for (let i = 0; i < base.length;) {
+    const ch = base[i]!;
+    if (ch === "\\" && i + 1 < base.length && base[i + 1] !== "\n" && base[i + 1] !== "\r") {
+      i += 2;
+      continue;
+    }
+    if (ch === "\n" || ch === "\r") {
+      stack.length = 0;
+      activeLinks.length = 0;
+      lineBackticks = null;
+      backtickCursors.clear();
+      i += 1;
+      continue;
+    }
+    if (ch === "`") {
+      let openEnd = i + 1;
+      while (openEnd < base.length && base[openEnd] === "`") openEnd += 1;
+      const ticks = openEnd - i;
+      if (lineBackticks === null) {
+        lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
+      }
+      const positions = lineBackticks.get(ticks);
+      let closeStart = -1;
+      if (positions !== undefined) {
+        let cursor = backtickCursors.get(ticks) ?? 0;
+        while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
+        if (cursor < positions.length) {
+          closeStart = positions[cursor]!;
+          cursor += 1;
+        }
+        backtickCursors.set(ticks, cursor);
+      }
+      if (closeStart !== -1) {
+        const closeEnd = closeStart + ticks;
+        flushRaw(i);
+        tokens.push({ text: base.slice(i, closeEnd), isRaw: false });
+        i = closeEnd;
+        sliceStart = i;
+        continue;
+      }
+      i = openEnd;
+      continue;
+    }
+    if (ch === "[" || (ch === "!" && base[i + 1] === "[")) {
+      const open = ch === "[" ? "[" : "![";
+      flushRaw(i);
+      const frame: { open: "[" | "!["; tokenIndex: number; active: boolean } = {
+        open,
+        tokenIndex: tokens.length,
+        active: true,
+      };
+      stack.push(frame);
+      if (open === "[") activeLinks.push(frame);
+      tokens.push({ text: open, isRaw: true });
+      i += open.length;
+      sliceStart = i;
+      continue;
+    }
+    if (ch === "]" && stack.length > 0) {
+      flushRaw(i);
+      const frame = stack.pop()!;
+      if (frame.open === "[" && frame.active) activeLinks.pop();
+      const destination =
+        frame.active && base[i + 1] === "("
+          ? (scanDestination ??= markdownLinkDestinationScanner(base))(i + 1)
+          : null;
+      if (
+        destination !== null &&
+        destination.end <= currentLineEnd(i + 1) &&
+        (base[destination.hrefStart] !== "<" ||
+          base.slice(destination.hrefStart, destination.hrefEnd) === "<>")
+      ) {
+        let resolved = "";
+        for (let t = frame.tokenIndex + 1; t < tokens.length; t++) {
+          const token = tokens[t]!;
+          if (token.isRaw) {
+            const decoded = decodeLinkLabel(token.text);
+            if (decoded !== token.text) decodedLink = true;
+            resolved += decoded;
+          } else {
+            resolved += token.text;
+          }
+        }
+        tokens.length = frame.tokenIndex;
+        tokens.push({ text: resolved, isRaw: false });
+        if (frame.open === "[") {
+          for (const ancestor of activeLinks) ancestor.active = false;
+          activeLinks.length = 0;
+        }
+        i = destination.end;
+        sliceStart = i;
+        continue;
+      }
+      tokens.push({ text: "]", isRaw: true });
+      i += 1;
+      sliceStart = i;
+      continue;
+    }
+    i += 1;
+  }
+
+  flushRaw(base.length);
+  const plain = tokens.map((token) => token.text).join("");
+  return { plain, stored: base !== text || decodedLink ? plain : null };
+};
 
 /**
  * What search_text holds for a message: its text as it reads, a quote's
  * percent-encoded link replaced by its words and comment. NULL when that is
  * the stored text, so most messages store nothing extra.
  */
-export const readableSearchText = (text: string) => {
-  const readable = assistantCitationsToPlainText(text).replace(
-    MARKDOWN_LINK,
-    (link, _open: string, label: string) => {
-      const decoded = label.replace(
-        /\\([\\*_~&])|&#9(1|3);/g,
-        (_match, escaped?: string, code?: string) => escaped ?? (code === "1" ? "[" : "]"),
-      );
-      return decoded === label ? link : decoded;
-    },
-  );
-  return readable === text ? null : readable;
-};
+export const readableSearchText = (text: string) => decodeSearchText(text).stored;
 
 /** A message's text as it reads, for thread search. */
-export const messageSearchText = (sql: SqlClient.SqlClient) =>
-  sql.literal(readableText("messages"));
+export const plainSearchText = (text: string) => decodeSearchText(text).plain;
 
 /** What the index stores for a message, so a scan matches the folded query as the index does. */
 const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
