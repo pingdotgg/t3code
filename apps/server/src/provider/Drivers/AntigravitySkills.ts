@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -70,10 +71,11 @@ export const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
 // agy ignores `skills` in an Agent Plugins manifest while its enable-agent-plugins-spec flag is on.
 const AGENT_PLUGINS_SCHEMA_PREFIX = "https://agent-plugins.org/schemas/";
 const decodePluginManifest = Schema.decodeUnknownOption(
+  // agy decodes like Go's encoding/json, so null leaves the default and a string is invalid.
   Schema.fromJsonString(
     Schema.Struct({
+      disabled: Schema.optional(Schema.NullOr(Schema.Boolean)),
       $schema: Schema.optional(Schema.Unknown),
-      disabled: Schema.optional(Schema.Boolean),
       skills: Schema.optional(
         Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
       ),
@@ -132,6 +134,217 @@ const readIfPresent = <A, R>(
             ),
     }),
   );
+
+/** Reads a file within MAX_SKILL_BYTES (and any remaining scan budget), or undefined when missing. */
+export const readAntigravityBoundedFile = Effect.fn("readAntigravityBoundedFile")(function* (
+  filePath: string,
+  budget?: ScanBudget,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const info = yield* readIfPresent(fileSystem.stat(filePath), filePath);
+  if (info?.type !== "File") return undefined;
+  const byteLimit =
+    budget === undefined ? MAX_SKILL_BYTES : Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+  if (info.size > BigInt(byteLimit)) {
+    return yield* new AntigravitySkillsProbeError({
+      reason: "scan-budget-exhausted",
+      path: filePath,
+    });
+  }
+  const raw = yield* readIfPresent(fileSystem.readFileString(filePath), filePath);
+  if (raw !== undefined && budget !== undefined) {
+    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+  }
+  return raw;
+});
+
+/** The explicit `plugins.<name>.enabled` values in a GEMINI_HOME's config.json. */
+const readAntigravityPluginPreferences = Effect.fn("readAntigravityPluginPreferences")(function* (
+  configPath: string,
+) {
+  const config = yield* readAntigravityBoundedFile(configPath);
+  const preferences = config === undefined ? undefined : decodePluginPreferences(config);
+  return new Map(
+    Object.entries(
+      (preferences?._tag === "Some" ? preferences.value.plugins : undefined) ?? {},
+    ).flatMap(([name, plugin]) =>
+      plugin.enabled === undefined ? [] : [[name, plugin.enabled] as const],
+    ),
+  );
+});
+
+const readAntigravityPluginManifest = Effect.fn("readAntigravityPluginManifest")(function* (
+  pluginDirectory: string,
+  budget?: ScanBudget,
+) {
+  const path = yield* Path.Path;
+  for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
+    const raw = yield* readAntigravityBoundedFile(path.join(pluginDirectory, ...segments), budget);
+    if (raw === undefined) continue;
+    const decoded = decodePluginManifest(raw.replace(/^\uFEFF/, ""));
+    if (decoded._tag === "None") return undefined;
+    const { disabled, $schema, skills } = decoded.value;
+    const skillPaths =
+      typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)
+        ? []
+        : (typeof skills === "string" ? [skills] : (skills ?? [])).map((entry) =>
+            path.resolve(pluginDirectory, entry),
+          );
+    return { disabled: disabled === true, skillPaths };
+  }
+  return undefined;
+});
+
+/** Resolved target when `link` is a direct symlink into `userPluginsDirectory`, else undefined. */
+export const readAntigravityUserPluginLinkTarget = Effect.fn("readAntigravityUserPluginLinkTarget")(
+  function* (link: string, userPluginsDirectory: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const normalize = (value: string) => (path.sep === "\\" ? value.toLowerCase() : value);
+    const expectedParent = normalize(path.resolve(userPluginsDirectory));
+    return yield* fileSystem.readLink(link).pipe(
+      Effect.map((value) => {
+        const target = path.resolve(path.dirname(link), value);
+        return normalize(path.dirname(target)) === expectedParent ? target : undefined;
+      }),
+      Effect.orElseSucceed(() => undefined),
+    );
+  },
+);
+
+export const readAntigravityPluginDirectoryLink = Effect.fn("readAntigravityPluginDirectoryLink")(
+  function* (link: string, userPluginsDirectory: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    return yield* fileSystem.readLink(link).pipe(
+      Effect.map((target) =>
+        path.resolve(path.dirname(link), target) === userPluginsDirectory ? "legacy" : "foreign",
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+  },
+);
+
+interface AntigravityPluginEntry {
+  readonly directory: string;
+  readonly disabledByDefault: boolean;
+  readonly skillPaths: ReadonlyArray<string>;
+}
+
+const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromConfig")(function* (
+  configDirectory: string,
+  options?: {
+    readonly inherited: ReadonlyMap<string, AntigravityPluginEntry>;
+    readonly userPluginsDirectory: string;
+    readonly replacesLegacyLink: boolean;
+  },
+  budget?: ScanBudget,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const normalizeName = (name: string) => (platform === "darwin" ? name.toLowerCase() : name);
+  const resolvedConfigDir = path.resolve(configDirectory);
+  const pluginsDirectory = path.join(resolvedConfigDir, "plugins");
+  const configPath = path.join(resolvedConfigDir, "config.json");
+  const plugins = new Map<string, AntigravityPluginEntry>(options?.inherited);
+  let preferences: ReadonlyMap<string, boolean> | undefined;
+  if (plugins.size > 0) {
+    preferences = yield* readAntigravityPluginPreferences(configPath);
+    // The profile linker carries a user's enabled override for a plugin that ships disabled.
+    for (const name of plugins.keys()) {
+      if (preferences.get(name) === false) plugins.delete(name);
+    }
+  }
+  const names = options?.replacesLegacyLink
+    ? undefined
+    : yield* readIfPresent(fileSystem.readDirectory(pluginsDirectory), pluginsDirectory);
+  for (const name of names?.toSorted() ?? []) {
+    const directory = path.join(pluginsDirectory, name);
+    if (
+      options !== undefined &&
+      (yield* readAntigravityUserPluginLinkTarget(directory, options.userPluginsDirectory)) !==
+        undefined
+    ) {
+      continue;
+    }
+    // Like the profile linker, a profile entry shadows a user plugin whose name differs in case.
+    for (const inherited of plugins.keys()) {
+      if (normalizeName(inherited) === normalizeName(name)) plugins.delete(inherited);
+    }
+    const info = yield* readIfPresent(fileSystem.stat(directory), directory);
+    if (info?.type !== "Directory") continue;
+    preferences ??= yield* readAntigravityPluginPreferences(configPath);
+    const enabled = preferences.get(name);
+    if (enabled === false) continue;
+    const manifest = yield* readAntigravityPluginManifest(directory, budget);
+    // A plugin shipping `"disabled": true` loads only when config.json enables it by folder name.
+    if (manifest === undefined || (manifest.disabled && enabled !== true)) continue;
+    plugins.set(name, {
+      directory,
+      disabledByDefault: manifest.disabled,
+      skillPaths: manifest.skillPaths,
+    });
+  }
+  return plugins;
+});
+
+/** Enabled plugins in the user's ~/.gemini, by name, that a profile links and agy then loads. */
+export const readAntigravityUserPlugins = Effect.fn("readAntigravityUserPlugins")(function* (
+  userHome: string,
+  budget?: ScanBudget,
+) {
+  const path = yield* Path.Path;
+  return yield* readAntigravityPluginsFromConfig(
+    path.resolve(userHome, ".gemini", "config"),
+    undefined,
+    budget,
+  );
+});
+
+/** Plugins agy loads from the profile as it is on disk now. */
+export const readAntigravityProfilePlugins = Effect.fn("readAntigravityProfilePlugins")(function* (
+  profileDirectory: string,
+) {
+  const path = yield* Path.Path;
+  return [
+    ...(yield* readAntigravityPluginsFromConfig(path.resolve(profileDirectory, "config"))).values(),
+  ];
+});
+
+/** Plugins agy loads from the profile once its next launch relinks the enabled user plugins. */
+export const readAntigravityPlugins = Effect.fn("readAntigravityPlugins")(function* (
+  input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+  },
+  budget?: ScanBudget,
+) {
+  const path = yield* Path.Path;
+  const configDirectory = path.resolve(input.profileDirectory, "config");
+  const userPluginsDirectory = path.resolve(input.userHome, ".gemini", "config", "plugins");
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const directoryLink = windows
+    ? undefined
+    : yield* readAntigravityPluginDirectoryLink(
+        path.join(configDirectory, "plugins"),
+        userPluginsDirectory,
+      );
+  const plugins = yield* readAntigravityPluginsFromConfig(
+    configDirectory,
+    windows || directoryLink === "foreign"
+      ? undefined
+      : {
+          inherited: yield* readAntigravityUserPlugins(input.userHome, budget),
+          userPluginsDirectory,
+          replacesLegacyLink: directoryLink === "legacy",
+        },
+    budget,
+  );
+  return [...plugins]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([name, { directory, skillPaths }]) => ({ name, directory, skillPaths }));
+});
 
 function parseSkillFrontmatter(contents: string, fileName: string) {
   const start = contents.indexOf("---");
@@ -381,24 +594,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     if (depth > MAX_INHERIT_DEPTH) return;
     const resolvedConfigPath = path.resolve(configPath);
     if (visitedConfigs.has(resolvedConfigPath)) return;
-    const configInfo = yield* readIfPresent(
-      fileSystem.stat(resolvedConfigPath),
-      resolvedConfigPath,
-    );
-    if (configInfo?.type !== "File") return;
-    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
-    if (configInfo.size > BigInt(byteLimit)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: resolvedConfigPath,
-      });
-    }
-    const raw = yield* readIfPresent(
-      fileSystem.readFileString(resolvedConfigPath),
-      resolvedConfigPath,
-    );
+    const raw = yield* readAntigravityBoundedFile(resolvedConfigPath, budget);
     if (raw === undefined) return;
-    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
     const parsed = decodeSkillsConfig(raw);
     if (parsed._tag === "None") return;
 
@@ -458,79 +655,16 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     );
   }
 
-  /** The skill paths a plugin's manifest adds to its skills/ folder, or undefined when agy skips the plugin. */
-  const readPluginSkillPaths = Effect.fn("readAntigravityPluginSkillPaths")(function* (
-    pluginDirectory: string,
-    enabled: boolean | undefined,
-  ): Effect.fn.Return<
-    ReadonlyArray<string> | undefined,
-    AntigravitySkillsProbeError,
-    FileSystem.FileSystem
-  > {
-    for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
-      const manifestPath = path.join(pluginDirectory, ...segments);
-      const info = yield* readIfPresent(fileSystem.stat(manifestPath), manifestPath);
-      if (info?.type !== "File") continue;
-      if (info.size > BigInt(Math.min(MAX_SKILL_BYTES, budget.remainingBytes))) {
-        return yield* new AntigravitySkillsProbeError({
-          reason: "scan-budget-exhausted",
-          path: manifestPath,
-        });
-      }
-      const raw = yield* readIfPresent(fileSystem.readFileString(manifestPath), manifestPath);
-      if (raw === undefined) return undefined;
-      budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
-      const manifest = decodePluginManifest(raw.replace(/^\uFEFF/, ""));
-      if (manifest._tag === "None") return undefined;
-      const { $schema, disabled, skills } = manifest.value;
-      // agy skips a manifest-disabled plugin unless config.json enables it.
-      if (disabled === true && enabled !== true) return undefined;
-      if (typeof $schema === "string" && $schema.startsWith(AGENT_PLUGINS_SCHEMA_PREFIX)) return [];
-      return (typeof skills === "string" ? [skills] : (skills ?? [])).map((entry) =>
-        path.resolve(pluginDirectory, entry),
-      );
-    }
-    return undefined;
-  });
-
-  const pluginsDirectory = path.join(input.profileDirectory, "config", "plugins");
-  const plugins = yield* readIfPresent(
-    fileSystem.readDirectory(pluginsDirectory),
-    pluginsDirectory,
-  );
-  if (plugins !== undefined && plugins.length > 0) {
-    const configPath = path.join(input.profileDirectory, "config", "config.json");
-    const configInfo = yield* readIfPresent(fileSystem.stat(configPath), configPath);
-    if (configInfo?.type === "File" && configInfo.size > BigInt(MAX_SKILL_BYTES)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: configPath,
-      });
-    }
-    const config =
-      configInfo?.type === "File"
-        ? yield* readIfPresent(fileSystem.readFileString(configPath), configPath)
-        : undefined;
-    const preferences = config === undefined ? undefined : decodePluginPreferences(config);
-    const pluginPreferences = preferences?._tag === "Some" ? preferences.value.plugins : undefined;
-    for (const plugin of plugins.toSorted()) {
-      const enabled = pluginPreferences?.[plugin]?.enabled;
-      if (enabled === false) continue;
-      const pluginDirectory = path.join(pluginsDirectory, plugin);
-      const info = yield* readIfPresent(fileSystem.stat(pluginDirectory), pluginDirectory);
-      if (info?.type !== "Directory") continue;
-      const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory, enabled);
-      if (manifestSkillPaths === undefined) continue;
-      yield* scanDirectory(
-        path.join(pluginDirectory, "skills"),
-        "user",
-        "directory",
-        EMPTY_SKILL_FILTER,
-        plugin,
-      );
-      for (const skillPath of manifestSkillPaths) {
-        yield* scanDirectory(skillPath, "user", "manifest", EMPTY_SKILL_FILTER, plugin);
-      }
+  for (const plugin of yield* readAntigravityPlugins(input, budget)) {
+    yield* scanDirectory(
+      path.join(plugin.directory, "skills"),
+      "user",
+      "directory",
+      EMPTY_SKILL_FILTER,
+      plugin.name,
+    );
+    for (const skillPath of plugin.skillPaths) {
+      yield* scanDirectory(skillPath, "user", "manifest", EMPTY_SKILL_FILTER, plugin.name);
     }
   }
   return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));

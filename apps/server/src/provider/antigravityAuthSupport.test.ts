@@ -436,6 +436,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
           false,
         );
+        expect(yield* fs.exists(path.join(profileDirectory, "config", "plugins"))).toBe(false);
 
         // The harness leaves an empty folder where the link was skipped.
         yield* fs.makeDirectory(cliLink, { recursive: true });
@@ -458,6 +459,153 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.remove(cliSkills, { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* isLink(cliLink)).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "links each enabled user plugin and removes only its own stale links",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const config = path.join(userHome, ".gemini", "config");
+        const userPlugins = path.join(config, "plugins");
+        const profilePlugins = path.join(profileDirectory, "config", "plugins");
+        const write = (file: string, text: string) =>
+          fs
+            .makeDirectory(path.dirname(file), { recursive: true })
+            .pipe(Effect.andThen(fs.writeFileString(file, text)));
+        const linkTarget = (name: string) =>
+          fs.readLink(path.join(profilePlugins, name)).pipe(Effect.orElseSucceed(() => undefined));
+        const profileConfig = path.join(profileDirectory, "config", "config.json");
+        for (const [plugin, manifest, text] of [
+          ["on", "plugin.json"],
+          ["ag", ".antigravity-plugin/plugin.json"],
+          ["gem", ".gemini-plugin/plugin.json"],
+          ["off", "plugin.json"],
+          ["bare", "skills/bare/SKILL.md"],
+          ["local", "plugin.json"],
+          ["opted-in", "plugin.json", '{"disabled":true}'],
+          ["kept-off", "plugin.json", '{"disabled":true}'],
+          ["shadowed", "plugin.json", '{"disabled":true}'],
+        ] as const) {
+          yield* write(path.join(userPlugins, plugin, manifest), text ?? "{}");
+        }
+        const configure = (plugins: Record<string, boolean>) =>
+          write(
+            path.join(config, "config.json"),
+            encodeUnknownJson({
+              plugins: Object.fromEntries(
+                Object.entries(plugins).map(([name, enabled]) => [name, { enabled }]),
+              ),
+            }),
+          );
+        yield* configure({ off: false });
+        yield* write(path.join(config, "mcp_config.json"), '{"mcpServers":{"s":{}}}');
+        yield* write(path.join(config, "hooks.json"), '{"hooks":{"Stop":[]}}');
+        yield* write(path.join(profilePlugins, "local", "plugin.json"), "{}");
+        const foreign = path.join(temporaryDirectory, "foreign");
+        yield* fs.makeDirectory(foreign);
+        yield* fs.symlink(foreign, path.join(profilePlugins, "foreign"));
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect((yield* fs.readDirectory(profilePlugins)).toSorted()).toEqual([
+          "ag",
+          "foreign",
+          "gem",
+          "local",
+          "on",
+        ]);
+        for (const plugin of ["on", "ag", "gem"]) {
+          expect(yield* linkTarget(plugin)).toBe(path.join(userPlugins, plugin));
+        }
+        expect(yield* linkTarget("local")).toBeUndefined();
+        expect(yield* linkTarget("foreign")).toBe(foreign);
+        expect((yield* fs.readDirectory(path.join(profileDirectory, "config"))).toSorted()).toEqual(
+          ["mcp_config.json", "plugins"],
+        );
+
+        // A user enabled override for a plugin that ships disabled must reach the profile.
+        yield* configure({ on: false, "opted-in": true, "kept-off": true, shadowed: true });
+        yield* write(path.join(profilePlugins, "shadowed", "plugin.json"), "{}");
+        yield* write(
+          profileConfig,
+          encodeUnknownJson({
+            theme: "dark",
+            plugins: { "kept-off": { enabled: false }, other: { enabled: true, note: 1 } },
+          }),
+        );
+        yield* fs.remove(path.join(userPlugins, "ag"), { recursive: true });
+        yield* fs.remove(path.join(profilePlugins, "gem"));
+        yield* fs.symlink(path.join(userPlugins, "off"), path.join(profilePlugins, "gem"));
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect((yield* fs.readDirectory(profilePlugins)).toSorted()).toEqual([
+          "foreign",
+          "gem",
+          "kept-off",
+          "local",
+          "off",
+          "opted-in",
+          "shadowed",
+        ]);
+        for (const plugin of ["gem", "off", "opted-in", "kept-off"]) {
+          expect(yield* linkTarget(plugin)).toBe(path.join(userPlugins, plugin));
+        }
+        expect(yield* fs.exists(path.join(profilePlugins, "local", "plugin.json"))).toBe(true);
+        expect(yield* linkTarget("foreign")).toBe(foreign);
+        expect(yield* linkTarget("shadowed")).toBeUndefined();
+        expect(decodeJson(yield* fs.readFileString(profileConfig))).toEqual({
+          theme: "dark",
+          plugins: {
+            "kept-off": { enabled: false },
+            other: { enabled: true, note: 1 },
+            "opted-in": { enabled: true },
+          },
+        });
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "replaces the legacy user plugins link on Unix and leaves other directory links alone",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const config = path.join(userHome, ".gemini", "config");
+        const userPlugins = path.join(config, "plugins");
+        const profilePlugins = path.join(profileDirectory, "config", "plugins");
+        for (const plugin of ["on", "off"]) {
+          yield* fs.makeDirectory(path.join(userPlugins, plugin), { recursive: true });
+          yield* fs.writeFileString(path.join(userPlugins, plugin, "plugin.json"), "{}");
+        }
+        yield* fs.writeFileString(
+          path.join(config, "config.json"),
+          '{"plugins":{"off":{"enabled":false}}}',
+        );
+        yield* fs.makeDirectory(path.dirname(profilePlugins), { recursive: true });
+        const sharedPlugins = path.join(temporaryDirectory, "shared-plugins");
+        yield* fs.makeDirectory(sharedPlugins);
+        yield* fs.symlink(sharedPlugins, profilePlugins);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
+        expect(yield* fs.readLink(profilePlugins)).toBe(sharedPlugins);
+        expect(yield* fs.readDirectory(sharedPlugins)).toEqual([]);
+        yield* fs.remove(profilePlugins);
+        yield* fs.symlink(userPlugins, profilePlugins);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "win32" });
+        expect(yield* fs.readLink(profilePlugins)).toBe(userPlugins);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readDirectory(profilePlugins)).toEqual(["on"]);
+        expect(yield* fs.readLink(path.join(profilePlugins, "on"))).toBe(
+          path.join(userPlugins, "on"),
+        );
+        expect((yield* fs.readDirectory(userPlugins)).toSorted()).toEqual(["off", "on"]);
       }),
   );
 
