@@ -9,7 +9,6 @@ import {
   type McpGatewayServer,
   type McpServerConfig,
   type ProjectId,
-  type ProjectSettingsOverrides,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -162,7 +161,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
               const source = config
                 ? { config }
                 : definedBy === "project" && projectId && overrides?.mcpServers?.[name]?.transport
-                  ? { projectId, overrides }
+                  ? { projectId }
                   : definedBy === "agent" && canDisable && !isT3McpServer(settings, name)
                     ? { serversOff: settings.disabledAgentMcpServers }
                     : null;
@@ -483,7 +482,7 @@ function RemoveMcpServer({
   readonly name: string;
   readonly source:
     | { readonly config: McpServerConfig }
-    | { readonly projectId: ProjectId; readonly overrides: ProjectSettingsOverrides }
+    | { readonly projectId: ProjectId }
     | { readonly serversOff: ReadonlyArray<string> };
   readonly disabled: boolean;
   readonly compact?: boolean;
@@ -504,17 +503,9 @@ function RemoveMcpServer({
       );
     }
     if ("projectId" in source) {
-      const mcpServers = { ...source.overrides.mcpServers };
-      delete mcpServers[name];
       return save({
         environmentId,
-        input: {
-          patch: {
-            projectSettingsOverrides: {
-              [source.projectId]: { ...source.overrides, mcpServers },
-            },
-          },
-        },
+        input: { patch: { removeProjectMcpServer: { projectId: source.projectId, name } } },
       });
     }
     // Remove the grant first, even if another client just signed in.

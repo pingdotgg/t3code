@@ -3083,26 +3083,32 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         });
 
         const reportMcpStartup = Effect.fn("CodexAdapterV2.reportMcpStartup")(function* (
-          context: ActiveCodexTurnContext,
+          nativeThreadId: string,
+          context?: ActiveCodexTurnContext,
         ) {
-          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
-          if (nativeThreadId == null) return;
           const failures = pendingMcpStartup.get(nativeThreadId);
           if (failures === undefined) return;
+          const root = rootProviderThreads.get(nativeThreadId);
+          const threadId =
+            context?.projectionThreadId ??
+            root?.appThreadId ??
+            appThreadByNativeThread.get(nativeThreadId);
+          if (threadId === undefined) return;
           pendingMcpStartup.delete(nativeThreadId);
-          const threadId = context.projectionThreadId;
           for (const [name, needsAuth] of failures) {
             if (needsAuth === null) {
               yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, null);
               continue;
             }
             const signIn = needsAuth || (yield* gatewaySignInRequired(threadId, name));
+            const providerThreadId =
+              context?.providerThread.id ??
+              root?.id ??
+              idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
             yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
               // Codex splits config override keys on every dot.
               canDisable: !name.includes("."),
-              ...(signIn
-                ? { signIn: { threadId, providerThreadId: context.providerThread.id } }
-                : {}),
+              ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
             });
           }
         });
@@ -3247,7 +3253,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* watchProviderRetry(context, continuation.retry);
           }
           yield* rememberRootProviderThread(input.turnInput.providerThread);
-          yield* reportMcpStartup(context);
+          if (nativeThreadId != null) yield* reportMcpStartup(nativeThreadId, context);
           return context;
         });
 
@@ -5960,9 +5966,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const starting = startingMcpServers.get(payload.threadId) ?? new Set<string>();
             if (payload.status === "starting") starting.add(payload.name);
             else starting.delete(payload.name);
-            const turnOpen =
-              (yield* findActiveTurnByNativeThreadId(payload.threadId)) !== undefined;
-            if (starting.size === 0 || turnOpen) startingMcpServers.delete(payload.threadId);
+            const context = yield* findActiveTurnByNativeThreadId(payload.threadId);
+            if (starting.size === 0 || context !== undefined)
+              startingMcpServers.delete(payload.threadId);
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
@@ -5973,23 +5979,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (!pending.size) pendingMcpStartup.delete(payload.threadId);
               return;
             }
-            const context = yield* findActiveTurnByNativeThreadId(payload.threadId);
-            const threadId = rootProviderThreads.get(payload.threadId)?.appThreadId;
-            if (payload.status === "ready" && threadId != null) {
-              pending.delete(payload.name);
-              return yield* mcpSessions.reportStartup(
-                threadId,
-                adapterOptions.instanceId,
-                payload.name,
-                null,
-              );
-            }
             pending.set(
               payload.name,
               payload.status === "failed" ? codexMcpStartupNeedsSignIn(payload) : null,
             );
             pendingMcpStartup.set(payload.threadId, pending);
-            if (context !== undefined) yield* reportMcpStartup(context);
+            yield* reportMcpStartup(payload.threadId, context);
           }),
         );
 
@@ -9469,7 +9464,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
-                return reportStartupPhase();
+                return reportStartupPhase().pipe(
+                  Effect.andThen(reportMcpStartup(response.thread.id)),
+                );
               }),
               Effect.map((response): OrchestrationV2ProviderThread =>
                 providerThreadFromCodexThread({
