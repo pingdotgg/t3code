@@ -285,6 +285,7 @@ export function QueuedRunsControl({
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
 
   const move = async (runId: RunId, beforeRunId: RunId | null, expand: boolean) => {
+    if (busyRunId !== null) return;
     if (expand) setShowAll(true);
     setBusyRunId(runId);
     const result = await reorder({
@@ -365,12 +366,15 @@ export function QueuedRunsControl({
                       ({ id, title, beforeRunId }) => (
                         <SharedTooltipTrigger
                           key={id}
+                          disabled={busyRunId !== null || beforeRunId === undefined}
                           render={
                             <Button
                               size="icon-xs"
                               variant="ghost-muted"
                               aria-label={title}
-                              disabled={busyRunId !== null || beforeRunId === undefined}
+                              className="aria-disabled:pointer-events-none"
+                              aria-disabled={busyRunId !== null || beforeRunId === undefined}
+                              tabIndex={busyRunId !== null || beforeRunId === undefined ? -1 : 0}
                               onClick={() => {
                                 if (item.runId === null || beforeRunId === undefined) return;
                                 void move(
