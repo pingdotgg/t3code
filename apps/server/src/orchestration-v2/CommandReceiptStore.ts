@@ -86,11 +86,6 @@ export interface CommandReceiptStoreV2Shape {
   readonly upsert: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
-  readonly setArchiveSourceIfMissing: (
-    input: Parameters<
-      OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["setArchiveSourceIfMissing"]
-    >[0],
-  ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
   readonly getAnyByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<Option.Option<AnyCommandReceiptV2>, CommandReceiptStoreV2Error>;
@@ -210,16 +205,6 @@ const layerBase: Layer.Layer<
               }),
           ),
         ),
-      setArchiveSourceIfMissing: Effect.fn("CommandReceiptStore.setArchiveSourceIfMissing")(
-        (input) =>
-          receipts
-            .setArchiveSourceIfMissing(input)
-            .pipe(
-              Effect.mapError(
-                (cause) => new CommandReceiptStoreWriteError({ commandId: input.commandId, cause }),
-              ),
-            ),
-      ),
       getAnyByCommandId: Effect.fn("CommandReceiptStore.getAnyByCommandId")((commandId) =>
         receipts.getByCommandId({ commandId }).pipe(
           Effect.flatMap((receipt) => {
@@ -274,61 +259,6 @@ export const cascadeCommandIdLimit = 32;
 export const cascadeCommandIdAt = (base: CommandId, retry: number) =>
   retry === 0 ? base : CommandId.make(`${base}:retry:${retry}`);
 
-/** Older receipts encode cascade ownership in the command ID. */
-export const legacyCascadeCommandId = Effect.fn("CommandReceiptStore.cascadeCommandId")(function* (
-  receipts: CommandReceiptStoreV2Shape,
-  base: CommandId,
-) {
-  for (let retry = 0; retry < cascadeCommandIdLimit; retry++) {
-    const id = cascadeCommandIdAt(base, retry);
-    const receipt = yield* receipts.getByCommandId(id);
-    if (Option.isNone(receipt) || receipt.value.status === "accepted") return id;
-  }
-  return undefined;
-});
-
-export const matchesLegacyCascadePath = Effect.fn("CommandReceiptStore.matchesLegacyCascadePath")(
-  function* (
-    receipts: CommandReceiptStoreV2Shape,
-    anchorId: CommandId,
-    path: ReadonlyArray<ThreadId>,
-    completedId: CommandId,
-    occupiesDispatchedId: (receipt: AnyCommandReceiptV2) => boolean,
-  ) {
-    const retries: Array<{ baseId: CommandId; retry: number; dispatched: boolean }> = [];
-    let id: string = completedId;
-    for (const [offset, threadId] of path.toReversed().entries()) {
-      const segment = `:subagent:${threadId}`;
-      if (!id.endsWith(segment)) {
-        const suffix = /:retry:([1-9][0-9]*)$/.exec(id);
-        if (suffix === null) return false;
-        const retry = Number(suffix[1]);
-        if (retry >= cascadeCommandIdLimit) return false;
-        id = id.slice(0, suffix.index);
-        retries.push({ baseId: CommandId.make(id), retry, dispatched: offset === 0 });
-      }
-      if (!id.endsWith(segment)) return false;
-      id = id.slice(0, -segment.length);
-    }
-    if (id !== anchorId) return false;
-
-    for (const { baseId, retry, dispatched } of retries) {
-      for (let previous = 0; previous < retry; previous++) {
-        const commandId = cascadeCommandIdAt(baseId, previous);
-        const receipt = yield* dispatched
-          ? receipts.getAnyByCommandId(commandId)
-          : receipts.getByCommandId(commandId);
-        if (
-          Option.isNone(receipt) ||
-          (dispatched ? !occupiesDispatchedId(receipt.value) : receipt.value.status !== "rejected")
-        )
-          return false;
-      }
-    }
-    return true;
-  },
-);
-
 /** A lifecycle choice made after the cascade's source command, other than `ownCommandId`. */
 export const supersedesCascade = (
   latest: CommandReceiptV2 | null,
@@ -369,29 +299,8 @@ export const archivedByCascade = Effect.fn("CommandReceiptStore.archivedByCascad
     depth = ancestor;
     archive = source;
   }
-  if (depth === 0)
-    return expectedArchiveCommandId === undefined || archive.commandId === expectedArchiveCommandId;
-
-  const legacyPath = path.slice(0, depth);
-  let rootCommandId: string = archive.commandId;
-  for (const threadId of legacyPath.toReversed()) {
-    const segment = `:subagent:${threadId}`;
-    if (!rootCommandId.endsWith(segment)) rootCommandId = rootCommandId.replace(/:retry:\d+$/, "");
-    if (!rootCommandId.endsWith(segment)) return false;
-    rootCommandId = rootCommandId.slice(0, -segment.length);
-  }
-  if (expectedArchiveCommandId !== undefined && rootCommandId !== expectedArchiveCommandId)
-    return false;
-  const root = Option.getOrNull(yield* receipts.getByCommandId(CommandId.make(rootCommandId)));
-  const valid = root?.status === "accepted" && root.threadId === rootThreadId;
-  // Derive the IDs again, so a user ID only shaped like a cascade retry is not counted.
-  let derived = valid && root.commandType === "thread.archive" ? root.commandId : undefined;
-  for (const threadId of legacyPath) {
-    if (derived === undefined) return false;
-    derived = yield* legacyCascadeCommandId(
-      receipts,
-      CommandId.make(`${derived}:subagent:${threadId}`),
-    );
-  }
-  return derived === archive.commandId && (root?.resultSequence ?? 0) <= archive.resultSequence;
+  return (
+    depth === 0 &&
+    (expectedArchiveCommandId === undefined || archive.commandId === expectedArchiveCommandId)
+  );
 });

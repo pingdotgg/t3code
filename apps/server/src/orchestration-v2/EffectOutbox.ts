@@ -44,25 +44,16 @@ const EmbeddedSideChatCascade = Schema.Struct({
 });
 export type EmbeddedSideChatCascade = typeof EmbeddedSideChatCascade.Type;
 
-/** Set while a cascade dispatches a descendant's lifecycle command; delete needs no source. */
+/** Set while a cascade dispatches a descendant's lifecycle command. */
 export const SubagentCascade = Context.Reference<
   | {
-      readonly source:
-        | {
-            readonly threadId: ThreadId;
-            readonly cutoff: number;
-            readonly archiveCommandId?: CommandId | undefined;
-          }
-        | undefined;
+      readonly source: {
+        readonly threadId: ThreadId;
+        readonly cutoff: number;
+        readonly archiveCommandId?: CommandId | undefined;
+      };
       readonly path: ReadonlyArray<ThreadId>;
       readonly parentArchiveCommandId: CommandId;
-      readonly legacyPath?:
-        | {
-            readonly anchorId: CommandId;
-            readonly depth: number;
-            readonly verified?: true;
-          }
-        | undefined;
     }
   | undefined
 >("t3/orchestration-v2/SubagentCascade", { defaultValue: () => undefined });
@@ -169,10 +160,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("subagent-threads.cascade"),
-    operation: Schema.Literals(["thread.archive", "thread.unarchive", "thread.delete"]),
+    operation: Schema.Literals(["thread.archive", "thread.unarchive"]),
     sideChat: Schema.optional(EmbeddedSideChatCascade),
-    directDelete: Schema.optional(Schema.Literal(true)),
-    stableSkipPrefix: Schema.optional(Schema.Literal(true)),
     limit: Schema.optional(
       Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
     ),

@@ -160,7 +160,6 @@ import {
   archivedByCascade,
   CommandReceiptStoreV2,
   type CommandReceiptV2,
-  matchesLegacyCascadePath,
   supersedesCascade,
 } from "./CommandReceiptStore.ts";
 import {
@@ -476,7 +475,6 @@ export interface OrchestratorV2DispatchResult {
   readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
   readonly subagentCascades?: ReadonlyArray<EffectOutbox.SubagentCascadeEffect>;
   readonly cascadeIdOccupied?: true;
-  readonly cascadeReplayedCommandId?: CommandId;
   /** The command id was already accepted; analytics skip it. */
   readonly replayed?: true;
 }
@@ -651,10 +649,6 @@ export interface OrchestratorV2Shape {
   readonly getThreadEventSequence: (
     threadId: ThreadId,
   ) => Effect.Effect<number, OrchestratorV2Error>;
-  readonly hasRecordedThreadDeletion: (
-    commandId: CommandId,
-    threadId: ThreadId,
-  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   readonly streamStoredEvents: Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   /** Events arrive projected for the wire and shared by every subscriber; never mutate them. */
   readonly streamStoredEventsFrom: (input?: {
@@ -2167,7 +2161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (sideChat && sideChat.projectId !== projectId) return [];
     if (operation === "thread.unarchive" && sideChat && !sideChat.archiveCommandId) return [];
     if ((yield* projectionStore.getSubagentChildThreads(threadId)).length === 0) return [];
-    const cutoff = cascade?.source?.cutoff;
+    const cutoff = cascade?.source.cutoff;
     // The generated receipt would hide the side chat's newer choice from the cascade worker.
     if (sideChat && cutoff !== undefined) {
       const latest = yield* commandReceipts.getLatestLifecycle(threadId, [
@@ -2181,7 +2175,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       type: "subagent-threads.cascade",
       operation,
       limit,
-      stableSkipPrefix: true,
       ...(sideChat === undefined ? {} : { sideChat: { ...sideChat, cutoff } }),
     } as const;
     const id = `effect:${commandId}:subagent-threads.cascade`;
@@ -18614,133 +18607,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  type ThreadMembership = Pick<OrchestrationV2AppThread, "projectId" | "lineage">;
-  const sameMembership = (left: ThreadMembership, right: ThreadMembership) =>
-    left.projectId === right.projectId &&
-    left.lineage.parentThreadId === right.lineage.parentThreadId &&
-    left.lineage.relationshipToParent === right.lineage.relationshipToParent;
-
-  const legacyMembershipHistory = Effect.fn("Orchestrator.legacyMembershipHistory")(function* (
-    threadId: ThreadId,
-    throughSequence: number,
-  ) {
-    const events = yield* eventSink.readRetainedThreadHistory({
-      threadId,
-      throughSequence,
-      limit: 256,
-    });
-    return events?.flatMap(({ commandId, event, sequence }) => {
-      const { payload, type } = event;
-      return "projectId" in payload && "lineage" in payload
-        ? [{ commandId, membership: payload, sequence, type }]
-        : [];
-    });
-  });
-
-  const provesLegacyChildEligibility = Effect.fn("Orchestrator.provesLegacyChildEligibility")(
-    function* (thread: OrchestrationV2AppThread, receipt: CommandReceiptV2) {
-      const history = yield* legacyMembershipHistory(thread.id, receipt.resultSequence);
-      const lifecycleType =
-        receipt.commandType === "thread.archive" ? "thread.archived" : "thread.unarchived";
-      const lifecycle = history?.find(
-        (event) => event.commandId === receipt.commandId && event.type === lifecycleType,
-      );
-      if (
-        history === undefined ||
-        lifecycle === undefined ||
-        !sameMembership(lifecycle.membership, thread)
-      )
-        return false;
-
-      // The earlier accepted command held this thread's dispatch lock before the lifecycle plan.
-      let witness = undefined;
-      for (const event of history.toReversed()) {
-        if (
-          event.sequence >= lifecycle.sequence ||
-          event.commandId === null ||
-          event.commandId === receipt.commandId
-        )
-          continue;
-        const commandType =
-          event.type === "thread.metadata-updated"
-            ? "thread.metadata.update"
-            : event.type === "thread.archived"
-              ? "thread.archive"
-              : event.type === "thread.unarchived"
-                ? "thread.unarchive"
-                : undefined;
-        if (commandType === undefined) continue;
-        const prior = Option.getOrUndefined(yield* commandReceipts.getByCommandId(event.commandId));
-        if (
-          prior?.status === "accepted" &&
-          prior.threadId === thread.id &&
-          prior.commandType === commandType &&
-          prior.resultSequence >= event.sequence &&
-          prior.resultSequence < lifecycle.sequence
-        ) {
-          witness = event;
-          break;
-        }
-      }
-      if (
-        witness === undefined ||
-        !history.every(
-          (event) => event.sequence < witness.sequence || sameMembership(event.membership, thread),
-        )
-      )
-        return false;
-
-      const children = yield* projectionStore.getSubagentChildThreads(thread.id);
-      for (const child of children) {
-        const childHistory = yield* legacyMembershipHistory(child.id, receipt.resultSequence);
-        if (childHistory === undefined) continue;
-        const atWitness = childHistory.findLast((event) => event.sequence <= witness.sequence);
-        if (
-          atWitness !== undefined &&
-          sameMembership(atWitness.membership, child) &&
-          childHistory.every(
-            (event) =>
-              event.sequence <= witness.sequence || sameMembership(event.membership, child),
-          )
-        )
-          return true;
-      }
-      return false;
-    },
-  );
-
-  const ownsLegacyCascadeReceipt = Effect.fn("Orchestrator.ownsLegacyCascadeReceipt")(function* (
-    command: OrchestrationV2ServerCommand,
-    thread: OrchestrationV2AppThread,
-    receipt: CommandReceiptV2,
-    parentArchiveCommandId: CommandId,
-  ) {
-    if (receipt.archiveSourceCommandId !== undefined)
-      return receipt.archiveSourceCommandId === parentArchiveCommandId;
-
-    const read = mapDispatchError(command);
-    const directEffect = yield* effectOutbox
-      .get(`effect:${receipt.commandId}:subagent-threads.cascade`)
-      .pipe(read);
-    if (Option.isSome(directEffect)) return false;
-
-    // An eligible child before planning implies a direct command would still have its own effect.
-    const cutoff = DateTime.subtractDuration(
-      yield* DateTime.now,
-      EffectOutbox.SETTLED_EFFECT_RETENTION,
-    );
-    if (
-      !DateTime.isLessThan(receipt.acceptedAt, cutoff) &&
-      (yield* provesLegacyChildEligibility(thread, receipt).pipe(read))
-    )
-      return true;
-    return yield* new OrchestratorDispatchError({
-      commandId: command.commandId,
-      commandType: command.type,
-      cause: "Cannot verify the archive or restore that owns the legacy cascade path.",
-    });
-  });
-
   /**
    * `cascadeIds` are the candidates a command can cascade to, read under their locks: side chats and
    * subagents for a delete, side chats for an archive or unarchive.
@@ -18761,9 +18627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const read = mapDispatchError(command);
     const cascadeThread =
       cascade !== undefined &&
-      (command.type === "thread.archive" ||
-        command.type === "thread.unarchive" ||
-        command.type === "thread.delete")
+      (command.type === "thread.archive" || command.type === "thread.unarchive")
         ? yield* projectionStore.getThread(command.threadId).pipe(read)
         : undefined;
     if (cascadeThread !== undefined) {
@@ -18771,7 +18635,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parent =
         parentId === null ? null : yield* projectionStore.getThread(parentId).pipe(read);
       if (parent?.projectId !== cascadeThread.projectId)
-        return { sequence: cascade?.source?.cutoff ?? 0, storedEvents: [] };
+        return { sequence: cascade?.source.cutoff ?? 0, storedEvents: [] };
       yield* refuseAboveDispatchModeLimit(command, cascadeThread.id, cascadeThread);
     }
     const occupiedCascadeId = (receipt: AnyCommandReceiptV2) =>
@@ -18780,73 +18644,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         receipt.threadId !== cascadeThread.id ||
         receipt.status !== "accepted" ||
         receipt.commandType !== command.type ||
-        (command.type === "thread.delete" && cascadeThread.deletedAt === null) ||
-        (cascade?.source !== undefined && receipt.resultSequence < cascade.source.cutoff) ||
+        (cascade !== undefined && receipt.resultSequence < cascade.source.cutoff) ||
         (command.type === "thread.archive" &&
           receipt.archiveSourceCommandId !== undefined &&
           receipt.archiveSourceCommandId !== cascade?.parentArchiveCommandId));
-
-    const legacyLatest =
-      cascadeThread !== undefined &&
-      cascade?.source !== undefined &&
-      cascade.legacyPath !== undefined
-        ? yield* commandReceipts
-            .getLatestLifecycle(cascadeThread.id, ["thread.archive", "thread.unarchive"])
-            .pipe(read)
-        : undefined;
-    if (
-      cascadeThread !== undefined &&
-      cascade?.source !== undefined &&
-      cascade.legacyPath !== undefined &&
-      legacyLatest?.status === "accepted" &&
-      legacyLatest.commandType === command.type &&
-      (legacyLatest.commandId !== command.commandId ||
-        (command.type === "thread.archive" && cascade.legacyPath.verified === true)) &&
-      legacyLatest.resultSequence > cascade.source.cutoff &&
-      cascadeThread.deletedAt === null &&
-      (command.type === "thread.archive"
-        ? cascadeThread.archivedAt !== null
-        : cascadeThread.archivedAt === null) &&
-      (yield* matchesLegacyCascadePath(
-        commandReceipts,
-        cascade.legacyPath.anchorId,
-        cascade.path.slice(cascade.legacyPath.depth),
-        legacyLatest.commandId,
-        occupiedCascadeId,
-      ).pipe(read))
-    ) {
-      if (
-        !(yield* ownsLegacyCascadeReceipt(
-          command,
-          cascadeThread,
-          legacyLatest,
-          cascade.parentArchiveCommandId,
-        ))
-      )
-        return { sequence: legacyLatest.resultSequence, storedEvents: [] };
-      if (command.type === "thread.archive" && legacyLatest.archiveSourceCommandId === undefined) {
-        const recorded = yield* commandReceipts
-          .setArchiveSourceIfMissing({
-            commandId: legacyLatest.commandId,
-            threadId: cascadeThread.id,
-            resultSequence: legacyLatest.resultSequence,
-            sourceCommandId: cascade.parentArchiveCommandId,
-          })
-          .pipe(read);
-        if (!recorded) {
-          const current = Option.getOrUndefined(
-            yield* commandReceipts.getByCommandId(legacyLatest.commandId).pipe(read),
-          );
-          if (current?.archiveSourceCommandId !== cascade.parentArchiveCommandId)
-            return { sequence: legacyLatest.resultSequence, storedEvents: [] };
-        }
-      }
-      const replay = yield* replayCommandReceipt(
-        { ...command, commandId: legacyLatest.commandId },
-        legacyLatest,
-      );
-      return { ...replay, cascadeReplayedCommandId: legacyLatest.commandId };
-    }
 
     const existingReceipt = yield* read(
       cascadeThread === undefined
@@ -18891,18 +18692,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // Decided under the child's lock, so a newer independent choice on it always wins.
-    if (
-      cascadeThread !== undefined &&
-      cascade?.source !== undefined &&
-      command.type !== "thread.delete"
-    ) {
+    if (cascadeThread !== undefined && cascade !== undefined) {
       const { source, path } = cascade;
-      const latest =
-        legacyLatest === undefined
-          ? yield* commandReceipts
-              .getLatestLifecycle(cascadeThread.id, ["thread.archive", "thread.unarchive"])
-              .pipe(read)
-          : legacyLatest;
+      const latest = yield* commandReceipts
+        .getLatestLifecycle(cascadeThread.id, ["thread.archive", "thread.unarchive"])
+        .pipe(read);
       const applies =
         cascadeThread.deletedAt === null &&
         (command.type === "thread.archive"
@@ -19289,9 +19083,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      // A subagent cascade already owns the deletion lock outside its ancestor thread locks.
-      return yield* command.type === "thread.delete" &&
-      (yield* EffectOutbox.SubagentCascade) === undefined
+      return yield* command.type === "thread.delete"
         ? threadDispatch.withDeletionLock(cascade)
         : cascade;
     }
@@ -20199,19 +19991,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return eventSink
         .latestSequence({ threadId })
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    }),
-    hasRecordedThreadDeletion: Effect.fn("OrchestratorV2.hasRecordedThreadDeletion")(function (
-      commandId: CommandId,
-      threadId: ThreadId,
-    ) {
-      return eventSink.readByCommandId({ commandId }).pipe(
-        Stream.filter(
-          ({ event }) => event.type === "thread.deleted" && event.threadId === threadId,
-        ),
-        Stream.runHead,
-        Effect.map(Option.isSome),
-        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      );
     }),
     streamStoredEvents: eventSink.stream().pipe(
       Stream.mapError(
