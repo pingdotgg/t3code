@@ -1,4 +1,9 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type OrchestrationV2Command,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -140,10 +145,29 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    let nextQueueReset = Infinity;
+    const dueQueues = new Set<ThreadId>();
+    for (const queue of yield* projections.getLimitHeldQueues()) {
+      const at = Math.max(
+        queue.resetAt === null ? 0 : Date.parse(queue.resetAt),
+        queue.snoozedUntil === null ? 0 : Date.parse(queue.snoozedUntil),
+      );
+      if (at <= nowMs) dueQueues.add(queue.threadId);
+      else if (at > nowMs) nextQueueReset = Math.min(nextQueueReset, at);
+    }
+    for (const threadId of dueQueues) {
+      yield* orchestrator
+        .resumeLimitHeldQueue(threadId)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.queue-failed", { threadId, cause }),
+          ),
+        );
+    }
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
-    yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
+    yield* due.record(readVersion, Math.min(wakeAt ?? Infinity, nextQueueReset), nowMs);
   });
 });
 

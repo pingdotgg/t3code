@@ -225,6 +225,12 @@ export type ProjectionRecoveryKind =
   | "delegated-completions"
   | "unread-steers";
 
+interface LimitHeldQueue {
+  readonly threadId: ThreadId;
+  readonly resetAt: string | null;
+  readonly snoozedUntil: string | null;
+}
+
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
@@ -847,6 +853,10 @@ export interface ProjectionStoreV2Shape {
     readonly autoResume: boolean;
     readonly snooze: boolean;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
+  readonly getLimitHeldQueues: () => Effect.Effect<
+    ReadonlyArray<LimitHeldQueue>,
+    ProjectionStoreV2Error
+  >;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -6235,6 +6245,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           });
         }
         return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    // A successful turn on another account takes the failed run out of the usual recovery
+    // candidates. Its queue still has a reset to honor, even after a restart.
+    const getLimitHeldQueues = Effect.fn("ProjectionStore.getLimitHeldQueues")(
+      function* () {
+        return yield* sql<LimitHeldQueue>`
+        SELECT DISTINCT q.thread_id AS threadId,
+          json_extract(error.payload_json, '$.failure.resetAt') AS resetAt,
+          json_extract(t.payload_json, '$.snoozedUntil') AS snoozedUntil
+        FROM orchestration_v2_projection_runs q INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = q.thread_id
+        CROSS JOIN orchestration_v2_projection_turn_items error
+          ON error.thread_id = q.thread_id AND error.run_id = json_extract(q.payload_json, '$.queueHoldOwner.runId')
+        -- Match the partial recovery index so each sweep reads only the queue.
+        WHERE q.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND q.status = 'queued' AND json_extract(q.payload_json, '$.queueHoldOwner.reason') = 'usage_limit'
+          AND error.type = 'error' AND error.status = 'failed'
+          AND json_extract(error.payload_json, '$.failure.class') = 'usage_limit'
+          AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+          AND (SELECT status FROM orchestration_v2_projection_runs
+            WHERE thread_id = q.thread_id AND status <> 'queued'
+              AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+            ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC, run_id DESC
+            LIMIT 1) = 'completed'
+      `;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -12420,6 +12459,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getLimitHeldQueues: readOnReader(getLimitHeldQueues),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),

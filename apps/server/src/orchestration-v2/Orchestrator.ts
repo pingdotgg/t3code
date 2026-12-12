@@ -467,6 +467,7 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly resumeLimitHeldQueue: (threadId: ThreadId) => Effect.Effect<void, OrchestratorV2Error>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -1286,17 +1287,17 @@ function queueUsageLimitUpdates(
       limits.set(instanceId, queueUsageLimit(projection, instanceId, now));
     }
     const limited = limits.get(instanceId);
-    const owner = run.queueHoldOwner;
+    const owner = run.queueHeld ? run.queueHoldOwner : undefined;
     if (owner?.reason === "restart") {
-      if (!limited?.restartContinuationOfRunId) continue;
+      if (!limited) continue;
       const source = projection.runs.find((candidate) => candidate.id === owner.runId);
       if (!source || latestRestartContinuation(projection.runs, source).id !== limited.id) continue;
-    }
-    if (limited?.id === owner?.runId) continue;
+    } else if (limited?.id === owner?.runId) continue;
     changes.push({
       ...run,
       queueHeld: limited !== undefined,
-      queueHoldOwner: limited && { reason: "usage_limit", runId: limited.id },
+      // Until promotion, recovery still needs the owner if the process exits.
+      queueHoldOwner: limited ? { reason: "usage_limit", runId: limited.id } : owner,
     });
   }
   return changes;
@@ -2791,6 +2792,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly queuedRunId?: RunId;
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
+        readonly limitReset?: boolean;
         readonly userStarted?: boolean;
       },
     ) {
@@ -2812,8 +2814,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
-      // A new send can acquire the thread lock before the completion reaction does.
       const latest = latestExecutedRun(projection.runs);
+      const checkedAt = yield* DateTime.now;
+      // The sweep reads outside this lock. Stop or a new turn can supersede its candidate.
+      if (
+        options?.limitReset &&
+        (latest?.status !== "completed" ||
+          projection.thread.settledOverride === "settled" ||
+          (projection.thread.snoozedUntil != null &&
+            DateTime.isGreaterThan(projection.thread.snoozedUntil, checkedAt)) ||
+          projection.runtimeRequests.some((request) => request.status === "pending") ||
+          !projection.runs.some(
+            (run) => run.status === "queued" && run.queueHoldOwner?.reason === "usage_limit",
+          ))
+      )
+        return;
+      // A new send can acquire the thread lock before the completion reaction does.
       if (latest?.status === "completed" && projection.runs.some(hasRestartHold)) {
         yield* releaseCompletedHolds(threadId, latest.id);
         projection = yield* readCommandProjection(threadId, recentRuns);
@@ -2822,7 +2838,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
-      const checkedAt = yield* DateTime.now;
       const changes = queueUsageLimitUpdates(
         projection,
         options?.userStarted ? undefined : checkedAt,
@@ -19641,6 +19656,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     resumeQueuedRuns,
+    resumeLimitHeldQueue: Effect.fn("Orchestrator.resumeLimitHeldQueue")((threadId: ThreadId) =>
+      threadDispatch.withLock(threadId, startNextQueuedRun(threadId, { limitReset: true })).pipe(
+        Effect.asVoid,
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      ),
+    ),
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,
