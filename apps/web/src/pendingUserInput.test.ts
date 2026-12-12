@@ -76,13 +76,13 @@ describe("projectPendingUserInputAnswer", () => {
       contextId: record.contextId,
       label: record.label,
     });
-    const [option, note] = projectPendingUserInputAnswer(
-      [`Use ${chip}`, `Note ${chip}`],
-      [record],
-      new Set([`Use ${chip}`]),
-    ) as string[];
-    expect(option).toBe(`Use ${chip}`);
-    expect(note).not.toBe(`Note ${chip}`);
+    expect(
+      projectPendingUserInputAnswer(
+        [`Use ${chip}`, `Note ${chip}`],
+        [record],
+        new Set([`Use ${chip}`]),
+      ),
+    ).toEqual([`Use ${chip}`, "Note [Reference work](t3-thread://v2/env-answer/reference-thread)"]);
   });
 });
 
