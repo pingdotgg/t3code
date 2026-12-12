@@ -10,7 +10,6 @@ import {
   CheckIcon,
   CopyIcon,
   CornerDownLeftIcon,
-  CornerDownRightIcon,
   PencilIcon,
   PlusIcon,
   XIcon,
@@ -46,7 +45,7 @@ import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
-import { CitationPreview, useCitationSourceLabel } from "./CitationPreview";
+import { CitationComment, CitationPreview, useCitationSourceLabel } from "./CitationPreview";
 import { SnippetTitleField } from "./SnippetTitleField";
 import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
 
@@ -92,15 +91,7 @@ const CitationJumpBody = memo(function CitationJumpBody({
                 &ldquo;<Var>{quote}</Var>&rdquo;
               </T>
             </span>
-            <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-              <CornerDownRightIcon
-                className="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden
-              />
-              <span className={wrap ? "whitespace-pre-wrap break-words min-w-0" : "truncate"}>
-                {comment}
-              </span>
-            </span>
+            <CitationComment comment={comment} wrap={!!wrap} />
           </>
         ) : (
           <>

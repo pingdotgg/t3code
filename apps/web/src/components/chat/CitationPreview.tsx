@@ -1,7 +1,7 @@
 import type { AssistantCitation } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { useGT } from "gt-react";
-import { QuoteIcon } from "lucide-react";
+import { CornerDownRightIcon, QuoteIcon } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { resolveAssistantCitationRange } from "~/lib/assistantTextSelection";
 import { cn } from "~/lib/utils";
@@ -120,6 +120,17 @@ function readPreview(citation: AssistantCitation) {
   return { changed: false, content: excerpt(scope, range) };
 }
 
+export function CitationComment({ comment, wrap = false }: { comment: string; wrap?: boolean }) {
+  return (
+    <span className="flex min-w-0 items-start gap-1.5 text-sm font-medium text-foreground">
+      <CornerDownRightIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span dir="auto" className={wrap ? "min-w-0 whitespace-pre-wrap wrap-anywhere" : "truncate"}>
+        {comment}
+      </span>
+    </span>
+  );
+}
+
 function CitationPreviewBody({
   citation,
   title,
@@ -132,7 +143,7 @@ function CitationPreviewBody({
   const [preview] = useState(() => readPreview(citation));
   return (
     <div className="flex max-h-[min(24rem,55dvh,var(--available-height))] flex-col overflow-hidden rounded-lg">
-      <div className="flex items-center gap-2 border-b px-3.5 py-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-1.5 px-3 pt-3 text-xs text-muted-foreground">
         <QuoteIcon aria-hidden className="size-3.5 shrink-0" />
         <span className="truncate font-medium" dir="auto">
           {label}
@@ -143,7 +154,7 @@ function CitationPreviewBody({
           </span>
         )}
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-3.5 py-3 text-sm leading-relaxed wrap-anywhere">
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pt-1.5 pb-3 text-sm leading-relaxed wrap-anywhere">
         {title && (
           <div className="mb-2 font-medium" dir="auto">
             {title}
@@ -159,8 +170,8 @@ function CitationPreviewBody({
           )}
         </div>
         {citation.comment && (
-          <div dir="auto" className="mt-3 border-t pt-2.5 whitespace-pre-wrap font-medium">
-            {citation.comment}
+          <div className="mt-2">
+            <CitationComment comment={citation.comment} wrap />
           </div>
         )}
       </div>
