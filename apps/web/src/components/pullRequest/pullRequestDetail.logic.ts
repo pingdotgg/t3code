@@ -11,6 +11,7 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,
@@ -739,6 +740,8 @@ export type PullRequestLinkSubject =
       readonly createdAt: string;
       readonly reviewState: string | null;
       readonly excerpt: string | null;
+      /** Read from the body without its code, as the comment itself is laid out. */
+      readonly direction: TextDirection | undefined;
     }
   | { readonly kind: "commit"; readonly commit: PullRequestCommit };
 
@@ -833,6 +836,7 @@ export function pullRequestLinkSubject(
       found.body,
       sourceControlClients.parseChangeRequestUrl(url)?.definition.kind === "github",
     ),
+    direction: markdownProseDirection(found.body),
   };
 }
 
