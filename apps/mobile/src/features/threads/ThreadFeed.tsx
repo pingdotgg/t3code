@@ -2721,6 +2721,14 @@ function renderFeedEntry(
                       value={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
                     >
                       <CollapsibleUserMessageBody
+                        foldKey={`${props.environmentId}:${props.threadId}:${message.id}:${message.updatedAt}:${renderedText.length}:${message.context?.records.length ?? 0}`}
+                        availableWidth={
+                          (hasReviewCommentContext
+                            ? props.reviewCommentBubbleWidth
+                            : props.userBubbleMaxWidth) -
+                          USER_BUBBLE_HORIZONTAL_PADDING * 2
+                        }
+                        typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily ?? ""}`}
                         collapsible={foldRowId === null}
                         expanded={props.expandedWorkRows[`message:${message.id}`] ?? false}
                         onToggle={() =>
