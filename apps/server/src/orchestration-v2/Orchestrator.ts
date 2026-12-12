@@ -11624,11 +11624,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     if (
       parentRun === undefined ||
-      // A launch still unanswered was accepted while this run was active.
-      (remoteLaunch === undefined &&
-        (followsUp
-          ? parentRun.id !== followUpOwnerRun(parentProjection.runs)?.id
-          : !isActiveRun(parentRun))) ||
+      // The launch was accepted while this run was active. A normal completion can
+      // overtake the first reply just as it can overtake a retry. Stop is checked below.
+      (followsUp
+        ? parentRun.id !== followUpOwnerRun(parentProjection.runs)?.id
+        : remoteLaunch === undefined &&
+          parentRun.status !== "completed" &&
+          !isActiveRun(parentRun)) ||
       parentRun.rootNodeId === null
     ) {
       return yield* new OrchestratorDispatchError({
@@ -11903,7 +11905,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (task.remoteChild === undefined) return;
       // A Stop or cancel here that lost the race to the result still owes its stop.
       if (command.stoppedThere === undefined) {
-        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild!);
+        // A separate Stop after this cancel already owns the next generation.
+        if (command.status === "cancelled" && task.remoteChild.stopCount !== undefined) return;
+        return yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
       }
       const owesStop =
         task.status === "cancelled" ||
@@ -12251,7 +12255,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         remoteChild: {
           ...remoteChild,
           stoppedThere: false,
-          stopCount: (remoteChild.stopCount ?? 0) + 1,
+          // A cancel sent while the task was open keeps the original stop's run-only
+          // receipt if the result won the race. Only a separate Stop gets a new generation.
+          ...(command.type === "delegated_task.remote.complete" && command.status === "cancelled"
+            ? {}
+            : { stopCount: (remoteChild.stopCount ?? 0) + 1 }),
         },
         updatedAt: now,
       },

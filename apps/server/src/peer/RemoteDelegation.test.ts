@@ -1857,8 +1857,15 @@ it.effect.each([
           // The box refuses the launch now, while its first send is still on the way, so the
           // task stays open and its follower looks again later. An older box answers a launch
           // it once refused with a bare error on every send, which says nothing of that send.
-          if (refused === "for its mode") yield* setParentMode("approval-required");
-          else launches.state.erroring = true;
+          const sql = Context.get(linking, SqlClient.SqlClient);
+          if (refused === "for its mode") {
+            yield* setParentMode("approval-required");
+            yield* sql`
+              CREATE TEMP TRIGGER fail_refusal BEFORE UPDATE ON peer_delegation_launches
+              WHEN json_type(NEW.payload_json, '$.refused') = 'object'
+              BEGIN SELECT RAISE(ABORT, 'Failed to save refusal'); END
+            `;
+          } else launches.state.erroring = true;
           launches.state.arriving = true;
           launches.state.losing = false;
           yield* Queue.offer(retries.retry, undefined);
@@ -1866,6 +1873,7 @@ it.effect.each([
             yield* Effect.raceFirst(Queue.take(retries.failed), taskResult(a, taskId)),
           ).toBeUndefined();
           const sent = launches.state.keys.length;
+          if (refused === "for its mode") yield* sql`DROP TRIGGER fail_refusal`;
           // Refused no longer, it is still not sent: that could start a second thread there.
           // A send would attach that thread, or end the task, with no retry to wait for.
           yield* setParentMode("full-access");
@@ -3321,7 +3329,8 @@ it.effect.each([
           // run for it and the answer is lost. Both leave the stop to the follower.
           if (lost === "a failed read") statusUnavailable = true;
           else stops.state.losing = true;
-          const cancel = yield* a.call("task_cancel", { taskId: queued });
+          const request = { taskId: queued, clientRequestId: "cancel-queued" };
+          const cancel = yield* a.call("task_cancel", request);
           expect(cancel.structuredContent).toEqual({ taskId: queued, status: "cancel_requested" });
 
           const after = yield* a.orchestrator.getThreadProjection(remoteThreadId);
@@ -3338,6 +3347,10 @@ it.effect.each([
           stops.state.losing = false;
           yield* Queue.offer(retries.retry, undefined);
           yield* stoppedThere(a, queued!, null);
+          if (lost === "the lost answer to its own stop") {
+            const repeated = yield* a.call("task_cancel", request);
+            expect(repeated.structuredContent).toMatchObject({ status: "cancelled" });
+          }
           expect(stops.state.sent.map((stop) => [stop.runId, stop.stop])).toEqual(
             Array.from({ length: stopsSent }, () => [targetRunId, undefined]),
           );
