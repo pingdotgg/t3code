@@ -9193,6 +9193,14 @@
   ],
   "5ac1024352ce36a5": "Inhalt der Einstellungen",
   "dc06ede61ff5d1cc": "Gerätestandards wiederherstellen",
+  "461b80a9e5d3c527": [
+    "Einstellungen von ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " werden geladen…"
+  ],
   "dc82afec0b71a847": [
     "Verbinde ",
     {
@@ -15977,6 +15985,7 @@
   "4e3d361728cb9b37": "Nur lesen",
   "e9b142be5c4b1e9a": "Wähle mindestens eine Berechtigung.",
   "3ac47fc45cfe7327": "Dieser Client kann Zugriff für andere Geräte erstellen oder widerrufen.",
+  "ebebfe5c3c194e19": "Clients werden geladen…",
   "d7b3a54919b1e460": "Keine Kopplungslinks oder Client-Sitzungen.",
   "cbff27b770de81c2": "Einrichtung erforderlich",
   "1c5879d287821457": "Als Standard festlegen",
@@ -17545,6 +17554,7 @@
   "7654e172ff3b2511": "Tastenkürzel konnte nicht entfernt werden",
   "f8c163a469780599": "Das Tastenkürzel wurde nicht entfernt.",
   "0d1271defa812dae": "keybindings.json öffnen",
+  "b03694474588a37c": "Tastenkürzel werden geladen…",
   "ba861fd9cbf4595e": "Verbinde eine Umgebung, um Tastenkürzel zu ändern.",
   "d2579ef5c9a5da83": "Diese Verbindung kann Tastenkürzel anzeigen, aber nicht ändern.",
   "64b7e0256ef5677d": "T3 Code erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",

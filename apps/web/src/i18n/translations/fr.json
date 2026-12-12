@@ -9165,6 +9165,14 @@
   ],
   "5ac1024352ce36a5": "Contenu des paramètres",
   "dc06ede61ff5d1cc": "Rétablir les valeurs par défaut de l’appareil",
+  "461b80a9e5d3c527": [
+    "Chargement des paramètres de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
   "dc82afec0b71a847": [
     "Reconnectez ",
     {
@@ -15988,6 +15996,7 @@
   "4e3d361728cb9b37": "Lecture seule",
   "e9b142be5c4b1e9a": "Sélectionnez au moins une autorisation.",
   "3ac47fc45cfe7327": "Ce client peut créer ou révoquer l’accès d’autres appareils.",
+  "ebebfe5c3c194e19": "Chargement des clients…",
   "d7b3a54919b1e460": "Aucun lien d’appairage ni aucune session client.",
   "cbff27b770de81c2": "Configuration requise",
   "1c5879d287821457": "Définir par défaut",
@@ -17546,6 +17555,7 @@
   "7654e172ff3b2511": "Impossible de supprimer le raccourci clavier",
   "f8c163a469780599": "Le raccourci clavier n’a pas été supprimé.",
   "0d1271defa812dae": "Ouvrir keybindings.json",
+  "b03694474588a37c": "Chargement des raccourcis clavier…",
   "ba861fd9cbf4595e": "Connectez un environnement pour modifier les raccourcis clavier.",
   "d2579ef5c9a5da83": "Cette connexion peut afficher les raccourcis clavier mais pas les modifier.",
   "64b7e0256ef5677d": "T3 Code ne reconnaît pas encore cette condition. Vous pouvez l’enregistrer, mais elle ne correspondra peut-être pas, sauf si l’environnement d’exécution la fournit.",

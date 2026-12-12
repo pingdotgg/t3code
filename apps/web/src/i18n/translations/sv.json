@@ -9059,6 +9059,14 @@
   ],
   "5ac1024352ce36a5": "Inställningsinnehåll",
   "dc06ede61ff5d1cc": "Återställ enhetens standardvärden",
+  "461b80a9e5d3c527": [
+    "Läser in inställningar för ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
   "dc82afec0b71a847": [
     "Återanslut ",
     {
@@ -15837,6 +15845,7 @@
   "4e3d361728cb9b37": "Endast läsning",
   "e9b142be5c4b1e9a": "Välj minst en behörighet.",
   "3ac47fc45cfe7327": "Den här klienten kan skapa eller återkalla åtkomst för andra enheter.",
+  "ebebfe5c3c194e19": "Läser in klienter…",
   "d7b3a54919b1e460": "Inga parkopplingslänkar eller klientsessioner.",
   "cbff27b770de81c2": "Konfiguration krävs",
   "1c5879d287821457": "Ange som standard",
@@ -17370,6 +17379,7 @@
   "7654e172ff3b2511": "Det gick inte att ta bort kortkommandot",
   "f8c163a469780599": "Kortkommandot togs inte bort.",
   "0d1271defa812dae": "Öppna keybindings.json",
+  "b03694474588a37c": "Läser in kortkommandon…",
   "ba861fd9cbf4595e": "Anslut en miljö för att ändra kortkommandon.",
   "d2579ef5c9a5da83": "Den här anslutningen kan visa kortkommandon men inte ändra dem.",
   "64b7e0256ef5677d": "T3 Code känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det.",

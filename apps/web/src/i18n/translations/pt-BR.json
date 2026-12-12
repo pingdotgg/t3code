@@ -9143,6 +9143,14 @@
   ],
   "5ac1024352ce36a5": "Conteúdo das configurações",
   "dc06ede61ff5d1cc": "Restaurar padrões do dispositivo",
+  "461b80a9e5d3c527": [
+    "Carregando as configurações de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
   "dc82afec0b71a847": [
     "Reconecte ",
     {
@@ -15951,6 +15959,7 @@
   "4e3d361728cb9b37": "Somente leitura",
   "e9b142be5c4b1e9a": "Selecione pelo menos uma permissão.",
   "3ac47fc45cfe7327": "Este cliente pode criar ou revogar o acesso de outros dispositivos.",
+  "ebebfe5c3c194e19": "Carregando clientes…",
   "d7b3a54919b1e460": "Nenhum link de pareamento ou sessão de cliente.",
   "cbff27b770de81c2": "Configuração necessária",
   "1c5879d287821457": "Definir como padrão",
@@ -17497,6 +17506,7 @@
   "7654e172ff3b2511": "Não foi possível remover o atalho de teclado",
   "f8c163a469780599": "O atalho de teclado não foi removido.",
   "0d1271defa812dae": "Abrir keybindings.json",
+  "b03694474588a37c": "Carregando atalhos de teclado…",
   "ba861fd9cbf4595e": "Conecte um ambiente para alterar os atalhos de teclado.",
   "d2579ef5c9a5da83": "Esta conexão pode ver os atalhos de teclado, mas não alterá-los.",
   "64b7e0256ef5677d": "O T3 Code ainda não reconhece esta condição. Ela pode ser salva, mas talvez não corresponda a menos que o runtime a forneça.",

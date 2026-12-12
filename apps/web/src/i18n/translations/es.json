@@ -9103,6 +9103,14 @@
   ],
   "5ac1024352ce36a5": "Contenido de los ajustes",
   "dc06ede61ff5d1cc": "Restaurar los valores predeterminados del dispositivo",
+  "461b80a9e5d3c527": [
+    "Cargando los ajustes de ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "…"
+  ],
   "dc82afec0b71a847": [
     "Vuelve a conectar ",
     {
@@ -15912,6 +15920,7 @@
   "4e3d361728cb9b37": "Solo lectura",
   "e9b142be5c4b1e9a": "Selecciona al menos un permiso.",
   "3ac47fc45cfe7327": "Este cliente puede crear o revocar el acceso de otros dispositivos.",
+  "ebebfe5c3c194e19": "Cargando clientes…",
   "d7b3a54919b1e460": "No hay enlaces de emparejamiento ni sesiones de clientes.",
   "cbff27b770de81c2": "Configuración necesaria",
   "1c5879d287821457": "Establecer como predeterminado",
@@ -17454,6 +17463,7 @@
   "7654e172ff3b2511": "No se pudo quitar el atajo de teclado",
   "f8c163a469780599": "No se quitó el atajo de teclado.",
   "0d1271defa812dae": "Abrir keybindings.json",
+  "b03694474588a37c": "Cargando atajos de teclado…",
   "ba861fd9cbf4595e": "Conecta un entorno para cambiar los atajos de teclado.",
   "d2579ef5c9a5da83": "Esta conexión puede ver los atajos de teclado, pero no cambiarlos.",
   "64b7e0256ef5677d": "T3 Code aún no reconoce esta condición. Se puede guardar, pero puede que no coincida a menos que el runtime la proporcione.",

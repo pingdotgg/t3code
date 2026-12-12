@@ -8960,6 +8960,14 @@
   ],
   "5ac1024352ce36a5": "Settings content",
   "dc06ede61ff5d1cc": "Restore device defaults",
+  "461b80a9e5d3c527": [
+    "Loading ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " settings…"
+  ],
   "dc82afec0b71a847": [
     "Reconnect ",
     {
@@ -15721,6 +15729,7 @@
   "4e3d361728cb9b37": "Read only",
   "e9b142be5c4b1e9a": "Select at least one permission.",
   "3ac47fc45cfe7327": "This client can create or revoke access for other devices.",
+  "ebebfe5c3c194e19": "Loading clients…",
   "d7b3a54919b1e460": "No pairing links or client sessions.",
   "cbff27b770de81c2": "Setup required",
   "1c5879d287821457": "Set as default",
@@ -17259,6 +17268,7 @@
   "7654e172ff3b2511": "Unable to remove keybinding",
   "f8c163a469780599": "The keybinding was not removed.",
   "0d1271defa812dae": "Open keybindings.json",
+  "b03694474588a37c": "Loading keybindings…",
   "ba861fd9cbf4595e": "Connect an environment to change keybindings.",
   "d2579ef5c9a5da83": "This connection can view keybindings but cannot change them.",
   "64b7e0256ef5677d": "T3 Code does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",

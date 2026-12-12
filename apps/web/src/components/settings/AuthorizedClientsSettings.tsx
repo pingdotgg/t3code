@@ -39,6 +39,7 @@ import {
 } from "./ConnectionsSettings.logic";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { Input } from "../ui/input";
+import { Spinner } from "../ui/spinner";
 import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
@@ -930,6 +931,14 @@ export const PairingClientsList = memo(function PairingClientsList({
         />
       ))}
 
+      {pairingLinks.length === 0 && clientSessions.length === 0 && isLoading ? (
+        <div role="status" className={cn(ITEM_ROW_CLASSNAME, "flex items-center gap-2")}>
+          <Spinner size="xs" tone="muted" aria-hidden />
+          <p className="text-xs text-muted-foreground/60">
+            <T>Loading clients…</T>
+          </p>
+        </div>
+      ) : null}
       {pairingLinks.length === 0 && clientSessions.length === 0 && !isLoading ? (
         <div className={ITEM_ROW_CLASSNAME}>
           <p className="text-xs text-muted-foreground/60">

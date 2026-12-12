@@ -155,6 +155,34 @@ describe("scoped settings targets", () => {
     });
   });
 
+  it.each([
+    { label: "connecting before any config", phase: "connecting", loaded: false, pending: true },
+    { label: "connecting with a cached config", phase: "connecting", loaded: true, pending: true },
+    {
+      label: "connected before the first config",
+      phase: "connected",
+      loaded: false,
+      pending: true,
+    },
+    { label: "offline without config", phase: "offline", loaded: false, pending: false },
+    { label: "reconnecting without config", phase: "reconnecting", loaded: false, pending: false },
+    { label: "connected with config", phase: "connected", loaded: true, pending: false },
+  ] as const)("reports config pending only while $label", ({ phase, loaded, pending }) => {
+    const target = {
+      ...environment("Target", { loaded }),
+      connection: { phase },
+    };
+    const scope = resolveSettingsScope({ machine: target.environmentId }, [], [target]);
+    expect(selectScopedSettingsEnvironments(scope, [target], null).configPending).toBe(pending);
+  });
+
+  it("does not report config pending once any selected environment is writable", () => {
+    expect(selectScopedSettingsEnvironments(all, environments, null).configPending).toBe(false);
+    expect(selectScopedSettingsEnvironments(all, [offline, loading], null).configPending).toBe(
+      true,
+    );
+  });
+
   it("resolves each member's effective settings and source at project scope", () => {
     const overridden = environment("Server", {
       settings: {
