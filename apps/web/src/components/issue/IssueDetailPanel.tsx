@@ -29,6 +29,7 @@ import type {
   PullRequestRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -44,6 +45,7 @@ import { flushSync } from "react-dom";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -457,6 +459,7 @@ export function IssueDetailPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -967,7 +970,7 @@ export function IssueDetailPanel({
           openKey={`${scrollKey}:activity`}
           title={
             detail.commentCount > 0
-              ? gt`Activity (${{ count: detail.commentCount }})`
+              ? gt`Activity (${{ count: formatCount(detail.commentCount, locale) }})`
               : gt`Activity`
           }
         >
