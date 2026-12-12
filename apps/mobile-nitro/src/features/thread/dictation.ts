@@ -3,10 +3,12 @@ import {
   type VoiceDraftSnapshot,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
+import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -56,6 +58,11 @@ export function useDictation(draft: {
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
   const isAvailable = global.isAvailable && (!global.isBusy || isOwner);
+  const micVisible = global.isAvailable && isFocused;
+  const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+  useEffect(() => {
+    if (micVisible && prewarmConnection) prewarmVoiceDestination(prewarmConnection);
+  }, [micVisible, prewarmConnection]);
   const pendingSend = global.pendingSend?.ownerKey === draft.ownerKey ? global.pendingSend : null;
 
   return {
