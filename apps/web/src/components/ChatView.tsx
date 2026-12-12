@@ -4232,6 +4232,12 @@ export default function ChatView(props: ChatViewProps) {
                   onScrollToEnd={() => scrollToEnd(true)}
                 />
               )}
+              {/* A full-screen MCP app docks here, above the composer, so you can keep chatting. */}
+              <div
+                data-mcp-app-dock
+                className="pointer-events-none absolute inset-x-0 top-0 z-30 *:pointer-events-auto"
+                style={{ bottom: composerTimelineInset }}
+              />
             </div>
 
             <div

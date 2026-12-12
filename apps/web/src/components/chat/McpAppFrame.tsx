@@ -23,7 +23,14 @@ import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threa
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type FocusEvent, type ToggleEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ToggleEvent,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -59,6 +66,18 @@ const commandFailure = (result: {
 
 const fullscreenSupported =
   typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
+
+// `moveBefore` moves the frame without reloading it, which is what lets full
+// screen dock into the chat pane instead of covering the window.
+const dockSupported = typeof Element !== "undefined" && "moveBefore" in Element.prototype;
+
+/** The chat pane slot above the composer, where full screen docks so the chat stays usable. */
+function findDock(box: HTMLElement | null): HTMLElement | null {
+  if (!dockSupported || box === null) return null;
+  return (
+    box.closest("[data-chat-column]")?.querySelector<HTMLElement>("[data-mcp-app-dock]") ?? null
+  );
+}
 
 const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 // Exclude activation left by input elsewhere in T3.
@@ -109,6 +128,11 @@ export function McpAppFrame(props: {
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [displayMode, setDisplayMode] = useState<McpAppDisplayMode>("inline");
+  // Chosen when full screen is granted, so its first frame already has the
+  // dock's size. A docked app leaves the composer in view, so questions and
+  // approvals there need no step-aside.
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const docked = displayMode === "fullscreen" && dock !== null;
   const [closed, setClosed] = useState(false);
   const [documentId, setDocumentId] = useState(randomUUID);
   // Closing and reopening replaces the box, which re-attaches this.
@@ -117,8 +141,8 @@ export function McpAppFrame(props: {
     setWidth(box.clientWidth);
     const stopResize = observeResize(box, ([entry]) => {
       if (entry) setWidth(Math.round(entry.contentRect.width));
-      // Full screen reports the viewport, which can change height alone.
-      if (fullscreenSupported && box.matches(":popover-open")) {
+      // Full screen reports its container, which can change height alone.
+      if (box.hasAttribute("data-mcp-app-fullscreen")) {
         hostRef.current?.updateHostContext();
       }
     });
@@ -192,6 +216,7 @@ export function McpAppFrame(props: {
     readResource,
     updateModelContext,
     displayMode,
+    docked,
     toolDefinition,
   }));
   const hostRef = useRef<McpAppHost | null>(null);
@@ -199,17 +224,24 @@ export function McpAppFrame(props: {
   const [stepAsideFor, setStepAsideFor] = useState(props.awaitingUser);
   if (stepAsideFor !== props.awaitingUser) {
     setStepAsideFor(props.awaitingUser);
-    if (props.awaitingUser === true) setDisplayMode("inline");
+    if (props.awaitingUser === true && !docked) setDisplayMode("inline");
   }
-  // The box is in the top layer exactly while its full-screen chrome is
-  // mounted, so every way out of full screen (including the step-aside above,
-  // decided during render) closes the popover and releases the timeline pin.
+  // The box is docked or in the top layer exactly while its full-screen chrome
+  // is mounted, so every way out of full screen (including the step-aside
+  // above, decided during render) puts it back and releases the timeline pin.
   const attachFullscreenChrome = (chrome: HTMLDivElement) => {
     const box = chrome.parentElement;
-    if (box === null) return;
-    if (!box.matches(":popover-open")) box.showPopover();
+    const home = box?.parentElement;
+    if (!box || !home) return;
+    if (dock !== null) {
+      dock.moveBefore(box, null);
+    } else if (!box.matches(":popover-open")) {
+      box.showPopover();
+    }
     readLive().props.onFullscreenChange?.(true);
     return () => {
+      // React still owns the box under `home`, so it must be back before React touches it.
+      if (box.parentElement !== home) home.moveBefore(box, null);
       if (box.matches(":popover-open")) box.hidePopover();
       readLive().props.onFullscreenChange?.(false);
     };
@@ -220,13 +252,17 @@ export function McpAppFrame(props: {
   };
   const onBoxBlur = (event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
+    // Leaving the window-covering popover dismisses it; a docked app stays while you chat.
     if (
-      displayMode === "fullscreen" &&
+      event.currentTarget.matches(":popover-open") &&
       next instanceof Node &&
       !event.currentTarget.contains(next)
     ) {
       setDisplayMode("inline");
     }
+  };
+  const onBoxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (docked && event.key === "Escape") setDisplayMode("inline");
   };
 
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
@@ -260,9 +296,9 @@ export function McpAppFrame(props: {
           : { toolInfo: { tool: current.toolDefinition } }),
       };
     };
-    // Return inline so approvals stay visible above the app.
+    // Return inline so approvals stay visible above a window-covering app.
     const ask = async (message: string) => {
-      flushSync(() => setDisplayMode("inline"));
+      if (!readLive().docked) flushSync(() => setDisplayMode("inline"));
       const approved = await requestConfirmDialog(message);
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
@@ -370,18 +406,20 @@ export function McpAppFrame(props: {
       },
       requestDisplayMode: async (mode) => {
         const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+        const nextDock = findDock(boxRef.current);
         if (
           mode === "fullscreen" &&
           (!fullscreenSupported ||
             document.activeElement !== frameRef.current ||
             !navigator.userActivation?.isActive ||
             performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
-            readLive().props.awaitingUser === true ||
+            (readLive().props.awaitingUser === true && nextDock === null) ||
             isConfirmDialogActive() ||
             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
         ) {
           return readLive().displayMode;
         }
+        if (mode === "fullscreen") setDock(nextDock);
         setDisplayMode(mode);
         return mode;
       },
@@ -506,19 +544,24 @@ export function McpAppFrame(props: {
     >
       <div
         ref={attachBox}
-        // Preserve the frame's parent to avoid reloads; the top layer escapes timeline containment.
+        // Full screen docks into the chat pane with `moveBefore`, which keeps the
+        // frame loaded. Without it, the top layer escapes timeline containment
+        // without moving the frame, at the cost of covering the window.
         {...(fullscreenSupported
           ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
           : {})}
+        onKeyDown={onBoxKeyDown}
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
         className={cn(
           "relative size-full overflow-hidden",
-          fullscreen
-            ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
-            : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",
+          !fullscreen
+            ? "block! static! m-0 border-0 bg-transparent p-0 text-inherit"
+            : docked
+              ? "absolute! inset-0 m-0 flex! size-full! max-h-none max-w-none flex-col border-0 bg-background p-0 text-foreground"
+              : "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0",
         )}
-        // Keep the header clear of the native window controls.
-        style={fullscreen ? { paddingTop: nativeTitlebarHeight } : undefined}
+        // Keep the window-covering header clear of the native window controls.
+        style={fullscreen && !docked ? { paddingTop: nativeTitlebarHeight } : undefined}
       >
         {fullscreen ? (
           <div
