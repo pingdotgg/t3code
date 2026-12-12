@@ -118,6 +118,8 @@ export type CheckpointServiceV2Error = typeof CheckpointServiceV2Error.Type;
 
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 
+type CaptureIdentity = { readonly key: string; readonly retry: boolean };
+
 /** Per scope, the other scopes' folders inside its own: relative, `/`-separated. */
 type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
 
@@ -216,6 +218,7 @@ export interface CheckpointServiceV2Shape {
     readonly forceMissing?: boolean;
   }) => Effect.Effect<OrchestrationV2Checkpoint, CheckpointServiceV2Error>;
   readonly capture: (input: {
+    readonly captureIdentity?: CaptureIdentity;
     readonly scope: OrchestrationV2CheckpointScope;
     readonly runId: RunId | null;
     readonly nodeId: NodeId;
@@ -236,6 +239,7 @@ export interface CheckpointServiceV2Shape {
    * dozens of repositories a turn never touches.
    */
   readonly captureRepository: (input: {
+    readonly captureIdentity?: CaptureIdentity;
     readonly scope: OrchestrationV2CheckpointScope;
     readonly runId: RunId;
     readonly nodeId: NodeId;
@@ -663,6 +667,7 @@ export const layer: Layer.Layer<
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
         readonly cleanHead?: string;
+        readonly reused?: boolean;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -708,10 +713,21 @@ export const layer: Layer.Layer<
             };
           }
 
+          const reused =
+            input.reused ??
+            (input.captureIdentity?.retry === true &&
+              (yield* checkpointStore.hasCheckpointRef({
+                cwd: input.scope.cwd,
+                checkpointRef,
+                captureKey: input.captureIdentity.key,
+              })));
+          const captureKey =
+            input.captureIdentity === undefined ? {} : { captureKey: input.captureIdentity.key };
           // Threads sharing a folder queue on its lock. One that waited out another's timeout
           // would only time out again while its own queued messages wait behind it.
           const lastCapture = lastCaptures.get(input.scope.cwd);
           const timedOutWhileWaiting =
+            !reused &&
             input.cleanHead === undefined &&
             lastCapture !== undefined &&
             lastCapture.timedOut &&
@@ -721,11 +737,12 @@ export const layer: Layer.Layer<
             readonly status: "ready" | "missing" | "error";
             readonly range?: CheckpointStore.CheckpointRange | null;
           };
-          const snapshot: Effect.Effect<Captured, CheckpointStoreError | Cause.TimeoutError> =
+          const freshSnapshot =
             input.cleanHead === undefined
               ? captureWorkspaceCheckpoint({
                   cwd: input.scope.cwd,
                   checkpointRef,
+                  ...captureKey,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
@@ -734,8 +751,11 @@ export const layer: Layer.Layer<
                     cwd: input.scope.cwd,
                     checkpointRef,
                     head: input.cleanHead,
+                    ...captureKey,
                   })
                   .pipe(Effect.as({ status: "ready" as const }));
+          const snapshot: Effect.Effect<Captured, CheckpointStoreError | Cause.TimeoutError> =
+            reused ? Effect.succeed({ status: "ready" as const }) : freshSnapshot;
           const captured: Captured = timedOutWhileWaiting
             ? yield* Effect.logWarning(
                 "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
@@ -1088,6 +1108,21 @@ export const layer: Layer.Layer<
       const start = yield* withWorkspaceLock(
         cwd,
         Effect.gen(function* () {
+          // Even the unchanged-folder shortcut can overwrite a completed snapshot on replay.
+          const checkpointRef = checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          });
+          if (
+            input.captureIdentity?.retry === true &&
+            (yield* checkpointStore.hasCheckpointRef({
+              cwd,
+              checkpointRef: yield* checkpointRef,
+              captureKey: input.captureIdentity.key,
+            }))
+          ) {
+            return { changed: true as const, cleanHead: null, reused: true };
+          }
           const cleanHead = yield* checkpointStore
             .resolveCleanHead(cwd)
             .pipe(Effect.orElseSucceed(() => null));
@@ -1109,10 +1144,7 @@ export const layer: Layer.Layer<
               .copyCheckpointRefIfUnchanged({
                 cwd,
                 fromCheckpointRef: baselineRef,
-                toCheckpointRef: yield* checkpointRefFor({
-                  scopeId: id,
-                  ordinalWithinScope: input.ordinalWithinScope,
-                }),
+                toCheckpointRef: yield* checkpointRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
               .pipe(Effect.orElseSucceed(() => false)))
@@ -1138,9 +1170,9 @@ export const layer: Layer.Layer<
               return unchanged;
             }
           }
-          return { changed: true as const, cleanHead };
+          return { changed: true as const, cleanHead, reused: false };
         }),
-      );
+      ).pipe(Effect.mapError((cause) => new CheckpointCaptureError({ scopeId: id, cause })));
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
       if (!start.changed) {
         yield* noteRepositoryState(id, settled);
@@ -1162,6 +1194,8 @@ export const layer: Layer.Layer<
         appRunOrdinal: null,
         capturedAt: input.capturedAt,
         capturesBeforeLock,
+        reused: start.reused,
+        ...(input.captureIdentity === undefined ? {} : { captureIdentity: input.captureIdentity }),
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
       });

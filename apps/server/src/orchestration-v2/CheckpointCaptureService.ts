@@ -11,13 +11,17 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import * as CheckpointService from "./CheckpointService.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -26,6 +30,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_CAPTURE_CONCURRENCY = 6;
+
+const encodeCaptureIdentity = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.NullOr(Schema.String))),
+);
 
 export class CheckpointCaptureExecutionError extends Schema.TaggedError<CheckpointCaptureExecutionError>()(
   "CheckpointCaptureExecutionError",
@@ -56,6 +64,8 @@ export const layer: Layer.Layer<
   CheckpointCaptureServiceV2,
   never,
   | CheckpointService.CheckpointServiceV2
+  | Digest.Digest
+  | SqlClient.SqlClient
   | EventSink.EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProjectionStore.ProjectionStoreV2
@@ -65,6 +75,8 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const checkpoints = yield* CheckpointService.CheckpointServiceV2;
     const eventSink = yield* EventSink.EventSinkV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const crypto = yield* Digest.Digest;
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -111,6 +123,22 @@ export const layer: Layer.Layer<
         });
       }
 
+      const effect = yield* outbox.get(`effect:checkpoint.capture:${run.id}`);
+      // Run ids can derive from ordinals. Bind the snapshot to the original message and attempt too.
+      const identity = encodeCaptureIdentity([
+        run.id,
+        run.userMessageId,
+        run.activeAttemptId,
+        DateTime.formatIso(run.requestedAt),
+      ]);
+      const captureIdentity = {
+        key: Hex.encode(
+          yield* crypto
+            .digest(Digest.sha256, new TextEncoder().encode(identity))
+            .pipe(Effect.orDie),
+        ),
+        retry: Option.exists(effect, (row) => row.attemptCount > 1),
+      };
       const capturedAt = yield* DateTime.now;
       const baselineOrdinalWithinScope = Math.max(0, run.ordinal - 1);
       const isPreserved = (ordinalWithinScope: number) =>
@@ -154,6 +182,7 @@ export const layer: Layer.Layer<
           nodeId: rootNode.id,
           ordinalWithinScope: run.ordinal,
           appRunOrdinal: run.ordinal,
+          captureIdentity,
           capturedAt,
           forceMissing: sideChat,
           capturesBeforeLock,
@@ -191,6 +220,7 @@ export const layer: Layer.Layer<
           ordinalWithinScope: run.ordinal,
           capturedAt,
           baselineCapturedAt: run.requestedAt,
+          captureIdentity,
           baselineRecorded: context.repositoryScopesWithBaseline.includes(target.id),
           ...excluded(target),
         });
@@ -427,7 +457,7 @@ export const layer: Layer.Layer<
       }),
     });
   }),
-);
+).pipe(Layer.provide(EffectOutbox.layer));
 
 function makeCheckpointTurnItem(input: {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];

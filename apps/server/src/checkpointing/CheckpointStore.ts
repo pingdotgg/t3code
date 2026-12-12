@@ -8,6 +8,7 @@ import type { VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 export interface CaptureCheckpointInput {
+  readonly captureKey?: string;
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
@@ -19,6 +20,7 @@ export interface CaptureCheckpointInput {
 export type CheckpointRange = VcsCheckpointRange;
 
 export interface CaptureHeadCheckpointInput {
+  readonly captureKey?: string;
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   /** A commit `resolveCleanHead` returned for this folder. */
@@ -90,7 +92,7 @@ export class CheckpointStore extends Context.Service<
     ) => Effect.Effect<void, CheckpointStoreError>;
 
     readonly hasCheckpointRef: (
-      input: Omit<RestoreCheckpointInput, "fallbackToHead">,
+      input: Omit<RestoreCheckpointInput, "fallbackToHead"> & { readonly captureKey?: string },
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
     readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
