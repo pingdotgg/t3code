@@ -287,6 +287,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    it.effect.runIf(HostProcess.Platform.defaultValue() !== "win32")(
+      "does not read an unmapped Windows drive path relative to the workspace",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const cwd = yield* makeTempDir;
+          for (const relativePath of ["C:\\Users\\me\\notes.md", "C:/Users/me/notes.md"]) {
+            yield* writeTextFile(cwd, relativePath, "workspace file");
+            const error = yield* service
+              .readFile({ cwd, relativePath })
+              .pipe(Effect.provideService(HostProcess.Environment, { PATH: cwd }), Effect.flip);
+            expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+            const explicit = yield* service.readFile({ cwd, relativePath: `./${relativePath}` });
+            expect(explicit.contents).toBe("workspace file");
+          }
+        }),
+    );
+
     it.effect("refuses a network path outside the workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
