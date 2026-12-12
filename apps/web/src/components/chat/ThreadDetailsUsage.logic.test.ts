@@ -124,4 +124,21 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+
+  it("never shows the local login's limits the hub does not route to", () => {
+    const sources = [
+      hub("Hub", [{ id: "a.json", models: ["claude-opus-5-5"], limits: limitsAt(60) }]),
+    ];
+    expect(shown(limitsAt(0), sources, "claude-opus-5-5")).toEqual({
+      kind: "pool",
+      rows: [{ label: "Session", left: 40, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
+    });
+    const unreadable = [
+      hub("Hub", [{ id: "a.json", models: ["claude-opus-5-5"], limits: unsupported }]),
+    ];
+    expect(shown(limitsAt(0), unreadable, "claude-opus-5-5")).toEqual({
+      kind: "instance",
+      limits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+    });
+  });
 });
