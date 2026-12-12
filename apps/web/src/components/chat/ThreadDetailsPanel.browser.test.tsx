@@ -1057,7 +1057,7 @@ it("shows the thread's initiative as the block after Lineage and side chats", as
   await using _screen = await render(fixture.panel(usageReading(liveReading)));
   await expect.element(initiativeRegion()).toBeVisible();
   await expect.element(initiativeRegion().getByRole("link", { name: "Alpha" })).toBeVisible();
-  await expect.element(initiativeRegion().getByText("Runs settled")).toBeVisible();
+  await expect.element(initiativeRegion().getByText("Agents", { exact: true })).toBeVisible();
   const ids = shownBlockIds();
   const ordered = ["environment", "relationships", "initiative", "usage", "usageMeter"];
   expect(ids.filter((id) => id !== undefined && ordered.includes(id))).toEqual(ordered);
