@@ -1,5 +1,5 @@
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, msg } from "gt-react-native";
+import { msg } from "gt-react-native";
 
 import {
   AuthOrchestrationOperateScope,
@@ -137,7 +137,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend())
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                message: (await getMessages())(msg("Your transcription choice changed.")),
+                ...translatableMessage(msg("Your transcription choice changed.")),
               });
             return expoFetch(url, { ...options, redirect: "error" });
           }),
@@ -186,7 +186,7 @@ function environmentTranscriber(
       if (status.state === "missing-model")
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: (await getMessages())(
+          ...translatableMessage(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),

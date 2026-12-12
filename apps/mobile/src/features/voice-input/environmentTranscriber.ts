@@ -1,5 +1,5 @@
 import { translatableMessage } from "@t3tools/client-runtime/errors";
-import { getMessages, msg } from "gt-react-native";
+import { msg } from "gt-react-native";
 
 import {
   VoiceTranscriptionError,
@@ -49,9 +49,7 @@ export function createEnvironmentTranscriber(input: {
           if (!decoded.length || decoded.length % 2) {
             throw new VoiceTranscriptionError({
               code: "transcription-failed",
-              message: (await getMessages())(
-                msg("This recording couldn’t be read. Try recording again."),
-              ),
+              ...translatableMessage(msg("This recording couldn’t be read. Try recording again.")),
             });
           }
           const text = await input.upload({ s16le: decoded }, signal);

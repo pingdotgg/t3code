@@ -1414,7 +1414,6 @@ export function createThreadOutboxDelivery(): {
       return { _tag: "Backoff", messageId };
     }
     if (dispatchStep.step === "restore") {
-      const attachmentError = dispatchStep.reason;
       return {
         _tag: "Dispatch",
         messageId,
@@ -1423,7 +1422,7 @@ export function createThreadOutboxDelivery(): {
             return;
           }
           const m = yield* Effect.promise(() => getMessages());
-          yield* restoreQueuedMessage(nextQueuedMessage, m(attachmentError));
+          yield* restoreQueuedMessage(nextQueuedMessage, dispatchStep.reason(m));
         }),
       };
     }

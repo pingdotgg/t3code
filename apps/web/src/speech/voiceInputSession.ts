@@ -1,11 +1,12 @@
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
+  resolveVoiceInputState,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecordingHandler,
-  type VoiceInputErrorCode,
+  type VoiceInputFailure,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -201,8 +202,8 @@ export class VoiceInputSession {
         for (const listener of this.levelListeners) listener();
         this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
-      onError: (message: string, code?: VoiceInputErrorCode) => {
-        if (!this.disposed) void this.controller.interruptRecording(message, null, code);
+      onError: (failure: VoiceInputFailure) => {
+        if (!this.disposed) void this.controller.interruptRecording(failure);
       },
     };
     const platform = key.prepared
@@ -544,9 +545,8 @@ export function useVoiceInputSessionSnapshot(
     session?.subscribe ?? noSubscription,
     session ? session.getSnapshot : () => IDLE_SNAPSHOT,
   );
-  return snapshot.state.error === null
-    ? snapshot
-    : { ...snapshot, state: { ...snapshot.state, error: m(snapshot.state.error) } };
+  const state = resolveVoiceInputState(snapshot.state, m);
+  return state === snapshot.state ? snapshot : { ...snapshot, state };
 }
 
 export function useVoiceInputSessionActivity<T>(
