@@ -187,7 +187,9 @@ export function createKeybindingShortcutMatcher(
   const isMac = isMacPlatform(platform);
   const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
   const keys =
-    !isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+    !isMac &&
+    event.getModifierState?.("AltGraph") &&
+    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
       ? new Set<string>()
       : letterKey
         ? new Set([letterKey])
