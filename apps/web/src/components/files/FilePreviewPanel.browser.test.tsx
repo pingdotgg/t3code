@@ -729,6 +729,29 @@ describe("workspace document previews", () => {
   });
 });
 
+describe("workspace image previews", () => {
+  it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/favicon-16x16.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "revision-1",
+    };
+    const image = () => screen.container.querySelector("img[src^='/favicon-16x16.png']");
+    await using screen = await render(filePreview("diagram.png", "mutation-1"));
+    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
+    const loaded = image();
+
+    await screen.rerender(filePreview("diagram.png", "mutation-2"));
+    expect(image(), "an unchanged image was remounted").toBe(loaded);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await vi.waitFor(() => expect(image()).not.toBe(loaded));
+  });
+});
+
 describe("open file in preview browser", () => {
   it("mints a fresh asset URL on every click so the browser cannot reuse cached bytes", async () => {
     using _settings = setup();
