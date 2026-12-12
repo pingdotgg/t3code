@@ -23277,5 +23277,10 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "06a48b11c750b7b0": "Standardvy för diffar",
+  "57d8044d716d2202": "Senast använd",
+  "7bdb3af520427e1f": "Välj vad diffpanelen visar när du öppnar den.",
+  "dc9d180e96f555d9": "Återställ diffvyn till standard",
+  "10cdbdf501bf252b": "ocommittade ändringar senaste tur senast använd diff sidopanel"
 }

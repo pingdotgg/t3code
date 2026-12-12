@@ -23444,5 +23444,10 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "06a48b11c750b7b0": "Visualização padrão de diferenças",
+  "57d8044d716d2202": "Última usada",
+  "7bdb3af520427e1f": "Escolha o que o painel de diferenças mostra ao ser aberto.",
+  "dc9d180e96f555d9": "Restaurar a visualização padrão de diferenças",
+  "10cdbdf501bf252b": "sem commit alterações último turno última usada diferenças barra lateral"
 }

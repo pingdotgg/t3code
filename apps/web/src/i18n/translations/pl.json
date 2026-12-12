@@ -25084,5 +25084,10 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "06a48b11c750b7b0": "Domyślny widok zmian",
+  "57d8044d716d2202": "Ostatnio używany",
+  "7bdb3af520427e1f": "Wybierz, co ma pokazywać panel zmian po otwarciu.",
+  "dc9d180e96f555d9": "Przywróć domyślny widok zmian",
+  "10cdbdf501bf252b": "niezatwierdzone zmiany ostatnia tura ostatnio używany różnice pasek boczny"
 }

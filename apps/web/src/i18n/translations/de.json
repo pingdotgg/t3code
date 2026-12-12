@@ -23506,5 +23506,10 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "06a48b11c750b7b0": "Standardansicht für Diffs",
+  "57d8044d716d2202": "Zuletzt verwendet",
+  "7bdb3af520427e1f": "Wähle, was beim Öffnen des Diff-Bereichs angezeigt wird.",
+  "dc9d180e96f555d9": "Diff-Ansicht auf Standard zurücksetzen",
+  "10cdbdf501bf252b": "nicht eingecheckt Änderungen letzter Turn zuletzt verwendet Diff Seitenleiste"
 }

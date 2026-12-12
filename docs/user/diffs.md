@@ -30,6 +30,7 @@ Select lines in any diff or workspace file to leave a review comment. Comments a
 
 Configure defaults in **Settings → Diffs & pull requests**:
 
+- **Default diff scope**: Open the diff pane on Changes, Uncommitted, Latest turn, or the last scope you used.
 - **Diff layout**: Unified (stacked) or split (side-by-side).
 - **Diff colors**: Standard or colorblind-friendly palettes.
 - **Hide whitespace changes**: Ignore whitespace-only edits.
