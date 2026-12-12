@@ -132,6 +132,23 @@ describe("runProcess", () => {
     );
   });
 
+  it.effect("gives cmd.exe a shell command line with its quotes as written", () => {
+    const commandLine = 'if exist "my folder\\ready.txt" (exit 0) else (exit 1)';
+    const spawner = makeSpawner((command) =>
+      Effect.sync(() => {
+        expect(command.command).toBe(commandLine);
+        expect(command.args).toEqual([]);
+        expect(command.options.shell).toBe("C:\\Windows\\System32\\cmd.exe");
+        return makeHandle({});
+      }),
+    );
+
+    return runWith(spawner)({ command: "cmd.exe", args: [commandLine], shell: true }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(SpawnExecutableResolution, () => "C:\\Windows\\System32\\cmd.exe"),
+    );
+  });
+
   it.effect("fails when output exceeds max buffer in default mode", () =>
     Effect.gen(function* () {
       const spawner = makeSpawner(() => Effect.succeed(makeHandle({ stdout: "x".repeat(2048) })));
