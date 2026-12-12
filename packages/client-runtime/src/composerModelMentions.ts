@@ -102,6 +102,7 @@ const CHIP_CONFIRM_CHAR = new RegExp(
 const ASCII_SENTENCE_PUNCTUATION = ".;:!?";
 const TRAILING_SENTENCE_PUNCTUATION = `${ASCII_SENTENCE_PUNCTUATION}…`;
 const PROSE_TRAILING_PUNCTUATION = `${TRAILING_SENTENCE_PUNCTUATION}’`;
+// LRM and RLM can open a paragraph whose first word runs against the text direction.
 const LINK_START_BOUNDARY_CHARS = `${START_BOUNDARY_CHARS}\\u200E\\u200F`;
 const LINK_STOP_CHARS = `\\s,"'${SLUG_STOP_QUOTES}${SCRIPT_CLAUSE_PUNCTUATION}${NON_ASCII_CLOSING_BRACKETS}`;
 // Caps intermediate prefixes tried per mention; the full ASCII token is always tried, as on main.
@@ -381,6 +382,9 @@ export function composerModelMentionLinkPattern(sources: ReadonlyArray<string>):
     .sort((left, right) => right.length - left.length)
     .map(escapeRegExp)
     .join("|");
-  // LRM and RLM can open a paragraph whose first word runs against the text direction.
-  return `(?<![^${LINK_START_BOUNDARY_CHARS}])(?:${alternatives})(?=$|[${LINK_STOP_CHARS}]|’(?![A-Za-z0-9_-])|[${TRAILING_SENTENCE_PUNCTUATION}\\])]+(?=$|[${LINK_STOP_CHARS}]|’(?![A-Za-z0-9_-])))`;
+  const model = `(?:${alternatives})`;
+  const end = `[${PROSE_TRAILING_PUNCTUATION}\\])]*(?:$|[${LINK_STOP_CHARS}])`;
+  // Only a paired ‘ lets ’ end a mention directly before more text, as in ‘model:codex/beta’继续.
+  const quoted = `(?<=‘)${model}(?=[${TRAILING_SENTENCE_PUNCTUATION}]*’|${end})`;
+  return `(?:${quoted}|(?<![^${LINK_START_BOUNDARY_CHARS}])${model}(?=${end}))`;
 }

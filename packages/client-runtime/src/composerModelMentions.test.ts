@@ -167,6 +167,9 @@ describe("collectComposerModelMentions", () => {
       "model:codex/team：preview",
     );
     expect(linkRegex.exec("model:codex/beta’ ")?.[0]).toBe("model:codex/beta’");
+    expect(linkRegex.test("model:codex/team’éclair")).toBe(false);
+    expect(linkRegex.exec("‘model:codex/team’继续")?.[0]).toBe("model:codex/team");
+    expect(linkRegex.exec("model:codex/team’。")?.[0]).toBe("model:codex/team");
     const withEllipsisId = (instanceId: string, model: string) =>
       instanceId === "codex" &&
       (model === "team" || model === "team：preview" || model === "team：preview…");
