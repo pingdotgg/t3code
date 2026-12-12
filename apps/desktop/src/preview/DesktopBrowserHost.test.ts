@@ -1025,6 +1025,32 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("keeps a download the agent's page command started its own when a person presses", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const evaluate = host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 1, method: "Runtime.evaluate", params: { expression: "1" } }),
+        }),
+      );
+
+      yield* evaluate;
+      host.guestPressed(debuggee.tab.webContents);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+
+      yield* host.handleCommandLine(
+        encodeJson({ type: "turn", threadId: key.threadId, active: true }),
+      );
+      yield* evaluate;
+      host.guestPressed(debuggee.tab.webContents);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+    }),
+  );
+
   it.effect("relays no input to a guest while the person at its window annotates it", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.make;

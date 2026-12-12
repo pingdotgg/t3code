@@ -29,7 +29,7 @@ const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent)
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
 const AGENT_INPUT_COMMAND = /"method":"Input\./;
-/** The server sends these on its own too, such as when a page opens or reloads. */
+/** The agent's during its turn; otherwise the server's own, such as when a page opens or reloads. */
 const AGENT_PAGE_COMMAND = /"method":"(?:Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
@@ -151,7 +151,7 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
-  /** When a command last drove the page with no press in the guest since. */
+  /** When the server last set the page up outside an agent turn, with no press in the guest since. */
   agentPageAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
@@ -1039,11 +1039,14 @@ export const make = Effect.gen(function* () {
         return;
       }
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
-      else if (AGENT_PAGE_COMMAND.test(command.value.message)) tab.agentPageAt = performance.now();
+      else if (AGENT_PAGE_COMMAND.test(command.value.message)) {
+        if (agentTurns.has(tab.key.threadId)) tab.agentInputAt = performance.now();
+        else tab.agentPageAt = performance.now();
+      }
       relayFor(tab).receive(command.value.message);
     });
 
-  // Relayed input echoes as a trusted press too, so a press outlives only the page commands.
+  // Relayed input echoes as a trusted press too, so a press outlives only the server's page setup.
   const guestPressed = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     if (tab) tab.agentPageAt = Number.NEGATIVE_INFINITY;

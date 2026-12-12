@@ -4289,6 +4289,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       );
       if (!copied) continue;
       shell.showItemInFolder(target);
+      // Chromium finished the download at the staging path, so the Dock never heard of this file.
+      app.dock?.downloadFinished(target);
       return;
     }
   });
