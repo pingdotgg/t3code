@@ -4,6 +4,7 @@ import type {
   EnvironmentId,
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
@@ -11,21 +12,29 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  useEffect,
   useReducer,
   useRef,
   useState,
 } from "react";
 
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { shortcutLabelForCommand } from "~/keybindings";
+import { isModelPickerOpen } from "~/modelPickerVisibility";
+import { registerCommands, registerMenuAction } from "~/shortcuts/dispatcher";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { ProjectRowActions } from "../ProjectComboboxRow";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
-import { ADD_PROJECT_SCOPE_ITEM_VALUE, reduceSidebarProjectScopeMenuState } from "../Sidebar.logic";
+import {
+  ADD_PROJECT_SCOPE_ITEM_VALUE,
+  reduceSidebarProjectScopeMenuState,
+  threadShortcutContext,
+} from "../Sidebar.logic";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { Button } from "../ui/button";
 import {
@@ -36,6 +45,7 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { useSidebar } from "../ui/sidebar";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
@@ -72,6 +82,7 @@ export interface SidebarProjectScopeMenuProps {
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly keybindings: ResolvedKeybindingsConfig;
+  readonly routeThreadRef: ScopedThreadRef | null;
   readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
   readonly onToggleProjectScopeKey: (key: string) => void;
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
@@ -90,6 +101,7 @@ export function SidebarProjectScopeMenu({
   primaryEnvironmentId,
   environmentMachineById,
   keybindings,
+  routeThreadRef,
   onSetProjectScopeKeys,
   onToggleProjectScopeKey,
   onOpenProjectSettings,
@@ -107,6 +119,11 @@ export function SidebarProjectScopeMenu({
   const combobox = useVirtualizedCombobox();
   // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
   const suppressNextScopeChangeRef = useRef(false);
+  // Closing the picker from the shortcut skips Base UI's keyboard close, so it restores no focus itself.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const escapeFocusRef = useRef<HTMLElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { isMobile, setOpenMobile, setOpen: setSidebarOpen } = useSidebar();
 
   // Keeping string keys available while closed lets Base UI track selectedIndex before open
   // without allocating row maps or search sets.
@@ -185,6 +202,60 @@ export function SidebarProjectScopeMenu({
     }
   };
 
+  const { clearHighlight } = combobox;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the project filter with the shortcut dispatcher, so the composer yields a rebound chord, and with desktop menu actions forwarded from previews
+  useEffect(() => {
+    const toggleProjectFilter = () => {
+      if (!menuState.open) {
+        if (isMobile) setOpenMobile(true);
+        else setSidebarOpen(true);
+        suppressNextScopeChangeRef.current = false;
+        escapeFocusRef.current = null;
+        const { activeElement } = document;
+        returnFocusRef.current =
+          activeElement instanceof HTMLElement && activeElement !== document.body
+            ? activeElement
+            : null;
+        setPopupMounted(true);
+        dispatchMenu({ type: "open-changed", open: true });
+        return;
+      }
+      clearHighlight();
+      dispatchMenu({ type: "open-changed", open: false });
+      const returnFocus = returnFocusRef.current;
+      returnFocusRef.current = null;
+      // The mobile sheet stays open, so focus must stay inside it.
+      const target = !isMobile && returnFocus?.isConnected ? returnFocus : null;
+      target?.focus();
+      if (document.activeElement !== target) triggerRef.current?.focus();
+    };
+    const disposers = [
+      registerCommands(
+        {
+          "sidebar.projectFilter": (event) => {
+            if (event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) return false;
+            event.preventDefault();
+            event.stopPropagation();
+            toggleProjectFilter();
+          },
+        },
+        { context: () => threadShortcutContext(routeThreadRef) },
+      ),
+      registerMenuAction("sidebar.projectFilter", toggleProjectFilter),
+    ];
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
+  }, [clearHighlight, isMobile, menuState.open, routeThreadRef, setOpenMobile, setSidebarOpen]);
+
+  const projectScopeLabel =
+    scopedProjectGroups.length > 0
+      ? gt`Projects: ${{
+          projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
+        }}`
+      : gt`Projects`;
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.projectFilter");
+
   const listExtraData = {
     projectScopeKeys,
     showProjectEnvironments,
@@ -204,6 +275,10 @@ export function SidebarProjectScopeMenu({
       open={menuState.open}
       onOpenChange={(open, eventDetails) => {
         if (eventDetails.isCanceled) return;
+        // Only Escape hands the shortcut's saved focus target to finalFocus.
+        escapeFocusRef.current =
+          eventDetails.reason === "escape-key" ? returnFocusRef.current : null;
+        returnFocusRef.current = null;
         if (open) {
           suppressNextScopeChangeRef.current = false;
           setPopupMounted(true);
@@ -239,14 +314,14 @@ export function SidebarProjectScopeMenu({
       }}
     >
       <ComboboxTrigger
+        ref={triggerRef}
         render={
           <SidebarHeaderIconButton
-            label={
-              scopedProjectGroups.length > 0
-                ? gt`Projects: ${{
-                    projects: scopedProjectGroups.map((project) => project.displayName).join(", "),
-                  }}`
-                : gt`Projects`
+            label={projectScopeLabel}
+            tooltip={
+              shortcutLabel
+                ? gt`${{ label: projectScopeLabel }} (${{ shortcut: shortcutLabel }})`
+                : projectScopeLabel
             }
           />
         }
@@ -288,7 +363,15 @@ export function SidebarProjectScopeMenu({
         align="start"
         collisionAvoidance={{ side: "flip", align: "shift" }}
         className="w-[min(18rem,var(--available-width))] overflow-hidden"
-        finalFocus={(closeType) => closeType === "keyboard"}
+        finalFocus={(closeType) => {
+          const returnFocus = escapeFocusRef.current;
+          escapeFocusRef.current = null;
+          if (!returnFocus) return closeType === "keyboard";
+          if (isMobile || !returnFocus.isConnected) return triggerRef.current;
+          // Base UI would move focus into a non-tabbable target's first tabbable child.
+          returnFocus.focus();
+          return document.activeElement === returnFocus ? false : triggerRef.current;
+        }}
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
         <ComboboxSearchInput
