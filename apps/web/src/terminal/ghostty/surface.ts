@@ -20,6 +20,7 @@ import {
   type GhosttyTheme,
 } from "./core";
 import {
+  cssColor,
   measureGhosttyCell,
   renderGhosttySnapshot,
   terminalGridSize,
@@ -750,8 +751,10 @@ export class GhosttyTerminalSurface {
     input.autocapitalize = "off";
     input.autocomplete = "off";
     input.spellcheck = false;
+    input.wrap = "off";
     input.style.cssText =
-      "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;";
+      "position:absolute;left:4px;top:4px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;pointer-events:none;" +
+      "field-sizing:content;max-width:100%;overflow:hidden;outline:none;";
 
     const scrollbar = document.createElement("div");
     scrollbar.className =
@@ -1401,6 +1404,7 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onBlur = () => {
+    if (this.composing) this.hideComposition();
     this.setFocused(false);
     this.pasteShortcutGesture = null;
     this.refreshHoveredLink();
@@ -1474,10 +1478,26 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
+    // The PTY only receives committed text. Let the native textarea draw the
+    // preedit and its selection at the cursor until the IME commits or cancels.
+    const style = this.input.style;
+    style.font = `${this.fontSize}px/${this.metrics.height}px ${this.fontFamily}`;
+    style.color = cssColor(this.theme.foreground);
+    style.backgroundColor = cssColor(this.theme.background);
+    style.width = "auto";
+    style.opacity = "1";
+    this.positionInput();
   };
+
+  private hideComposition(): void {
+    this.input.style.opacity = "0";
+    this.input.style.width = "1px";
+    this.input.style.transform = "";
+  }
 
   private readonly onCompositionEnd = (event: CompositionEvent) => {
     this.composing = false;
+    this.hideComposition();
     const data = this.input.value || event.data;
     if (data.length > 0) this.options.onData(data);
     this.input.value = "";
@@ -2284,11 +2304,16 @@ export class GhosttyTerminalSurface {
 
   private positionInput(): void {
     const snapshot = this.snapshot;
-    if (!snapshot || !snapshot.cursorVisible || snapshot.cursorX < 0 || snapshot.cursorY < 0) {
+    if (!snapshot || snapshot.cursorX < 0 || snapshot.cursorY < 0) {
       return;
     }
     const left = CONTENT_PADDING + snapshot.cursorX * this.metrics.width;
     const top = this.originY + snapshot.cursorY * this.metrics.height;
+    if (this.composing) {
+      // Let the field grow with the preedit, shifting left only at the right edge.
+      const remaining = (this.measuredCols - snapshot.cursorX) * this.metrics.width;
+      this.input.style.transform = `translateX(min(0px, calc(${remaining}px - 100%)))`;
+    }
     if (left === this.inputLeft && top === this.inputTop) return;
     this.inputLeft = left;
     this.inputTop = top;
