@@ -149,6 +149,7 @@ export function PullRequestChecksPopover({
   reference,
   threadRef = null,
   variant = "icon",
+  label,
   className,
   render,
 }: {
@@ -159,6 +160,8 @@ export function PullRequestChecksPopover({
   reference?: PullRequestRef;
   threadRef?: ScopedThreadRef | null;
   variant?: "icon" | "count";
+  /** Words beside the icon, for a list row that states its status instead of only showing it. */
+  label?: React.ReactNode;
   className?: string;
   render?: React.ReactElement;
 }) {
@@ -172,10 +175,13 @@ export function PullRequestChecksPopover({
     <Popover>
       <PopoverTrigger
         nativeButton={variant === "count"}
+        // A labelled trigger is named by its visible words, then the checks summary below.
         aria-label={
           variant === "count"
             ? gt`Open checks: ${{ summary: summary ?? presentation.label }}`
-            : gt`Checks: ${{ summary: presentation.label }}`
+            : label === undefined
+              ? gt`Checks: ${{ summary: presentation.label }}`
+              : undefined
         }
         render={
           variant === "count" ? (
@@ -184,13 +190,30 @@ export function PullRequestChecksPopover({
             <span
               role="button"
               tabIndex={0}
-              className={cn("inline-flex shrink-0 cursor-pointer items-center", className)}
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer items-center",
+                // A labelled trigger truncates before the row time beside it is cut off.
+                label !== undefined && "min-w-0 shrink gap-1",
+                className,
+              )}
             />
           )
         }
         onClick={(event) => event.stopPropagation()}
       >
-        <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
+        <presentation.Icon
+          aria-hidden
+          className={cn(
+            label === undefined ? "size-3.5" : "size-3 shrink-0",
+            presentation.toneClassName,
+          )}
+        />
+        {label !== undefined && variant === "icon" ? (
+          <>
+            {label}
+            <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+          </>
+        ) : null}
         {variant === "count" && countLabel !== null ? (
           <span className="min-w-0 truncate tabular-nums">{countLabel}</span>
         ) : null}
