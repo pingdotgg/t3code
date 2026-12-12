@@ -6,6 +6,12 @@ import {
 } from "@t3tools/contracts";
 
 export const DESIGN_COMMENT_BOX_WIDTH = 280;
+const DESIGN_COMMENT_BOX_HEIGHT = 160;
+const DESIGN_COMMENT_BOX_GAP = 8;
+const DESIGN_OVERLAY_MARGIN = 8;
+export const DESIGN_ELEMENT_ACTIONS_WIDTH = 56;
+export const DESIGN_ELEMENT_ACTIONS_HEIGHT = 30;
+const DESIGN_ELEMENT_ACTIONS_GAP = 6;
 
 export type DesignSurface = "canvas" | "fullscreen";
 
@@ -53,6 +59,20 @@ export interface ExportDimensions {
   readonly canvasHeight: number;
 }
 
+export interface ExportCropRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ExportPixelRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export function computeExportDimensions(
   width: number,
   height: number,
@@ -76,12 +96,61 @@ export function computeExportDimensions(
   };
 }
 
-export function boardExportFileName(boardId: string, extension: "png" | "html"): string {
-  const safeBase = boardId
+export function computeExportCropRect(
+  rect: ExportCropRect,
+  dims: Pick<ExportDimensions, "scale" | "canvasWidth" | "canvasHeight">,
+): ExportPixelRect | null {
+  if (
+    !Number.isFinite(rect.x) ||
+    !Number.isFinite(rect.y) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    !Number.isFinite(dims.scale) ||
+    rect.width <= 0 ||
+    rect.height <= 0 ||
+    dims.scale <= 0 ||
+    dims.canvasWidth <= 0 ||
+    dims.canvasHeight <= 0
+  ) {
+    return null;
+  }
+  const left = Math.max(0, Math.min(dims.canvasWidth, Math.floor(rect.x * dims.scale)));
+  const top = Math.max(0, Math.min(dims.canvasHeight, Math.floor(rect.y * dims.scale)));
+  const right = Math.max(
+    0,
+    Math.min(dims.canvasWidth, Math.ceil((rect.x + rect.width) * dims.scale)),
+  );
+  const bottom = Math.max(
+    0,
+    Math.min(dims.canvasHeight, Math.ceil((rect.y + rect.height) * dims.scale)),
+  );
+  const width = right - left;
+  const height = bottom - top;
+  if (width <= 0 || height <= 0) return null;
+  return { x: left, y: top, width, height };
+}
+
+function sanitizeFileNameSegment(value: string): string {
+  return value
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
     .replace(/^[.-]+|[.-]+$/g, "");
-  return `${safeBase || "board"}.${extension}`;
+}
+
+export function boardExportFileName(boardId: string, extension: "png" | "html"): string {
+  return `${sanitizeFileNameSegment(boardId) || "board"}.${extension}`;
+}
+
+export function elementExportFileName(
+  boardId: string,
+  element: Pick<DesignSelectedElement, "tagName" | "id">,
+): string {
+  const parts = [
+    sanitizeFileNameSegment(boardId) || "board",
+    sanitizeFileNameSegment(element.tagName.toLowerCase()) || "element",
+    sanitizeFileNameSegment(element.id),
+  ].filter((part) => part !== "");
+  return `${parts.join("-")}.png`;
 }
 
 export function stripInvalidXmlChars(input: string): string {
@@ -168,4 +237,167 @@ export function stepBoardId(
   if (index === -1) return boards[0]?.id ?? null;
   const nextIndex = (index + delta + boards.length) % boards.length;
   return boards[nextIndex]?.id ?? null;
+}
+
+export interface OverlayPosition {
+  readonly left: number;
+  readonly top: number;
+}
+
+export interface SelectionOverlayLayout {
+  readonly actions: OverlayPosition;
+  readonly comment: OverlayPosition | null;
+}
+
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+
+function rectsOverlap(
+  a: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  },
+  b: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  },
+): boolean {
+  return (
+    a.left < b.left + b.width &&
+    a.left + a.width > b.left &&
+    a.top < b.top + b.height &&
+    a.top + a.height > b.top
+  );
+}
+
+export function layoutDesignSelectionOverlays(input: {
+  readonly element: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly hasCommentBox: boolean;
+}): SelectionOverlayLayout {
+  const { element, viewport, hasCommentBox } = input;
+  const elementRight = element.left + element.width;
+  const elementBottom = element.top + element.height;
+
+  const maxActionLeft = Math.max(
+    DESIGN_OVERLAY_MARGIN,
+    viewport.width - DESIGN_ELEMENT_ACTIONS_WIDTH - DESIGN_OVERLAY_MARGIN,
+  );
+  const maxActionTop = Math.max(
+    DESIGN_OVERLAY_MARGIN,
+    viewport.height - DESIGN_ELEMENT_ACTIONS_HEIGHT - DESIGN_OVERLAY_MARGIN,
+  );
+
+  let actionLeft = clamp(
+    elementRight - DESIGN_ELEMENT_ACTIONS_WIDTH,
+    DESIGN_OVERLAY_MARGIN,
+    maxActionLeft,
+  );
+  const aboveTop = element.top - DESIGN_ELEMENT_ACTIONS_GAP - DESIGN_ELEMENT_ACTIONS_HEIGHT;
+  const fitsAbove = aboveTop >= DESIGN_OVERLAY_MARGIN;
+  let actionTop = fitsAbove
+    ? clamp(aboveTop, DESIGN_OVERLAY_MARGIN, maxActionTop)
+    : clamp(elementBottom + DESIGN_ELEMENT_ACTIONS_GAP, DESIGN_OVERLAY_MARGIN, maxActionTop);
+
+  if (!hasCommentBox) {
+    return { actions: { left: actionLeft, top: actionTop }, comment: null };
+  }
+
+  const maxCommentLeft = Math.max(
+    DESIGN_OVERLAY_MARGIN,
+    viewport.width - DESIGN_COMMENT_BOX_WIDTH - DESIGN_OVERLAY_MARGIN,
+  );
+  const maxCommentTop = Math.max(
+    DESIGN_OVERLAY_MARGIN,
+    viewport.height - DESIGN_COMMENT_BOX_HEIGHT,
+  );
+  const commentLeft = clamp(element.left, DESIGN_OVERLAY_MARGIN, maxCommentLeft);
+  let commentTop = Math.min(
+    Math.max(DESIGN_OVERLAY_MARGIN, elementBottom + DESIGN_COMMENT_BOX_GAP),
+    maxCommentTop,
+  );
+
+  const overlapsComment = (left: number, top: number, cTop: number) =>
+    rectsOverlap(
+      {
+        left,
+        top,
+        width: DESIGN_ELEMENT_ACTIONS_WIDTH,
+        height: DESIGN_ELEMENT_ACTIONS_HEIGHT,
+      },
+      {
+        left: commentLeft,
+        top: cTop,
+        width: DESIGN_COMMENT_BOX_WIDTH,
+        height: DESIGN_COMMENT_BOX_HEIGHT,
+      },
+    );
+
+  if (overlapsComment(actionLeft, actionTop, commentTop)) {
+    const shiftedCommentTop =
+      actionTop + DESIGN_ELEMENT_ACTIONS_HEIGHT + DESIGN_ELEMENT_ACTIONS_GAP;
+    if (!fitsAbove && shiftedCommentTop <= maxCommentTop) {
+      commentTop = shiftedCommentTop;
+    } else {
+      const candidates: ReadonlyArray<OverlayPosition> = fitsAbove
+        ? [
+            {
+              left: actionLeft,
+              top: commentTop - DESIGN_ELEMENT_ACTIONS_GAP - DESIGN_ELEMENT_ACTIONS_HEIGHT,
+            },
+            {
+              left: commentLeft + DESIGN_COMMENT_BOX_WIDTH + DESIGN_ELEMENT_ACTIONS_GAP,
+              top: actionTop,
+            },
+            {
+              left: commentLeft - DESIGN_ELEMENT_ACTIONS_GAP - DESIGN_ELEMENT_ACTIONS_WIDTH,
+              top: actionTop,
+            },
+          ]
+        : [
+            {
+              left: elementRight + DESIGN_ELEMENT_ACTIONS_GAP,
+              top: clamp(element.top, DESIGN_OVERLAY_MARGIN, maxActionTop),
+            },
+            {
+              left: commentLeft + DESIGN_COMMENT_BOX_WIDTH + DESIGN_ELEMENT_ACTIONS_GAP,
+              top: actionTop,
+            },
+            {
+              left: actionLeft,
+              top: commentTop - DESIGN_ELEMENT_ACTIONS_GAP - DESIGN_ELEMENT_ACTIONS_HEIGHT,
+            },
+            {
+              left: commentLeft - DESIGN_ELEMENT_ACTIONS_GAP - DESIGN_ELEMENT_ACTIONS_WIDTH,
+              top: actionTop,
+            },
+          ];
+
+      const clear = candidates.find(
+        (candidate) =>
+          candidate.left >= DESIGN_OVERLAY_MARGIN &&
+          candidate.left <= maxActionLeft &&
+          candidate.top >= DESIGN_OVERLAY_MARGIN &&
+          candidate.top <= maxActionTop &&
+          !overlapsComment(candidate.left, candidate.top, commentTop),
+      );
+      if (clear !== undefined) {
+        actionLeft = clear.left;
+        actionTop = clear.top;
+      }
+    }
+  }
+
+  return {
+    actions: { left: actionLeft, top: actionTop },
+    comment: { left: commentLeft, top: commentTop },
+  };
 }

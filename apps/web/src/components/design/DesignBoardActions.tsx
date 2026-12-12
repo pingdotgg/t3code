@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { DesignBoard, EnvironmentId } from "@t3tools/contracts";
+import type { DesignBoard, DesignSelectedElement, EnvironmentId } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
 import {
   CopyIcon,
@@ -19,7 +19,11 @@ import { Menu, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuTrigger }
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { boardExportFileName } from "./designExport.logic";
+import {
+  boardExportFileName,
+  elementExportFileName,
+  type ExportCropRect,
+} from "./designExport.logic";
 
 type ExportTask = "save-png" | "copy-png" | "save-html" | null;
 
@@ -47,9 +51,19 @@ async function writeBoardPngToClipboard(renderPng: () => Promise<Blob>): Promise
     );
   }
   // Start the clipboard write inside the click gesture; Safari rejects writes after an await.
-  const pngPromise = renderPng();
+  let renderError: unknown;
+  let renderFailed = false;
+  const pngPromise = renderPng().catch((cause: unknown) => {
+    renderError = cause;
+    renderFailed = true;
+    throw cause;
+  });
   void pngPromise.catch(() => undefined);
-  await clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
+  try {
+    await clipboard.write([new ClipboardItem({ "image/png": pngPromise })]);
+  } catch (cause) {
+    throw renderFailed ? renderError : cause;
+  }
 }
 
 const loadDesignExport = () => import("./designExport");
@@ -68,15 +82,15 @@ export function useDesignBoardExport(environmentId: EnvironmentId, board: Design
     : gt`Image copying is unavailable in this browser.`;
   const copyUnavailableBadge = isInsecureClipboardContext() ? gt`Requires HTTPS` : gt`Unavailable`;
 
-  const savePng = () => {
+  const savePngImage = (fileName: string, crop?: ExportCropRect) => {
     if (busy !== null) return;
     setBusy("save-png");
-    const fileName = boardExportFileName(board.id, "png");
     void loadDesignExport()
       .then(async (exporter) => {
         const blob = await exporter.exportBoardPng({
           width: board.width,
           height: board.height,
+          ...(crop === undefined ? {} : { crop }),
           refreshAssetUrl,
         });
         exporter.downloadBlob(blob, fileName);
@@ -99,7 +113,7 @@ export function useDesignBoardExport(environmentId: EnvironmentId, board: Design
       .finally(() => setBusy(null));
   };
 
-  const copyPng = () => {
+  const copyPngImage = (successTitle: string, crop?: ExportCropRect) => {
     if (busy !== null || !copySupported) return;
     setBusy("copy-png");
     void writeBoardPngToClipboard(() =>
@@ -107,6 +121,7 @@ export function useDesignBoardExport(environmentId: EnvironmentId, board: Design
         exporter.exportBoardPng({
           width: board.width,
           height: board.height,
+          ...(crop === undefined ? {} : { crop }),
           refreshAssetUrl,
         }),
       ),
@@ -115,7 +130,7 @@ export function useDesignBoardExport(environmentId: EnvironmentId, board: Design
         () => {
           toastManager.add({
             type: "success",
-            title: gt`Copied board image`,
+            title: successTitle,
           });
         },
         (cause: unknown) => {
@@ -128,6 +143,13 @@ export function useDesignBoardExport(environmentId: EnvironmentId, board: Design
       )
       .finally(() => setBusy(null));
   };
+
+  const savePng = () => savePngImage(boardExportFileName(board.id, "png"));
+  const copyPng = () => copyPngImage(gt`Copied board image`);
+  const saveElementPng = (element: Pick<DesignSelectedElement, "id" | "tagName" | "rect">) =>
+    savePngImage(elementExportFileName(board.id, element), element.rect);
+  const copyElementPng = (element: Pick<DesignSelectedElement, "rect">) =>
+    copyPngImage(gt`Copied element image`, element.rect);
 
   const saveHtml = () => {
     if (busy !== null) return;
@@ -155,6 +177,8 @@ export function useDesignBoardExport(environmentId: EnvironmentId, board: Design
     copyUnavailableBadge,
     savePng,
     copyPng,
+    saveElementPng,
+    copyElementPng,
     saveHtml,
   };
 }

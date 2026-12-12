@@ -45,6 +45,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { DesignBoardHoverActions } from "./DesignBoardActions";
 import { DesignBoardFullscreen } from "./DesignBoardFullscreen";
+import { DesignElementActions } from "./DesignElementActions";
 import {
   applyWheel,
   boardPointInView,
@@ -61,6 +62,7 @@ import {
   type DesignFrameEntry,
   type DesignSelection,
   type DesignSurface,
+  layoutDesignSelectionOverlays,
   postToDesignFrame,
 } from "./designExport.logic";
 import { DesignSnapGuides } from "./DesignSnapGuides";
@@ -417,12 +419,35 @@ function DesignCanvas(props: {
     }
   };
 
-  const commentAnchor =
-    !canWrite || selection === null || selection.editing || selectedBoard === undefined
+  const activeSelection =
+    selection !== null &&
+    !selection.editing &&
+    selectedBoard !== undefined &&
+    size.width > 0 &&
+    size.height > 0
+      ? { board: selectedBoard, element: selection.element }
+      : null;
+
+  const selectionTopLeft =
+    activeSelection === null
       ? null
-      : boardPointInView(shown, selectedBoard, {
-          x: selection.element.rect.x,
-          y: selection.element.rect.y + selection.element.rect.height,
+      : boardPointInView(shown, activeSelection.board, {
+          x: activeSelection.element.rect.x,
+          y: activeSelection.element.rect.y,
+        });
+
+  const selectionLayout =
+    activeSelection === null || selectionTopLeft === null
+      ? null
+      : layoutDesignSelectionOverlays({
+          element: {
+            left: selectionTopLeft.x,
+            top: selectionTopLeft.y,
+            width: activeSelection.element.rect.width * shown.zoom,
+            height: activeSelection.element.rect.height * shown.zoom,
+          },
+          viewport: size,
+          hasCommentBox: canWrite,
         });
 
   const dotStep = gridStep(shown.zoom);
@@ -523,18 +548,24 @@ function DesignCanvas(props: {
           </div>
         );
       })}
-      {commentAnchor !== null && selection !== null ? (
+      {activeSelection !== null && selectionLayout !== null ? (
+        <DesignElementActions
+          environmentId={threadRef.environmentId}
+          board={activeSelection.board}
+          element={activeSelection.element}
+          left={selectionLayout.actions.left}
+          top={selectionLayout.actions.top}
+        />
+      ) : null}
+      {activeSelection !== null && selectionLayout !== null && selectionLayout.comment !== null ? (
         <DesignCommentBox
-          key={`${selection.boardId}:${selection.element.id}`}
-          element={selection.element}
-          left={Math.min(
-            Math.max(8, commentAnchor.x),
-            Math.max(8, size.width - DESIGN_COMMENT_BOX_WIDTH - 8),
-          )}
-          top={Math.min(commentAnchor.y + 8, Math.max(8, size.height - 160))}
+          key={`${activeSelection.board.id}:${activeSelection.element.id}`}
+          element={activeSelection.element}
+          left={selectionLayout.comment.left}
+          top={selectionLayout.comment.top}
           onSubmit={addComment}
           onCancel={() => {
-            postToDesignFrame(frameOf(selection.boardId, "canvas"), {
+            postToDesignFrame(frameOf(activeSelection.board.id, "canvas"), {
               type: "select",
               elementId: null,
             });

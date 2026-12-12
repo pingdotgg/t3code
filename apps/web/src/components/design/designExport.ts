@@ -6,7 +6,9 @@ import { createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas, readFileAsDataUrl } from "~/lib/imageCompression";
 import {
   collectHttpsCssUrls,
+  computeExportCropRect,
   computeExportDimensions,
+  type ExportCropRect,
   isHttpsUrl,
   isValidXmlAttributeName,
   rewriteCssUrls,
@@ -372,8 +374,14 @@ async function decodeSvgImage(svg: string): Promise<HTMLImageElement> {
 export async function renderBoardHtmlToPng(
   html: string,
   size: { readonly width: number; readonly height: number },
+  options?: { readonly crop?: ExportCropRect },
 ): Promise<Blob> {
   const dims = computeExportDimensions(size.width, size.height);
+  const crop = options?.crop === undefined ? null : computeExportCropRect(options.crop, dims);
+  if (options?.crop !== undefined && crop === null) {
+    throw new Error(m(msg("The selected element has no visible area on the board.")));
+  }
+
   const doc = new DOMParser().parseFromString(stripInvalidXmlChars(html), "text/html");
   sanitizeDocument(doc);
 
@@ -393,7 +401,31 @@ export async function renderBoardHtmlToPng(
   context.fillRect(0, 0, dims.canvasWidth, dims.canvasHeight);
   context.drawImage(image, 0, 0, dims.canvasWidth, dims.canvasHeight);
 
-  const blob = await encodeCanvas(canvas, "srgb", 1, "image/png");
+  let outputCanvas = canvas;
+  if (
+    crop !== null &&
+    (crop.x !== 0 ||
+      crop.y !== 0 ||
+      crop.width !== dims.canvasWidth ||
+      crop.height !== dims.canvasHeight)
+  ) {
+    const cropped = createCanvas(crop.width, crop.height, "srgb");
+    if (!cropped) throw new Error(m(msg("A canvas is unavailable to export this board.")));
+    cropped.context.drawImage(
+      canvas,
+      crop.x,
+      crop.y,
+      crop.width,
+      crop.height,
+      0,
+      0,
+      crop.width,
+      crop.height,
+    );
+    outputCanvas = cropped.canvas;
+  }
+
+  const blob = await encodeCanvas(outputCanvas, "srgb", 1, "image/png");
   if (!blob) throw new Error(m(msg("The board image could not be encoded.")));
   return blob;
 }
@@ -401,8 +433,19 @@ export async function renderBoardHtmlToPng(
 export async function exportBoardPng(input: {
   readonly width: number;
   readonly height: number;
+  readonly crop?: ExportCropRect;
   readonly refreshAssetUrl: () => Promise<string | null>;
 }): Promise<Blob> {
+  if (input.crop !== undefined) {
+    const dims = computeExportDimensions(input.width, input.height);
+    if (computeExportCropRect(input.crop, dims) === null) {
+      throw new Error(m(msg("The selected element has no visible area on the board.")));
+    }
+  }
   const html = await fetchBoardSourceHtml(input.refreshAssetUrl);
-  return renderBoardHtmlToPng(html, { width: input.width, height: input.height });
+  return renderBoardHtmlToPng(
+    html,
+    { width: input.width, height: input.height },
+    input.crop === undefined ? undefined : { crop: input.crop },
+  );
 }

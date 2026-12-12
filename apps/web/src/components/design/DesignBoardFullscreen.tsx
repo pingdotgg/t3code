@@ -26,12 +26,13 @@ import { Separator } from "../ui/separator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { useDesignBoardExport } from "./DesignBoardActions";
+import { DesignElementActions } from "./DesignElementActions";
 import { gridStep } from "./designCanvas.logic";
 import {
-  DESIGN_COMMENT_BOX_WIDTH,
   type DesignFrameEntry,
   type DesignSelection,
   fitBoardInViewport,
+  layoutDesignSelectionOverlays,
   postToDesignFrame,
   stepBoardId,
 } from "./designExport.logic";
@@ -140,28 +141,27 @@ export function DesignBoardFullscreen(props: {
     }
   };
 
-  const showCommentBox =
-    props.canWrite &&
+  const activeSelection =
     props.selection !== null &&
+    props.selection.boardId === board.id &&
     !props.selection.editing &&
-    props.commentBox !== null &&
-    stageSize.width > 0;
-  const commentLeft =
-    props.selection === null
-      ? 8
-      : Math.min(
-          Math.max(8, fit.x + props.selection.element.rect.x * fit.scale),
-          Math.max(8, stageSize.width - DESIGN_COMMENT_BOX_WIDTH - 8),
-        );
-  const commentTop =
-    props.selection === null
-      ? 8
-      : Math.min(
-          fit.y +
-            (props.selection.element.rect.y + props.selection.element.rect.height) * fit.scale +
-            8,
-          Math.max(8, stageSize.height - 160),
-        );
+    stageSize.width > 0 &&
+    stageSize.height > 0
+      ? props.selection
+      : null;
+  const selectionLayout =
+    activeSelection === null
+      ? null
+      : layoutDesignSelectionOverlays({
+          element: {
+            left: fit.x + activeSelection.element.rect.x * fit.scale,
+            top: fit.y + activeSelection.element.rect.y * fit.scale,
+            width: activeSelection.element.rect.width * fit.scale,
+            height: activeSelection.element.rect.height * fit.scale,
+          },
+          viewport: stageSize,
+          hasCommentBox: props.canWrite && props.commentBox !== null,
+        });
   const dotStep = gridStep(fit.scale);
 
   const previousLabel = gt`Previous board`;
@@ -343,8 +343,23 @@ export function DesignBoardFullscreen(props: {
                   {props.frame}
                 </div>
               ) : null}
-              {showCommentBox ? (
-                <div className="absolute" style={{ left: commentLeft, top: commentTop }}>
+              {activeSelection !== null && selectionLayout !== null ? (
+                <DesignElementActions
+                  environmentId={props.environmentId}
+                  board={board}
+                  element={activeSelection.element}
+                  left={selectionLayout.actions.left}
+                  top={selectionLayout.actions.top}
+                />
+              ) : null}
+              {selectionLayout !== null && selectionLayout.comment !== null ? (
+                <div
+                  className="absolute"
+                  style={{
+                    left: selectionLayout.comment.left,
+                    top: selectionLayout.comment.top,
+                  }}
+                >
                   {props.commentBox}
                 </div>
               ) : null}

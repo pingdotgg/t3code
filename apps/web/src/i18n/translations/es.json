@@ -23600,5 +23600,7 @@
   "cdefaa72a5e81e88": "No hay un lienzo disponible para exportar este tablero.",
   "0cdf8fb2860863d3": "No se pudo codificar la imagen del tablero.",
   "f7bf990538a710b3": "Abrir lienzo",
-  "da2c47db1e4dca11": "Abrir lienzo"
+  "da2c47db1e4dca11": "Abrir lienzo",
+  "11f824c4a7f16864": "Imagen del elemento copiada",
+  "c90abb38d41430c7": "El elemento seleccionado no tiene ningún área visible en el tablero."
 }
