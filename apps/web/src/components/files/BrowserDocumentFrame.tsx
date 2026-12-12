@@ -315,6 +315,11 @@ function FileDocument(props: {
 }
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
+function giveState(given: React.RefObject<string[]>, target: Window, state: string) {
+  given.current = [...given.current.slice(-15), state];
+  target.postMessage(htmlRenderStateMessage(state), "*");
+}
+
 export function HtmlRenderDocument(props: {
   readonly src: string;
   readonly title: string;
@@ -430,12 +435,15 @@ export function HtmlRenderDocument(props: {
     props.threadRef !== undefined && props.renderId !== undefined
       ? htmlRenderStateKey(props.threadRef, props.renderId)
       : null;
+  // States given to the page, oldest first: a page that applies one may echo it back, after a
+  // newer edit elsewhere, and that echo must not overwrite the newer edit.
+  const givenStates = useRef<string[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes state saved by another view of this render (inline or fullscreen) into this page
   useEffect(() => {
     if (stateKey === null) return;
     return subscribeHtmlRenderState(stateKey, (state, source) => {
       const target = frameRef.current?.contentWindow;
-      if (target && target !== source) target.postMessage(htmlRenderStateMessage(state), "*");
+      if (target && target !== source) giveState(givenStates, target, state);
     });
   }, [frameRef, stateKey]);
   // Links, keys and images require frame focus and recent reader activity: a page can take
@@ -449,12 +457,19 @@ export function HtmlRenderDocument(props: {
     }
     const state = readHtmlRenderStateChange(event.data);
     if (state !== undefined) {
-      if (stateKey !== null) writeHtmlRenderState(stateKey, state, frame.contentWindow);
+      const echoed = givenStates.current.indexOf(state);
+      // Echoes arrive in order and before the page's own later edits.
+      givenStates.current = echoed === -1 ? [] : givenStates.current.slice(echoed + 1);
+      if (echoed === -1 && stateKey !== null) {
+        writeHtmlRenderState(stateKey, state, frame.contentWindow);
+      }
       return;
     }
     if (isHtmlRenderStateRequest(event.data)) {
       const saved = stateKey === null ? null : readHtmlRenderState(stateKey);
-      if (saved !== null) frame.contentWindow?.postMessage(htmlRenderStateMessage(saved), "*");
+      if (saved !== null && frame.contentWindow) {
+        giveState(givenStates, frame.contentWindow, saved);
+      }
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
