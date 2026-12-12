@@ -1138,7 +1138,8 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
       for (let index = 0; index < filtered; index++) yield* insert(child.id, true);
       let wake = isLiveWake ? 0 : yield* work("Working");
       const highWater = yield* store.latestApplicationSequence;
-      yield* publish(0);
+      // Leave the log cold in the stored-event case, as after a server restart.
+      if (mode !== "events") yield* publish(0);
 
       let again = 0;
       const items = yield* subscribeOrchestrationV2Shell({
