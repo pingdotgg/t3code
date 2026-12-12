@@ -58,6 +58,7 @@ import * as SpawnWorker from "./process/SpawnWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as SpeechModelStore from "./speech/SpeechModelStore.ts";
+import * as EdgeSpeechSynthesis from "./speech/EdgeSpeechSynthesis.ts";
 import * as LocalSpeechSynthesis from "./speech/LocalSpeechSynthesis.ts";
 import * as MathSpeech from "./speech/MathSpeech.ts";
 import * as SpeechAligner from "./speech/SpeechAligner.ts";
@@ -1036,6 +1037,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(
         Layer.mergeAll(
           SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+          EdgeSpeechSynthesis.layer,
           SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
           MathSpeech.layer,
         ).pipe(Layer.provide(SpeechModelStore.layer)),

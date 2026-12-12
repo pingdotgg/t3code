@@ -6,16 +6,18 @@ import { CloudSpeechProvider } from "./speech.ts";
 /** Hosted read-aloud APIs. OpenAI is left out: its speech models shut down on 6 January 2027. */
 export const CloudSpeechSynthesisProvider = Schema.Literals(["xai", "openrouter", "elevenlabs"]);
 export type CloudSpeechSynthesisProvider = typeof CloudSpeechSynthesisProvider.Type;
-/** `local` runs a downloaded model on the selected environment; the rest are hosted APIs. */
+/** `local` runs a downloaded model on the selected environment; `edge` uses Microsoft Edge online voices without an API key; the rest are hosted APIs. */
 export const SpeechSynthesisProvider = Schema.Union([
   CloudSpeechSynthesisProvider,
   Schema.Literal("local"),
+  Schema.Literal("edge"),
 ]);
 export type SpeechSynthesisProvider = typeof SpeechSynthesisProvider.Type;
 export const READ_ALOUD_LABELS = {
   off: "Off",
   system: "System voices",
   local: "Local model",
+  edge: "Edge TTS",
   xai: "Grok TTS",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
@@ -26,6 +28,7 @@ export const ReadAloudSettings = Schema.Struct({
     "off",
     "system",
     "local",
+    "edge",
     "openai",
     "chatgpt",
     "xai",
@@ -33,7 +36,7 @@ export const ReadAloudSettings = Schema.Struct({
     "elevenlabs",
   ]).pipe(
     Schema.decodeTo(
-      Schema.Literals(["off", "system", "local", "xai", "openrouter", "elevenlabs"]),
+      Schema.Literals(["off", "system", "local", "edge", "xai", "openrouter", "elevenlabs"]),
       SchemaTransformation.transform({
         decode: (value) => (value === "chatgpt" || value === "openai" ? ("off" as const) : value),
         encode: (value) => value,

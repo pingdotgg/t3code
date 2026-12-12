@@ -31,6 +31,7 @@ import {
 } from "../auth/http.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as EdgeSpeechSynthesis from "./EdgeSpeechSynthesis.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -140,6 +141,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
     const cloud = yield* CloudSpeech.CloudSpeech;
     const openRouter = yield* OpenRouterSignIn.OpenRouterSignIn;
     const environment = yield* ServerEnvironment.ServerEnvironment;
+    const edge = yield* EdgeSpeechSynthesis.EdgeSpeechSynthesis;
     const local = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
     // Estimated words can be timed on this environment once its word timing model is installed.
     const withWordTiming = Effect.fnUntraced(function* (catalog: SpeechSynthesisCatalog) {
@@ -178,19 +180,21 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           const catalog =
             args.params.provider === "local"
               ? yield* local.catalog.pipe(Effect.flatMap(withoutCatalogHostPaths))
-              : yield* cloud.synthesisModels(args.params.provider).pipe(
-                  Effect.catchTags({
-                    SpeechSynthesisError: (error) =>
-                      Effect.fail(
-                        new SpeechSynthesisError({
-                          provider: error.provider,
-                          reason: error.reason,
-                        }),
-                      ),
-                    ServerSettingsError: (error) =>
-                      failEnvironmentInternal("internal_error", error),
-                  }),
-                );
+              : args.params.provider === "edge"
+                ? yield* edge.catalog
+                : yield* cloud.synthesisModels(args.params.provider).pipe(
+                    Effect.catchTags({
+                      SpeechSynthesisError: (error) =>
+                        Effect.fail(
+                          new SpeechSynthesisError({
+                            provider: error.provider,
+                            reason: error.reason,
+                          }),
+                        ),
+                      ServerSettingsError: (error) =>
+                        failEnvironmentInternal("internal_error", error),
+                    }),
+                  );
           return yield* withWordTiming(catalog);
         }),
       )

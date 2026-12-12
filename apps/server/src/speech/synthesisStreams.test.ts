@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as CloudSpeech from "./CloudSpeech.ts";
+import * as EdgeSpeechSynthesis from "./EdgeSpeechSynthesis.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
@@ -30,6 +31,7 @@ const withSource = (
 ) =>
   SpeechSynthesisStreams.layer.pipe(
     Layer.provide(Layer.mock(CloudSpeech.CloudSpeech)({ stream: () => source })),
+    Layer.provide(Layer.mock(EdgeSpeechSynthesis.EdgeSpeechSynthesis)({ stream: () => source })),
     Layer.provide(Layer.mock(LocalSpeechSynthesis.LocalSpeechSynthesis)({})),
     Layer.provide(Layer.mock(SpeechAligner.SpeechAligner)(aligner)),
     Layer.provide(NodeCrypto.layerSecureRandom),

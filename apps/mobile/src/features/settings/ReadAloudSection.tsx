@@ -550,6 +550,23 @@ export function ReadAloudSection() {
                     key={environment.environmentId}
                     title={gt`Cloud via ${{ environment: environment.label }}`}
                   >
+                    <ListChoiceRow
+                      key="edge"
+                      label={READ_ALOUD_LABELS.edge}
+                      selected={
+                        settings.provider === "edge" &&
+                        settings.environmentId === environment.environmentId
+                      }
+                      onPress={() => {
+                        change({
+                          provider: "edge",
+                          environmentId: environment.environmentId,
+                          model: "",
+                          voice: "",
+                        });
+                        setSheet(null);
+                      }}
+                    />
                     {CloudSpeechSynthesisProvider.literals.map((provider) => (
                       <ListChoiceRow
                         key={provider}

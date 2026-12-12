@@ -627,7 +627,7 @@ export function ReadAloudSettingsSection() {
         }));
   const source = remote ? `${settings.provider}:${settings.environmentId}` : settings.provider;
   const cloudProvider =
-    remote && settings.provider !== "local"
+    remote && settings.provider !== "local" && settings.provider !== "edge"
       ? (settings.provider as CloudSpeechSynthesisProvider)
       : null;
   const [keys, refreshKeys] = useCloudRead(cloudProvider ? prepared : null, getCloudSpeechKeys);
@@ -674,9 +674,9 @@ export function ReadAloudSettingsSection() {
                       (entry) => entry.environmentId === rest.join(":"),
                     );
                     if (!environment) return;
-                    if (provider === "local")
+                    if (provider === "local" || provider === "edge")
                       change({
-                        provider: "local",
+                        provider,
                         environmentId: environment.environmentId,
                         model: "",
                         voice: "",
@@ -765,6 +765,16 @@ export function ReadAloudSettingsSection() {
                           Cloud via <Var>{environment.label}</Var>
                         </T>
                       </SelectGroupLabel>
+                      <SelectItem
+                        key="edge"
+                        value={`edge:${environment.environmentId}`}
+                        aria-label={gt`${{ provider: READ_ALOUD_LABELS.edge }} via ${{ environment: environment.label }}`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <SpeechProviderIcon provider="edge" />
+                          {READ_ALOUD_LABELS.edge}
+                        </span>
+                      </SelectItem>
                       {CloudSpeechSynthesisProvider.literals.map((provider) => (
                         <SelectItem
                           key={provider}
