@@ -434,7 +434,7 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
-    disableAgentMcpServer,
+    setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -534,9 +534,12 @@ export function applyServerSettingsPatch(
   const nextWithReplacementsBase = {
     ...next,
     disabledAgentMcpServers:
-      disableAgentMcpServer !== undefined && !disabled.includes(disableAgentMcpServer)
-        ? [...disabled, disableAgentMcpServer]
-        : disabled,
+      !setAgentMcpServerOff ||
+      disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
+        ? disabled
+        : setAgentMcpServerOff.off
+          ? [...disabled, setAgentMcpServerOff.name]
+          : disabled.filter((name) => name !== setAgentMcpServerOff.name),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

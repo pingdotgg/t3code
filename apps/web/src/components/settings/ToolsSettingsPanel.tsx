@@ -520,7 +520,10 @@ function RemoveMcpServer({
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
   const removeServer = async () => {
     if (source === "agent") {
-      return save({ environmentId, input: { patch: { disableAgentMcpServer: name } } });
+      return save({
+        environmentId,
+        input: { patch: { setAgentMcpServerOff: { name, off: true } } },
+      });
     }
     if (source.transport.type === "http") {
       const result = await signOut({
@@ -982,6 +985,10 @@ function AgentMcpServerRows({
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const perServerUpdates = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
+  );
   const isOff = (name: string) =>
     isAgentMcpServerOff(
       {
@@ -999,15 +1006,22 @@ function AgentMcpServerRows({
         variant="outline"
         aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
         disabled={!canSwitch}
-        onClick={() =>
+        onClick={() => {
+          if (perServerUpdates) {
+            void updateSettings({
+              environmentId,
+              input: { patch: { setAgentMcpServerOff: { name, off: false } } },
+            });
+            return;
+          }
           void writeAgentMcpServerOff(
             environmentId,
             serversOff,
             { server: name, off: false },
             (disabledAgentMcpServers) =>
               updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
-          )
-        }
+          );
+        }}
       >
         <T context="lets agents load an MCP server again">Turn on</T>
       </Button>
