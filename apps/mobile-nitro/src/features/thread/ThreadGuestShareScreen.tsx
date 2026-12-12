@@ -5,7 +5,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  GuestShareAccess,
+  ScopedThreadRef,
+  ThreadGuestShare,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
@@ -21,6 +26,7 @@ import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl, showAlert } from "../../ui/uikit.ts";
 
@@ -78,8 +84,16 @@ export function ThreadGuestShareScreen() {
   const activeShare = shareExpired ? null : guestShare;
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
-  const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
+  // A full-access guest runs the agent, so the server also asks operate of whoever grants it.
+  const canGrantFull = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, { threadId, access: "full" }),
+  );
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [chosenAccess, setAccess] = useState<GuestShareAccess>("view");
+  const access: GuestShareAccess = canGrantFull ? chosenAccess : "view";
+  const canCreate = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, { threadId, access }),
+  );
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
   const copied = copiedAt !== null && !copyEnded;
@@ -95,7 +109,7 @@ export function ThreadGuestShareScreen() {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.createGuestShare,
-      { environmentId, input: { threadId } },
+      { environmentId, input: { threadId, access } },
       { reportFailure: false },
     );
     if (result._tag === "Success") {
@@ -149,6 +163,20 @@ export function ThreadGuestShareScreen() {
               <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 4 }}>
                 {m(msg("Send it to one person. It works once and expires in 24 hours."))}
               </Text>
+              {createdLink.share.access === undefined ? (
+                <Text
+                  fontSize={12}
+                  color={theme.muted}
+                  numberOfLines={0}
+                  layout={{ paddingLeft: 4 }}
+                >
+                  {m(
+                    msg(
+                      "This machine runs an older T3 Code, so each message the guest sends waits for your approval.",
+                    ),
+                  )}
+                </Text>
+              ) : null}
             </View>
             <View key="actions" layout={{ flexDirection: "row", gap: 12 }}>
               <View layout={{ flex: 1 }}>
@@ -191,10 +219,65 @@ export function ThreadGuestShareScreen() {
               <Text fontSize={14} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
                 {m(
                   msg(
-                    "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
+                    "The guest sees the thread as you do, including command output and the agent's reasoning. Only you can change who it is shared with or stop sharing.",
                   ),
                 )}
               </Text>
+            </View>
+            <View key="access" layout={{ gap: 8 }}>
+              <SegmentedControl
+                options={[
+                  {
+                    value: "view" as const,
+                    label: m(msg({ context: "guest link access level" })`Can view`),
+                  },
+                  ...(canGrantFull
+                    ? [
+                        {
+                          value: "full" as const,
+                          label: m(msg({ context: "guest link access level" })`Full access`),
+                        },
+                      ]
+                    : []),
+                ]}
+                selected={access}
+                onSelect={(value) => {
+                  if (!creating) setAccess(value);
+                }}
+              />
+              <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ paddingLeft: 4 }}>
+                {access === "full"
+                  ? m(
+                      msg(
+                        "Sends messages to the agent, stops turns, and answers the agent's questions and approvals.",
+                      ),
+                    )
+                  : m(msg("Watches the thread live. They cannot send messages or act on it."))}
+              </Text>
+              {access === "full" ? (
+                <View
+                  layout={{ flexDirection: "row", gap: 10, padding: 12, borderWidth: 1 }}
+                  style={{
+                    background: theme.warningBackground,
+                    borderColor: theme.warningBorder,
+                    cornerRadius: 14,
+                  }}
+                >
+                  <Icon name="exclamationmark.triangle" size={14} color={theme.warningForeground} />
+                  <Text
+                    fontSize={13}
+                    color={theme.warningForeground}
+                    numberOfLines={0}
+                    layout={{ flex: 1 }}
+                  >
+                    {m(
+                      msg(
+                        "The guest runs the agent on the thread's machine with the thread's permission mode, as you would. Share full access only with someone you trust with that machine.",
+                      ),
+                    )}
+                  </Text>
+                </View>
+              ) : null}
             </View>
             <View key="status" layout={{ gap: 6 }}>
               <Text
