@@ -72,6 +72,7 @@ export default Effect.gen(function* () {
       synced_at INTEGER NOT NULL,
       oldest_ts TEXT,
       complete INTEGER NOT NULL,
+      newest_synced_ts TEXT,
       PRIMARY KEY (channel_id, thread_ts)
     ) WITHOUT ROWID
   `;
