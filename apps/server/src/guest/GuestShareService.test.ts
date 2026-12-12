@@ -112,6 +112,7 @@ const layerCleanup = Layer.effect(
           },
           { discard: true },
         ),
+      cleanupMarkdownMediaSnapshots: () => Effect.void,
     };
   }),
 ).pipe(

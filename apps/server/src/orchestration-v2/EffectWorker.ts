@@ -717,7 +717,8 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
+            return resourceCleanup.cleanupMarkdownMediaSnapshots(effect.threadId).pipe(
+              Effect.andThen(projectionMaintenance.purgeDeletedThread(effect.threadId)),
               Effect.asVoid,
               Effect.mapError(
                 (cause) =>

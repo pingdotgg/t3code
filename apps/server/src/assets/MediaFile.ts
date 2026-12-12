@@ -117,6 +117,12 @@ export const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteC
     catch: (cause) => new MediaFileReadError({ path: filePath, cause }),
   });
 
+/** At most `maxBytes`, so a file that grew after it was opened is not read whole. */
+export const readMediaFileBytes = (filePath: string, file: OpenMediaFile, maxBytes: number) =>
+  readMediaFileHeader(filePath, file, maxBytes + 1).pipe(
+    Effect.map((bytes) => (bytes.byteLength > maxBytes ? null : bytes)),
+  );
+
 export const statMediaFile = Effect.fn("statMediaFile")(function* (
   filePath: string,
   file: OpenMediaFile,

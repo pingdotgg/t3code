@@ -45,6 +45,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -67,11 +68,17 @@ import { extractIcnsPng } from "./icns.ts";
 import {
   mediaFileRevision,
   openMediaFile,
+  readFileRevision,
   readMediaFileHeader,
   realPathWithoutNativeResolver,
   type OpenMediaFile,
 } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import {
+  captureMarkdownMediaSnapshot,
+  markdownMediaSnapshotKey,
+  markdownMediaSnapshotPath,
+} from "./MarkdownMediaSnapshot.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
@@ -155,6 +162,13 @@ const AssetClaimsSchema = Schema.Union([
     download: Schema.optionalKey(Schema.Boolean),
     device: Schema.String,
     inode: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("markdown-media-snapshot"),
+    threadId: ThreadId,
+    key: Schema.String,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -643,6 +657,50 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   },
 );
 
+const markdownMediaSnapshotFile = Effect.fn("AssetAccess.markdownMediaSnapshotFile")(function* (
+  threadId: ThreadId,
+  key: string,
+) {
+  const snapshotPath = yield* markdownMediaSnapshotPath(threadId, key);
+  if (snapshotPath === null) return null;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(snapshotPath));
+  return Option.isSome(info) && info.value.type === "File" ? snapshotPath : null;
+});
+
+/** The copy taken when the file was last shown, for when the file itself is gone. */
+const markdownMediaSnapshotAsset = Effect.fn("AssetAccess.markdownMediaSnapshotAsset")(
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly requestedPath: string;
+    readonly expiresAt: number;
+  }) {
+    const key = yield* markdownMediaSnapshotKey(input.requestedPath);
+    const snapshotPath =
+      key === null
+        ? null
+        : yield* markdownMediaSnapshotFile(input.threadId, key).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+    if (key === null || snapshotPath === null) return null;
+    const path = yield* Path.Path;
+    return {
+      claims: {
+        version: 1 as const,
+        kind: "markdown-media-snapshot" as const,
+        threadId: input.threadId,
+        key,
+        expiresAt: input.expiresAt,
+      },
+      fileName: path.basename(input.requestedPath),
+      fileRevision: (yield* readFileRevision(snapshotPath)) ?? undefined,
+      imageDimensions: HEADER_IMAGE_EXTENSIONS.has(path.extname(key))
+        ? yield* readImageDimensionsFromHeader(snapshotPath)
+        : null,
+    };
+  },
+);
+
 export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (input: {
   readonly resource: AssetResource;
   readonly workspaceRoot?: string;
@@ -680,12 +738,36 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
           );
         requestedPath = path.resolve(workspaceRoot, requestedPath);
       }
+      const resource = input.resource;
+      const embedded = resource.disposition !== "attachment";
       const finalized = yield* finalizeAbsoluteMediaFileAsset({
         requestedPath,
         workspaceRoot: input.workspaceRoot,
-        resource: input.resource,
+        resource,
         expiresAt,
-      });
+      }).pipe(
+        Effect.catchTags({
+          AssetWorkspaceAssetNotFoundError: (error) =>
+            embedded
+              ? markdownMediaSnapshotAsset({
+                  threadId: resource.threadId,
+                  requestedPath,
+                  expiresAt,
+                }).pipe(Effect.filterOrElse(Predicate.isNotNull, () => error))
+              : error,
+        }),
+      );
+      if (embedded && finalized.claims.kind === "media-file-exact") {
+        yield* captureMarkdownMediaSnapshot({
+          threadId: resource.threadId,
+          requestedPath,
+          canonicalFile: finalized.claims.filePath,
+        }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to snapshot embedded media.", { requestedPath, cause }),
+          ),
+        );
+      }
       claims = finalized.claims;
       fileName = finalized.fileName;
       imageDimensions = finalized.imageDimensions;
@@ -1080,6 +1162,20 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         ? { mcpAppDocumentProof: mcpAppDocumentProof.value }
         : {}),
     } satisfies ResolvedAsset;
+  }
+
+  if (claims.kind === "markdown-media-snapshot") {
+    const snapshotPath = yield* markdownMediaSnapshotFile(claims.threadId, claims.key).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to inspect embedded media snapshot.", { cause }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    const path = yield* Path.Path;
+    const mimeType = hostPreviewMimeTypeFromExtension(path.extname(claims.key));
+    return snapshotPath && mimeType
+      ? ({ kind: "file", path: snapshotPath, mimeType } satisfies ResolvedAsset)
+      : null;
   }
 
   if (claims.kind === "project-favicon") {

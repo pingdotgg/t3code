@@ -3,10 +3,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import { removeThreadMarkdownMediaSnapshots } from "../assets/MarkdownMediaSnapshot.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -32,6 +34,9 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
+  readonly cleanupMarkdownMediaSnapshots: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, ResourceCleanupError>;
 }>("t3/orchestration-v2/ResourceCleanupService", {
   defaultValue: () => ({
     cleanupScheduledTasks: () => Effect.void,
@@ -39,6 +44,7 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupPreviews: () => Effect.void,
     cleanupDevices: () => Effect.void,
     cleanupAttachments: () => Effect.void,
+    cleanupMarkdownMediaSnapshots: () => Effect.void,
   }),
 }) {}
 
@@ -51,6 +57,7 @@ export const layer = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const path = yield* Path.Path;
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
         threadId: ThreadId,
@@ -130,6 +137,18 @@ export const layer = Layer.effect(
                 );
           },
           { discard: true, concurrency: 4 },
+        );
+      }),
+      cleanupMarkdownMediaSnapshots: Effect.fn(
+        "ResourceCleanupService.cleanupMarkdownMediaSnapshots",
+      )(function (threadId: ThreadId) {
+        return removeThreadMarkdownMediaSnapshots(threadId).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ServerConfig.ServerConfig, config),
+          Effect.mapError(
+            (cause) => new ResourceCleanupError({ operation: "attachment", threadId, cause }),
+          ),
         );
       }),
     };

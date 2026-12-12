@@ -38,6 +38,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
+import { removeThreadMarkdownMediaSnapshots } from "./MarkdownMediaSnapshot.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -798,6 +799,62 @@ describe("AssetAccess", () => {
           yield* fs.rename(savedPath, filePath);
         }
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps showing an embedded image after its file is edited and then deleted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-snapshot-" });
+      const filePath = path.join(root, "proof.png");
+      const resource = {
+        _tag: "media-file" as const,
+        threadId: ThreadId.make("thread-1"),
+        path: filePath,
+      };
+      const resolveUrl = (relativeUrl: string) => {
+        const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const separator = suffix.indexOf("/");
+        return resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
+      };
+      const readResolved = (relativeUrl: string) =>
+        resolveUrl(relativeUrl).pipe(
+          Effect.flatMap((asset) =>
+            asset?.kind === "file"
+              ? fs.readFile(asset.path).pipe(Effect.map((bytes) => new Uint8Array(bytes)))
+              : Effect.succeed(null),
+          ),
+        );
+
+      yield* fs.writeFile(filePath, screenshotPng);
+      yield* issueAssetUrl({ resource });
+      const edited = screenshotPng.slice();
+      edited[23] = 1;
+      yield* fs.writeFile(filePath, edited);
+      yield* Effect.promise(() => NodeFSP.utimes(filePath, 2_000, 2_000));
+      const shown = yield* issueAssetUrl({ resource });
+      yield* fs.remove(filePath);
+
+      expect(yield* resolveUrl(shown.relativeUrl)).toBeNull();
+      const afterDelete = yield* issueAssetUrl({ resource });
+      expect(afterDelete.relativeUrl.endsWith("/proof.png")).toBe(true);
+      expect(yield* resolveUrl(afterDelete.relativeUrl)).toMatchObject({ mimeType: "image/png" });
+      expect(yield* readResolved(afterDelete.relativeUrl)).toEqual(edited);
+
+      const error = yield* issueAssetUrl({
+        resource: { ...resource, disposition: "attachment" as const },
+      }).pipe(Effect.flip);
+      expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      const otherThread = yield* issueAssetUrl({
+        resource: { ...resource, threadId: ThreadId.make("thread-2") },
+      }).pipe(Effect.flip);
+      expect(otherThread._tag).toBe("AssetWorkspaceAssetNotFoundError");
+
+      yield* removeThreadMarkdownMediaSnapshots(resource.threadId);
+      expect(yield* resolveUrl(afterDelete.relativeUrl)).toBeNull();
+      const afterThreadDeleted = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
+      expect(afterThreadDeleted._tag).toBe("AssetWorkspaceAssetNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("versions media by file changes rather than by re-signing", () =>
