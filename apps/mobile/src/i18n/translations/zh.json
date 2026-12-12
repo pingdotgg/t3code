@@ -3789,6 +3789,8 @@
       }
     ]
   ],
+  "b8edb943bfbbf168": ["占费用的", ["share"]],
+  "c7450e8d6a3fcc4a": ["占令牌的", ["share"]],
   "d818fe0e2e529c56": "API 估算",
   "caba8b8c1ca63a47": [["tokens"], " token"],
   "95937b8d260b6a03": ["窗口剩余 ", ["timeLeft"], "%"],

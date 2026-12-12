@@ -558,6 +558,12 @@ function sessionLabel(count: number, locale: string, resolve: MessageResolver) {
   );
 }
 
+function tokenLabel(count: number, tokens: string, resolve: MessageResolver) {
+  return resolve(
+    msg`${plural({ count }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
+  );
+}
+
 function UsageSummary({
   merged,
   metric,
@@ -568,8 +574,17 @@ function UsageSummary({
   const m = useMessages();
   const gt = useGT();
   const locale = useFormattingLocale();
+  const sessions = sessionLabel(merged.sessions, locale, m);
   return (
-    <View accessible className="gap-0.5">
+    <View
+      accessible
+      accessibilityLabel={
+        metric === "tokens"
+          ? `${tokenLabel(merged.totalTokens, formatCount(merged.totalTokens, locale), m)}, ${sessions}`
+          : undefined
+      }
+      className="gap-0.5"
+    >
       <Text
         className="text-4xl font-t3-bold tabular-nums text-foreground"
         adjustsFontSizeToFit
@@ -580,7 +595,7 @@ function UsageSummary({
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text className="text-sm text-foreground-muted">
-        {sessionLabel(merged.sessions, locale, m)}
+        {sessions}
         {metric === "cost" ? ` · ${gt`API estimate`}` : null}
       </Text>
     </View>
@@ -622,10 +637,26 @@ function UsageRows({
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+        const name = model ? entry.model : PROVIDER_LABEL[provider];
+        const detail = model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m);
+        const spokenTokens = tokenLabel(
+          entry.totalTokens,
+          formatCount(entry.totalTokens, locale),
+          m,
+        );
         return (
           <View
             key={model ? `${provider}:${entry.model}` : provider}
             accessible
+            accessibilityLabel={[
+              name,
+              detail,
+              cost ? amount : spokenTokens,
+              share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
+              cost ? spokenTokens : amount,
+            ]
+              .filter(Boolean)
+              .join(", ")}
             className={cn(
               "flex-row items-center gap-3",
               columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
@@ -634,7 +665,7 @@ function UsageRows({
             <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
-                {model ? entry.model : PROVIDER_LABEL[provider]}
+                {name}
               </Text>
               <View className="flex-row items-center gap-1.5">
                 {model ? null : (
@@ -644,12 +675,7 @@ function UsageRows({
                   />
                 )}
                 <Text className="shrink text-sm tabular-nums text-foreground-muted">
-                  {[
-                    share,
-                    model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
+                  {[share, detail].filter(Boolean).join(" · ")}
                 </Text>
               </View>
             </View>
@@ -658,11 +684,7 @@ function UsageRows({
                 {cost ? amount : tokens}
               </Text>
               <Text className="text-sm tabular-nums text-foreground-muted">
-                {cost
-                  ? m(
-                      msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
-                    )
-                  : amount}
+                {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
               </Text>
             </View>
           </View>

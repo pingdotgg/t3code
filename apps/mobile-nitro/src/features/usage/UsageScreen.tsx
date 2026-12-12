@@ -424,7 +424,9 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
           : formatTokens(merged.totalTokens, locale)}
       </Text>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-        {metric === "cost" ? `${sessions} · ${m(msg("API estimate"))}` : sessions}
+        {metric === "cost"
+          ? `${sessions} · ${m(msg("API estimate"))}`
+          : `${m(msg("Processed tokens"))} · ${sessions}`}
       </Text>
     </View>
   );
@@ -579,7 +581,7 @@ function UsageRows(props: {
                 {model ? null : <ColorKey color={colors[provider]} />}
                 <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
                   {[
-                    share,
+                    share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
                     model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
                   ]
                     .filter(Boolean)
