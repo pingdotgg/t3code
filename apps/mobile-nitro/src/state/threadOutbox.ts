@@ -201,7 +201,7 @@ export function withLaunchingThreads(
   return listed;
 }
 
-let writes: Promise<void> = Promise.resolve();
+let writes: Promise<unknown> = Promise.resolve();
 
 /** A chat's thread key; passing the chat itself would key by its project. */
 const chatThreadKey = (chat: Pick<QueuedNewChat, "environmentId" | "threadId">) =>
@@ -213,15 +213,17 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
   appAtomRegistry.set(threadOutboxAtom, chats);
 }
 
-function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
-  publishOutbox(chats);
-  writes = writes
-    .catch(() => undefined)
-    .then(() => t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
-  return writes;
+const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
+
+function queueOutboxWrite<A>(write: () => Promise<A>): Promise<A> {
+  const result = writes.then(write);
+  writes = result.catch(() => undefined);
+  return result;
 }
 
-const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
+function saveOutbox(chats: ReadonlyArray<QueuedNewChat>) {
+  return t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
+}
 
 function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => QueuedNewChat | null) {
   const chats = readOutbox().flatMap((chat) => {
@@ -229,7 +231,9 @@ function replaceChat(messageId: MessageId, change: (chat: QueuedNewChat) => Queu
     const next = change(chat);
     return next === null ? [] : [next];
   });
-  return setOutbox(chats);
+  // Retire delivered chats immediately, even if persisting the removal fails.
+  publishOutbox(chats);
+  return queueOutboxWrite(() => saveOutbox(readOutbox()));
 }
 
 const attempts = new Map<MessageId, number>();
@@ -298,7 +302,7 @@ function finish(chat: QueuedNewChat) {
     pruneDelivered,
   );
   pruneDelivered();
-  return replaceChat(chat.messageId, () => null);
+  return replaceChat(chat.messageId, () => null).catch(() => undefined);
 }
 
 function scheduleRetry(chat: QueuedNewChat) {
@@ -312,7 +316,9 @@ function scheduleRetry(chat: QueuedNewChat) {
 function fail(chat: QueuedNewChat, message: string) {
   attempts.delete(chat.messageId);
   alert(mNow(msg("Could not start thread")), message);
-  return replaceChat(chat.messageId, (current) => ({ ...current, failure: message }));
+  return replaceChat(chat.messageId, (current) => ({ ...current, failure: message })).catch(
+    () => undefined,
+  );
 }
 
 /**
@@ -486,11 +492,21 @@ export function startThreadOutbox(): Promise<void> {
  * it from there, so the caller never waits on the server. `queued` when its environment is not
  * ready, so it lists as Unsent rather than starting now.
  */
-export async function enqueueNewChat(chat: QueuedNewChat): Promise<{ readonly queued: boolean }> {
+export async function enqueueNewChat(chat: QueuedNewChat) {
   await startThreadOutbox();
-  const queued = !readEnvironmentReady(chat.environmentId);
-  await setOutbox([...readOutbox(), chat]);
-  return { queued };
+  return queueOutboxWrite(async () => {
+    try {
+      await saveOutbox([...readOutbox(), chat]);
+    } catch (error) {
+      return {
+        failure: errorDisplayMessage(error, mNow) ?? mNow(msg("The thread could not be started.")),
+      };
+    }
+    const queued = !readEnvironmentReady(chat.environmentId);
+    // A delivery or deletion may have removed another chat while the write was pending.
+    publishOutbox([...readOutbox(), chat]);
+    return { failure: null, queued };
+  });
 }
 
 /** Sends a refused chat again. */
