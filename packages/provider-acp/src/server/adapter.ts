@@ -193,6 +193,43 @@ function isAgentBusyPromptError(error: EffectAcpErrors.AcpError): boolean {
   );
 }
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const ACP_ERROR_DETAIL_MAX_CHARS = 512;
+
+function sanitizeAcpErrorDetail(detail: string): string | undefined {
+  // Bidi controls and invisible format characters (Cf) can reorder or hide
+  // text; ZWNJ (U+200C) and ZWJ (U+200D) stay because scripts and emoji use them.
+  const normalized = detail
+    .replace(
+      /[\p{Cc}\p{Zl}\p{Zp}\u061C\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/gu,
+      " ",
+    )
+    .trim();
+  if (normalized.length === 0) return undefined;
+  if (normalized.length <= ACP_ERROR_DETAIL_MAX_CHARS) return normalized;
+  let end = ACP_ERROR_DETAIL_MAX_CHARS - 1;
+  const last = normalized.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${normalized.slice(0, end)}…`;
+}
+
+function acpRequestErrorDetails(error: EffectAcpErrors.AcpRequestError): string | undefined {
+  const details = unknownRecord(error.data)?.details;
+  return typeof details === "string" ? sanitizeAcpErrorDetail(details) : undefined;
+}
+
+function acpRequestErrorCause(cause: unknown): EffectAcpErrors.AcpRequestError | undefined {
+  let current = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+  for (let depth = 0; depth < 8 && current != null; depth++) {
+    if (isAcpRequestError(current)) return current;
+    current =
+      typeof current === "object" && "cause" in current
+        ? (current as { readonly cause?: unknown }).cause
+        : undefined;
+  }
+  return undefined;
+}
+
 type AcpAppContextEntry = NonNullable<
   ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]
 >[number];
@@ -10529,6 +10566,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               },
             );
           }
+          const unappliedOptionIds = new Set<string>();
           for (const selection of configSelections) {
             if (!availableConfigIds.has(selection.id)) continue;
             // Advertised values union models; skip per-model rejections instead of failing session open.
@@ -10543,16 +10581,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               if (!advertisedValues.includes(selection.value)) continue;
             }
+            // A failed write keeps the agent's value and runs the turn. Only a refusal
+            // (-32602) counts as settled; any other failure is left out of the applied
+            // selection so the next turn sends it again.
             yield* runtime.setConfigOption(selection.id, selection.value).pipe(
+              Effect.retry({
+                times: 1,
+                while: (error) => isAcpRequestError(error) && error.code !== -32602,
+              }),
               Effect.catchTags({
-                AcpRequestError: (error) =>
-                  error.code === -32602
-                    ? Effect.logWarning("ACP session rejected a configuration option value", {
-                        optionId: selection.id,
-                        value: selection.value,
-                        detail: error.message,
-                      })
-                    : Effect.fail(error),
+                AcpRequestError: (error) => {
+                  if (error.code !== -32602) unappliedOptionIds.add(selection.id);
+                  return Effect.logWarning("ACP session rejected a configuration option value", {
+                    optionId: selection.id,
+                    value: selection.value,
+                    code: error.code,
+                  });
+                },
               }),
             );
           }
@@ -10662,15 +10707,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
+          if (unappliedOptionIds.size === 0 || modelSelection.options === undefined) {
+            return modelSelection;
+          }
+          return {
+            ...modelSelection,
+            options: modelSelection.options.filter((option) => !unappliedOptionIds.has(option.id)),
+          };
         });
 
-        yield* configureSession(
+        const appliedSelection = yield* configureSession(
           started,
           input.modelSelection,
           input.runtimePolicy,
           started.sessionId !== input.initialNativeThreadId ? unsetOptionDefaults : [],
         );
-        yield* Ref.set(activeSelection, input.modelSelection);
+        yield* Ref.set(activeSelection, appliedSelection);
         yield* Ref.set(activeInteractionMode, input.runtimePolicy.interactionMode);
         const createdAt = yield* DateTime.now;
         let providerSession: OrchestrationV2ProviderSession = {
@@ -12146,12 +12198,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* setActiveSessionSetup(activated);
               // An activation reply can lack a usable model list. After a failed configure, the
               // next send activates again instead of reusing that list.
-              yield* configureSession(
+              const appliedSelection = yield* configureSession(
                 activated,
                 turnInput.modelSelection,
                 turnInput.runtimePolicy,
               ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
-              yield* Ref.set(activeSelection, turnInput.modelSelection);
+              yield* Ref.set(activeSelection, appliedSelection);
               yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
             } else {
               const configuredSelection = yield* Ref.get(activeSelection);
@@ -12169,12 +12221,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     detail: `ACP session ${requestedSessionId} has no active setup metadata`,
                   });
                 }
-                yield* configureSession(
+                const appliedSelection = yield* configureSession(
                   currentSessionSetup,
                   turnInput.modelSelection,
                   turnInput.runtimePolicy,
                 );
-                yield* Ref.set(activeSelection, turnInput.modelSelection);
+                yield* Ref.set(activeSelection, appliedSelection);
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
               }
             }
@@ -13178,10 +13230,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* setActiveSessionSetup(activated);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
                     const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
-                    yield* configureSession(activated, nextSelection, nextRuntimePolicy).pipe(
-                      Effect.onError(() => Ref.set(activeSessionId, null)),
-                    );
-                    yield* Ref.set(activeSelection, nextSelection);
+                    const appliedSelection = yield* configureSession(
+                      activated,
+                      nextSelection,
+                      nextRuntimePolicy,
+                    ).pipe(Effect.onError(() => Ref.set(activeSessionId, null)));
+                    yield* Ref.set(activeSelection, appliedSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
                   const now = yield* DateTime.now;
@@ -14001,15 +14055,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver,
-                providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
-                cause,
-              }),
-          ),
+          Effect.mapError((cause) => {
+            const requestError = acpRequestErrorCause(cause);
+            const detail =
+              requestError === undefined ? undefined : acpRequestErrorDetails(requestError);
+            return new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+              ...(detail === undefined ? {} : { detail }),
+              cause,
+            });
+          }),
         ),
     ),
   });

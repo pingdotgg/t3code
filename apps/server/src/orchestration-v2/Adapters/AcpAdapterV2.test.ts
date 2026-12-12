@@ -53,6 +53,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -2818,6 +2819,205 @@ describe("AcpAdapterV2", () => {
       const methods = yield* pollProtocolMethods(protocolEvents);
       assert.isTrue(methods.includes("session/load") || methods.includes("session/resume"));
       assert.notInclude(methods, "session/prompt");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #52185 an option write that keeps failing warns and opens, and is sent again
+  // next turn instead of being recorded as applied.
+  it.live(
+    "opens with a warning when a picked option keeps failing and resends it next turn",
+    () => {
+      const warnings: Array<Logger.Options<unknown>> = [];
+      return Effect.gen(function* () {
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const instanceId = ProviderInstanceId.make("acp-test-config-option-warning");
+        const threadId = ThreadId.make("thread-acp-config-option-warning");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              protocolEvents,
+              environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "always" },
+            }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection: ModelSelection = {
+          instanceId,
+          model: "default",
+          options: [{ id: "mode", value: "architect" }],
+        };
+        const modeWritesUntilPrompt = Effect.fnUntraced(function* () {
+          const values: Array<unknown> = [];
+          while (true) {
+            const event = yield* Queue.take(protocolEvents);
+            if (event.direction !== "outgoing") continue;
+            const method = rawProtocolMethod(event);
+            if (method === "session/prompt") return values;
+            if (
+              method === "session/set_config_option" &&
+              rawProtocolRequestParam(event, "configId") === "mode"
+            ) {
+              values.push(rawProtocolRequestParam(event, "value"));
+            }
+          }
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-config-option-warning"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(runtime.providerSession.status, "ready");
+        const warning = warnings
+          .map((entry) => entry.message)
+          .find(
+            (message): message is ReadonlyArray<unknown> =>
+              Array.isArray(message) &&
+              String(message[0]).includes("ACP session rejected a configuration option value"),
+          );
+        assert.isDefined(warning);
+        assert.deepEqual(warning?.[1], { optionId: "mode", value: "architect", code: -32603 });
+
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            modelSelection,
+          }),
+        );
+        const writes = yield* modeWritesUntilPrompt();
+        assert.deepEqual(writes.slice(-2), ["architect", "architect"]);
+        assert.isAbove(writes.length, 2, "the failed option should be sent again on the next turn");
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runDrain,
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest,
+            Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+              mergeWithExisting: false,
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.live(
+    "retries a transient picked-option failure once without warning or failing the open",
+    () => {
+      const warnings: Array<Logger.Options<unknown>> = [];
+      return Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-config-option-retry");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: { T3_ACP_FAIL_SET_MODE_CONFIG_OPTION: "once" },
+            }),
+          },
+          selfInvocation,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const runtime = yield* adapter.openSession({
+          threadId: ThreadId.make("thread-acp-config-option-retry"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-config-option-retry"),
+          modelSelection: {
+            instanceId,
+            model: "default",
+            options: [{ id: "mode", value: "architect" }],
+          },
+          runtimePolicy,
+        });
+        assert.equal(runtime.providerSession.status, "ready");
+        assert.isFalse(
+          warnings
+            .map((entry) => Logger.formatLogFmt.log(entry))
+            .some((line) => line.includes("ACP session rejected a configuration option value")),
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerTest,
+            Logger.layer([Logger.make((entry) => warnings.push(entry))], {
+              mergeWithExisting: false,
+            }),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.live("carries sanitized agent details on a failed session open", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-open-error-detail");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            environment: {
+              T3_ACP_NEW_SESSION_ERROR_DATA: JSON.stringify({
+                details: "denied\u202Egnp.exe\u202C\u200Bpayload",
+              }),
+            },
+          }),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const error = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-open-error-detail"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-open-error-detail"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.equal(error.detail, "denied gnp.exe payload");
+      assert.equal(
+        error.message,
+        "Failed to open acp-test provider session provider-session-acp-open-error-detail.",
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

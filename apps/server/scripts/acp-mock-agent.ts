@@ -116,7 +116,9 @@ const compactionPromptOrdinals = new Set(
 const openCompactionPromptOrdinals = new Set(
   (process.env.T3_ACP_OPEN_COMPACTION_PROMPT_ORDINALS ?? "").split(",").map(Number),
 );
-const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION === "1";
+// "once" fails the first mode write; "always" fails every one.
+const failSetModeConfigOption = process.env.T3_ACP_FAIL_SET_MODE_CONFIG_OPTION;
+let setModeConfigOptionFailures = 0;
 const emitEmptyDefaultAgentOption = process.env.T3_ACP_EMIT_EMPTY_DEFAULT_AGENT_OPTION === "1";
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
@@ -870,14 +872,13 @@ const program = Effect.gen(function* () {
         yield* Deferred.await(delayedLoadReplied);
         yield* Effect.sleep(100);
       }
-      if (failSetModeConfigOption && request.configId === "mode") {
-        return yield* AcpError.AcpRequestError.invalidParams(
-          "Mock invalid params for session/set_config_option",
-          {
-            method: "session/set_config_option",
-            params: request,
-          },
-        );
+      if (
+        request.configId === "mode" &&
+        (failSetModeConfigOption === "always" ||
+          (failSetModeConfigOption === "once" && setModeConfigOptionFailures === 0))
+      ) {
+        setModeConfigOptionFailures += 1;
+        return yield* AcpError.AcpRequestError.internalError("Internal error");
       }
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
