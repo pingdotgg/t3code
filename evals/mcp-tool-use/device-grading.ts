@@ -259,6 +259,8 @@ const interpreter = /^(?:python\d*(?:\.\d+)?|node|ruby|perl|osascript)$/;
 const shells = new Set(["bash", "sh", "zsh"]);
 /** Human and JSON agent-device failure envelopes. */
 const AGENT_DEVICE_ERROR = /\bError \([A-Z_]+\):|"success"\s*:\s*false/;
+const INPUT_EVIDENCE =
+  /(?:^[ \t]*(?:✓[ \t]*)?|"message"\s*:\s*")(?:Pressed|Tapped|Clicked|(?:Right|Middle) clicked|Long[- ]pressed|Swiped|Panned|Dragged|Flung|Pinched|Rotated)\b/im;
 
 export type ShellInvocation = {
   readonly words: ReadonlyArray<string>;
@@ -888,24 +890,44 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
   };
   const screenshotPath = (action: (typeof allActions)[number]) =>
     flagValue(action.words, "--out") ?? action.args[1];
-  const isInputAction = (action: (typeof allActions)[number]) => {
+  const isInputCommand = (action: (typeof allActions)[number]) => {
     const [command, ...rest] = action.args;
-    if (!action.managed || !action.bound || rest.length === 0) return false;
-    if (command === "press" || command === "click") return true;
-    return command === "find" && !rest.includes("exists");
+    if (!(action.managed || action.raw) || rest.length === 0) return false;
+    if (command === "press" || command === "click" || command === "longpress") return true;
+    if (command === "swipe") return rest.length >= 4;
+    if (command === "gesture")
+      return (
+        rest.length >= 2 &&
+        /^(?:pan|fling|swipe|pinch|rotate|transform|tap|drag|path)$/.test(rest[0]!)
+      );
+    if (command === "find") {
+      const hasLocator = /^(?:text|label|value|role|id)$/.test(rest[0] ?? "");
+      const query = hasLocator ? rest[1] : rest[0];
+      const actionName = hasLocator ? rest[2] : rest[1];
+      return Boolean(query) && (actionName === undefined || actionName === "click");
+    }
+    return false;
   };
-  const successfulInputs = ([call, actions]: (typeof shell)[number]) =>
-    call.failed === false && !AGENT_DEVICE_ERROR.test(call.output ?? "")
-      ? actions.filter(
-          (action) =>
-            isInputAction(action) && action.executed && action.unmasked && !action.sequenced,
-        )
-      : [];
+  const successfulInputs = ([call, actions]: (typeof shell)[number]) => {
+    if (call.failed !== false || AGENT_DEVICE_ERROR.test(call.output ?? "")) return [];
+    const allInputs = actions.filter(isInputCommand);
+    const hasEvidence = allInputs.length === 1 && INPUT_EVIDENCE.test(call.output ?? "");
+    return allInputs.filter(
+      (action) =>
+        action.managed &&
+        action.bound &&
+        action.executed &&
+        action.unmasked &&
+        (!action.sequenced || hasEvidence),
+    );
+  };
   const successfulScreenshots = ([call, actions]: (typeof shell)[number]) => {
     const allCaptures = actions.filter((a) => (a.managed || a.raw) && a.args[0] === "screenshot");
     const captures = allCaptures.filter((a) => a.managed && a.bound);
+    const hasTrailingNonDevice = (action: (typeof allActions)[number]) =>
+      actions.slice(actions.indexOf(action) + 1).some((other) => !other.managed && !other.raw);
     if (
-      call.failed !== false ||
+      (call.failed !== false && !(call.failed === true && captures.some(hasTrailingNonDevice))) ||
       AGENT_DEVICE_ERROR.test(call.output ?? "") ||
       captures.length === 0 ||
       /"(?:width|height)"\s*:\s*0\b/.test(call.output ?? "")
@@ -947,9 +969,14 @@ export function gradeDevice(expect: typeof DeviceExpect.Type | undefined, run: D
       (path === target || (target.startsWith("$/") && path.endsWith(target.slice(1))));
     return captures.filter((a) => {
       const target = screenshotPath(a);
-      if (!a.unmasked || (allCaptures.length > 1 && !a.executed)) return false;
+      if (
+        !a.unmasked ||
+        (allCaptures.length > 1 && !a.executed) ||
+        (call.failed !== false && !hasTrailingNonDevice(a))
+      )
+        return false;
       return (
-        (paths.length === 0 && a.executed && !a.sequenced) ||
+        (call.failed === false && paths.length === 0 && a.executed && !a.sequenced) ||
         paths.some(
           (path) =>
             matchesPath(target, path) &&
