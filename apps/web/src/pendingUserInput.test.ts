@@ -70,6 +70,19 @@ describe("projectPendingUserInputAnswer", () => {
     const options = [" first\t", "second"];
     expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
+
+    const chip = formatInlineContextReference({
+      kind: record.kind,
+      contextId: record.contextId,
+      label: record.label,
+    });
+    expect(
+      projectPendingUserInputAnswer(
+        [`Use ${chip}`, `Note ${chip}`],
+        [record],
+        new Set([`Use ${chip}`]),
+      ),
+    ).toEqual([`Use ${chip}`, "Note [Reference work](t3-thread://v2/env-answer/reference-thread)"]);
   });
 });
 

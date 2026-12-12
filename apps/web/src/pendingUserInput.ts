@@ -53,16 +53,25 @@ export function answerContextRecords(
 export function projectPendingUserInputAnswer(
   answer: unknown,
   records: ReadonlyArray<AnswerContextRecord>,
+  optionValues: ReadonlySet<string> = new Set(),
 ) {
-  if (typeof answer !== "string" || records.length === 0) return answer;
+  if (records.length === 0) return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
-  return replaceComposerContextReferences(answer, (reference) => {
-    const record = recordsById.get(reference.contextId);
-    if (record?.kind !== reference.kind) return reference.source;
-    return record.kind === "thread"
-      ? formatThreadLink(record, reference.label)
-      : projectComposerContextForProvider({ text: reference.source, records: [record] });
-  });
+  const project = (text: string) =>
+    replaceComposerContextReferences(text, (reference) => {
+      const record = recordsById.get(reference.contextId);
+      if (record?.kind !== reference.kind) return reference.source;
+      return record.kind === "thread"
+        ? formatThreadLink(record, reference.label)
+        : projectComposerContextForProvider({ text: reference.source, records: [record] });
+    });
+  if (typeof answer === "string") return project(answer);
+  if (!Array.isArray(answer)) return answer;
+  // A multi-select's typed note follows its options; adapters match option values exactly.
+  const projected = answer.map((entry: unknown) =>
+    typeof entry === "string" && !optionValues.has(entry) ? project(entry) : entry,
+  );
+  return projected.every((entry, index) => entry === answer[index]) ? answer : projected;
 }
 
 // Question drafts retain deleted chip records for undo; only transfer referenced records.

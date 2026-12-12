@@ -41,6 +41,34 @@ describe("resolvePendingUserInputAnswer", () => {
     ).toBe("Keep the existing envelope for one release");
   });
 
+  // regression: #52025 typed text on a multi-select question dropped the checked options
+  it("sends a multi-select question's typed text as a note after its checked options", () => {
+    const question = {
+      id: "areas",
+      options: [{ label: "Responsive" }, { label: "Design system" }, { label: "Docs" }],
+      multiSelect: true,
+    };
+    let draft = togglePendingUserInputOptionSelection(question, undefined, "Responsive");
+    draft = setPendingUserInputCustomAnswer(question, draft, "test RTL text too");
+    draft = togglePendingUserInputOptionSelection(question, draft, "Design system");
+
+    expect(isPendingUserInputOptionSelected(question, draft, "Responsive")).toBe(true);
+    expect(resolvePendingUserInputAnswer(question, draft)).toEqual([
+      "Responsive",
+      "Design system",
+      "test RTL text too",
+    ]);
+    expect(
+      resolvePendingUserInputAnswer(question, { customAnswer: "none of these, use Tailwind" }),
+    ).toBe("none of these, use Tailwind");
+    expect(
+      resolvePendingUserInputAnswer(
+        { ...question, required: true, minSelections: 2 },
+        { selectedOptionValues: ["Docs"], customAnswer: "and more" },
+      ),
+    ).toBeNull();
+  });
+
   it("lets an optional text question stay blank", () => {
     const textQuestion = { id: "notes", options: [] };
     expect(resolvePendingUserInputAnswer({ ...textQuestion, required: false }, undefined)).toBe("");
