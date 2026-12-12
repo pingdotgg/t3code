@@ -210,6 +210,8 @@ describe("document preview contents", () => {
   });
 
   it("reads saved notebook cells and preferred outputs without executing code", () => {
+    const JPEG =
+      "/9j/4AAQSkZJRgABAQAAAAAAAAD/2wBDACgcHiMeGSgjISMtKygwPGRBPDc3PHtYXUlkkYCZlo+AjIqgtObDoKrarYqMyP/L2u71////m8H////6/+b9//j/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z";
     const result = openNotebook(
       bytes(
         JSON.stringify({
@@ -263,6 +265,28 @@ describe("document preview contents", () => {
                   output_type: "display_data",
                   data: { "text/plain": "\u001b]0;Analysis\u009cKept\u0007Done" },
                 },
+                {
+                  output_type: "display_data",
+                  data: { "image/jpg": JPEG, "text/plain": "<Figure>" },
+                },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "image/jpg": "/9j/wAARCABaAKADAREA",
+                    "image/gif": "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+                  },
+                },
+                {
+                  output_type: "display_data",
+                  data: { "image/jpg": JPEG.slice(0, -8), "text/plain": "<Truncated>" },
+                },
+                {
+                  output_type: "display_data",
+                  data: {
+                    "image/jpeg": "A".repeat(4 * 1024 * 1024 + 4),
+                    "text/plain": "<Oversized>",
+                  },
+                },
               ],
             },
           ],
@@ -297,6 +321,17 @@ describe("document preview contents", () => {
             { kind: "text", text: "Streamed" },
             { kind: "text", text: "Eight-bit" },
             { kind: "text", text: "Kept\u0007Done" },
+            {
+              kind: "image",
+              text: `data:image/jpeg;base64,${JPEG}`,
+              fallback: { kind: "text", text: "<Figure>" },
+            },
+            {
+              kind: "image",
+              text: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+            },
+            { kind: "text", text: "<Truncated>" },
+            { kind: "text", text: "<Oversized>" },
           ],
         },
       ],

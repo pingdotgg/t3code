@@ -85,10 +85,19 @@ export default function NotebookPreview(props: {
     mounted: new Set<string>(),
     heights: new Map<string, number>(),
   }));
+  const [undecodable, setUndecodable] = useState(() => new Set<string>());
+  const shownOutput = (
+    output: (typeof props.notebook.cells)[number]["outputs"][number],
+    key: string,
+  ) => (output.fallback && undecodable.has(key) ? output.fallback : output);
   const outputCount = props.notebook.cells
     .slice(0, visible)
     .reduce(
-      (count, cell) => count + cell.outputs.filter((output) => output.kind === "html").length,
+      (count, cell, index) =>
+        count +
+        cell.outputs.filter(
+          (output, outputIndex) => shownOutput(output, `${index}-${outputIndex}`).kind === "html",
+        ).length,
       0,
     );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe output visibility and measure departing outputs to bound iframe lifetimes while preserving scroll height.
@@ -188,8 +197,9 @@ export default function NotebookPreview(props: {
                     text={cell.source}
                   />
                 ) : null}
-                {cell.outputs.map((output, outputIndex) => {
+                {cell.outputs.map((saved, outputIndex) => {
                   const key = `${index}-${outputIndex}`;
+                  const output = shownOutput(saved, key);
                   const mounted = outputView.mounted.has(key);
                   const estimatedHeight = outputView.heights.get(key) ?? 80;
                   return (
@@ -215,6 +225,7 @@ export default function NotebookPreview(props: {
                           src={output.text}
                           alt={gt`Cell ${{ number: String(index + 1) }} output`}
                           loading="lazy"
+                          onError={() => setUndecodable((old) => new Set(old).add(key))}
                           className="max-h-96 max-w-full p-4 object-contain"
                         />
                       ) : (
