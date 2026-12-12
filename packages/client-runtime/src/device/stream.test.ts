@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { displayRegion, touchArea } from "./displayViewport.ts";
 import {
   createDeviceStreamClient,
   AvccDemuxer,
@@ -530,6 +531,23 @@ describe("WebRTC device streams", () => {
     vi.stubGlobal("RTCPeerConnection", Peer);
     vi.stubGlobal("RTCRtpReceiver", { getCapabilities: () => ({ codecs: [] }) });
     vi.stubGlobal("document", { createElement: () => new Video(), body: { append: vi.fn() } });
+    const viewportSources: ViewportSource[] = [];
+    class ViewportSource {
+      static CLOSED = 2;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: ((event: { data: string }) => void) | null = null;
+      close = vi.fn();
+      readonly url: string;
+      constructor(url: string) {
+        this.url = url;
+        viewportSources.push(this);
+      }
+    }
+    vi.stubGlobal("EventSource", ViewportSource);
+    const pushViewport = (viewport: unknown) =>
+      viewportSources.at(-1)!.onmessage?.({ data: JSON.stringify({ viewport }) });
     const fetch = vi.fn((url: string, _init?: RequestInit) =>
       Promise.resolve(
         url.includes("/api?")
@@ -563,7 +581,18 @@ describe("WebRTC device streams", () => {
     );
     const image = new MjpegImage();
     client.setMjpegImage(image as unknown as HTMLImageElement);
-    return { client, events, fetch, peers, videos, sockets, present, image };
+    return {
+      client,
+      events,
+      fetch,
+      peers,
+      videos,
+      sockets,
+      present,
+      image,
+      viewportSources,
+      pushViewport,
+    };
   }
 
   const serveSim = "https://test/api/device-hub/vendor/serve-sim";
@@ -600,6 +629,199 @@ describe("WebRTC device streams", () => {
     expect(peers[0]?.close).not.toHaveBeenCalled();
     expect(events.onStatus).not.toHaveBeenCalled();
     client.stop();
+  });
+
+  const letterboxed = {
+    width: 1080,
+    height: 2400,
+    content: { x: 72, y: 0, width: 936, height: 2400 },
+    touch: { x: 72 / 1080, y: 0, width: 936 / 1080, height: 1 },
+  };
+
+  async function streamFrame(fixture: ReturnType<typeof setup>, width: number, height: number) {
+    fixture.client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    fixture.peers.at(-1)?.ontrack?.({ streams: [{}], track: {} });
+    const video = fixture.videos.at(-1)!;
+    video.videoWidth = width;
+    video.videoHeight = height;
+    return video;
+  }
+
+  it("crops a wm size letterbox and touches where the server says the display is", async () => {
+    const fixture = setup();
+    const { client, events, sockets, present, viewportSources, pushViewport } = fixture;
+    const video = await streamFrame(fixture, 540, 1200);
+    expect(viewportSources.map((source) => source.url)).toEqual([
+      "https://test/api/device-hub/t3/display-viewport?device=session-1&hostId=eas",
+    ]);
+    pushViewport(letterboxed);
+    video.callback?.();
+    expect(present).toHaveBeenLastCalledWith(video, 468, 1200, {
+      x: 36,
+      y: 0,
+      width: 468,
+      height: 1200,
+    });
+    expect(events.onScreen).toHaveBeenLastCalledWith({
+      width: 468,
+      height: 1200,
+      orientation: "portrait",
+    });
+
+    sockets[0]!.onopen?.();
+    client.sendTouch("begin", 0, 0.5);
+    client.sendTouch("end", 1, 0.5);
+    expect(sockets[0]!.send.mock.calls.map(([payload]) => JSON.parse(payload))).toEqual([
+      { type: "touch", action: "down", x: 72 / 1080, y: 0.5 },
+      { type: "touch", action: "up", x: 1008 / 1080, y: 0.5 },
+    ]);
+
+    // `wm size reset` keeps the stream's size; the server pushes the change.
+    pushViewport(null);
+    video.callback?.();
+    expect(present).toHaveBeenLastCalledWith(video, 540, 1200);
+    client.stop();
+    expect(viewportSources[0]!.close).toHaveBeenCalled();
+  });
+
+  it("drops a viewport from before a reconnect when the display now fills the panel", async () => {
+    const fixture = setup();
+    const { client, present, pushViewport } = fixture;
+    let video = await streamFrame(fixture, 540, 1200);
+    pushViewport(letterboxed);
+    video.callback?.();
+    client.stop();
+    video = await streamFrame(fixture, 540, 1200);
+    // The display may have changed while stopped, so nothing is mapped or cropped before the
+    // first event.
+    const socket = fixture.sockets.at(-1)!;
+    socket.onopen?.();
+    client.sendTouch("begin", 0, 0.5);
+    client.sendTouch("end", 0, 0.5);
+    expect(JSON.parse(socket.send.mock.calls[0]![0])).toEqual({
+      type: "touch",
+      action: "down",
+      x: 0,
+      y: 0.5,
+    });
+    video.callback?.();
+    expect(present).toHaveBeenLastCalledWith(video, 540, 1200);
+    pushViewport(null);
+    video.callback?.();
+    expect(present).toHaveBeenLastCalledWith(video, 540, 1200);
+    client.stop();
+  });
+
+  it("reports a landscape display letterboxed in a portrait frame as landscape", async () => {
+    const fixture = setup();
+    const video = await streamFrame(fixture, 540, 1200);
+    fixture.pushViewport({
+      width: 1080,
+      height: 2400,
+      content: { x: 0, y: 957, width: 1080, height: 486 },
+      touch: { x: 0, y: 957 / 2400, width: 1, height: 486 / 2400 },
+    });
+    video.callback?.();
+    expect(fixture.events.onScreen).toHaveBeenLastCalledWith({
+      width: 540,
+      height: 243,
+      orientation: "landscape_left",
+    });
+    fixture.client.stop();
+  });
+
+  it("retries a refused first viewport connection a few times, then shows the frame whole", async () => {
+    const fixture = setup();
+    const { events, viewportSources } = fixture;
+    await streamFrame(fixture, 540, 1200);
+    const refuse = (source: (typeof viewportSources)[number]) => {
+      source.readyState = 2;
+      source.onerror?.();
+    };
+    for (const delay of [1_000, 2_000, 4_000]) {
+      refuse(viewportSources.at(-1)!);
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    refuse(viewportSources.at(-1)!);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(viewportSources).toHaveLength(4);
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+    fixture.client.stop();
+  });
+
+  it("renews access only when the viewport stream is refused with 401 or 403", async () => {
+    const fixture = setup();
+    const { client, events, fetch, sockets, viewportSources } = fixture;
+    let viewportStatus = 503;
+    const answer = fetch.getMockImplementation()!;
+    fetch.mockImplementation((url, init) =>
+      url.includes("/t3/display-viewport")
+        ? Promise.resolve(new Response(null, { status: viewportStatus }))
+        : answer(url, init),
+    );
+    const video = await streamFrame(fixture, 540, 1200);
+    video.callback?.();
+    sockets[0]!.onopen?.();
+    const refuse = (source: (typeof viewportSources)[number]) => {
+      source.readyState = 2;
+      source.onerror?.();
+    };
+    viewportSources[0]!.onopen?.();
+    // A one-off drop after the stream worked reconnects the viewport alone.
+    refuse(viewportSources[0]!);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(viewportSources).toHaveLength(2);
+
+    // A replacement the proxy cannot serve for now keeps video and input up.
+    refuse(viewportSources[1]!);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+    expect(sockets[0]!.close).not.toHaveBeenCalled();
+    expect(fixture.peers.at(-1)!.close).not.toHaveBeenCalled();
+    expect(viewportSources).toHaveLength(3);
+
+    // A stream that worked keeps retrying, every 4 s at most, however long the proxy is down.
+    for (const [index, delay] of [2_000, 4_000, 4_000, 4_000].entries()) {
+      refuse(viewportSources[2 + index]!);
+      await vi.advanceTimersByTimeAsync(delay);
+      video.callback?.();
+    }
+    expect(viewportSources).toHaveLength(7);
+    expect(events.onUnauthorized).not.toHaveBeenCalled();
+
+    // Refused for access: the media ticket has expired.
+    viewportStatus = 401;
+    refuse(viewportSources[6]!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.onUnauthorized).toHaveBeenCalledOnce();
+    client.stop();
+  });
+
+  it("retries the viewport stream when checking why it was refused hangs", async () => {
+    const fixture = setup();
+    const { fetch, viewportSources } = fixture;
+    const answer = fetch.getMockImplementation()!;
+    fetch.mockImplementation((url, init) =>
+      url.includes("/t3/display-viewport")
+        ? new Promise((_, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+          )
+        : answer(url, init),
+    );
+    await streamFrame(fixture, 540, 1200);
+    viewportSources[0]!.onopen?.();
+    viewportSources[0]!.readyState = 2;
+    viewportSources[0]!.onerror?.();
+    await vi.advanceTimersByTimeAsync(1_000);
+    viewportSources[1]!.readyState = 2;
+    viewportSources[1]!.onerror?.();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(viewportSources).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(viewportSources).toHaveLength(3);
+    expect(fixture.events.onUnauthorized).not.toHaveBeenCalled();
+    fixture.client.stop();
   });
 
   it("streams an iOS simulator over WebRTC instead of MJPEG when WebCodecs is missing", async () => {
@@ -680,5 +902,47 @@ describe("WebRTC device streams", () => {
     expect(events.onMjpegFallback).toHaveBeenCalledOnce();
     expect(events.onStatus).toHaveBeenLastCalledWith("error", expect.any(String));
     client.stop();
+  });
+});
+
+describe("displayRegion", () => {
+  const touch = { x: 0, y: 0, width: 1, height: 1 };
+  const foldCover = {
+    width: 1080,
+    height: 2400,
+    content: { x: 72, y: 0, width: 936, height: 2400 },
+    touch,
+  };
+
+  it.each([
+    ["the framebuffer", 1080, 2400, { x: 72, y: 0, width: 936, height: 2400 }],
+    ["a downscaled stream", 576, 1280, { x: 38, y: 0, width: 499, height: 1280 }],
+  ] as const)("crops the bars from %s", (_name, width, height, expected) => {
+    expect(displayRegion(foldCover, width, height)).toEqual(expected);
+  });
+
+  it("crops bars above and below a display wider than the panel", () => {
+    expect(
+      displayRegion(
+        { width: 1080, height: 2400, content: { x: 0, y: 450, width: 1080, height: 1500 }, touch },
+        1080,
+        2400,
+      ),
+    ).toEqual({ x: 0, y: 450, width: 1080, height: 1500 });
+  });
+
+  it("crops a frame streamed from an emulator turned on its side", () => {
+    expect(displayRegion(foldCover, 1280, 576)).toEqual({ x: 0, y: 38, width: 1280, height: 499 });
+    expect(touchArea(foldCover, 1280, 576)).toEqual({
+      x: 0,
+      y: 72 / 1080,
+      width: 1,
+      height: 936 / 1080,
+    });
+  });
+
+  it("shows a frame already sized to the display whole and touches it as it is", () => {
+    expect(displayRegion(foldCover, 904, 2316)).toBeNull();
+    expect(touchArea(foldCover, 904, 2316)).toBeNull();
   });
 });

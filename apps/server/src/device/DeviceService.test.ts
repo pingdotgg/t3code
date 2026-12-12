@@ -5,6 +5,7 @@ import {
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
   ThreadId,
+  type DeviceDisplayViewport,
   type DeviceSummary,
   type ServerSettings as Settings,
   type SshDeviceHostConfig,
@@ -40,6 +41,7 @@ import { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
 
 import * as DeviceService from "./DeviceService.ts";
 import { agentDeviceSession, releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
+import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -61,6 +63,34 @@ const minimalPng = Uint8Array.from([
   ...pngChunk("IHDR", 13),
   ...pngChunk("IEND", 0),
 ]);
+
+it.effect.each([
+  ["grpc-screenshot", "scrcpy", { framebuffer: true, touchSpace: "display" }],
+  ["grpc-screenshot", "grpc", { framebuffer: true, touchSpace: "framebuffer" }],
+  ["scrcpy", "scrcpy", { framebuffer: false, touchSpace: "framebuffer" }],
+] as const)(
+  "reads what a %s stream with %s input shows and where it puts touches",
+  ([streamMode, inputSource, expected]) =>
+    Effect.gen(function* () {
+      const requests: string[] = [];
+      const operations = makeDeviceHubOperations({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        origin: "http://device.test",
+        http: HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(request.url);
+            return HttpClientResponse.fromWeb(request, Response.json({ streamMode, inputSource }));
+          }),
+        ),
+        run: () => Effect.die("unexpected command"),
+        platformAvailable: () => Effect.succeed(true),
+      });
+      // Pinned to the hub whose scrcpy scaling this compensates; recheck it when the hub changes.
+      expect(DEVICE_HUB_VERSION).toBe("0.26.1");
+      expect(yield* operations.androidStream!("emulator-5554")).toEqual(expected);
+      expect(requests).toEqual(["http://device.test/vendor/serve-emu/api?device=emulator-5554"]);
+    }),
+);
 
 // regression: #30629 hosts with only Platform-Tools listed no connected phones
 it.effect.each([{ emulatorTooling: false, adbFails: false }])(
@@ -501,6 +531,32 @@ describe("device setup consent", () => {
       expect(state.devices.map((device) => device.id)).toEqual(["emulator-5554"]);
       expect(state.bootingDevices).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "reads the viewport of an open emulator that a refresh missed, not of unknown ones",
+    () =>
+      Effect.gen(function* () {
+        const { service, endDevice } = yield* fixture();
+        yield* service.configure({ enabled: true });
+        const session = yield* service.open({
+          threadId: ThreadId.make("thread-1"),
+          deviceId: "Pixel_API_35",
+          platform: "android",
+        });
+        endDevice();
+        const listed = yield* service.list;
+        expect(listed.sessions.map((entry) => entry.deviceId)).toContain(session.deviceId);
+        expect(listed.devices.map((device) => device.id)).not.toContain(session.deviceId);
+        const open = yield* service
+          .displayViewportUpdates({ deviceId: DeviceId.make(session.deviceId) })
+          .pipe(Effect.result);
+        expect(open._tag).toBe("Success");
+        const unknown = yield* service
+          .displayViewportUpdates({ deviceId: DeviceId.make("emulator-5560") })
+          .pipe(Effect.result);
+        expect(unknown._tag === "Failure" && unknown.failure._tag).toBe("DeviceNotFoundError");
+      }),
   );
 
   it.effect("blocks only emulator video until ffmpeg is usable, then allows retry", () =>
@@ -2203,5 +2259,69 @@ describe("Android boot and stream readiness", () => {
         reason: "launch_failed",
       });
     }),
+  );
+});
+
+describe("displayViewportChanges", () => {
+  const letterboxed: DeviceDisplayViewport = {
+    width: 1080,
+    height: 2400,
+    content: { x: 72, y: 0, width: 936, height: 2400 },
+    touch: { x: 0, y: 0, width: 904 / 1080, height: 2316 / 2400 },
+  };
+
+  it.effect("skips failed viewport reads and repeated viewports", () =>
+    Effect.gen(function* () {
+      const narrower = { ...letterboxed, content: { x: 120, y: 0, width: 840, height: 2400 } };
+      const reads: ReadonlyArray<DeviceDisplayViewport | "fail"> = [
+        letterboxed,
+        "fail",
+        letterboxed,
+        narrower,
+      ];
+      let index = 0;
+      const read = Effect.suspend(() => {
+        const next = reads[index++];
+        return next === "fail"
+          ? Effect.fail(
+              new DeviceOperationError({
+                operation: "display viewport",
+                reason: "command_failed",
+                cause: "adb: device offline",
+              }),
+            )
+          : Effect.succeed(next ?? null);
+      });
+      const updates = yield* DeviceService.displayViewportChanges(read, []).pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("20 seconds");
+      expect(yield* Fiber.join(updates)).toEqual([letterboxed, narrower]);
+      expect(index).toBe(4);
+    }),
+  );
+
+  it.effect(
+    "starts from the read that let the stream open and reads again only after the interval",
+    () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const read = Effect.sync(() => {
+          reads += 1;
+          return null;
+        });
+        const updates = yield* DeviceService.displayViewportChanges(read, [letterboxed]).pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("4 seconds");
+        expect(reads).toBe(0);
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(updates)).toEqual([letterboxed, null]);
+        expect(reads).toBe(1);
+      }),
   );
 });
