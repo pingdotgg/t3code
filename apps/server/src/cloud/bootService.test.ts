@@ -1289,6 +1289,49 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("refuses a runtime download when the managed policy turns updates off", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, runtime } = yield* makeHarness();
+      yield* fs.remove(runtime.versionDir, { recursive: true, force: true });
+
+      const error = yield* service
+        .install({ updates: { refusal: "Example Corp manages T3 Code updates." } })
+        .pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BootServiceUpdatesRefusedError",
+        reason: "Example Corp manages T3 Code updates.",
+      });
+      expect(error.message).toBe("Example Corp manages T3 Code updates.");
+      expect(yield* fs.exists(statePath)).toBe(false);
+    }),
+  );
+
+  it.effect("installs with an already pinned runtime while updates are off", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+
+      yield* service.install({ updates: { refusal: "Example Corp manages T3 Code updates." } });
+
+      expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
+  it.effect("installs with an already pinned runtime without contacting the update mirror", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+
+      yield* service.install({
+        updates: {
+          releaseBaseUrl: "https://updates.example.com/t3code",
+          requirePublishedRelease: true,
+        },
+      });
+
+      expect((yield* service.status).current).toBe(true);
+    }),
+  );
+
   it.effect("ignores a bootout for an agent that is not loaded", () =>
     Effect.gen(function* () {
       const { service, control } = yield* makeHarness("darwin");

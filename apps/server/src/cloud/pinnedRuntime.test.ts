@@ -23,6 +23,7 @@ import {
   pinnedRuntimePaths,
   PinnedRuntimeInstallError,
   pointServicePathAtRuntime,
+  PinnedRuntimeUpdatesRefusedError,
   type PinnedRuntimeProgress,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
@@ -71,6 +72,32 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
+  it.effect("refuses a missing runtime when the managed policy forbids downloads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-refused-" });
+      const requests: string[] = [];
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        httpClient: releaseHttpClient(yield* validChecksums, requests),
+        releaseBaseUrl: "https://releases.example/download",
+        runner: extractingRunner(fs, path),
+        refusal: "Example Corp manages T3 Code updates.",
+        validate: () => Effect.void,
+      }).pipe(Effect.flip);
+
+      assert.instanceOf(error, PinnedRuntimeUpdatesRefusedError);
+      assert.equal(error.message, "Example Corp manages T3 Code updates.");
+      assert.deepEqual(requests, []);
+    }),
+  );
+
   it.effect("installs the verified release archive as the runtime executable", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
