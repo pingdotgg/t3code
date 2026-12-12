@@ -3151,20 +3151,31 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       Effect.gen(function* () {
         const altInstanceId = ProviderInstanceId.make("codex-alt");
         const agyInstanceId = ProviderInstanceId.make("agy");
+        const unlistedInstanceId = ProviderInstanceId.make("codex-unlisted");
         const driver = ProviderDriverKind.make("codex");
         const agyDriver = ProviderDriverKind.make("antigravity");
+        const unlistedDriver = ProviderDriverKind.make("opencode");
         const cwd = yield* checkpointWorkspace("mcp-create-retry");
         const layerTest = layerIsolatedMcpEnvironment({
           name: "mcp-create-retry",
           runtimePolicyOverride: { cwd },
-          adapters: [codexInstanceId, altInstanceId, agyInstanceId].map((instanceId) =>
-            makeStubAdapter(instanceId, instanceId === agyInstanceId ? agyDriver : driver),
+          adapters: [codexInstanceId, altInstanceId, agyInstanceId, unlistedInstanceId].map(
+            (instanceId) =>
+              makeStubAdapter(
+                instanceId,
+                instanceId === agyInstanceId
+                  ? agyDriver
+                  : instanceId === unlistedInstanceId
+                    ? unlistedDriver
+                    : driver,
+              ),
           ),
           settings: {
             providerInstances: {
               [codexInstanceId]: { driver: "codex", enabled: true },
               [altInstanceId]: { driver: "codex", enabled: true },
               [agyInstanceId]: { driver: "antigravity", enabled: true },
+              [unlistedInstanceId]: { driver: "opencode", enabled: true },
             },
             projectSettingsOverrides: {
               [projectId]: { providerInstances: { [codexInstanceId]: { enabled: parentEnabled } } },
@@ -3216,6 +3227,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   },
                 },
               ],
+            },
+            {
+              ...providerSnapshot({ instanceId: unlistedInstanceId, driver: unlistedDriver }),
+              models: [],
             },
           ],
         });
@@ -3393,6 +3408,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               model: "gemini-4-neon",
               options: [{ id: "thought_level", value: "high" }],
             });
+            // A retry replays on the model the thread was created with, even where its instance lists none.
+            yield* settings.updateSettings({
+              defaultModelSelection: { instanceId: unlistedInstanceId, model: "gpt-5.5" },
+            });
+            const unlisted = {
+              threads: [{ prompt: "Start where nothing is listed." }],
+              clientRequestId: "unlisted-default",
+            };
+            const unlistedFirst = yield* service.createThreads(scope, unlisted);
+            assert.equal(unlistedFirst.threads[0]?.providerInstanceId, unlistedInstanceId);
+            assert.deepEqual(yield* service.createThreads(scope, unlisted), unlistedFirst);
             // So is one that would not resolve now, such as a saved effort its model dropped.
             yield* settings.updateSettings({
               defaultModelSelection: {
