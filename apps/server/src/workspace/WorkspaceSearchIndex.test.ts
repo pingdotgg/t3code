@@ -7,6 +7,7 @@ import { ChildProcessSpawner } from "effect/process";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -722,5 +723,83 @@ it.live(
       });
       yield* runChecks();
       expect(grep).toHaveBeenCalled();
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "scans indexed folders without emitting per-directory spans and annotates summary counts",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-symlink-scan-span-" });
+      const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-symlink-outside-" });
+
+      yield* fileSystem.makeDirectory(path.join(cwd, "sub"), { recursive: true });
+      yield* fileSystem.writeFileString(path.join(cwd, "sub/inner.ts"), "export {};\n");
+      yield* fileSystem.symlink("inner.ts", path.join(cwd, "sub/kept-link.ts"));
+      yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
+
+      const directories = ["sub", ...Array.from({ length: 30 }, (_, index) => `missing-${index}`)];
+      const finder = {
+        destroy: vi.fn(),
+        waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
+        getScanProgressAsync: async () => ({
+          ok: true as const,
+          value: { isScanning: false, isWarmupComplete: true },
+        }),
+        watchAsync: async () => ({ ok: true as const, value: () => undefined }),
+        directorySearchAsync: async (
+          _query: string,
+          options?: { pageIndex?: number; pageSize?: number },
+        ) => {
+          const offset = options?.pageIndex ?? 0;
+          const size = options?.pageSize ?? 100;
+          return {
+            ok: true as const,
+            value: {
+              items: directories
+                .slice(offset, offset + size)
+                .map((relativePath) => ({ relativePath })),
+              totalMatched: directories.length,
+            },
+          };
+        },
+        mixedSearchAsync: async () => ({
+          ok: true as const,
+          value: {
+            items: [{ type: "file", item: { relativePath: "outside-link" } }],
+            totalMatched: 1,
+          },
+        }),
+      } as unknown as FileFinder;
+      vi.spyOn(FileFinder, "create").mockReturnValueOnce({ ok: true, value: finder });
+
+      const ended: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            ended.push(span);
+          };
+          return span;
+        },
+      });
+
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+      const listed = yield* searchIndex.list().pipe(Effect.withTracer(tracer));
+
+      expect(listed.entries).toEqual([
+        { path: "sub", kind: "directory" },
+        { path: "sub/kept-link.ts", kind: "file" },
+      ]);
+      expect(ended.length).toBeLessThan(directories.length);
+      const scanSpan = ended.find(
+        (span) => span.name === "WorkspaceSearchIndex.scanSymlinkEntries",
+      );
+      expect(scanSpan?.attributes.get("workspace_search.directory_count")).toBe(32);
+      expect(scanSpan?.attributes.get("workspace_search.entry_count")).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

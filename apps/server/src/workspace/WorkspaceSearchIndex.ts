@@ -643,14 +643,13 @@ function withDirectoryAncestors(entries: ReadonlyArray<ProjectEntry>): ProjectEn
   return [...entryByPath.values()];
 }
 
-interface ScannedDirectory {
-  readonly directory: string;
-  readonly links: ReadonlyArray<ProjectEntry>;
-  /** Every symlink in the folder, including ones dropped for leaving the workspace. */
-  readonly linkPaths: ReadonlyArray<string>;
-  /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
-  readonly isRepository: boolean;
-  readonly ignoreFile: string | undefined;
+interface SymlinkScanCollector {
+  readonly candidates: ProjectEntry[];
+  /** Every symlink in the workspace, including ones dropped for leaving it. */
+  readonly linkPaths: Set<string>;
+  /** Nested repositories (plus the workspace root), whose ignore rules own what is below them. */
+  readonly repositories: string[];
+  readonly ignoreFiles: Array<{ readonly directory: string; readonly contents: string }>;
 }
 
 const joinEntryPath = (directory: string, name: string) =>
@@ -658,34 +657,32 @@ const joinEntryPath = (directory: string, name: string) =>
 
 /**
  * fff skips symlinks, and `followSymlinks` drops file links, dedupes folder links, and walks out
- * of the workspace. So links are read from the folders fff already indexed (ignore rules applied),
- * without descending into them, and kept only when they resolve inside the workspace.
+ * of the workspace. Reads indexed folders without descending, keeping targets inside the workspace.
+ * Untraced: runs once per indexed folder inside `scanSymlinkEntries`; per-folder spans flood traces.
  */
-const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* (
+const scanDirectory = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   cwd: string,
   root: string,
   directory: string,
+  collector: SymlinkScanCollector,
 ) {
   // Effect's readDirectory returns bare names; one lstat per child would cost far more.
   const children = yield* Effect.promise(() =>
     NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => []),
   );
-  const links: ProjectEntry[] = [];
-  const linkPaths: string[] = [];
-  let isRepository = false;
-  let ignoreFile: string | undefined;
   for (const child of children) {
-    if (child.name === ".git") isRepository = true;
+    if (child.name === ".git" && directory) collector.repositories.push(directory);
     if (child.name === ".ignore" && child.isFile()) {
-      ignoreFile = yield* fileSystem
+      const contents = yield* fileSystem
         .readFileString(path.join(cwd, directory, child.name))
         .pipe(Effect.orElseSucceed(() => undefined));
+      if (contents !== undefined) collector.ignoreFiles.push({ directory, contents });
     }
     if (!child.isSymbolicLink()) continue;
     const entryPath = joinEntryPath(directory, child.name);
-    linkPaths.push(entryPath);
+    collector.linkPaths.add(entryPath);
     const absolutePath = path.join(cwd, entryPath);
     const target = yield* Effect.all([
       fileSystem.realPath(absolutePath),
@@ -702,9 +699,11 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     ) {
       continue;
     }
-    links.push({ path: entryPath, kind: target[1].type === "Directory" ? "directory" : "file" });
+    collector.candidates.push({
+      path: entryPath,
+      kind: target[1].type === "Directory" ? "directory" : "file",
+    });
   }
-  return { directory, links, linkPaths, isRepository, ignoreFile } satisfies ScannedDirectory;
 });
 
 /** Whether `entryPath` is `directory` itself or below it. */
@@ -1595,29 +1594,38 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* () {
     const indexComplete = !(yield* isScanning);
     const directories = yield* listIndexedDirectories();
-    const scanned = yield* Effect.forEach(
-      ["", ...directories],
-      (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
-      { concurrency: SYMLINK_SCAN_CONCURRENCY },
+    const collector: SymlinkScanCollector = {
+      candidates: [],
+      linkPaths: new Set(),
+      repositories: [""],
+      ignoreFiles: [],
+    };
+    yield* scanDirectory(fileSystem, path, cwd, root, "", collector);
+    yield* Effect.forEach(
+      directories,
+      (directory) => scanDirectory(fileSystem, path, cwd, root, directory, collector),
+      { concurrency: SYMLINK_SCAN_CONCURRENCY, discard: true },
     );
-    const candidates = scanned.flatMap((directory) => directory.links);
-    const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    if (candidates.length === 0) return { entries: candidates, linkPaths, indexComplete };
+    const { candidates, linkPaths } = collector;
+    yield* Effect.annotateCurrentSpan({
+      "workspace_search.directory_count": directories.length + 1,
+      "workspace_search.link_path_count": linkPaths.size,
+      "workspace_search.candidate_link_count": candidates.length,
+    });
+    if (candidates.length === 0) {
+      yield* Effect.annotateCurrentSpan("workspace_search.entry_count", 0);
+      return { entries: candidates, linkPaths, indexComplete };
+    }
 
-    const ignoreFiles = scanned
-      .flatMap(({ directory, ignoreFile }) =>
-        ignoreFile === undefined ? [] : [{ directory, file: parseIgnoreFile(ignoreFile) }],
-      )
+    const ignoreFiles = collector.ignoreFiles
+      .map(({ directory, contents }) => ({ directory, file: parseIgnoreFile(contents) }))
       .toSorted((left, right) => right.directory.length - left.directory.length);
     const decisions = new Map(
       candidates.map((entry) => [entry.path, decideByIgnoreFiles(entry, ignoreFiles)]),
     );
-    const repositories = [
-      "",
-      ...scanned.flatMap(({ directory, isRepository }) =>
-        isRepository && directory ? [directory] : [],
-      ),
-    ].toSorted((left, right) => right.length - left.length);
+    const repositories = collector.repositories.toSorted(
+      (left, right) => right.length - left.length,
+    );
     const entriesByRepository = Map.groupBy(
       candidates.filter((entry) => decisions.get(entry.path) === undefined),
       (entry) =>
@@ -1632,12 +1640,16 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         { concurrency: 4 },
       )).flat(),
     );
-    return {
-      entries: candidates.filter((entry) =>
+    const entries = candidates
+      .filter((entry) =>
         decisions.get(entry.path) === undefined
           ? !ignored.has(entry.path)
           : decisions.get(entry.path) === "included",
-      ),
+      )
+      .toSorted((left, right) => left.path.localeCompare(right.path));
+    yield* Effect.annotateCurrentSpan("workspace_search.entry_count", entries.length);
+    return {
+      entries,
       linkPaths,
       indexComplete,
     };
