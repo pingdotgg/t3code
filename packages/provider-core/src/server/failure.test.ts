@@ -105,6 +105,23 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
   }
 });
 
+it("tells the user to reinstall a provider that exits on a missing shared library, without its output", () => {
+  const message = makeProviderFailure({
+    cause: {
+      _tag: "CodexAppServerProcessExitedError",
+      code: 127,
+      stderr:
+        "node: error while loading shared libraries: libsimdjson.so.37: cannot open shared object file: No such file or directory",
+    },
+  }).message;
+  assert.include(
+    message,
+    "The provider process exited with code 127. It could not load a system library",
+  );
+  assert.include(message, "Reinstall or update the provider CLI or its runtime");
+  assert.notInclude(message, "libsimdjson");
+});
+
 it("preserves actionable T3 errors wrapped by turn startup", () => {
   for (const error of [
     new ContextHandoffBudgetError(),
