@@ -15128,6 +15128,14 @@
     },
     " 以使用 OpenRouter 听写。"
   ],
+  "de9f80d992c1ed91": [
+    "停止录音后，",
+    ["environment"],
+    " 会使用其 Codex 登录信息将录音发送到 ChatGPT。此实验性集成使用 OpenAI 内部接口。"
+  ],
+  "ac4ec45fad3d2d01": "选择关闭以停止共享。",
+  "02c6931dd6573cde": "在服务器上将 T3_CODEX_DICTATION_HOME 设为已登录 ChatGPT 的 Codex 目录。",
+  "d17ec05b02778723": "正在检查 Codex 登录状态…",
   "d7acad5dde4c1d1b": "正在检查 API 密钥…",
   "8257030da7a4ad4e": "模型",
   "e3202f9db28aaf1c": [

@@ -16119,6 +16119,14 @@
     },
     " to use OpenRouter dictation."
   ],
+  "de9f80d992c1ed91": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to ChatGPT using its Codex login. This experimental integration uses an internal OpenAI endpoint."
+  ],
+  "ac4ec45fad3d2d01": "Choose Off to stop sharing.",
+  "02c6931dd6573cde": "Set T3_CODEX_DICTATION_HOME on the server to a Codex directory signed in with ChatGPT.",
+  "d17ec05b02778723": "Checking Codex sign-in…",
   "d7acad5dde4c1d1b": "Checking for an API key…",
   "8257030da7a4ad4e": "Model",
   "e3202f9db28aaf1c": [

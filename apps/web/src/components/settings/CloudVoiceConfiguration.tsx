@@ -197,7 +197,10 @@ export function CloudVoiceConfiguration({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const saved = AsyncResult.isSuccess(presence) ? presence.value?.[provider] : undefined;
-  const existing = environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
+  const codex = provider === "codex";
+  const existing = codex
+    ? undefined
+    : environment.serverConfig?.settings?.cloudSpeechCredentials?.[provider];
   const sources =
     canUseReferences &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
@@ -226,7 +229,7 @@ export function CloudVoiceConfiguration({
     );
   const connected = canUse && prepared !== null;
   // Fixed providers edit the key only when nothing is saved or the device already uses them.
-  const editingKey = canManage && saved !== undefined && (routed || active || !saved);
+  const editingKey = !codex && canManage && saved !== undefined && (routed || active || !saved);
   const keyReady = draft.trim() ? credential !== undefined : Boolean(saved);
   // The model is chosen in voice settings once OpenRouter is set up; it starts at the default.
   const destination = (): CloudDestination =>
@@ -237,7 +240,7 @@ export function CloudVoiceConfiguration({
           environmentId: id,
           model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
         }
-      : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
+      : { kind: "cloud", provider, environmentId: id };
   const enable = () => chooseAudioDestination(destination());
   const canSubmit = routed ? keyReady && (!active || keyChanged) : credential !== undefined;
 
@@ -247,6 +250,7 @@ export function CloudVoiceConfiguration({
     setBusy(true);
     try {
       const commit = thenEnable ? pendingCloudAudioChoice(destination()) : null;
+      if (codex) return;
       await runEnvironmentSpeech(setCloudSpeechKey(prepared, provider, value));
       refresh();
       commit?.();
@@ -339,14 +343,14 @@ export function CloudVoiceConfiguration({
           <DialogTitle>
             {remove
               ? gt`Remove the ${{ company }} key?`
-              : active
+              : active && !codex
                 ? gt`Manage ${{ company }} key`
                 : gt`Use ${{ name }} for dictation?`}
           </DialogTitle>
           <DialogDescription>
             {remove
               ? gt`Everyone using ${{ name }} for dictation on ${{ environment: environment.label }} will lose access.`
-              : active && !routed
+              : active && !routed && !codex
                 ? gt`Anyone with dictation access to ${{ environment: environment.label }} can use this API key.`
                 : cloudSpeechDisclosure(provider, environment.label, messages)}
           </DialogDescription>
@@ -363,6 +367,19 @@ export function CloudVoiceConfiguration({
               <Button size="sm" variant="outline" onClick={refresh}>
                 <T>Retry loading API key</T>
               </Button>
+            ) : codex ? (
+              <p>
+                {saved ? (
+                  <T>Choose Off to stop sharing.</T>
+                ) : AsyncResult.isSuccess(presence) ? (
+                  <T>
+                    Set T3_CODEX_DICTATION_HOME on the server to a Codex directory signed in with
+                    ChatGPT.
+                  </T>
+                ) : (
+                  <T>Checking Codex sign-in…</T>
+                )}
+              </p>
             ) : routed &&
               AsyncResult.isSuccess(presence) &&
               presence.value &&
@@ -446,7 +463,7 @@ export function CloudVoiceConfiguration({
           </p>
         )}
         <DialogFooter>
-          {connected && canManage && saved && (active || routed) && !remove && (
+          {connected && !codex && canManage && saved && (active || routed) && !remove && (
             <div className="sm:mr-auto">
               <Button
                 type="button"

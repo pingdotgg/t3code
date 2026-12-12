@@ -16394,6 +16394,14 @@
     },
     " pour utiliser la dictée OpenRouter."
   ],
+  "de9f80d992c1ed91": [
+    "À l’arrêt, ",
+    ["environment"],
+    " envoie l’enregistrement à ChatGPT via sa connexion Codex. Cette intégration expérimentale utilise un point de terminaison interne d’OpenAI."
+  ],
+  "ac4ec45fad3d2d01": "Choisissez Désactivé pour arrêter le partage.",
+  "02c6931dd6573cde": "Sur le serveur, définissez T3_CODEX_DICTATION_HOME sur un dossier Codex connecté à ChatGPT.",
+  "d17ec05b02778723": "Vérification de la connexion à Codex…",
   "d7acad5dde4c1d1b": "Recherche d’une clé API…",
   "8257030da7a4ad4e": "Modèle",
   "e3202f9db28aaf1c": [
