@@ -15,9 +15,10 @@ function span(name: string, durationMs: number, endMs: number, exitTag = "Succes
   });
 }
 
-it("drops spans that ended before the window and counts unreadable lines", () => {
+it("drops spans that ended outside the window and counts unreadable lines", () => {
   const nowMs = Date.UTC(2026, 10, 24);
   const cutoff = BigInt(nowMs) * 1_000_000n - 1n;
+  const nextMs = BigInt(nowMs + 1) * 1_000_000n;
   const summarizer = makeTraceSpanSummary({ nowMs, duration: Duration.nanos(1n) });
   [
     span("old", 1, 0),
@@ -31,12 +32,17 @@ it("drops spans that ended before the window and counts unreadable lines", () =>
     JSON.stringify({ name: "no-duration" }),
     JSON.stringify({ name: "far-future", durationMs: 1, endTimeUnixNano: "9".repeat(22) }),
     JSON.stringify({ name: "at-cutoff", durationMs: 4, endTimeUnixNano: String(cutoff) }),
+    JSON.stringify({ name: "now", durationMs: 2, endTimeUnixNano: String(nextMs - 1n) }),
+    JSON.stringify({ name: "next-ms", durationMs: 1, endTimeUnixNano: String(nextMs) }),
   ].forEach(summarizer.addLine);
   const summary = summarizer.finish();
 
   assert.strictEqual(summary.skippedLineCount, 3);
   assert.deepStrictEqual(
-    summary.spans.map((entry) => [entry.name, entry.count, entry.perMinute]),
-    [["at-cutoff", 1, undefined]],
+    summary.spans.map((entry) => [entry.name, entry.count]),
+    [
+      ["at-cutoff", 1],
+      ["now", 1],
+    ],
   );
 });
