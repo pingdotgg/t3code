@@ -393,12 +393,22 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 AND active.effect_type != 'thread-title.generate'
               )
             )
-            -- A conversation-only rewind touches no files, and a capture that commits after it
-            -- finds its run rolled back and discards itself.
+            -- Switching providers and stopping before the new turn starts can leave a detach
+            -- and a child stop ahead of a conversation-only rewind. None needs the snapshot.
+            -- Keep them ordered with each other and leave account handoffs in sequence.
             AND NOT (
-              candidate.effect_type = 'provider-thread.rollback'
-              AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
-              AND active.effect_type = 'checkpoint.capture'
+              active.effect_type = 'checkpoint.capture'
+              AND (
+                candidate.effect_type = 'delegated-tasks.stop'
+                OR (
+                  candidate.effect_type = 'provider-session.detach'
+                  AND json_extract(candidate.payload_json, '$.handoffRunId') IS NULL
+                )
+                OR (
+                  candidate.effect_type = 'provider-thread.rollback'
+                  AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
+                )
+              )
             )
             -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
             -- not wait for it. A steer the interrupt overtakes is requeued as unread.
