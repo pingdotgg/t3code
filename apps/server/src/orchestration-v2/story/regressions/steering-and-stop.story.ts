@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -114,6 +114,104 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "held-first"),
         Story.runs(t1, ["interrupted", "completed", "running"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#54519] delivers unread pending steers to a same-provider restart without requeuing follow-up turns",
+    () => {
+      const target = Thread.ref("restart-unread-steers");
+      const sender = Thread.ref("restart-unread-steers-sender");
+      const agent = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: sender,
+      } as const;
+      return story(
+        Story.runningTurn(target, "initial"),
+
+        Story.when(Thread.steer(target, "First unread update", agent)),
+        Story.call(Provider.steerTurn, { threadId: target, text: /First unread update$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+        Story.when(Thread.steer(target, "Second unread update", agent)),
+        Story.call(Provider.steerTurn, { threadId: target, text: /Second unread update$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+        Story.when(Thread.restart(target, "Restart and address both updates", agent)),
+        Story.turnInterrupts(target),
+        Story.turnStarts(
+          target,
+          /First unread update[\s\S]*Second unread update[\s\S]*Restart and address both updates$/,
+        ),
+        Story.projection(target, ({ turnItems }) => {
+          const steers = turnItems.filter(
+            (item) =>
+              item.type === "user_message" &&
+              (item.text === "First unread update" || item.text === "Second unread update"),
+          );
+          assert.lengthOf(steers, 2);
+          for (const steer of steers) {
+            assert.equal(steer.status, "completed");
+          }
+        }),
+
+        Story.emit(Provider.turnCompleted(target)),
+        Story.runs(target, ["completed"]),
+
+        // A later auto send from the same sender starts immediately instead of queuing behind phantom follow-ups.
+        Story.when(
+          Thread.send(target, "Third update after completion", {
+            ...agent,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(target, /Third update after completion$/),
+        Story.runs(target, ["completed", "running"]),
+      );
+    },
+  );
+
+  it.effect.each(["refusedBeforePrompt", "promptDropped"] as const)(
+    "[#54519] preserves unread pending steers when a same-provider restart hits %s",
+    (failureMode) => {
+      const target = Thread.ref(`restart-unread-preserve-${failureMode}`);
+      return story(
+        Story.runningTurn(target, "initial"),
+
+        Story.when(Thread.steer(target, "Must not be lost")),
+        Story.call(Provider.steerTurn, { threadId: target, text: "Must not be lost" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+        Story.when(Thread.restart(target, "Restart attempt")),
+        Story.turnInterrupts(target),
+        Story.call(Provider.startTurn, {
+          threadId: target,
+          text: /Must not be lost[\s\S]*Restart attempt$/,
+        }),
+        ...(failureMode === "refusedBeforePrompt"
+          ? [
+              Story.fail(
+                Provider.startTurn,
+                Provider.startError("Prompt refused", { refusedBeforePrompt: true }),
+              ),
+              Story.runs(target, ["failed", "queued:held"]),
+              Story.projection(target, ({ messages, runs }) => {
+                const requeued = messages.find((message) => message.id === runs[1]?.userMessageId);
+                assert.equal(requeued?.text, "Must not be lost");
+              }),
+            ]
+          : [
+              Story.succeed(Provider.startTurn),
+              Story.emit(Provider.turnRunning(target)),
+              Story.emit(Provider.turnInterrupted(target, { promptDropped: true })),
+              Story.turnStarts(target, /Restart attempt[\s\S]*User message:\nMust not be lost$/),
+              Story.runs(target, ["interrupted", "running"]),
+            ]),
       );
     },
   );

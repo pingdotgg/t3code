@@ -51,7 +51,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         handoff.delivery.status === "pending",
     );
     if (pending.length === 0 || (input.deferInline && input.inject === undefined))
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      return {
+        context: "",
+        delivered: Effect.void,
+        unsent: Effect.void,
+        inlineHandoffs: [],
+        deliveredItemIds: new Set<string>(),
+        injected: false,
+      };
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     let coverage = pending
       .map(
@@ -94,9 +101,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     });
     if (historyCost(selected.messages, selected.context) > budget) {
       if (input.deferInline)
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+        return {
+          context: "",
+          delivered: Effect.void,
+          unsent: Effect.void,
+          inlineHandoffs: [],
+          deliveredItemIds: new Set<string>(),
+          injected: false,
+        };
       return yield* new ContextHandoffBudgetError();
     }
+    const deliveredItemIds = new Set(selected.messages.map((message) => message.itemId));
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
@@ -146,7 +161,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       });
       if (injected) {
         yield* persist("injected");
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+        return {
+          context: "",
+          delivered: Effect.void,
+          unsent: Effect.void,
+          inlineHandoffs: [],
+          deliveredItemIds,
+          injected: true,
+        };
       }
     } else {
       yield* persist("pending");
@@ -154,13 +176,22 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
       yield* Effect.forEach(pending, input.persist, { discard: true });
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      return {
+        context: "",
+        delivered: Effect.void,
+        unsent: Effect.void,
+        inlineHandoffs: [],
+        deliveredItemIds: new Set<string>(),
+        injected: false,
+      };
     }
     return {
       context: renderHistory(selected.messages, selected.context),
       delivered: persist("inline"),
       unsent: Effect.forEach(pending, input.persist, { discard: true }),
       inlineHandoffs: pending,
+      deliveredItemIds,
+      injected: false,
     };
   },
 );

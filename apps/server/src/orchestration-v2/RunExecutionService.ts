@@ -677,6 +677,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ReadonlyArray<OrchestrationV2ContextHandoff>,
     never
   >;
+  /** Restores pending steers delivered inline if the provider drops this turn's prompt before persisting it. */
+  readonly loadDroppedInlineSteers?: () => Effect.Effect<
+    ReadonlyArray<OrchestrationV2TurnItem>,
+    never
+  >;
   /**
    * Stored rows of a thread's unsettled work. Work a dead runtime left is ended from these, since
    * Stop may have settled it after the snapshots this run holds.
@@ -767,6 +772,7 @@ export const layer: Layer.Layer<
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
+        readonly restoredSteers?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -800,10 +806,33 @@ export const layer: Layer.Layer<
                 })),
               )
             : Effect.succeed([]);
+        const buildRestoredSteerEvents = () =>
+          input.terminal.promptDropped === true &&
+          input.restoredSteers !== undefined &&
+          input.restoredSteers.length > 0
+            ? Effect.forEach(input.restoredSteers, (item) =>
+                Effect.map(allocateEventId(), (id) => ({
+                  id,
+                  type: "turn-item.updated" as const,
+                  threadId: input.run.threadId,
+                  runId: input.run.id,
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  providerInstanceId: input.run.providerInstanceId,
+                  occurredAt: completedAt,
+                  payload: {
+                    ...item,
+                    status: "pending" as const,
+                    completedAt: null,
+                    updatedAt: completedAt,
+                  },
+                })),
+              )
+            : Effect.succeed([]);
         const shouldFinalizeRun =
           input.shouldFinalizeRun === undefined ? true : yield* input.shouldFinalizeRun();
         if (!shouldFinalizeRun) {
           const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+          const restoredSteerEvents = yield* buildRestoredSteerEvents();
           const unpairedInterruptEvents =
             input.terminal.status === "interrupted" &&
             (input.hasUnpairedRunInterruptRequest === undefined
@@ -832,7 +861,11 @@ export const layer: Layer.Layer<
                   },
                 ]
               : [];
-          const earlyEvents = [...unpairedInterruptEvents, ...restoredHandoffEvents];
+          const earlyEvents = [
+            ...unpairedInterruptEvents,
+            ...restoredHandoffEvents,
+            ...restoredSteerEvents,
+          ];
           if (earlyEvents.length > 0) {
             yield* eventSink.writeWithEffects({
               effects: [],
@@ -889,6 +922,7 @@ export const layer: Layer.Layer<
           updatedAt: completedAt,
         };
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+        const restoredSteerEvents = yield* buildRestoredSteerEvents();
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
         const providerThreadEventId = yield* allocateEventId();
@@ -1057,6 +1091,7 @@ export const layer: Layer.Layer<
               payload: finalizedProviderThread,
             },
             ...restoredHandoffEvents,
+            ...restoredSteerEvents,
           ],
         } satisfies Parameters<typeof eventSink.writeWithEffects>[0];
         if (input.writeIfRunCurrent !== undefined) {
@@ -1343,6 +1378,11 @@ export const layer: Layer.Layer<
                 input.loadDroppedInlineHandoffs !== undefined
                   ? yield* input.loadDroppedInlineHandoffs()
                   : undefined;
+              const restoredSteers =
+                settledTerminal.promptDropped === true &&
+                input.loadDroppedInlineSteers !== undefined
+                  ? yield* input.loadDroppedInlineSteers()
+                  : undefined;
               return yield* writeFinalRunEvents({
                 run: input.run,
                 rootNode: input.rootNode,
@@ -1373,6 +1413,7 @@ export const layer: Layer.Layer<
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
+                ...(restoredSteers === undefined ? {} : { restoredSteers }),
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
@@ -2214,6 +2255,10 @@ export const layer: Layer.Layer<
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
+                  const recoveredSteers =
+                    droppedPrompt && input.loadDroppedInlineSteers !== undefined
+                      ? yield* input.loadDroppedInlineSteers()
+                      : undefined;
                   const lostToolCalls = runtimeLost
                     ? yield* loadLostRootToolCalls.pipe(
                         Effect.catchCauseIf(
@@ -2243,6 +2288,7 @@ export const layer: Layer.Layer<
                       ...(recoveredHandoffs === undefined
                         ? {}
                         : { restoredHandoffs: recoveredHandoffs }),
+                      ...(recoveredSteers === undefined ? {} : { restoredSteers: recoveredSteers }),
                       lostToolCalls,
                       completedAt,
                       terminal: {

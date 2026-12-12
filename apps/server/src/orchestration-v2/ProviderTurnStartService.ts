@@ -1969,6 +1969,25 @@ export const layer: Layer.Layer<
           }),
         };
       };
+      type PendingRestartSteer = Extract<
+        OrchestrationV2TurnItem,
+        { readonly type: "user_message" }
+      >;
+      const pendingRestartSteers = (
+        coveredItemIds: ReadonlySet<string>,
+      ): ReadonlyArray<PendingRestartSteer> =>
+        attempt.reason !== "steering_restart"
+          ? []
+          : projection.turnItems.filter(
+              (item): item is PendingRestartSteer =>
+                item.type === "user_message" &&
+                item.runId === run.id &&
+                item.status === "pending" &&
+                (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+                item.nodeId !== rootNode.id &&
+                item.messageId !== run.userMessageId &&
+                !coveredItemIds.has(item.id),
+            );
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
         function* (context: ReturnType<typeof handoffContextForThread>) {
           const { missedRunIds, coveredItemIds, missedRuns, acceptedAttempts } = context;
@@ -1981,11 +2000,22 @@ export const layer: Layer.Layer<
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
-          // The resume fallback summary already covers every earlier run in order. A
-          // retry copy after it would rank older missed requests as the newest history.
-          // A reused rewound handoff ends at the failed predecessor, so later runs still need it.
+          const effectiveHandoffItemIds = new Set(
+            effectiveHandoffs.flatMap(
+              (handoff) => handoff.history?.messages.map((message) => message.itemId) ?? [],
+            ),
+          );
+          const unreadSteers = pendingRestartSteers(coveredItemIds);
+          const unreadSteerItems = unreadSteers.filter(
+            (item) => !effectiveHandoffItemIds.has(item.id) && historicalMessage(item) !== null,
+          );
+          // The resume fallback summary already covers every earlier run in order (not this run's
+          // unread steers). A reused rewound handoff ends at the failed predecessor, so later runs
+          // still need missed items too.
+          const includeMissedItems = !(resumeFellBack && rewoundHandoff === undefined);
+          const retryItems = [...(includeMissedItems ? missedItems : []), ...unreadSteerItems];
           const handoffs =
-            missedItems.length === 0 || (resumeFellBack && rewoundHandoff === undefined)
+            retryItems.length === 0
               ? []
               : [
                   yield* contextHandoffService.prepareProviderHandoff({
@@ -1997,11 +2027,14 @@ export const layer: Layer.Layer<
                     fromProviderInstanceId: run.providerInstanceId,
                     toProviderInstanceId: run.providerInstanceId,
                     coveredRunOrdinals: {
-                      from: missedRuns[0]!.ordinal,
-                      to: missedRuns.at(-1)!.ordinal,
+                      from:
+                        includeMissedItems && missedItems.length > 0
+                          ? missedRuns[0]!.ordinal
+                          : run.ordinal,
+                      to: unreadSteerItems.length > 0 ? run.ordinal : missedRuns.at(-1)!.ordinal,
                     },
                     strategy: "delta_since_target_last_seen",
-                    items: missedItems,
+                    items: retryItems,
                     runs: projection.runs,
                     createdAt: yield* DateTime.now,
                   }),
@@ -2020,14 +2053,17 @@ export const layer: Layer.Layer<
             if (message !== undefined && isSlashCommandMessage(message)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
-          const attachments = missedHistory.flatMap((item) =>
-            item.type === "user_message" &&
-            item.runId !== null &&
-            (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
-              ? item.attachments
-              : [],
-          );
-          return { handoffs, attachments };
+          const attachments = [
+            ...missedHistory.flatMap((item) =>
+              item.type === "user_message" &&
+              item.runId !== null &&
+              (runsById.get(item.runId)?.ordinal ?? 0) > lastPromptOrdinal
+                ? item.attachments
+                : [],
+            ),
+            ...unreadSteers.flatMap((item) => item.attachments),
+          ];
+          return { handoffs, attachments, pendingSteers: unreadSteers };
         },
       );
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
@@ -2738,6 +2774,7 @@ export const layer: Layer.Layer<
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
+        retryHandoff.pendingSteers.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
         noteContinuation;
@@ -2975,7 +3012,36 @@ export const layer: Layer.Layer<
           ],
         });
       });
+      const persistDeliveredSteers = Effect.fn("ProviderTurnStartService.persistDeliveredSteers")(
+        function* (steers: ReadonlyArray<PendingRestartSteer>) {
+          if (steers.length === 0) return;
+          const completedAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: yield* Effect.forEach(steers, (item) =>
+              Effect.map(
+                idAllocator.allocate.event({ threadId: projection.thread.id }),
+                (id): OrchestrationV2DomainEvent => ({
+                  id,
+                  type: "turn-item.updated",
+                  threadId: projection.thread.id,
+                  runId: run.id,
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: completedAt,
+                  payload: {
+                    ...item,
+                    status: "completed",
+                    completedAt,
+                    updatedAt: completedAt,
+                  },
+                }),
+              ),
+            ),
+          });
+        },
+      );
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
+      let inlineDeliveredSteers: ReadonlyArray<PendingRestartSteer> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
       // A turn recovered in a fresh native session delivers to that session instead.
@@ -3014,6 +3080,27 @@ export const layer: Layer.Layer<
             sideChatHandoff === undefined || compact || slashCommand
               ? ""
               : sideChatHandoff.summaryText;
+          const carriesAttachments = !compact && !slashCommand;
+          const deliveredSteers = retryHandoff.pendingSteers.filter(
+            (item) =>
+              delivery.deliveredItemIds.has(item.id) &&
+              (item.attachments.length === 0 || carriesAttachments),
+          );
+          const injectedSteers = delivery.injected
+            ? deliveredSteers.filter((item) => item.attachments.length === 0)
+            : [];
+          const promptDeliveredSteers = delivery.injected
+            ? deliveredSteers.filter((item) => item.attachments.length > 0)
+            : deliveredSteers;
+          if (injectedSteers.length > 0) {
+            yield* persistDeliveredSteers(injectedSteers).pipe(
+              Effect.catchCause(() =>
+                Effect.logWarning("Failed to mark injected pending steers delivered", {
+                  runId: run.id,
+                }),
+              ),
+            );
+          }
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -3023,6 +3110,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
+          inlineDeliveredSteers = promptDeliveredSteers;
           const context = [delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
@@ -3069,7 +3157,21 @@ export const layer: Layer.Layer<
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
               refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
-                ? delivery.unsent.pipe(
+                ? Effect.sync(() => {
+                    inlineDeliveredSteers = [];
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.forEach(
+                        delivery.inlineHandoffs,
+                        (handoff) =>
+                          persistHandoff(
+                            retryHandoffIds.has(handoff.id)
+                              ? { ...handoff, status: "superseded" as const }
+                              : handoff,
+                          ),
+                        { discard: true },
+                      ),
+                    ),
                     Effect.catchCause(() =>
                       Effect.logWarning("Failed to restore unsent context handoffs", {
                         runId: run.id,
@@ -3088,6 +3190,7 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
+                  persistDeliveredSteers(promptDeliveredSteers),
                   ...(sideChatContext === "" ||
                   sideChatHandoff === undefined ||
                   nativeThreadId == null
@@ -3292,6 +3395,13 @@ export const layer: Layer.Layer<
             Effect.sync(() => {
               promptDroppedOnTerminal = true;
               return inlineDeliveredHandoffs;
+            }),
+          ),
+        loadDroppedInlineSteers: () =>
+          inlineDeliveryLock.withPermits(1)(
+            Effect.sync(() => {
+              promptDroppedOnTerminal = true;
+              return inlineDeliveredSteers;
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
