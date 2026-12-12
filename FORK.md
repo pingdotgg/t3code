@@ -33,7 +33,7 @@ latest seldom meets an edit of ours.
    register `invapp://` while it still made and read `t3code://` pairing and thread links, which upstream's DesktopClerk
    test caught), the Linux desktop entry's name, and the checkpoint refs (`refs/invapp/`). In what is built they are the
    fork's everywhere (`fork/check-dist.mjs` refuses a `t3code://` left in a build).
-3. **Icons and public files, when a copy is built.** `fork/icons.mjs` draws the owner's I-beam over upstream's icons,
+3. **Icons and public files, when a copy is built.** `fork/icons.mjs` draws the owner's glass I-beam over upstream's icons,
    writes the Mac's Icon Composer project, the web manifest's name, and removes the `.well-known` files that let T3's
    phone apps claim this server's links, in the copy a build runs in (`fork/ultra/build.sh`, `fork/mini-build.sh`); it
    refuses a git checkout. `fork/reword.mjs` does the same for the desktop packaging script, which runs unbundled, and
@@ -45,10 +45,10 @@ latest seldom meets an edit of ours.
    build links no Expo observation either (`expo-observe`, whose manager throws with no Expo project, before the app is
    registered), and its iPhone build neither that (`expo-observe`, `expo-app-metrics`) nor Clerk's native SDK
    (`@clerk/expo-native-components`). Every image the app is given is the I-beam `fork/mobile/icons.mjs` draws into `fork/mobile/icon/`: the
-   iPhone's icon (light, dark, tinted); Android's, as legacy icon, adaptive icon (the iPhone's ink-on-white proportions
-   inside the 66 dp safe zone, a white ground, a monochrome layer for themed icons) and launcher shortcuts'; Android's
-   splash (the bare I-beam in the page's ink, as the existing app's was; the iPhone's launch stays bare, as its was); and
-   the notification icon (a white silhouette, in the system's colour). `node --test fork/mobile/brand.test.ts` fails when
+   iPhone's icon (light: the glass I on the dark tile; dark: the glass I alone; tinted: its silhouette); Android's, as
+   legacy icon, adaptive icon (the glass I in the 66 dp safe zone, the tile's gradient as its ground, a monochrome layer
+   for themed icons) and launcher shortcuts'; Android's splash (the app's tile, light and dark alike; the iPhone's launch
+   stays bare, as its was); and the notification icon (a white silhouette, in the system's colour). `node --test fork/mobile/brand.test.ts` fails when
    upstream's config names an image `withFork` leaves in place, or a file isn't what `icons.mjs` draws. The wording
    changes text, not drawings, so upstream's brand (`BrandMark`, `CompactBrandTitle`, `T3Wordmark` and `brandAssets` in
    `apps/mobile/src/components/`) resolves to stand-ins in `stubs/` with its exports and props, which draw the I-beam and
@@ -476,6 +476,7 @@ One row each; `fork/upstream-merge.sh` fails where this table and the edits diff
 | `fork/web/T3Wordmark.tsx`                                                                                                                                                                                                                                   | The web's mark where upstream draws T3's, which a built bundle loads in its place                                                            |
 | `fork/web/stalledTestReporter.test.ts`                                                                                                                                                                                                                      | Its test of `apps/web/test/stalledTestReporter.ts`, with a fake clock                                                                        |
 | `fork/test-names.ts`, `fork/test-names.test.ts`                                                                                                                                                                                                             | The fork's names in upstream's tests, as they are loaded                                                                                     |
+| `fork/brand/`                                                                                                                                                                                                                                               | The app icon's source, the owner's glass I-beam, and the drawing all icons come from (`brand.mjs`)                                           |
 | `fork/icons.mjs`, `fork/reword.mjs`, `fork/mac/app-icon.icon/`                                                                                                                                                                                              | A built copy's icons and packaging words                                                                                                     |
 | `fork/mac/after-pack.cjs`, `fork/mac/display-name.sh`                                                                                                                                                                                                       | The name macOS shows the Mac app by, put in as it is packed                                                                                  |
 | `fork/upstream-merge.sh`, `fork/upstream-merge.test.ts`, `fork/reviewed-github.txt`                                                                                                                                                                         | Taking upstream's changes; the files under `.github/` a person has read                                                                      |

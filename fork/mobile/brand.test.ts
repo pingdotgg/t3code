@@ -15,6 +15,7 @@ import * as Ids from "../ids.ts";
 import { DISPLAY_NAME, PRODUCT } from "../ids.ts";
 import { findings, bundlesAt } from "./check-bundle.mjs";
 import { ICON_DIR, withFork as withForkConfig } from "./config.ts";
+import { MARK_SCALE } from "../brand/brand.mjs";
 import { DIR, ICONS, RECTS, decode, draw } from "./icons.mjs";
 import { TRANSLATIONS, withoutT3 } from "./prepare.mjs";
 
@@ -384,8 +385,9 @@ for (const variant of ["production", "preview", "development"])
       NodeAssert.equal(config.android.icon, icon("light.png"));
       NodeAssert.deepEqual(config.android.adaptiveIcon, {
         foregroundImage: icon("android-foreground.png"),
+        backgroundImage: icon("android-background.png"),
         monochromeImage: icon("android-monochrome.png"),
-        backgroundColor: "#FFFFFF",
+        backgroundColor: "#18191C",
       });
       NodeAssert.equal(config.web.favicon, icon("light.png"));
       const splash = optionsOf(config, "expo-splash-screen");
@@ -404,7 +406,7 @@ for (const variant of ["production", "preview", "development"])
       NodeAssert.deepEqual(optionsOf(config, "expo-quick-actions").androidIcons, {
         shortcut_icon: {
           foregroundImage: icon("android-foreground.png"),
-          backgroundColor: "#FFFFFF",
+          backgroundColor: "#18191C",
         },
       });
       // Each is there, as large as icons.mjs draws it (a PNG says its width and height at bytes 16 and 20).
@@ -432,15 +434,15 @@ NodeTest.test(
       );
     // iOS refuses an app icon with alpha.
     NodeAssert.equal(open("light.png").alpha, false);
-    /** How tall the mark is, and its farthest point from the centre, as shares of the side (light.png: ink on white). */
+    /** How tall what's drawn is, and its farthest point from the centre, as shares of the side (by alpha). */
     const marks = (name: string) => {
-      const { width, alpha, px } = open(name);
+      const { width, px } = open(name);
       let [height, reach] = [0, 0];
       for (let y = 0; y < width; y++) {
         let row = 0;
         for (let x = 0; x < width; x++) {
           const i = (y * width + x) * 4;
-          const share = alpha ? px[i + 3]! / 255 : (255 - px[i]!) / 245;
+          const share = px[i + 3]! / 255;
           if (share === 0) continue;
           row = Math.max(row, share);
           const [dx, dy] = [
@@ -453,12 +455,21 @@ NodeTest.test(
       }
       return { height: height / width, reach: reach / width };
     };
-    const tile = marks("light.png");
+    // The I stands 60% of the tile's side (MARK_SCALE), within the owner's 55-65%.
+    NodeAssert.ok(
+      Math.abs(marks("tinted.png").height - MARK_SCALE) < 0.005,
+      "the I isn't 60% of the tile",
+    );
     // A launcher shows the middle 72 dp of the adaptive icon's 108, cut to its shape, and keeps a 66 dp circle whatever it is.
-    for (const name of ["android-foreground.png", "android-monochrome.png"]) {
+    // The I is as tall a share of what shows as of the iPhone's tile: the glass as the dark icon's, the silhouette as the
+    // tinted one's, to within one of the layer's 432 pixels.
+    for (const [name, iphone] of [
+      ["android-foreground.png", "dark.png"],
+      ["android-monochrome.png", "tinted.png"],
+    ] as const) {
       const layer = marks(name);
       NodeAssert.ok(
-        Math.abs(layer.height / (72 / 108) - tile.height) < 0.002,
+        Math.abs(layer.height / (72 / 108) - marks(iphone).height) < 1 / 432 / (72 / 108),
         `${name} isn't the iPhone's`,
       );
       NodeAssert.ok(layer.reach <= 33 / 108, `${name} goes past the 66 dp circle`);
@@ -468,7 +479,7 @@ NodeTest.test(
       NodeAssert.ok(marks(name).reach <= 96 / 288, `${name} goes past the 192 dp circle`);
     NodeAssert.equal(marks("blank.png").reach, 0);
     // A themed icon's layer and a notification's small icon are one colour on nothing, which the system tints.
-    for (const name of ["android-monochrome.png", "notification.png", "dark.png", "tinted.png"]) {
+    for (const name of ["android-monochrome.png", "notification.png", "tinted.png"]) {
       const { px } = open(name);
       const other = px.findIndex((v, i) => i % 4 !== 3 && px[i - (i % 4) + 3]! > 0 && v !== 255);
       NodeAssert.equal(other, -1, `${name} isn't white on nothing`);

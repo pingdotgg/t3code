@@ -793,6 +793,10 @@ NodeTest.test("the web app installs under the name it shows (fork/icons.mjs, in 
   try {
     for (const file of ["icons.mjs", "ids.ts"])
       NodeFS.cpSync(NodePath.join(fork, file), NodePath.join(copy, "fork", file));
+    // The drawing and the glass I-beam it draws from (brand.mjs).
+    NodeFS.cpSync(NodePath.join(fork, "brand"), NodePath.join(copy, "fork/brand"), {
+      recursive: true,
+    });
     NodeFS.cpSync(
       NodePath.join(fork, "mac/app-icon.icon"),
       NodePath.join(copy, "fork/mac/app-icon.icon"),

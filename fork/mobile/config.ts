@@ -89,8 +89,9 @@ export const PRIVACY_MANIFEST = {
 /** Every image the app is given is drawn by fork/mobile/icons.mjs, here (as Expo resolves it, from apps/mobile). */
 export const ICON_DIR = "../../fork/mobile/icon/";
 const icon = (name: string) => `${ICON_DIR}${name}`;
-/** The adaptive icon's ground: white, as the iPhone's light tile is. */
-const ICON_GROUND = "#FFFFFF";
+/** The adaptive icon's ground: the tile's gradient (icons.mjs), and its middle's colour where an image can't go. */
+const ICON_GROUND = "#18191C";
+const ICON_GROUND_IMAGE = icon("android-background.png");
 const ADAPTIVE_FOREGROUND = icon("android-foreground.png");
 
 const nameOf = (one: Plugin): string => String(Array.isArray(one) ? one[0] : one);
@@ -206,6 +207,7 @@ export function withFork<C extends Config>(upstream: C): C {
       icon: icon("light.png"),
       adaptiveIcon: {
         foregroundImage: ADAPTIVE_FOREGROUND,
+        backgroundImage: ICON_GROUND_IMAGE,
         monochromeImage: icon("android-monochrome.png"),
         backgroundColor: ICON_GROUND,
       },
