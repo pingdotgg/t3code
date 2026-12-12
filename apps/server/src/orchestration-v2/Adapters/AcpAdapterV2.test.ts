@@ -8415,27 +8415,36 @@ describe("AcpAdapterV2", () => {
       });
       // Without T3's MCP tools the agent makes the handoff call from a client terminal, which
       // stays live until the call returns, and reports it only as a command in that terminal.
-      const handoffTerminal = yield* startTerminal("handoff", [
-        ...idle,
-        "acp-mcp-call",
-        "t3_worktree_handoff",
-        '{"branch":"handoff-example"}',
-      ]);
-      const terminalHandoffCall = {
-        toolCallId: "call-terminal-handoff",
-        content: [{ type: "terminal" as const, terminalId: handoffTerminal.terminalId }],
+      const terminalHandoffSpellings = {
+        posix: ["acp-mcp-call", "t3_worktree_handoff", '{"branch":"handoff-example"}'],
+        // The Windows launcher adds the subcommand itself, and the JSON arrives on stdin.
+        windows: [
+          `'{"branch":"handoff-example"}'`,
+          "|",
+          "&",
+          "$env:T3_ACP_MCP_CALL",
+          "t3_worktree_handoff",
+          "-",
+        ],
       };
-      yield* toolCall({ ...terminalHandoffCall, status: "in_progress" });
-      assert.isFalse(
-        yield* blocksHandoff,
-        "the terminal making the handoff call must not block it",
-      );
-      const buildTerminal = yield* startTerminal("build", idle);
-      assert.isTrue(yield* blocksHandoff, "a handoff must not kill an unrelated client terminal");
-      yield* endTerminal("build", buildTerminal.terminalId);
-      assert.isFalse(yield* blocksHandoff, "an exited terminal no longer blocks handoff");
-      yield* endTerminal("handoff", handoffTerminal.terminalId);
-      yield* toolCall({ ...terminalHandoffCall, status: "completed" });
+      for (const [spelling, args] of Object.entries(terminalHandoffSpellings)) {
+        const handoffTerminal = yield* startTerminal(`handoff-${spelling}`, [...idle, ...args]);
+        const terminalHandoffCall = {
+          toolCallId: `call-terminal-handoff-${spelling}`,
+          content: [{ type: "terminal" as const, terminalId: handoffTerminal.terminalId }],
+        };
+        yield* toolCall({ ...terminalHandoffCall, status: "in_progress" });
+        assert.isFalse(
+          yield* blocksHandoff,
+          `the ${spelling} terminal making the handoff call must not block it`,
+        );
+        const buildTerminal = yield* startTerminal(`build-${spelling}`, idle);
+        assert.isTrue(yield* blocksHandoff, "a handoff must not kill an unrelated client terminal");
+        yield* endTerminal(`build-${spelling}`, buildTerminal.terminalId);
+        assert.isFalse(yield* blocksHandoff, "an exited terminal no longer blocks handoff");
+        yield* endTerminal(`handoff-${spelling}`, handoffTerminal.terminalId);
+        yield* toolCall({ ...terminalHandoffCall, status: "completed" });
+      }
 
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });

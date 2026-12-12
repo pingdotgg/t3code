@@ -1115,7 +1115,10 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/u;
+// On Windows the call goes through T3's launcher (`acp-mcp-call.cmd`, named by `T3_ACP_MCP_CALL`),
+// which adds the subcommand itself.
+const ACP_MCP_FALLBACK_CALL =
+  /(?:^|[\s"'=\\/:%])(?:acp-mcp-call(?:\.cmd)?|T3_ACP_MCP_CALL[%}]?)[\s"']+([A-Za-z0-9_.-]+)(?:\s+(.+?))?\s*$/iu;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;

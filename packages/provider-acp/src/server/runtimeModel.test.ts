@@ -6,6 +6,7 @@ import {
   decideToolCallUpdateEmission,
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
+  extractAcpMcpFallbackCallIdentity,
   extractMcpToolCallIdentity,
   mergeToolCallState,
   parsePermissionRequest,
@@ -1382,6 +1383,23 @@ describe("extractMcpToolCallIdentity", () => {
         ],
       }),
     ).toEqual({ server: "t3-code", tool: "delegate_task", input: { task: "x" } });
+  });
+
+  it.each([
+    `'{"branch":"x"}' | & $env:T3_ACP_MCP_CALL t3_worktree_handoff -`,
+    `'{"branch":"x"}' | & 'C:\\Users\\dev\\.t3\\acp\\acp-mcp-call.cmd' t3_worktree_handoff -`,
+    `echo {"branch":"x"} | "%T3_ACP_MCP_CALL%" t3_worktree_handoff -`,
+  ])("recovers T3 identity from the Windows fallback launcher: %s", (command) => {
+    expect(extractAcpMcpFallbackCallIdentity(command)).toEqual({
+      server: "t3-code",
+      tool: "t3_worktree_handoff",
+    });
+  });
+
+  it("does not read a launcher path assignment as a fallback call", () => {
+    expect(extractAcpMcpFallbackCallIdentity("set T3_ACP_MCP_CALL=C:\\tools\\run build")).toBe(
+      undefined,
+    );
   });
 
   it("recovers T3 identity from pi-acp title-only fallback execs", () => {
