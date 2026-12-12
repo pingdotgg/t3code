@@ -1559,7 +1559,7 @@ it.layer(
       yield* manager.close({ threadId: "thread-1" });
 
       const reopened = yield* manager.open(openInput());
-      expect(reopened.history).toBe("\nline3-continued\nline4");
+      expect(reopened.history).toBe("\nline3-continued\nline4\r\n");
     }),
   );
 
@@ -1583,7 +1583,7 @@ it.layer(
         writes,
       );
       const snapshot = events.filter((event) => event.type === "snapshot").at(-1)?.snapshot;
-      expect(snapshot?.history).toBe("aa😀\rEND");
+      expect(snapshot?.history).toBe("😀\rEND\r\n");
       expect(snapshot?.sequence).toBe(reopened.sequence);
     }),
   );
@@ -1644,11 +1644,11 @@ it.layer(
       process.emitData("a".repeat(maxBytes));
       let written = yield* Queue.take(writes);
       for (let index = 0; index < 16; index += 1) {
-        process.emitData("b".repeat(1024));
+        process.emitData(`${"b".repeat(1023)}\n`);
         written += yield* Queue.take(writes);
       }
       expect(written).toBeLessThan(maxBytes * 2);
-      const expected = "a".repeat(maxBytes - 16 * 1024) + "b".repeat(16 * 1024);
+      const expected = "a".repeat(maxBytes - 16 * 1024) + `${"b".repeat(1023)}\n`.repeat(16);
       const persisted = yield* fs.readFileString(yield* historyLogPath(logsDir));
       expect(Buffer.byteLength(persisted)).toBe(maxBytes + 16 * 1024);
       for (const failure of [undefined, "write", "rename"] as const) {
@@ -1837,6 +1837,28 @@ it.layer(
         .at(-1)!
         .replace(/\u001b\[[0-9;?<=>]*[ -/]*[@-~]/gu, "");
       expect(cursorLine).toBe("");
+    }),
+  );
+
+  it.effect("drops a multi-line idle prompt but keeps unfinished output on its own line", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const reopen = (data: string) =>
+        Effect.gen(function* () {
+          yield* manager.open(openInput());
+          ptyAdapter.processes.at(-1)!.emitData(data);
+          yield* manager.close({ threadId: "thread-1" });
+          const { history } = yield* manager.open(openInput());
+          yield* manager.close({ threadId: "thread-1", deleteHistory: true });
+          return history.replace(/\u001b\[[0-9;?<=>]*[ -/]*[@-~]/gu, "");
+        });
+
+      const header = "\r\n\u001b]0;MINGW64\u0007\u001b[32muser@host \u001b[33m~\u001b[0m\r\n";
+      expect(yield* reopen(`out\r\n\u001b[?2004h${header}$ `)).toBe("out\r\n");
+      expect(yield* reopen("$ printf x; sleep 9\r\n\u001b[?2004l\rjob 42 pending")).toBe(
+        "$ printf x; sleep 9\r\n\rjob 42 pending\r\n",
+      );
+      expect(yield* reopen("$ echo hi\r\nhi\r\n$ ")).toBe("$ echo hi\r\nhi\r\n$ \r\n");
     }),
   );
 
@@ -2815,13 +2837,13 @@ it.layer(
             ? Deferred.succeed(newSeen, undefined).pipe(Effect.asVoid)
             : Effect.void,
         );
-        reopenedProcess.emitData("NEW");
+        reopenedProcess.emitData("NEW\n");
         yield* Deferred.await(newSeen);
         unsubNew();
 
         yield* manager.close({ threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID });
         const reopened = yield* manager.open(openInput());
-        expect(reopened.history).toBe("NEW");
+        expect(reopened.history).toBe("NEW\n");
       }),
   );
 
