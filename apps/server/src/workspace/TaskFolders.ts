@@ -16,6 +16,7 @@ import {
   type ThreadId,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type VcsRemoveWorktreeInput,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
@@ -230,12 +231,9 @@ export class TaskFolders extends Context.Service<
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
      * or project folder. Refuses while a registered project's folder lies inside what would go.
      */
-    readonly removeWorktree: (input: {
-      readonly cwd: string;
-      readonly path: string;
-      readonly force: boolean;
-      readonly projectCommands: ProjectCommandsNow;
-    }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
+    readonly removeWorktree: (
+      input: VcsRemoveWorktreeInput & { readonly projectCommands: ProjectCommandsNow },
+    ) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /**
      * Threads using the worktree at `worktreePath`, archived ones included: at it or in a folder
      * inside it, as written or once symbolic links are resolved.
@@ -1801,12 +1799,43 @@ const make = Effect.gen(function* () {
       }
     }
     if (taskFolder === null) {
-      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+      return yield* git.removeWorktree({
+        cwd: input.cwd,
+        path: input.path,
+        discardChanges: input.discardChanges,
+      });
     }
+    // One confirmation cannot cover other repositories or files beside their checkouts.
     const { kept } = yield* removeLocked(taskFolder, {
-      force: input.force,
+      force: false,
       forget: true,
       projectCommands: input.projectCommands,
+      inspect: (checkout, phase) => {
+        // The approved teardown runs before Git's own check. Skip it if it could erase work.
+        if (phase !== "teardown") return Effect.succeed({ keep: null, force: false });
+        return gitDriver
+          .execute({
+            operation: "TaskFolders.checkTeardown",
+            cwd: checkout.worktreePath,
+            args: [
+              "status",
+              "--porcelain",
+              "-z",
+              "--untracked-files=all",
+              "--ignored",
+              "--ignore-submodules=none",
+            ],
+          })
+          .pipe(
+            Effect.map(({ stdout, stderr }) => {
+              const dirty = stdout
+                .split("\0")
+                .some((entry) => entry !== "" && (!entry.startsWith("!! ") || entry.endsWith("/")));
+              return { keep: dirty || stderr !== "" ? "has local changes" : null, force: false };
+            }),
+            Effect.orElseSucceed(() => ({ keep: "could not inspect worktree", force: false })),
+          );
+      },
     });
     if (kept.length > 0) {
       return yield* new TaskFolderError({

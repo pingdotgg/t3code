@@ -531,7 +531,6 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
         taskFolders.removeWorktree({
           cwd: api,
           path: target,
-          force: true,
           projectCommands: "permitted",
         });
 
@@ -610,7 +609,6 @@ it.live("leaves a project's layout commands out for a request that may not run t
       yield* taskFolders.removeWorktree({
         cwd: api,
         path: taskFolder.root,
-        force: true,
         projectCommands: "request-not-permitted",
       });
       assert.equal(yield* fileSystem.readFileString(ran), "create\n");
@@ -1234,7 +1232,6 @@ it.live("removes and restores a thread folder without layout commands nobody app
       yield* taskFolders.removeWorktree({
         cwd: project,
         path: gone!.worktree.path,
-        force: true,
         projectCommands: "permitted",
       });
       assert.isFalse(yield* ran("remove-1"));

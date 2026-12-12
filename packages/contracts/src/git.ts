@@ -187,7 +187,8 @@ export type GitPreparePullRequestThreadInput = typeof GitPreparePullRequestThrea
 export const VcsRemoveWorktreeInput = Schema.Struct({
   cwd: NonBlankString,
   path: NonBlankString,
-  force: Schema.optional(Schema.Boolean),
+  // Older clients sent force on the first request. Only a confirmed status may discard edits.
+  discardChanges: Schema.optional(NonBlankString),
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
@@ -413,6 +414,13 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
   stderrLength: Schema.optional(Schema.Number),
   outputLength: Schema.optional(Schema.Number),
   reason: ForwardCompatibleOptional(GitCommandFailureReason),
+  worktreeChanges: Schema.optional(
+    Schema.Struct({
+      paths: Schema.Array(GitFilePath),
+      count: PositiveInt,
+      digest: NonBlankString,
+    }),
+  ),
   detail: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {
