@@ -240,6 +240,16 @@ export function WorkflowInbox({
   const gt = useGT();
   const wide = useMediaQuery("md");
   const live = useEnvironmentQuery(serverEnvironment.workflowsLive({ environmentId, input: {} }));
+  const runDetailQuery = (runId: string) => {
+    const parentId = live.data?.runs.find((run) => run.runId === runId)?.parentRunId;
+    const includeParent =
+      parentId === undefined ||
+      (parentId !== null && !live.data?.runs.some((run) => run.runId === parentId));
+    return serverEnvironment.workflowRun({
+      environmentId,
+      input: includeParent ? { runId, includeParent: true } : { runId },
+    });
+  };
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
   );
@@ -303,9 +313,7 @@ export function WorkflowInbox({
   const wanted = named ?? picked?.runId ?? null;
   const lookUp =
     wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
-  const unlisted = useEnvironmentQuery(
-    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
-  );
+  const unlisted = useEnvironmentQuery(lookUp ? runDetailQuery(wanted) : null);
   const snapshot =
     live.data === null ||
     (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
@@ -421,16 +429,10 @@ export function WorkflowInbox({
   const runShown = selected !== null && (ask === null || runOpen);
   const runNode = selected === null ? undefined : nodeById.get(selected.runId);
   const detailRunId = ask?.question.runId ?? selected?.runId ?? null;
-  const detail = useEnvironmentQuery(
-    detailRunId === null
-      ? null
-      : serverEnvironment.workflowRun({ environmentId, input: { runId: detailRunId } }),
-  );
+  const detail = useEnvironmentQuery(detailRunId === null ? null : runDetailQuery(detailRunId));
   // A question asked by a run the row's run invoked: the row's own run lists items too.
   const rowDetail = useEnvironmentQuery(
-    selected === null || selected.runId === detailRunId
-      ? null
-      : serverEnvironment.workflowRun({ environmentId, input: { runId: selected.runId } }),
+    selected === null || selected.runId === detailRunId ? null : runDetailQuery(selected.runId),
   );
   const links =
     selected === null
@@ -1092,6 +1094,7 @@ export function WorkflowInbox({
       key={node.run.runId}
       environmentId={environmentId}
       node={node}
+      detail={node.run.runId === detailRunId ? detail : rowDetail}
       parent={nodeById.get(node.run.parentRunId ?? "")?.run ?? null}
       shownTab={shownTab}
       embedded
