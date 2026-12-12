@@ -1428,6 +1428,8 @@ const INHERITED_INPUT_RESET =
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
 
+const OSC_133_PROMPT_START = /\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/gu;
+
 export function neutralizeInheritedHistory(
   history: string,
   maxLines: number,
@@ -1445,14 +1447,11 @@ export function neutralizeInheritedHistory(
     Math.max(0, maxBytes - resetBytes),
   ).value();
   if (!history.includes("\u001b")) return history;
-  // Shell integration identifies an idle prompt without guessing prompt text.
-  // Strip the prompt block introduced by OSC 133;A after the last completed command.
-  const idlePrompt = history.matchAll(/\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/gu);
-  const idlePromptStarts = Array.from(idlePrompt, (match) => match.index ?? 0);
-  if (idlePromptStarts.length > 0) {
-    const promptStart = idlePromptStarts.at(-1)!;
-    const commandEnd = history.lastIndexOf("\u001b]133;C", promptStart);
-    if (commandEnd >= 0) history = history.slice(0, promptStart);
+  // A trailing OSC 133 prompt that never reached command start (133;C) is idle;
+  // the new shell draws its own, so replaying it would duplicate the prompt.
+  const promptStart = Array.from(history.matchAll(OSC_133_PROMPT_START)).at(-1)?.index;
+  if (promptStart !== undefined && !history.includes("\u001b]133;C", promptStart)) {
+    history = history.slice(0, promptStart);
   }
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.

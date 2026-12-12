@@ -438,12 +438,14 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
-it("neutralizes an inherited idle prompt without guessing bash prompt text", () => {
+it("drops an inherited idle OSC 133 prompt but keeps a command that was still running", () => {
+  const neutralize = (history: string) =>
+    TerminalManager.neutralizeInheritedHistory(history, 5_000, 8 * 1024 * 1024);
   const prompt = "\u001b]133;A\u0007user@host:~$ ";
-  const history = `before\n\u001b]133;C\u0007echo HELLO_REPRO\r\nHELLO_REPRO\r\n${prompt}`;
-  const neutralized = TerminalManager.neutralizeInheritedHistory(history, 5_000, 8 * 1024 * 1024);
-  expect(neutralized).not.toContain(prompt);
-  expect(neutralized).toContain("HELLO_REPRO\r\n");
+  const ran = `${prompt}echo HELLO\r\n\u001b]133;C\u0007HELLO\r\n`;
+  expect(neutralize(`${ran}${prompt}`).startsWith(`${ran}\u001b[?1049h`)).toBe(true);
+  const running = `${ran}${prompt}sleep 99\r\n\u001b]133;C\u0007still going`;
+  expect(neutralize(running)).toContain(`${prompt}sleep 99\r\n\u001b]133;C\u0007still going`);
 });
 
 it("resends a stripped query without the controls history already ran", () => {
