@@ -11,7 +11,7 @@ import type { ComposerFileAttachment, ComposerImageAttachment } from "../../comp
 import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { getOrCreateComposerDraftPayloads } from "./composerDraftHistory";
+import { getOrCreateComposerDraftPayloads, markComposerDraftMounted } from "./composerDraftHistory";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 
 interface RetainedPreviewAnnotation {
@@ -63,6 +63,11 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
       clearRetainedContextPayloads(ephemeralPayloads);
     },
     [ephemeralPayloads],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pins the shown draft in the shared payload cache, which other windows also fill
+  useEffect(
+    () => (draftTargetKey.length > 0 ? markComposerDraftMounted(draftTargetKey) : undefined),
+    [draftTargetKey],
   );
   if (draftTargetKey.length === 0) {
     return ephemeralPayloads;

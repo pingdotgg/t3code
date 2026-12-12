@@ -9,8 +9,6 @@ export type ComposerEditorMode = "rich" | "plain" | "literal";
 
 const MAX_CACHED_COMPOSER_DRAFTS = 20;
 
-const QUESTION_ANSWER_SUFFIX = "\u0000answer";
-
 interface CachedDraftPayloads {
   readonly value: unknown;
   readonly clear: () => void;
@@ -34,11 +32,22 @@ function touchEntry(key: string, entry: CachedComposerDraftEntry): void {
   draftHistoryByKey.set(key, entry);
 }
 
+const mountedDraftCounts = new Map<string, number>();
+
+/** Keeps a shown draft's chip payloads out of eviction, since its live undo can still need them. */
+export function markComposerDraftMounted(draftKey: string): () => void {
+  mountedDraftCounts.set(draftKey, (mountedDraftCounts.get(draftKey) ?? 0) + 1);
+  return () => {
+    const count = (mountedDraftCounts.get(draftKey) ?? 1) - 1;
+    if (count > 0) mountedDraftCounts.set(draftKey, count);
+    else mountedDraftCounts.delete(draftKey);
+  };
+}
+
 function evictOverflowEntries(): void {
-  while (draftHistoryByKey.size > MAX_CACHED_COMPOSER_DRAFTS) {
-    const oldest = draftHistoryByKey.entries().next();
-    if (oldest.done) break;
-    const [key, entry] = oldest.value;
+  for (const [key, entry] of draftHistoryByKey) {
+    if (draftHistoryByKey.size <= MAX_CACHED_COMPOSER_DRAFTS) return;
+    if (mountedDraftCounts.has(key)) continue;
     entry.retained?.clear();
     draftHistoryByKey.delete(key);
   }
@@ -237,15 +246,8 @@ export function restoreComposerDraftEditorState(input: {
   return rehydrated;
 }
 
-function draftKeyWithAnswer(draftKey: string): string[] {
-  return draftKey.endsWith(QUESTION_ANSWER_SUFFIX)
-    ? [draftKey]
-    : [draftKey, `${draftKey}${QUESTION_ANSWER_SUFFIX}`];
-}
-
 export function clearComposerDraftHistory(draftKey: string): void {
-  if (draftKey.length === 0) return;
-  for (const key of draftKeyWithAnswer(draftKey)) deleteEntry(key);
+  deleteEntry(draftKey);
 }
 
 /**
@@ -253,22 +255,15 @@ export function clearComposerDraftHistory(draftKey: string): void {
  * mounted editor keeps its live history and can still undo the clear.
  */
 export function forgetComposerDraftEditorState(draftKey: string): void {
-  if (draftKey.length === 0) return;
-  for (const key of draftKeyWithAnswer(draftKey)) {
-    const entry = draftHistoryByKey.get(key);
-    if (!entry) continue;
-    entry.editorState = null;
-    entry.mode = null;
-  }
+  const entry = draftHistoryByKey.get(draftKey);
+  if (!entry) return;
+  entry.editorState = null;
+  entry.mode = null;
 }
 
-/** `draftKey` is the base key: a question answer's key is passed without its suffix. */
 export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {
   for (const key of draftHistoryByKey.keys()) {
-    const baseKey = key.endsWith(QUESTION_ANSWER_SUFFIX)
-      ? key.slice(0, -QUESTION_ANSWER_SUFFIX.length)
-      : key;
-    if (matches(baseKey)) deleteEntry(key);
+    if (matches(key)) deleteEntry(key);
   }
 }
 

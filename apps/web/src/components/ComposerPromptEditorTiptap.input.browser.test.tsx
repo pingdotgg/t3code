@@ -9,6 +9,7 @@ import {
 import {
   clearAllComposerDraftHistory,
   forgetComposerDraftEditorState,
+  getOrCreateComposerDraftPayloads,
 } from "./chat/composerDraftHistory";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
@@ -710,7 +711,7 @@ describe("composer context undo lifetime", () => {
     });
   }
 
-  it("restores a deleted chip and its file bytes on same-draft undo, including after the store clears the draft", async () => {
+  it("restores a deleted chip and its file bytes on same-draft undo, including after the store clears the draft and other drafts fill the cache", async () => {
     await using composer = await mountComposer();
     await composer.deleteDraft();
     expect(composer.draft()).toEqual({ value: "", files: [] });
@@ -726,6 +727,14 @@ describe("composer context undo lifetime", () => {
     // Sending clears the draft in the store while this editor keeps its undo history.
     await composer.deleteDraft();
     forgetComposerDraftEditorState("a");
+    // Drafts edited in other windows fill the shared cache past its limit meanwhile.
+    for (let index = 0; index < 21; index += 1) {
+      getOrCreateComposerDraftPayloads(
+        `other-${index}`,
+        () => new Set(),
+        () => {},
+      );
+    }
     await composer.undo();
     expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
     expect(composer.draft().files[0]?.file).toBe(file.file);

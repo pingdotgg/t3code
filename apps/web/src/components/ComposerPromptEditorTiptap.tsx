@@ -1044,8 +1044,9 @@ function installSteadyIdleCaret(editor: TiptapEditor) {
 const SILENT_SELECTION_META = "composerSilentSelection";
 
 const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
+// A question answer is temporary, and each request starts a fresh one.
 const isPersistentDraftKey = (draftKey: string) =>
-  draftKey.length > 0 && !draftKey.startsWith("\u0000");
+  draftKey.length > 0 && !draftKey.endsWith("\u0000answer");
 
 function replaceSkillChips(
   editor: TiptapEditor,
