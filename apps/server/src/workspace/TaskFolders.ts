@@ -804,6 +804,9 @@ const make = Effect.gen(function* () {
     existing.startsWith(`${candidate}/`) ||
     candidate.startsWith(`${existing}/`);
 
+  const blockedByParent = (branch: string, names: ReadonlyArray<ReadonlyArray<string>>) =>
+    names.some((list) => list.some((existing) => branch.startsWith(`${existing}/`)));
+
   const freeBranchName = (
     operation: TaskFolderError["operation"],
     branch: string,
@@ -1259,9 +1262,7 @@ const make = Effect.gen(function* () {
       // A temporary name nests under its prefix, which a repository may hold as a branch.
       const requested =
         isTemporaryWorktreeBranch(input.branch) &&
-        [...names, projectNames].some((list) =>
-          list.some((existing) => input.branch.startsWith(`${existing}/`)),
-        )
+        blockedByParent(input.branch, [...names, projectNames])
           ? flattenTemporaryWorktreeBranchName(input.branch)
           : input.branch;
       // A name the project folder already has is Git's to refuse, as for a single worktree.
@@ -1833,16 +1834,15 @@ const make = Effect.gen(function* () {
     if (cwds.length === 0 || input.oldBranch === input.newBranch)
       return { branch: input.oldBranch };
     const renameFailed = fail("create", "Could not rename the branch");
-    const branch =
-      input.exactName === true
-        ? input.newBranch
-        : yield* freeBranchName(
-            "create",
-            input.newBranch,
-            (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
-              list.filter((existing) => existing !== input.oldBranch),
-            ),
-          );
+    let branch = input.newBranch;
+    if (input.exactName !== true) {
+      const names = (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
+        list.filter((existing) => existing !== input.oldBranch),
+      );
+      // A suffix cannot make team/task-123 available when a repository has a branch named team.
+      const requested = blockedByParent(branch, names) ? branch.replaceAll("/", "-") : branch;
+      branch = yield* freeBranchName("create", requested, names);
+    }
     const renamed: string[] = [];
     yield* Effect.forEach(
       cwds,
