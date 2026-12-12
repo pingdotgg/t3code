@@ -671,6 +671,7 @@ function makeCodexReplayTurn(input: {
 }
 
 function codexReplayPreamble(input: {
+  readonly backgroundCompaction?: boolean;
   readonly nativeThreadId: string;
   readonly nativeTurnId: string;
   readonly prompt: string;
@@ -721,7 +722,15 @@ function codexReplayPreamble(input: {
       frame: {
         id: 2,
         method: "thread/start",
-        params: { config: CodexAdapterV2.CODEX_THREAD_CONFIG },
+        params: {
+          config: input.backgroundCompaction
+            ? {
+                ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                "features.async_compaction": true,
+                suppress_unstable_features_warning: true,
+              }
+            : CodexAdapterV2.CODEX_THREAD_CONFIG,
+        },
       },
     },
     {
@@ -1454,6 +1463,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1540,6 +1550,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         promptSuggestions,
+        backgroundCompaction,
       });
       const providerThread = yield* runtime.ensureThread({
         threadId,
@@ -1600,6 +1611,115 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
     });
+
+  // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
+  it.effect("records the model Codex resumed the thread on over an older settings update", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "model-switch-thread";
+      const nativeTurnId = "model-switch-turn";
+      const prompt = "Say hi.";
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+      const turnStart = preamble.findIndex(
+        (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+      );
+      const threadStarted = preamble[turnStart - 1];
+      const turnEntries = preamble
+        .slice(turnStart)
+        .map((entry) =>
+          entry.type !== "runtime_exit" && Predicate.isObject(entry.frame) && entry.frame.id === 3
+            ? { ...entry, frame: { ...entry.frame, id: 4 } }
+            : entry,
+        );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "model-switch-label",
+          entries: [
+            ...preamble.slice(0, turnStart),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "thread/settings/updated",
+                params: {
+                  threadId: nativeThreadId,
+                  threadSettings: {
+                    model: "gpt-6-luna",
+                    effort: "medium",
+                    serviceTier: null,
+                    modelProvider: "openai",
+                    cwd: "/workspace",
+                    approvalPolicy: "never",
+                    approvalsReviewer: "user",
+                    collaborationMode: { mode: "default", settings: { model: "gpt-6-luna" } },
+                    sandboxPolicy: { type: "dangerFullAccess" },
+                  },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              label: "thread/resume",
+              frame: {
+                id: 3,
+                method: "thread/resume",
+                params: {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  cwd: "/workspace",
+                  model: "gpt-5.4",
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "thread/resume",
+              frame: {
+                id: 3,
+                result:
+                  threadStarted?.type === "emit_inbound" && Predicate.isObject(threadStarted.frame)
+                    ? threadStarted.frame.result
+                    : undefined,
+              },
+            },
+            ...turnEntries,
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("model-switch-attempt"),
+          text: prompt,
+        }),
+      );
+      yield* harness.firstTerminal;
+      const completed = harness.events.findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      assert.equal(
+        completed?.type === "provider_turn.updated" ? completed.providerTurn.model : null,
+        CODEX_TEST_MODEL_SELECTION.model,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },
@@ -4481,6 +4601,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           readonly config?: Record<string, unknown>;
         };
         assert.equal(threadStart.config?.["model_reasoning_effort"], "medium");
+        assert.notProperty(threadStart.config, "features.async_compaction");
+        assert.notProperty(threadStart.config, "suppress_unstable_features_warning");
         yield* harness.runtime
           .startTurn(
             makeCodexTestTurnInput({
@@ -4500,6 +4622,34 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         };
         assert.equal(turnStart.effort, "medium");
         assert.equal(turnStart.collaborationMode?.settings?.reasoning_effort, "medium");
+
+        const compactingScenario = `${scenario}-background-compaction`;
+        const compactingRequests = new Map<string, unknown>();
+        yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: compactingScenario,
+            entries: codexReplayPreamble({
+              nativeThreadId: `native-${compactingScenario}`,
+              nativeTurnId: `turn-${compactingScenario}`,
+              prompt: "work",
+              backgroundCompaction: true,
+            }),
+          }),
+          undefined,
+          (method, params) => Effect.sync(() => compactingRequests.set(method, params)),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          Effect.succeed(true),
+        );
+        const compactingThreadStart = compactingRequests.get("thread/start") as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(compactingThreadStart.config?.["features.async_compaction"], true);
+        assert.equal(compactingThreadStart.config?.["suppress_unstable_features_warning"], true);
       }).pipe(Effect.provide(layerAdapterTest)),
     ),
   );
@@ -4910,6 +5060,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     "recover",
+    "late-interrupt",
+    "stalled-interrupt",
+    "repeated-interrupt",
     "completion-only",
     "exhaust",
     "stop",
@@ -4921,17 +5074,54 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "steer",
     "start-fails",
     "keep-changed-tier",
-  ] as const)("handles terminal Codex capacity failures when retries %s", (outcome) =>
+  ] as const)("handles terminal Codex failures when retries %s", (outcome) =>
     Effect.gen(function* () {
       const scenario = `capacity-${outcome}`;
       const nativeThreadId = `native-${scenario}`;
       const nativeTurnId = (attempt: number) => `${nativeThreadId}-${attempt}`;
       const prompt = "Continue the task.";
-      const capacityError = {
-        message: "Selected model is at capacity. Please try a different model.",
-        codexErrorInfo: "serverOverloaded",
-      };
+      // Interleave capacity failures so each kind must keep its own count.
+      const isInterrupt = (attempt: number) =>
+        outcome === "late-interrupt" ||
+        outcome === "stalled-interrupt" ||
+        (outcome === "repeated-interrupt" && (attempt === 1 || attempt === 3));
+      const turnError = (attempt: number) =>
+        isInterrupt(attempt)
+          ? {
+              message:
+                '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
+              codexErrorInfo: "other",
+            }
+          : {
+              message: "Selected model is at capacity. Please try a different model.",
+              codexErrorInfo: "serverOverloaded",
+            };
       const failureEntries = (attempt: number): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        ...(isInterrupt(attempt)
+          ? [
+              {
+                type: "emit_inbound" as const,
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId(attempt),
+                    item: {
+                      type: "userMessage",
+                      id: nativeTurnId(attempt),
+                      content: [
+                        {
+                          type: "text",
+                          text: attempt === 0 ? prompt : "Change of plan.",
+                          text_elements: [],
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ]
+          : []),
         {
           type: "emit_inbound",
           frame: {
@@ -4940,7 +5130,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               threadId: nativeThreadId,
               turnId: nativeTurnId(attempt),
               willRetry: false,
-              error: capacityError,
+              error: turnError(attempt),
             },
           },
         },
@@ -4952,7 +5142,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               threadId: nativeThreadId,
               turn: {
                 ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "failed" }),
-                error: capacityError,
+                error: turnError(attempt),
               },
             },
           },
@@ -4998,7 +5188,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           { type: "emit_inbound", frame: { id: 4, result: {} } },
         );
       }
-      const retries = outcome === "exhaust" ? 5 : outcome === "stop" ? 0 : 1;
+      const retries =
+        outcome === "exhaust"
+          ? 5
+          : outcome === "repeated-interrupt"
+            ? 3
+            : outcome === "stop"
+              ? 0
+              : 1;
       const steeredText = "Use the smaller change.";
       for (let attempt = 1; attempt <= retries; attempt++) {
         const startId = 3 + attempt + (renamedBeforeRetry || changedTier !== undefined ? 1 : 0);
@@ -5007,6 +5204,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           nativeTurnId: nativeTurnId(attempt),
           prompt,
         }).slice(-3);
+        if (outcome === "stalled-interrupt") {
+          start[1] = {
+            type: "emit_inbound",
+            label: "turn/start",
+            frame: {
+              id: 3,
+              result: {
+                turn: {
+                  ...makeCodexReplayTurn({ id: nativeTurnId(attempt), status: "inProgress" }),
+                  startedAt: null,
+                },
+              },
+            },
+          };
+          const started = start[2];
+          if (started?.type === "emit_inbound") start[2] = { ...started, afterMs: 10 * 60_000 };
+        }
         if (
           outcome === "started-first" ||
           outcome === "stop-starting" ||
@@ -5092,9 +5306,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             }
           }
         }
-        if (outcome === "exhaust") entries.push(...failureEntries(attempt));
+        if (outcome === "exhaust" || outcome === "repeated-interrupt")
+          entries.push(...failureEntries(attempt));
         if (
           outcome === "recover" ||
+          outcome === "late-interrupt" ||
           outcome === "keep-changed-tier" ||
           outcome === "completion-only" ||
           outcome === "started-first" ||
@@ -5114,7 +5330,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           });
         }
-        if (outcome === "stop-continued" || outcome === "steer") {
+        if (
+          outcome === "stop-continued" ||
+          outcome === "stalled-interrupt" ||
+          outcome === "steer"
+        ) {
           const steering = outcome === "steer";
           entries.push(
             {
@@ -5155,6 +5375,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const milestones = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
       const starts: Array<unknown> = [];
       const retryStarted = yield* Deferred.make<void>();
+      const interrupts: Array<unknown> = [];
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({ scenario, entries }),
         (event) =>
@@ -5166,6 +5387,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : Effect.void,
         (method, params) =>
           Effect.gen(function* () {
+            if (method === "turn/interrupt") interrupts.push(params);
             if (method === "turn/start") {
               starts.push(params);
               if (starts.length === 2) yield* Deferred.succeed(retryStarted, undefined);
@@ -5205,10 +5427,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const providerTurnId = milestone.turnItem.providerTurnId;
         assert.isNotNull(providerTurnId);
         if (providerTurnId === null) return;
+        const retryAttempt =
+          outcome === "repeated-interrupt" && attempt > 1 ? attempt - 1 : attempt;
+        const retryDelayMs = Math.min(2_000 * 2 ** (retryAttempt - 1), 30_000);
         assert.deepEqual(milestone.turnItem.retry, {
-          attempt,
-          maxAttempts: 5,
-          retryDelayMs: Math.min(2_000 * 2 ** (attempt - 1), 30_000),
+          attempt: retryAttempt,
+          maxAttempts: isInterrupt(attempt - 1) ? 1 : 5,
+          retryDelayMs,
         });
         assert.isEmpty(harness.terminalEvents());
         if (outcome === "stop") {
@@ -5233,7 +5458,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             title: "Renamed",
           });
         }
-        yield* TestClock.adjust(Math.min(2_000 * 2 ** (attempt - 1), 30_000));
+        yield* TestClock.adjust(retryDelayMs);
         if (outcome === "stop-starting") {
           yield* Deferred.await(retryStarted);
           const stopping = yield* harness.runtime
@@ -5243,7 +5468,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* Fiber.join(stopping);
         }
         if (steering !== undefined) yield* Fiber.join(steering);
-        if (outcome === "stop-continued") {
+        if (outcome === "stop-continued" || outcome === "stalled-interrupt") {
           yield* harness.until(() =>
             harness.events.some(
               (event) =>
@@ -5251,10 +5476,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId(1),
             ),
           );
-          yield* harness.runtime.interruptTurn({
-            providerThread: harness.providerThread,
-            providerTurnId,
-          });
+          if (outcome === "stalled-interrupt") {
+            yield* TestClock.adjust(10 * 60_000 - retryDelayMs - 1);
+            assert.isEmpty(harness.terminalEvents());
+            yield* TestClock.adjust(1);
+            assert.equal(harness.terminalEvents()[0]?.status, "failed");
+            assert.isEmpty(interrupts);
+            yield* TestClock.adjust(retryDelayMs);
+            assert.deepEqual(interrupts, [{ threadId: nativeThreadId, turnId: nativeTurnId(1) }]);
+          } else {
+            yield* harness.runtime.interruptTurn({
+              providerThread: harness.providerThread,
+              providerTurnId,
+            });
+          }
         }
       }
       yield* harness.awaitTerminal(1);
@@ -5275,6 +5510,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.equal(
         terminal?.status,
         outcome === "recover" ||
+          outcome === "late-interrupt" ||
           outcome === "keep-changed-tier" ||
           outcome === "completion-only" ||
           outcome === "steer" ||
@@ -5304,7 +5540,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       );
       assert.lengthOf(new Set(retryItems.map((item) => item.id)), 1);
 
-      if (outcome === "recover") {
+      if (outcome === "recover" || outcome === "late-interrupt") {
         const fs = yield* FileSystem.FileSystem;
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-capacity-retry-" });
         const localTranscript = yield* decodeReplayTranscriptJson(
@@ -5372,6 +5608,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* Fiber.join(completed);
           yield* worker.drain();
           const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(projection.runs, 1);
           assert.equal(projection.runs.at(-1)?.status, "completed");
           assert.deepEqual(
             projection.providerTurns.map((turn) => turn.status),

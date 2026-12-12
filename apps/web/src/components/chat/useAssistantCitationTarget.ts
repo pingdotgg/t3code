@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import type { AssistantCitationRequest, AssistantCitationTarget } from "./AssistantCitationSource";
 import type { CitationPhase } from "./citationProcedure";
@@ -20,8 +21,8 @@ interface CitationNavigation {
   readonly activate: () => void;
   /** Stops this activation for good once another one (or none) replaces it. */
   readonly retire: () => void;
-  /** Listens for user navigation that stops this activation's pending scroll. */
-  readonly attachDismissal: (viewport: HTMLElement | null) => () => void;
+  /** Listens in `doc`, the chat's own window, for navigation that stops the pending scroll. */
+  readonly attachDismissal: (viewport: HTMLElement | null, doc: Document) => () => void;
 }
 
 interface CitationSettlement {
@@ -42,6 +43,7 @@ export function useAssistantCitationTarget({
   viewport: HTMLElement | null;
   onManualNavigation: () => void;
 }) {
+  const view = useOwnerWindow();
   const [settlement, setSettlement] = useState<CitationSettlement | null>(null);
   const [listLoaded, setListLoaded] = useState(false);
   const onListLoad = () => setListLoaded(true);
@@ -78,7 +80,7 @@ export function useAssistantCitationTarget({
       activationRef.current.dismissed = true;
       activationRef.current.cancelScroll?.();
     };
-    const attachDismissal = (citationViewport: HTMLElement | null) => {
+    const attachDismissal = (citationViewport: HTMLElement | null, doc: Document) => {
       // User navigation stops a pending citation scroll; Escape dismisses it outright.
       const dismiss = (onlyPending: boolean) => {
         const activation = activationRef.current;
@@ -95,7 +97,7 @@ export function useAssistantCitationTarget({
           // Find in Thread closes on window bubble after this document listener.
           if (!event.defaultPrevented) {
             const inSideChat = isInSideChatPane(event.target);
-            const findBars = document.querySelectorAll("[data-thread-find-bar]");
+            const findBars = doc.querySelectorAll("[data-thread-find-bar]");
             if (Array.from(findBars).some((bar) => isInSideChatPane(bar) === inSideChat)) return;
           }
           dismiss(false);
@@ -111,13 +113,13 @@ export function useAssistantCitationTarget({
         if (event.deltaY !== 0) dismiss(true);
       };
       const onNavigation = () => dismiss(true);
-      document.addEventListener("keydown", onKeyDown);
-      document.addEventListener("pointerdown", onNavigation, true);
+      doc.addEventListener("keydown", onKeyDown);
+      doc.addEventListener("pointerdown", onNavigation, true);
       citationViewport?.addEventListener("wheel", onWheel, { passive: true });
       citationViewport?.addEventListener("touchmove", onNavigation, { passive: true });
       return () => {
-        document.removeEventListener("keydown", onKeyDown);
-        document.removeEventListener("pointerdown", onNavigation, true);
+        doc.removeEventListener("keydown", onKeyDown);
+        doc.removeEventListener("pointerdown", onNavigation, true);
         citationViewport?.removeEventListener("wheel", onWheel);
         citationViewport?.removeEventListener("touchmove", onNavigation);
       };
@@ -139,7 +141,7 @@ export function useAssistantCitationTarget({
   // Escape and pointerdown dismiss before the viewport mounts; the viewport
   // listeners join once it exists.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document and viewport listeners that dismiss the pending citation scroll
-  useEffect(() => current?.attachDismissal(viewport), [current, viewport]);
+  useEffect(() => current?.attachDismissal(viewport, view.document), [current, viewport, view]);
 
   const settled = current !== null && settlement?.target === current.target ? settlement : null;
   const target =

@@ -54,6 +54,11 @@
     ["organization"],
     " erlaubt keine Worktree-Layout-Befehle von Projekten."
   ],
+  "7f077a6f7a5a8548": [
+    "Kontext vorbereiten, während der Agent mit ",
+    ["providers"],
+    " arbeitet. In Codex-Tests sanken Pausen von 7–8 Sekunden auf etwa 20 ms. Codex benötigt Remote-Kompaktierung v2 und übernimmt Änderungen im nächsten Zug."
+  ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",
@@ -4047,6 +4052,7 @@
   "66b784f787acf8c1": "Es läuft bereits eine andere Sprachaufnahme.",
   "8863b8ff85b21afd": "Die Sprachtranskription ist nicht verfügbar.",
   "2f7255bb3a8f19cc": "Für die Spracheingabe ist Mikrofonzugriff erforderlich.",
+  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden.",
   "9f7fb2408b2b8d4c": "Die Sprachaufnahme konnte nicht gestartet werden.",
   "1772cf06f647b1bf": "Die Sprachaufnahme wurde unterbrochen.",
   "5b8c82da953a2290": "Die Spracheingabe wurde beendet, als die App in den Hintergrund wechselte.",
@@ -12833,7 +12839,6 @@
   "efcff280a5c896b4": "Alle Bedingungen löschen",
   "f9acaf4dcbd2ad74": "Bedingung entfernen",
   "5e4f65d543e41b85": "Gruppe und ihre Bedingungen entfernen",
-  "a5f87c8cf33a6fcb": "Kein Mikrofon gefunden.",
   "44e71e90eca5da2f": "Auf das Mikrofon konnte nicht zugegriffen werden.",
   "6cb2ba29a0e46a59": "Mikrofontest ist in diesem Browser nicht verfügbar. Verwende HTTPS oder die Desktop-App.",
   "e1acd960a4559a88": "Es wurde kein Ton aufgenommen. Versuch es erneut.",

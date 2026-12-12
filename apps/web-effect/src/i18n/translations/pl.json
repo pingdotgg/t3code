@@ -54,6 +54,11 @@
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
   ],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
+  ],
   "5d32a2f2dc3fa825": "Użyj domyślnej",
   "9166fb07e13f1ba7": "Gdy wrócisz",
   "6df173423afc9e8e": "Zanim wygaśnie pamięć podręczna (beta)",
@@ -4675,6 +4680,7 @@
   "66b784f787acf8c1": "Inne nagranie głosowe jest już aktywne.",
   "8863b8ff85b21afd": "Transkrypcja głosowa jest niedostępna.",
   "2f7255bb3a8f19cc": "Dostęp do mikrofonu jest wymagany do wprowadzania głosowego.",
+  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "9f7fb2408b2b8d4c": "Nie udało się rozpocząć nagrywania głosowego.",
   "1772cf06f647b1bf": "Nagrywanie głosowe zostało przerwane.",
   "5b8c82da953a2290": "Wprowadzanie głosowe zatrzymało się, gdy aplikacja przeszła w tło.",
@@ -13855,7 +13861,6 @@
   "efcff280a5c896b4": "Wyczyść wszystkie warunki",
   "f9acaf4dcbd2ad74": "Usuń warunek",
   "5e4f65d543e41b85": "Usuń grupę i jej warunki",
-  "a5f87c8cf33a6fcb": "Nie znaleziono mikrofonu.",
   "44e71e90eca5da2f": "Nie udało się uzyskać dostępu do mikrofonu.",
   "6cb2ba29a0e46a59": "Test mikrofonu nie jest dostępny w tej przeglądarce. Użyj HTTPS lub aplikacji pulpitowej.",
   "e1acd960a4559a88": "Nie nagrano żadnego dźwięku. Spróbuj ponownie.",

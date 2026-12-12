@@ -51,6 +51,11 @@
     ["organization"],
     " no permite comandos de diseño de worktrees de proyectos."
   ],
+  "7f077a6f7a5a8548": [
+    "Prepara el contexto mientras el agente trabaja con ",
+    ["providers"],
+    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+  ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
   "6df173423afc9e8e": "Antes de que caduque la caché (beta)",
@@ -4010,6 +4015,7 @@
   "66b784f787acf8c1": "Ya hay otra grabación de voz activa.",
   "8863b8ff85b21afd": "La transcripción de voz no está disponible.",
   "2f7255bb3a8f19cc": "La entrada de voz necesita acceso al micrófono.",
+  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "9f7fb2408b2b8d4c": "No se pudo iniciar la grabación de voz.",
   "1772cf06f647b1bf": "Se interrumpió la grabación de voz.",
   "5b8c82da953a2290": "La entrada de voz se detuvo al pasar la app a segundo plano.",
@@ -12790,7 +12796,6 @@
   "efcff280a5c896b4": "Borrar todas las condiciones",
   "f9acaf4dcbd2ad74": "Quitar condición",
   "5e4f65d543e41b85": "Quitar grupo y sus condiciones",
-  "a5f87c8cf33a6fcb": "No se encontró ningún micrófono.",
   "44e71e90eca5da2f": "No se pudo acceder al micrófono.",
   "6cb2ba29a0e46a59": "La prueba del micrófono no está disponible en este navegador. Usa HTTPS o la app de escritorio.",
   "e1acd960a4559a88": "No se grabó audio. Inténtalo de nuevo.",

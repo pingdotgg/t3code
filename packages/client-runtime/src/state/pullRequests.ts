@@ -241,6 +241,14 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   );
 }
 
+function clearDisabledAutoMerge<
+  T extends Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
+>(value: T) {
+  if (value.autoMergeEnabled !== false) return value;
+  const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...rest } = value;
+  return rest;
+}
+
 function withEdit<T extends object>(
   value: T,
   edit: PullRequestPendingEdit,
@@ -254,8 +262,11 @@ function withEdit<T extends object>(
     changed.length === 0
       ? held
       : { ...held, ...Object.fromEntries(changed.map((field) => [field, edit[field]])) };
-  if (edit.autoMergeEnabled === false && next.autoMergeMethod !== undefined) {
-    const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = next;
+  if (
+    edit.autoMergeEnabled === false &&
+    (next.autoMergeMethod !== undefined || next.mergeQueue !== undefined)
+  ) {
+    const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...withoutAutoMerge } = next;
     next = withoutAutoMerge;
   }
   return next as T;
@@ -1321,14 +1332,14 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       patch: (_input, value, _reference, reply) =>
         isStalePullRequestReply(value, reply)
           ? value
-          : {
+          : clearDisabledAutoMerge({
               ...value,
               ...reply,
               projectId: value.projectId,
               repository: value.repository,
               number: value.number,
               ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
-            },
+            }),
       edit: (_input, value, edits) =>
         edits.reduce(
           (current, edit) =>
@@ -1522,11 +1533,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "closedAt",
               "autoMergeEnabled",
               "autoMergeMethod",
+              "mergeQueue",
             ]),
           };
-          if (reply.autoMergeEnabled !== false) return patched;
-          const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = patched;
-          return withoutAutoMerge;
+          return clearDisabledAutoMerge(patched);
         },
         edit: (_input, value, edits) =>
           edits.reduce(
