@@ -382,6 +382,11 @@ export interface SourceControlDefinition {
    */
   readonly issueScope?: (identity: IssueScopeIdentity) => string | null;
   /**
+   * For a host that serves one issue container under more than one hostname: the key every
+   * host and scope spelling of it compares equal under. Absent when a hostname names its own.
+   */
+  readonly issueScopeKey?: (binding: { readonly host: string; readonly scope: string }) => string;
+  /**
    * The key of a remote's lower case `host/path`, `.git` suffix kept, for a host that spells it
    * apart from `normalizeGitRemoteUrl`: over SSH and the web, or with `.git` as part of the name.
    * Null when the key is not this host's. Persisted keys are built with it: output must not change.
@@ -477,6 +482,16 @@ export function parseIssuePath(url: URL, route: RegExp): IssueLink | null {
   return scope && Number.isSafeInteger(number) && number > 0
     ? { host: url.hostname.toLowerCase(), scope: scope.toLowerCase(), key: String(number) }
     : null;
+}
+
+/** Whether a binding on another hostname is the container `link` names, by `issueScopeKey`. */
+export function isIssueScopeAlias(
+  definition: Pick<SourceControlDefinition, "issueScopeKey">,
+  link: { readonly host: string; readonly scope: string },
+  binding: { readonly host: string; readonly scope: string },
+): boolean {
+  const key = definition.issueScopeKey;
+  return key !== undefined && key(link) === key(binding);
 }
 
 /** Reads a repository page from `url` with `route`, whose first group is the repository path. */

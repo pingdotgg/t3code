@@ -325,6 +325,40 @@ describe("IssueService", () => {
     }),
   );
 
+  it.effect("resolves an Azure DevOps work item URL on either cloud host alias", () =>
+    Effect.gen(function* () {
+      const AZURE = IssueTrackerKind.make("azure-devops");
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "maps",
+            repository: "DefaultCollection/Pocket%20Maps/_git/route-catalog",
+            provider: "azure-devops",
+            host: "fable-labs.visualstudio.com",
+          }),
+        ],
+        trackers: [fakeTracker({ kind: AZURE })],
+      });
+      expect(
+        yield* service.resolveUrl(
+          "https://fable-labs.visualstudio.com/DefaultCollection/Pocket%20Maps/_workitems/edit/42",
+        ),
+      ).toMatchObject({ projectId: "maps", key: "42", writable: true });
+      // The same organization and project on dev.azure.com is the same work item.
+      expect(
+        yield* service.resolveUrl(
+          "https://dev.azure.com/fable-labs/Pocket%20Maps/_workitems/edit/42",
+        ),
+      ).toMatchObject({ projectId: "maps", key: "42", writable: true });
+      // Another project in the organization is still not this project's to write.
+      expect(
+        yield* service.resolveUrl(
+          "https://fable-labs.visualstudio.com/DefaultCollection/Other%20Project/_workitems/edit/42",
+        ),
+      ).toMatchObject({ projectId: "maps", writable: false });
+    }),
+  );
+
   it.effect("reads an unowned repository's issue URL through a same-host project, read-only", () =>
     Effect.gen(function* () {
       // `web` tracks acme/web; `group` is a plain folder with no repository identity of its own.

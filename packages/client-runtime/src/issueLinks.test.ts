@@ -42,6 +42,36 @@ describe("resolveIssueLinkTarget", () => {
     expect(target?.ref).toMatchObject({ tracker: "github", host: "github.com", ...expected });
   });
 
+  it("reads an Azure DevOps work item through its project on either cloud host alias", () => {
+    const legacy = {
+      id: ProjectId.make("maps"),
+      environmentId: EnvironmentId.make("env"),
+      repositoryIdentity: {
+        canonicalKey: "fable-labs.visualstudio.com/defaultcollection/pocket%20maps/_git/catalog",
+        provider: SourceControlProviderKind.make("azure-devops"),
+        displayName: "DefaultCollection/Pocket%20Maps/_git/catalog",
+        name: "catalog",
+      },
+    } as never;
+    const resolve = (url: string) => resolveIssueLinkTarget({ url, projects: [legacy] })?.ref;
+    const owned = {
+      projectId: "maps",
+      host: "fable-labs.visualstudio.com",
+      scope: "defaultcollection/pocket maps",
+      key: "42",
+    };
+    expect(
+      resolve(
+        "https://fable-labs.visualstudio.com/DefaultCollection/Pocket%20Maps/_workitems/edit/42",
+      ),
+    ).toMatchObject(owned);
+    expect(
+      resolve("https://dev.azure.com/fable-labs/Pocket%20Maps/_workitems/edit/42"),
+    ).toMatchObject(owned);
+    // Another project is not bound here, and the alias host lends to no one.
+    expect(resolve("https://dev.azure.com/fable-labs/Other/_workitems/edit/42")).toBeUndefined();
+  });
+
   it("reads a Linear link through the project bound to its team, else any bound to Linear", () => {
     const trackers = {
       trackers: [

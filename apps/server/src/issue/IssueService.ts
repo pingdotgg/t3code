@@ -53,6 +53,7 @@ import {
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { isIssueScopeAlias } from "@t3tools/source-control-core/shared/definition";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -918,8 +919,19 @@ const make = Effect.gen(function* () {
       const { tracker, link } = parsed;
       // A link names its server's port; a binding does only when its remote or web URL did.
       const authority = new URL(url).host.toLowerCase();
-      const { supported } = yield* listProjects({ host: link.host, authority });
-      const onHost = supported.filter((project) => project.tracker === tracker);
+      const { supported } = yield* listProjects({});
+      const sameTracker = supported.filter((project) => project.tracker === tracker);
+      const onHost = sameTracker.filter(
+        (project) => project.host === link.host || project.host === authority,
+      );
+      // The container under another of the host's names; it owns the link but lends to no other.
+      const aliased =
+        gitHost === null
+          ? []
+          : sameTracker.filter(
+              (project) =>
+                !onHost.includes(project) && isIssueScopeAlias(gitHost.definition, link, project),
+            );
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
@@ -932,7 +944,8 @@ const make = Effect.gen(function* () {
             candidates.filter(
               (project) => project.scope.toLowerCase() === gitHost?.link.scopeAlias,
             ),
-          );
+          ) ??
+          preferFirst(aliased);
         const lender = own ?? preferFirst(candidates);
         if (lender === undefined) return null;
         const served = {
