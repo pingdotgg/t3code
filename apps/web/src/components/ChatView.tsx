@@ -848,6 +848,18 @@ export default function ChatView(props: ChatViewProps) {
     return inserted;
   };
   const citeAssistantTextStable = useStableCallback(citeAssistantText);
+  const quoteSelectionMarkdown = (markdown: string) => {
+    const inserted = composerRef.current?.quoteSelectionMarkdown(markdown) ?? false;
+    if (!inserted) {
+      toastManager.add({
+        type: "warning",
+        title: gt`The composer is not ready`,
+        description: gt`Try quoting the selection after the connection or pending input is resolved.`,
+      });
+    }
+    return inserted;
+  };
+  const quoteSelectionMarkdownStable = useStableCallback(quoteSelectionMarkdown);
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
     if (!accepted) {
@@ -4122,6 +4134,7 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  onQuoteSelectionMarkdown={quoteSelectionMarkdownStable}
                   getShortcutContext={getShortcutContextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }

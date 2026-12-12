@@ -616,6 +616,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
       ? [gt`Rich text composer`]
       : []),
+    ...(settings.selectionQuoteStyle !== DEFAULT_UNIFIED_SETTINGS.selectionQuoteStyle
+      ? [gt`Selection quote style`]
+      : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
     ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
       ? [gt`Resize image attachments`]
@@ -757,6 +760,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
+      selectionQuoteStyle: DEFAULT_UNIFIED_SETTINGS.selectionQuoteStyle,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
@@ -1300,6 +1304,10 @@ export function ChatSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  const selectionQuoteStyleOptions = [
+    { value: "citation", label: gt`Citation` },
+    { value: "markdown", label: gt`Markdown quote` },
+  ] as const;
   const sendShortcutOptions = [
     { value: "enter", label: "Enter" },
     {
@@ -1339,6 +1347,57 @@ export function ChatSettingsPanel() {
               }
               aria-label={gt`Rich text composer`}
             />
+          }
+        />
+        <SettingsRow
+          {...setting("selection-quote-style")}
+          description={gt`Choose whether quoting selected message text inserts a citation chip or a Markdown blockquote. Hold Shift while clicking to use the other format.`}
+          resetAction={
+            settings.selectionQuoteStyle !== DEFAULT_UNIFIED_SETTINGS.selectionQuoteStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset selection quote style to default`}
+                onClick={() =>
+                  updateSettings({
+                    selectionQuoteStyle: DEFAULT_UNIFIED_SETTINGS.selectionQuoteStyle,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.selectionQuoteStyle}
+              onValueChange={(value) => {
+                const option = selectionQuoteStyleOptions.find((option) => option.value === value);
+                if (option) updateSettings({ selectionQuoteStyle: option.value });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto min-w-0 max-w-full"
+                aria-label={gt`Selection quote style`}
+              >
+                <SelectValue>
+                  {
+                    selectionQuoteStyleOptions.find(
+                      (option) => option.value === settings.selectionQuoteStyle,
+                    )?.label
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {selectionQuoteStyleOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    <span className="flex items-center justify-between gap-4">
+                      {option.label}
+                      {settings.selectionQuoteStyle === option.value && (
+                        <CheckIcon aria-hidden="true" />
+                      )}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
         />
         <SettingsRow

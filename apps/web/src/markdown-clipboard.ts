@@ -110,8 +110,10 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
     .join("");
 }
 
+let fenceCodeBlocks = false;
+
 function serializeCodeBlock(pre: Element): string {
-  if (pre.closest("[data-footnotes]")) {
+  if (fenceCodeBlocks || pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
     return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
   }
@@ -540,8 +542,15 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "CODE": {
       const content = escapeTablePipes(element.textContent ?? "", inTableCell);
       if (!content) return "";
-      const code = isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
-      return protectVerbatim(code);
+      if (isBlockCodeElement(element, content)) {
+        if (fenceCodeBlocks) {
+          const language =
+            element.closest("[data-language]")?.getAttribute("data-language") ?? null;
+          return protectVerbatim(serializeCodeBlockToMarkdown(content, language));
+        }
+        return protectVerbatim(content);
+      }
+      return protectVerbatim(wrapInlineCode(content));
     }
     case "STRONG":
     case "B":
@@ -654,10 +663,26 @@ function tidyMarkdown(markdown: string): string {
     .join("");
 }
 
-export function serializeRenderedMarkdownFragment(container: Node): string {
-  const codeBlock = soleCodeBlock(container);
-  if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
-  return tidyMarkdown(serializeChildren(container));
+export function serializeRenderedMarkdownFragment(
+  container: Node,
+  options?: { readonly fenceCodeBlocks?: boolean },
+): string {
+  const previous = fenceCodeBlocks;
+  fenceCodeBlocks = options?.fenceCodeBlocks === true;
+  try {
+    const codeBlock = soleCodeBlock(container);
+    if (codeBlock) {
+      if (fenceCodeBlocks) {
+        const language =
+          codeBlock.closest("[data-language]")?.getAttribute("data-language") ?? null;
+        return serializeCodeBlockToMarkdown(codeBlock.textContent ?? "", language).trimEnd();
+      }
+      return (codeBlock.textContent ?? "").replace(/\n$/, "");
+    }
+    return tidyMarkdown(serializeChildren(container));
+  } finally {
+    fenceCodeBlocks = previous;
+  }
 }
 
 export function serializeTableElementToMarkdown(table: Element): string {
@@ -1205,61 +1230,87 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   }
 }
 
+function serializeRangeToMarkdownPayload(
+  range: Range,
+  options?: { readonly preserveCodeFormatting?: boolean },
+): MarkdownClipboardPayload | null {
+  if (range.collapsed) return null;
+  const doc = range.startContainer.ownerDocument ?? document;
+  const container = doc.createElement("div");
+  cloneWithListMarkers(range, container);
+  // The indentation typed at a line start only shows; pasted, it would turn lines into code.
+  for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
+    indentation.remove();
+  }
+  const ancestor = range.commonAncestorContainer;
+  const ancestorElement =
+    ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+  const diagramSource = ancestorElement
+    ?.closest("[data-markdown-mermaid]")
+    ?.getAttribute("data-markdown-copy");
+  if (diagramSource != null) {
+    const text = diagramSource.trim();
+    if (!text) return null;
+    container.replaceChildren(mermaidSourceHtml(diagramSource));
+    return { text, html: sanitizedHtmlFrom(container) };
+  }
+  // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
+  const math = mathWrapperOf(ancestorElement);
+  if (math) {
+    return {
+      text: math.getAttribute("data-markdown-copy")?.trim() ?? "",
+      html: `<meta charset="utf-8">${mathSourceElement(math).outerHTML}`,
+    };
+  }
+  // A range inside one code element clones only its text, which would otherwise be escaped as prose.
+  const codeAncestor = ancestorElement?.closest("pre, code");
+  if (codeAncestor) {
+    const raw = range.toString();
+    if (!raw) return null;
+    if (options?.preserveCodeFormatting) {
+      const pre = ancestorElement?.closest("pre");
+      const text =
+        pre || isBlockCodeElement(codeAncestor, raw)
+          ? serializeCodeBlockToMarkdown(
+              raw,
+              (pre ?? codeAncestor).closest("[data-language]")?.getAttribute("data-language") ??
+                null,
+            ).trimEnd()
+          : wrapInlineCode(raw);
+      return { text, html: sanitizedHtmlFrom(container) };
+    }
+    return { text: raw, html: sanitizedHtmlFrom(container) };
+  }
+  // A range spanning exactly one callout's text clones its contents but not the callout.
+  const callout = ancestorElement?.closest(`[${ALERT_ATTRIBUTE}]`);
+  if (callout && range.toString().trim() === (callout.textContent ?? "").trim()) {
+    const wrapper = callout.cloneNode(false) as Element;
+    wrapper.append(...container.childNodes);
+    container.replaceChildren(wrapper);
+  }
+  const text = serializeRenderedMarkdownFragment(container, {
+    fenceCodeBlocks: options?.preserveCodeFormatting === true,
+  });
+  if (!text) return null;
+  return { text, html: sanitizedHtmlFrom(container) };
+}
+
+export function serializeSelectionRangeToMarkdown(range: Range): string | null {
+  const payload = serializeRangeToMarkdownPayload(range, { preserveCodeFormatting: true });
+  const text = payload?.text.trim() ?? "";
+  return text.length > 0 ? payload!.text : null;
+}
+
 export function chatMarkdownClipboardPayload(
   selection: Selection,
 ): MarkdownClipboardPayload | null {
   const texts: string[] = [];
   const htmls: string[] = [];
   for (let index = 0; index < selection.rangeCount; index += 1) {
-    const range = selection.getRangeAt(index);
-    if (range.collapsed) continue;
-    const container = document.createElement("div");
-    cloneWithListMarkers(range, container);
-    // The indentation typed at a line start only shows; pasted, it would turn lines into code.
-    for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
-      indentation.remove();
-    }
-    const ancestor = range.commonAncestorContainer;
-    const ancestorElement =
-      ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
-    const diagramSource = ancestorElement
-      ?.closest("[data-markdown-mermaid]")
-      ?.getAttribute("data-markdown-copy");
-    if (diagramSource != null) {
-      const text = diagramSource.trim();
-      if (!text) continue;
-      texts.push(text);
-      container.replaceChildren(mermaidSourceHtml(diagramSource));
-      htmls.push(sanitizedHtmlFrom(container));
-      continue;
-    }
-    // A range inside a formula would clone only KaTeX's glyphs, not the wrapper holding the TeX.
-    const math = mathWrapperOf(ancestorElement);
-    if (math) {
-      texts.push(math.getAttribute("data-markdown-copy")?.trim() ?? "");
-      htmls.push(`<meta charset="utf-8">${mathSourceElement(math).outerHTML}`);
-      continue;
-    }
-    // A range inside one code element clones only its text, which would otherwise be escaped as prose.
-    if (ancestorElement?.closest("pre, code")) {
-      const text = range.toString();
-      if (text) {
-        texts.push(text);
-        htmls.push(sanitizedHtmlFrom(container));
-      }
-      continue;
-    }
-    // A range spanning exactly one callout's text clones its contents but not the callout.
-    const callout = ancestorElement?.closest(`[${ALERT_ATTRIBUTE}]`);
-    if (callout && range.toString().trim() === (callout.textContent ?? "").trim()) {
-      const wrapper = callout.cloneNode(false) as Element;
-      wrapper.append(...container.childNodes);
-      container.replaceChildren(wrapper);
-    }
-    const text = serializeRenderedMarkdownFragment(container);
-    if (!text) continue;
-    texts.push(text);
-    htmls.push(sanitizedHtmlFrom(container));
+    const payload = serializeRangeToMarkdownPayload(selection.getRangeAt(index));
+    if (!payload) continue;
+    texts.push(payload.text);
+    htmls.push(payload.html);
   }
   if (texts.length === 0) return null;
   return { text: texts.join("\n\n"), html: htmls.join("") };

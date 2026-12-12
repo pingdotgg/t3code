@@ -188,6 +188,7 @@ import {
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import { buildMarkdownQuoteInsertion } from "~/lib/selectionMarkdownQuote";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
   type TerminalContextDraft,
@@ -411,6 +412,7 @@ export interface ChatComposerHandle {
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
+  quoteSelectionMarkdown: (markdown: string) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
@@ -2953,7 +2955,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCompactContext();
   };
   const compactThreadContextStable = useStableCallback(compactThreadContext);
-  const expandMobileComposer = () => {
+  const expandMobileComposerAt = (focusCursor?: number) => {
     if (composerBlurFrameRef.current !== null) {
       window.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
@@ -2968,13 +2970,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setIsComposerFocused(true);
     mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
-      composerEditorRef.current?.focusAtEnd();
+      if (focusCursor !== undefined) {
+        composerEditorRef.current?.focusAt(focusCursor);
+      } else {
+        composerEditorRef.current?.focusAtEnd();
+      }
       mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
         mobileComposerExpandReleaseFrameRef.current = null;
         mobileComposerExpandInFlightRef.current = false;
       });
     });
   };
+  const expandMobileComposer = () => expandMobileComposerAt();
   const expandMobileComposerStable = useStableCallback(expandMobileComposer);
 
   // Escape dismisses the suggestion so Tab moves focus again.
@@ -3619,6 +3626,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
 
+  const quoteSelectionMarkdown: ChatComposerHandle["quoteSelectionMarkdown"] = (markdown) => {
+    if (!canInsertComposerText) return false;
+    const insertion = buildMarkdownQuoteInsertion({
+      prompt: promptRef.current,
+      cursor: readLiveComposerSelection().start,
+      markdown,
+      richText: settings.composerRichTextEnabled && !isLiteralPendingAnswer,
+    });
+    if (!insertion) return false;
+    const inserted = applyPromptReplacementStable(
+      insertion.start,
+      insertion.start,
+      insertion.text,
+      {
+        expandedCursorAfterReplace: insertion.cursor,
+        focusEditorAfterReplace: !isComposerCollapsedMobile,
+      },
+    );
+    if (inserted && isComposerCollapsedMobile) {
+      const collapsedCursor = collapseExpandedComposerCursor(
+        promptRef.current,
+        insertion.cursor,
+        isLiteralPendingAnswer,
+      );
+      expandMobileComposerAt(collapsedCursor);
+    }
+    return inserted;
+  };
+  const quoteSelectionMarkdownStable = useStableCallback(quoteSelectionMarkdown);
+
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
     target: FolderDropTarget,
@@ -4111,6 +4148,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           "cursor",
           { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
         ),
+      quoteSelectionMarkdown: quoteSelectionMarkdownStable,
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
@@ -4334,6 +4372,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftReplyTo,
       insertComposerTextStable,
       insertComposerTextAtEndStable,
+      quoteSelectionMarkdownStable,
       promptRef,
       composerImagesRef,
       composerFilesRef,

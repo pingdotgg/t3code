@@ -81,6 +81,10 @@ import {
   McpServers,
 } from "./agentTools.ts";
 
+export const SelectionQuoteStyle = Schema.Literals(["citation", "markdown"]);
+export type SelectionQuoteStyle = typeof SelectionQuoteStyle.Type;
+const DEFAULT_SELECTION_QUOTE_STYLE: SelectionQuoteStyle = "citation";
+
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
 export type TimestampFormat = typeof TimestampFormat.Type;
 const DEFAULT_TIMESTAMP_FORMAT: TimestampFormat = "locale";
@@ -553,6 +557,9 @@ export const ClientSettingsSchema = Schema.Struct({
   pullRequestLinksOpenInApp: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 
   composerRichTextEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  selectionQuoteStyle: SelectionQuoteStyle.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SELECTION_QUOTE_STYLE)),
+  ),
   sendShortcut: Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"]).pipe(
     Schema.withDecodingDefault(Effect.succeed("enter")),
   ),
@@ -2523,6 +2530,7 @@ export const ClientSettingsPatch = Schema.Struct({
   ),
   pullRequestLinksOpenInApp: Schema.optionalKey(Schema.Boolean),
   composerRichTextEnabled: Schema.optionalKey(Schema.Boolean),
+  selectionQuoteStyle: Schema.optionalKey(SelectionQuoteStyle),
   sendShortcut: Schema.optionalKey(Schema.Literals(["enter", "mod-enter-multiline", "mod-enter"])),
   followUpBehavior: Schema.optionalKey(Schema.Literals(["queue", "steer"])),
   sideThreadOpenTarget: Schema.optionalKey(SideThreadOpenTarget),
