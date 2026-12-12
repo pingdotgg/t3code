@@ -3133,24 +3133,19 @@ describe("PiAdapterV2", () => {
       yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
       // Frames as pi 1.8.0 with pi-subagents 0.90.0 sent them when OpenRouter refused the
-      // subagent's key for being over its spend limit. Recorded from pi's stdout, cut to the
-      // fields that carry state, with the key id, request id and local paths masked.
+      // subagent's key for being over its spend limit, cut to the fields that carry state.
       const providerError =
-        '403 {"type":"error","error":{"type":"permission_error","message":"Key limit exceeded (total limit). Manage it using https://openrouter.ai/workspaces/default/keys/<key-id> $5000.00 of $5000.00 used; does not reset. Limit: Per-API key limit.","error_type":"permission_denied"},"request_id":"gen-<id>","metadata":{"limit_source":"openrouter_key_limit","remedy_hint":"Raise or remove this API key\'s usage limit at https://openrouter.ai/workspaces/default/keys/<key-id>, or use a key without a limit.","scope":"key_limit","limit_usd":5000,"spend_usd":5000.00386955,"resets_at":null,"manage_url":"https://openrouter.ai/workspaces/default/keys/<key-id>"}}';
+        '403 {"type":"error","error":{"type":"permission_error","message":"Key limit exceeded (total limit)."}}';
       const call = {
-        toolCallId: "tool_73WOMnYfvQFoHA6UXxtO4mzU",
+        toolCallId: "tool_subagent_refused",
         toolName: "subagent",
         args: { agent: "main-reviewer", async: false, task: "Reply with the word ready." },
       };
       const member = {
         index: 0,
         agent: "main-reviewer",
-        task: "[prompt redacted]",
-        sessionName: "main-reviewer: Reply with the word ready.",
-        outputState: "absent",
+        task: "Reply with the word ready.",
         model: "openrouter/anthropic/claude-opus-5.5:high",
-        thinking: "high",
-        context: "fresh",
       };
       yield* fake.emit({
         type: "tool_execution_update",
@@ -3172,20 +3167,12 @@ describe("PiAdapterV2", () => {
           details: {
             mode: "single",
             context: "fresh",
-            results: [
-              {
-                ...member,
-                exitCode: 1,
-                error: providerError,
-                outputMode: "inline",
-                finalOutput: "",
-              },
-            ],
+            results: [{ ...member, exitCode: 1, error: providerError }],
           },
         },
       });
       // Pi answers a tool that throws with the message alone: `details` is empty.
-      const toolError = `Run fan-out: 1/64 used, 63 remaining\n${providerError}\n\nOutput artifact: <path>\nMission: 93eeae8e-c5f2-47b5-b74b-454a9bd0dc0e (failed)`;
+      const toolError = `Run fan-out: 1/64 used, 63 remaining\n${providerError}`;
       yield* fake.emit({
         type: "tool_execution_end",
         toolCallId: call.toolCallId,
