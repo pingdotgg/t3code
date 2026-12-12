@@ -8,6 +8,7 @@ import {
   type WordsHastOptions,
 } from "./wordsHast";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { FILE_MARKDOWN } from "~/components/files/FileMarkdownPreview";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -239,6 +240,18 @@ describe("wordsHast", () => {
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400">\n</p>\n\n<ul>\n<li>\none\ntwo\n</li>\n</ul>';
     expect(wordsHtml(rawHtml, { breaks: true })).toBe(
       '<p align="center">\n  <img src="https://x.dev/a.png" width="400" data-standalone>\n</p>\n<ul dir="ltr">\n<li>\none\ntwo\n</li>\n</ul>',
+    );
+  });
+
+  it("keeps single tildes in agent replies", () => {
+    expect(wordsHtml("About ~4.5L, then (~£500). 2~3 days. ~~gone~~")).toBe(
+      '<p dir="ltr">About ~4.5L, then (~£500). 2~3 days. <del>gone</del></p>',
+    );
+  });
+
+  it("strikes single-tilde runs in file previews, as GitHub renders a README", () => {
+    expect(wordsHtml("~obsolete~ and ~~gone~~", { extensions: FILE_MARKDOWN })).toBe(
+      '<p dir="ltr"><del>obsolete</del> and <del>gone</del></p>',
     );
   });
 

@@ -1,4 +1,5 @@
 import type { Element, Root } from "hast";
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
@@ -144,6 +145,23 @@ describe("pullRequestMarkdownExtensions", () => {
       ["abcdef1", "https://github.com/team/repo/commit/abcdef1", "commit"],
       ["#13", "https://example.com", undefined],
     ]);
+  });
+
+  it.each([
+    pullRequestMarkdownExtensions({
+      provider: "github",
+      url: "https://github.com/team/repo/pull/8",
+    }),
+    pullRequestMarkdownExtensions(null),
+  ])("strikes single-tilde runs as GitHub does", (extensions) => {
+    const tree = wordsHast("~obsolete~ and ~~gone~~", {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions,
+    });
+    expect(toHtml(tree)).toBe('<p dir="ltr"><del>obsolete</del> and <del>gone</del></p>');
   });
 });
 

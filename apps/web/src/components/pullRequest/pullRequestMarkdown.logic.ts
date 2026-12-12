@@ -101,7 +101,7 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   ];
 }
 
-const NO_EXTENSIONS: MarkdownExtensions = {};
+export const CHANGE_REQUEST_EXTENSIONS: MarkdownExtensions = { singleTilde: true };
 const footnoteExtensions = new WeakMap<MarkdownExtensions, Map<FootnoteMode, MarkdownExtensions>>();
 
 /** Kept per extension object, so a segment keeps sharing its renderer's parse cache. */
@@ -109,7 +109,7 @@ export function pullRequestFootnoteExtensions(
   extensions: MarkdownExtensions | undefined,
   footnotes: FootnoteMode,
 ): MarkdownExtensions {
-  const base = extensions ?? NO_EXTENSIONS;
+  const base = extensions ?? CHANGE_REQUEST_EXTENSIONS;
   let byMode = footnoteExtensions.get(base);
   if (byMode === undefined) footnoteExtensions.set(base, (byMode = new Map()));
   let withMode = byMode.get(footnotes);
@@ -125,10 +125,10 @@ const markdownExtensions = new Map<string, MarkdownExtensions>();
 export function pullRequestMarkdownExtensions(
   changeRequest: { readonly provider: string; readonly url: string } | null,
 ): MarkdownExtensions {
-  if (changeRequest === null) return NO_EXTENSIONS;
+  if (changeRequest === null) return CHANGE_REQUEST_EXTENSIONS;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
-  if (repositoryUrl === undefined) return NO_EXTENSIONS;
+  if (repositoryUrl === undefined) return CHANGE_REQUEST_EXTENSIONS;
   const key = `${changeRequest.provider}\u0000${repositoryUrl}`;
   let extensions = markdownExtensions.get(key);
   if (extensions === undefined) {
@@ -138,6 +138,7 @@ export function pullRequestMarkdownExtensions(
         autolinks: changeRequestReferenceAutolinker(changeRequest),
       },
       githubEmoji: changeRequest.provider === "github",
+      singleTilde: true,
     };
     markdownExtensions.set(key, extensions);
   }
@@ -149,11 +150,11 @@ const PREVIEW_MARKDOWN = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: NO_EXTENSIONS,
+  extensions: CHANGE_REQUEST_EXTENSIONS,
 };
 const GITHUB_PREVIEW_MARKDOWN = {
   ...PREVIEW_MARKDOWN,
-  extensions: { githubEmoji: true },
+  extensions: { githubEmoji: true, singleTilde: true },
 };
 
 /** Tags whose text a one-line preview keeps apart from its neighbours. */
