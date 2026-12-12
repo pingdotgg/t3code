@@ -6,7 +6,6 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
-  issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -28,12 +27,11 @@ import { JiraIcon, LinearIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
-import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
+import { IssueTrackerScopePicker } from "./IssueTrackerScopePicker";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
@@ -340,10 +338,12 @@ function ProjectBindings({
   const bound = (projectId: ProjectId) =>
     picks[projectId] ?? boundIssueTrackerScopes(tracker, bindings[projectId]);
   if (projects.length === 0 || !hasIssueTrackerTeams(tracker, bindings)) return null;
+  const scopeNames = new Map(tracker.scopes.map((scope) => [scope.key, scope.name]));
 
   const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
     if (busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
+    // The picker hands over the picks in the order to save, so none is held in its old place.
+    const binding = issueTrackerBindingFor(tracker, [], scopes);
     const before = picks[projectId];
     setSaving(true);
     setPicks((current) => ({
@@ -364,57 +364,23 @@ function ProjectBindings({
         title={gt`Projects`}
         description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
       />
-      {projects.map((project) => {
-        // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
-        const value = bound(project.id);
-        const options = issueTrackerScopeOptions(tracker, value);
-        return (
-          <SettingsRow
-            key={project.id}
-            title={project.title}
-            control={
-              <Select
-                multiple
-                value={[...value]}
-                disabled={busy}
-                onValueChange={(next) => void change(project.id, next)}
-              >
-                <SelectTrigger
-                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-                  className="w-full @min-[32rem]/settings-row:w-56"
-                  size="sm"
-                >
-                  <SelectValue>
-                    {value.length === 0
-                      ? gt`Not bound`
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {options.map((scope) => (
-                    <SelectItem
-                      key={scope.key}
-                      value={scope.key}
-                      disabled={!scope.addable}
-                      // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
-                      data-selected={undefined}
-                    >
-                      <span className="flex items-center gap-2">
-                        <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-        );
-      })}
+      {projects.map((project) => (
+        <SettingsRow
+          key={project.id}
+          title={project.title}
+          control={
+            <IssueTrackerScopePicker
+              scopes={tracker.scopes}
+              scopeNames={scopeNames}
+              // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
+              value={bound(project.id)}
+              disabled={busy}
+              label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
+              onChange={(next) => void change(project.id, next)}
+            />
+          }
+        />
+      ))}
     </>
   );
 }

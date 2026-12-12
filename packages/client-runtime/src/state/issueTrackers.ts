@@ -206,6 +206,18 @@ export function issueTrackerScopeOptions(
   ].map((scope) => ({ ...scope, addable: !full || bound.includes(scope.key) }));
 }
 
+/**
+ * The key typed text would bind by hand, for a scope the tracker did not list. Null when the
+ * text is a name search or one of `keys` already.
+ */
+export function manualIssueTrackerScope(keys: ReadonlyArray<string>, query: string): string | null {
+  // Trackers upper-case a scope before using it, so `plat` and `PLAT` are one project. A key is
+  // letters, digits and underscores; trackers build patterns from it, so nothing else is bound.
+  const key = query.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]*$/.test(key)) return null;
+  return keys.some((known) => known.toUpperCase() === key) ? null : key;
+}
+
 export function hasIssueTrackerTeams(
   tracker: IssueTrackerConnection,
   bindings: IssueTrackerConnectionList["bindings"],

@@ -6,13 +6,15 @@ import {
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
+  manualIssueTrackerScope,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  IssueTrackerConnection,
-  IssueTrackerConnectionList,
-  ProjectId,
+import {
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
+  type EnvironmentId,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
@@ -26,6 +28,7 @@ import { withUniwind } from "uniwind";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
+import * as Dialog from "../../../components/ui/Dialog";
 import { Menu } from "../../../components/ui/Menu";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
@@ -38,7 +41,9 @@ import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
+// Menu ids no scope key can equal: a key is never empty and never holds a space.
 const UNBOUND = "";
+const ADD_BY_KEY = " ";
 const ThemedSvg = withUniwind(Svg);
 const ICON_SIZE = Platform.OS === "android" ? 20 : 18;
 
@@ -312,6 +317,17 @@ export function IssueTrackerProjectRows(props: {
           ? value.filter((scope) => scope !== key)
           : [...value, key];
     const locked = props.disabled || busy;
+    // The tracker lists only so many scopes, so one it left out is bound by typing its key.
+    const addByKey = () =>
+      Dialog.prompt({
+        title: gt`Add a ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} by key`,
+        initialValue: "",
+        confirmText: gt`Add`,
+        onConfirm: (entered) => {
+          const key = manualIssueTrackerScope(value, entered);
+          if (key !== null) void change(project.id, [...value, key]);
+        },
+      });
     return (
       <Menu
         key={project.id}
@@ -323,6 +339,13 @@ export function IssueTrackerProjectRows(props: {
             state: value.length === 0 ? "on" : "off",
             attributes: { disabled: locked },
           },
+          {
+            id: ADD_BY_KEY,
+            title: gt`Add by key…`,
+            attributes: {
+              disabled: locked || value.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
+            },
+          },
           ...options.map((scope) => ({
             id: scope.key,
             title: `${scope.name} (${scope.key})`,
@@ -330,7 +353,11 @@ export function IssueTrackerProjectRows(props: {
             attributes: { disabled: locked || !scope.addable },
           })),
         ]}
-        onPressAction={({ nativeEvent }) => void change(project.id, toggle(nativeEvent.event))}
+        onPressAction={({ nativeEvent }) =>
+          nativeEvent.event === ADD_BY_KEY
+            ? addByKey()
+            : void change(project.id, toggle(nativeEvent.event))
+        }
       >
         <SettingsRow
           icon="folder"

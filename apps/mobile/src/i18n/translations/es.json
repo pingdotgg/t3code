@@ -3081,6 +3081,8 @@
   "dfee3fb99d0ae924": "Crear uno",
   "c692c133fd042255": "Desconectar",
   "08cbda46f4044edb": "Sin vincular",
+  "4063718a4e774d36": "Añadir por clave…",
+  "18d994c6e30372a4": ["Añadir ", ["scope"], " de ", ["tracker"], " por clave"],
   "15c195c21d74e854": [["scope"], " de ", ["tracker"], " para ", ["project"]],
   "0aa4351f9b03a0f4": [
     "Elige uno o más ",

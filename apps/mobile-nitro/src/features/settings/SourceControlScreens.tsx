@@ -8,6 +8,7 @@ import {
   issueTrackerBindings,
   issueTrackerConnectFailure,
   issueTrackerScopeOptions,
+  manualIssueTrackerScope,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -24,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import {
   AuthSettingsWriteScope,
+  MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
   type EnvironmentId,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
@@ -50,7 +52,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, prompt, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
@@ -997,7 +999,9 @@ function IssueTrackerCredentialForm(props: {
   );
 }
 
+// Option keys no scope key can equal: a key is never empty and never holds a space.
 const UNBOUND = "";
+const ADD_BY_KEY = " ";
 
 /** One row per project of the environment: which of the tracker's scopes it reads, if any. */
 function IssueTrackerProjectsSection(props: {
@@ -1045,6 +1049,9 @@ function IssueTrackerProjectsSection(props: {
     const value = bound(project.id);
     const options = [
       { key: UNBOUND, title: m(msg("Not bound")), selected: value.length === 0 },
+      ...(value.length > MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES
+        ? []
+        : [{ key: ADD_BY_KEY, title: m(msg("Add by key…")), selected: false }]),
       ...issueTrackerScopeOptions(tracker, value)
         .filter((scope) => scope.addable)
         .map((scope) => ({
@@ -1053,6 +1060,18 @@ function IssueTrackerProjectsSection(props: {
           selected: value.includes(scope.key),
         })),
     ];
+    // The tracker lists only so many scopes, so one it left out is bound by typing its key.
+    const addByKey = async () => {
+      const entered = await prompt({
+        title: m(
+          msg`Add a ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} by key`,
+        ),
+        initialValue: "",
+        confirmText: m(msg("Add")),
+      });
+      const key = entered === undefined ? null : manualIssueTrackerScope(value, entered);
+      if (key !== null) void change(project.id, [...value, key]);
+    };
     const pick = () =>
       void chooseOption(
         m(
@@ -1062,6 +1081,10 @@ function IssueTrackerProjectsSection(props: {
       ).then((index) => {
         const key = options[index]?.key;
         if (key === undefined) return;
+        if (key === ADD_BY_KEY) {
+          void addByKey();
+          return;
+        }
         void change(
           project.id,
           key === UNBOUND

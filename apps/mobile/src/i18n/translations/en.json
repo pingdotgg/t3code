@@ -3035,6 +3035,8 @@
   "dfee3fb99d0ae924": "Create one",
   "c692c133fd042255": "Disconnect",
   "08cbda46f4044edb": "Not bound",
+  "4063718a4e774d36": "Add by key…",
+  "18d994c6e30372a4": ["Add a ", ["tracker"], " ", ["scope"], " by key"],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
   "0aa4351f9b03a0f4": [
     "Pick one or more ",

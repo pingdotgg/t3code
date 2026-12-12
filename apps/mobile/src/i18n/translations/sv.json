@@ -3055,6 +3055,8 @@
   "dfee3fb99d0ae924": "Skapa en",
   "c692c133fd042255": "Koppla från",
   "08cbda46f4044edb": "Inte kopplad",
+  "4063718a4e774d36": "Lägg till via nyckel…",
+  "18d994c6e30372a4": ["Lägg till ", ["scope"], " i ", ["tracker"], " via nyckel"],
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "0aa4351f9b03a0f4": [
     "Välj en eller flera ",
