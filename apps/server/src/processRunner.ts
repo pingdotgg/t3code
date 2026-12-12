@@ -109,10 +109,12 @@ export class ProcessOutputLimitError extends Schema.TaggedError<ProcessOutputLim
 export class ProcessReadError extends Schema.TaggedError<ProcessReadError>()("ProcessReadError", {
   ...ProcessInvocationFields,
   stream: Schema.Literals(["stdout", "stderr", "exitCode"]),
+  stderr: Schema.optional(Schema.String),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `Failed to read ${this.stream} for process ${formatProcessInvocation(this)}`;
+    const detail = this.stderr?.replace(/\s+/g, " ").trim();
+    return `Failed to read ${this.stream} for process ${formatProcessInvocation(this)}${detail ? `: ${detail.slice(-800)}` : ""}`;
   }
 }
 
@@ -377,6 +379,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
           cwd: input.cwd,
           spawnCwd: input.spawnCwd,
           stream: "exitCode",
+          stderr: stderr.text,
           cause,
         }),
     ),

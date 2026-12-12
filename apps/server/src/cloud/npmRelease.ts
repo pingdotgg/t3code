@@ -94,10 +94,16 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
         )
         .pipe(
           Effect.tapError((error) =>
-            Effect.logInfo("npm release lookup failed", { tag: error._tag }),
+            Effect.logInfo("npm release lookup failed", {
+              tag: error._tag,
+              detail: error.message,
+            }),
           ),
           Effect.mapError(
-            () => new ServerNpmReleaseError({ reason: "npm could not complete the lookup." }),
+            (error) =>
+              new ServerNpmReleaseError({
+                reason: `npm could not complete the lookup: ${error.message}`,
+              }),
           ),
         );
       if (output.timedOut || output.stdoutTruncated || output.stdoutInvalidUtf8) {
