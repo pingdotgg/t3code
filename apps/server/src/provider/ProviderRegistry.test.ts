@@ -1182,6 +1182,13 @@ it.layer(
       } as const satisfies ServerProvider;
       const merge = ProviderRegistry.mergeProviderSnapshot;
 
+      const empty = merge(readyProvider, {
+        ...readyProvider,
+        status: "warning",
+        models: [],
+        modelsIncomplete: false,
+      });
+      assert.deepStrictEqual(empty.models, []);
       const failedOnce = merge(readyProvider, failedProvider);
       assert.deepStrictEqual(failedOnce.models, [...readyProvider.models]);
       assert.strictEqual(failedOnce.modelsRetained, true);

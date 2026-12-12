@@ -276,9 +276,8 @@ export const CodexDriver: ProviderDriver<
       },
       {
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        models: Effect.suspend(() => snapshot.getSnapshot).pipe(
-          Effect.map((value) => value.models),
-        ),
+        snapshot: Effect.suspend(() => snapshot.getSnapshot),
+        refreshSnapshot: Effect.suspend(() => snapshot.refresh),
         compatibility: installation.compatibility,
       },
     ).pipe(

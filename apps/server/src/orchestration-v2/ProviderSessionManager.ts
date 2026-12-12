@@ -1871,6 +1871,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
+          readonly forRestart?: boolean;
         }): Effect.fn.Return<void> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -1888,7 +1889,7 @@ export const layerWithOptions = (
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
+                  Effect.catchCause(() => Effect.succeed(input.forRestart === true)),
                 );
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
@@ -1909,6 +1910,7 @@ export const layerWithOptions = (
               ),
             );
           if (hasPendingWork) {
+            if (input.forRestart) return;
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
@@ -1962,7 +1964,7 @@ export const layerWithOptions = (
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
-            cancelIdleFiber: false,
+            cancelIdleFiber: input.forRestart === true,
             onlyIfIdleGeneration: input.generation,
           }).pipe(
             Effect.catchCause((cause) =>
@@ -3486,6 +3488,29 @@ export const layerWithOptions = (
           ),
         );
 
+      const otherWorkingThreads: ProviderSessionManagerV2Shape["otherWorkingThreads"] = Effect.fn(
+        "ProviderSessionManager.otherWorkingThreads",
+      )(function* (input) {
+        const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+        if (entry === undefined || !entry.supportsMultipleProviderThreads) return [];
+        return yield* Effect.filter(
+          [...entry.attachedThreadIds].filter((threadId) => threadId !== input.threadId),
+          (threadId) =>
+            // Runs, not the shell's activeRunId: the shell omits silent runs such as idle
+            // compaction. Background work outlives its run and still needs the process.
+            Effect.zipWith(
+              projectionStore.getThreadRecords(threadId, ["runs"]),
+              projectionStore.getThreadShell(threadId),
+              ({ runs }, shell) =>
+                runs.some((run) => WORKING_RUN_STATUSES.has(run.status)) ||
+                (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
+            ).pipe(
+              // An unreadable thread may still be working; never kill it unseen.
+              Effect.orElseSucceed(() => true),
+            ),
+        );
+      });
+
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -3510,14 +3535,28 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const existing = (yield* Ref.get(sessions)).get(key);
+              let existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
                 expectedDriver: input.expectedDriver,
               };
+              if (existing) yield* checkDriver(target, existing.runtime.driver);
+              if (existing?.runtime.needsRestart && (yield* existing.runtime.needsRestart)) {
+                // A sibling can be loading its thread before startTurn marks the session busy.
+                if (
+                  existing.busyTurns.size === 0 &&
+                  (yield* otherWorkingThreads(input)).length === 0
+                ) {
+                  yield* releaseIfStillIdle({
+                    providerSessionId: input.providerSessionId,
+                    generation: existing.idleGeneration,
+                    forRestart: true,
+                  });
+                }
+                existing = (yield* Ref.get(sessions)).get(key);
+              }
               if (existing !== undefined) {
-                yield* checkDriver(target, existing.runtime.driver);
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
@@ -3788,28 +3827,7 @@ export const layerWithOptions = (
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
           return released;
         }),
-        otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
-          function* (input) {
-            const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-            if (entry === undefined || !entry.supportsMultipleProviderThreads) return [];
-            return yield* Effect.filter(
-              [...entry.attachedThreadIds].filter((threadId) => threadId !== input.threadId),
-              (threadId) =>
-                // Runs, not the shell's activeRunId: the shell omits silent runs such as idle
-                // compaction. Background work outlives its run and still needs the process.
-                Effect.zipWith(
-                  projectionStore.getThreadRecords(threadId, ["runs"]),
-                  projectionStore.getThreadShell(threadId),
-                  ({ runs }, shell) =>
-                    runs.some((run) => WORKING_RUN_STATUSES.has(run.status)) ||
-                    (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
-                ).pipe(
-                  // An unreadable thread may still be working; never kill it unseen.
-                  Effect.orElseSucceed(() => true),
-                ),
-            );
-          },
-        ),
+        otherWorkingThreads,
         detach: Effect.fn("ProviderSessionManager.detach")(
           function* (input) {
             const key = sessionKey(input.providerSessionId);
