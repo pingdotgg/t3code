@@ -498,6 +498,7 @@ const quiet: HostResources.PressureSample = {
   memoryFull: 0,
   agentsMemoryFull: 0,
   memoryAvailableShare: 0.6,
+  agentsMemoryAvailableShare: 0.9,
   darwinMemoryLevel: null,
   cpuSome: 0,
   ioFull: 0,
@@ -511,6 +512,7 @@ const unread: HostResources.PressureSample = {
   memoryFull: null,
   agentsMemoryFull: null,
   memoryAvailableShare: null,
+  agentsMemoryAvailableShare: null,
   darwinMemoryLevel: null,
   cpuSome: null,
   ioFull: null,
@@ -530,8 +532,20 @@ describe("pressure levels", () => {
     {
       name: "throttled agents, as in the 4 h freeze",
       previous: {},
-      sample: { ...quiet, memorySome: 30, memoryFull: 3, agentsMemoryFull: 85 },
+      sample: {
+        ...quiet,
+        memorySome: 30,
+        memoryFull: 3,
+        agentsMemoryFull: 85,
+        agentsMemoryAvailableShare: 0,
+      },
       expected: { memory: "severe" },
+    },
+    {
+      name: "agents refaulting swap while RAM is free and they sit far below their limit",
+      previous: { memory: "elevated" },
+      sample: { ...quiet, agentsMemoryFull: 8 },
+      expected: {},
     },
     {
       name: "brief memory stalls",
