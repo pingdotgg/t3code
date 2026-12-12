@@ -170,6 +170,41 @@ it("hides Claude's skill commands when skills are hidden from /, as apps/web", (
   );
 });
 
+it("keeps Antigravity's native command over a skill of the same name, as apps/web (#54145)", () => {
+  const menu = buildMenuItems(activeTrigger("/", 1, null), {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    environmentResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: "antigravity",
+      displayName: "Antigravity",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [{ name: "review", path: "/skills/review/SKILL.md", enabled: true }],
+      slashCommands: [{ name: "review" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: DEFAULT_COMPOSER_SETTINGS,
+    freshContextAvailable: false,
+    compactAvailable: false,
+  });
+  assert.deepStrictEqual(
+    menu.filter((item) => item.kind !== "builtin").map((item) => item.id),
+    ["provider-command:review"],
+  );
+});
+
 it("keeps a ten-digit number literal instead of continuing it as a list, as apps/web", () => {
   assert.isNull(editForEnter("1234567890. foo", 15, 15));
   assert.deepStrictEqual(editForEnter("123456789. foo", 14, 14), {

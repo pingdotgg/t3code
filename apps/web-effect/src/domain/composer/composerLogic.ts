@@ -20,6 +20,7 @@ import type {
   ImageContextRecord,
   ResponseContextRecord,
   ServerProviderSkill,
+  ServerProvider,
   ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import {
@@ -445,6 +446,8 @@ export function buildMenuItems(
         (context.provider?.slashCommands ??
           []) as unknown as ReadonlyArray<ServerProviderSlashCommand>,
         skills.map(asServerSkill),
+        (context.provider?.driver ?? "") as ServerProvider["driver"],
+        context.settings.showSkillsInSlashMenu,
       )
         // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
         .filter(
@@ -461,18 +464,24 @@ export function buildMenuItems(
           name: command.name,
         }))
     : [];
-  const skillItems = slashSkills.map((skill) => ({
-    kind: "skill" as const,
-    id: `skill:${skill.name}`,
-    label: `/skill:${formatProviderSkillDisplayName(skill)}`,
-    description:
-      skill.shortDescription ??
-      skill.description ??
-      (skill.scope ? resolve(msg`${{ scope: skill.scope }} skill`) : ""),
-    name: skill.name,
-    source: resolveProviderSkillSourceKind(skill),
-    sourceSuffix: false,
-  }));
+  // A provider command that runs natively wins over its same-named skill.
+  const commandNames = new Set(
+    providerCommands.map((command) => command.name.trim().toLowerCase()),
+  );
+  const skillItems = slashSkills
+    .filter((skill) => !commandNames.has(skill.name.trim().toLowerCase()))
+    .map((skill) => ({
+      kind: "skill" as const,
+      id: `skill:${skill.name}`,
+      label: `/skill:${formatProviderSkillDisplayName(skill)}`,
+      description:
+        skill.shortDescription ??
+        skill.description ??
+        (skill.scope ? resolve(msg`${{ scope: skill.scope }} skill`) : ""),
+      name: skill.name,
+      source: resolveProviderSkillSourceKind(skill),
+      sourceSuffix: false,
+    }));
   return searchSlashItems([...builtins, ...providerCommands, ...skillItems], trigger.query);
 }
 
