@@ -8859,6 +8859,13 @@
   "e7948a6f2bea1555": "Det gick inte att ångra arkiveringen",
   "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
   "82c8341b89d7abbf": "Ta bort worktree:n också?",
+  "256ef63290790eb4": "Ta bort arbetsträdet och kasta ändringar som inte har checkats in?",
+  "7cc039b8ec42386c": [
+    "Lokala ändringar och ospårade filer i ",
+    ["path"],
+    " går förlorade permanent."
+  ],
+  "4280e052ecfa5ed3": ["…och ", ["count"], " till"],
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",

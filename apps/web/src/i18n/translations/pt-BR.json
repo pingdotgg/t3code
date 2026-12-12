@@ -8943,6 +8943,13 @@
   "e7948a6f2bea1555": "Falha ao desfazer o arquivamento",
   "99a1e8b0fadf39c2": "Esta é a única thread vinculada a este worktree:",
   "82c8341b89d7abbf": "Excluir o worktree também?",
+  "256ef63290790eb4": "Excluir a worktree e descartar as alterações sem commit?",
+  "7cc039b8ec42386c": [
+    "Você perderá permanentemente as alterações locais e os arquivos não rastreados em ",
+    ["path"],
+    "."
+  ],
+  "4280e052ecfa5ed3": ["…e mais ", ["count"]],
   "0ee960d023f87dd9": "Esta conexão não pode mais remover worktrees.",
   "e0cbb5c79ac6b295": "Falha ao excluir o worktree",
   "3599d3336a5a308f": "Worktree excluído, mas a atualização do status do Git falhou",

@@ -9848,6 +9848,13 @@
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
   "99a1e8b0fadf39c2": "Ten wątek jest jedynym powiązanym z tym worktree:",
   "82c8341b89d7abbf": "Usunąć również worktree?",
+  "256ef63290790eb4": "Usunąć drzewo robocze i odrzucić niezatwierdzone zmiany?",
+  "7cc039b8ec42386c": [
+    "Bezpowrotnie utracisz lokalne zmiany i nieśledzone pliki w ",
+    ["path"],
+    "."
+  ],
+  "4280e052ecfa5ed3": ["…i jeszcze ", ["count"]],
   "0ee960d023f87dd9": "To połączenie nie może już usuwać worktree.",
   "e0cbb5c79ac6b295": "Nie udało się usunąć worktree",
   "3599d3336a5a308f": "Worktree usunięty, ale odświeżenie statusu Gita nie powiodło się",

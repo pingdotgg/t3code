@@ -8962,6 +8962,13 @@
   "e7948a6f2bea1555": "Échec de l’annulation de l’archivage",
   "99a1e8b0fadf39c2": "Ce fil est le seul associé à ce worktree :",
   "82c8341b89d7abbf": "Supprimer aussi le worktree ?",
+  "256ef63290790eb4": "Supprimer le worktree et abandonner les modifications non commitées ?",
+  "7cc039b8ec42386c": [
+    "Les modifications locales et les fichiers non suivis dans ",
+    ["path"],
+    " seront définitivement perdus."
+  ],
+  "4280e052ecfa5ed3": ["…et ", ["count"], " de plus"],
   "0ee960d023f87dd9": "Cette connexion ne peut plus supprimer de worktrees.",
   "e0cbb5c79ac6b295": "Échec de la suppression du worktree",
   "3599d3336a5a308f": "Worktree supprimé, mais l’actualisation du statut Git a échoué",

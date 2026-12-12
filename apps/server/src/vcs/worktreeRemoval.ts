@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
@@ -57,7 +58,10 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
  * why (see `removeWorktreeContents`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  protectNested: boolean,
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -73,6 +77,7 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
         ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
         "__remove-worktree-contents",
         worktreePath,
+        ...(protectNested ? ["--protect-nested"] : []),
       ],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
@@ -86,10 +91,107 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
     [child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
     { concurrency: 2 },
   );
+  if (exitCode === 2) return "nested";
   return exitCode === 0
     ? undefined
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
+
+const errorCode = (error: PlatformError) =>
+  error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
+
+// Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
+export const hiddenTrackedChange = Effect.fn("WorktreeRemoval.hiddenTrackedChange")(function* (
+  cwd: string,
+  execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const inspect = (args: string[], stdin?: string) =>
+    execute({
+      operation: "WorktreeRemoval.hiddenTrackedChanges",
+      cwd,
+      args,
+      ...(stdin === undefined ? {} : { stdin }),
+      maxOutputBytes: 1024 * 1024,
+    });
+  const sparse = yield* inspect([
+    "config",
+    "--type=bool",
+    "--default=false",
+    "core.sparseCheckout",
+  ]);
+  // Sparse checkouts flag every file outside the cone; Git 2.37+ unflags those it finds on disk.
+  const hiddenTag = sparse.stdout.trim() === "true" ? /^[a-z]$/ : /^(?:S|[a-z])$/;
+  const flagged: Array<{ readonly mode: string; readonly id: string; readonly file: string }> = [];
+  let overflow = false;
+  yield* execute({
+    operation: "WorktreeRemoval.hiddenTrackedChanges",
+    cwd,
+    args: ["-c", "core.quotePath=false", "ls-files", "-s", "-v"],
+    maxOutputBytes: 64 * 1024,
+    appendTruncationMarker: true,
+    keepLineCallbacksAfterTruncation: true,
+    progress: {
+      onStdoutLine: (line) =>
+        Effect.sync(() => {
+          const match = /^(\S) (\d+) ([0-9a-f]+) \d\t(.*)$/s.exec(line);
+          if (match === null || !hiddenTag.test(match[1]!) || match[2] === "160000") return;
+          if (flagged.length < 10_000)
+            flagged.push({ mode: match[2]!, id: match[3]!, file: match[4]! });
+          else overflow = true;
+        }),
+    },
+  });
+  if (overflow) return "hidden tracked files exceed the inspection limit";
+  const reason = (file: string) => `has uncommitted changes hidden from git status (${file})`;
+  // Quoted names (control characters, quotes, backslashes) and names that are not valid UTF-8
+  // decode to text that is not the path on disk.
+  const unreadable = flagged.find(({ file }) => file.startsWith('"') || file.includes("\uFFFD"));
+  if (unreadable !== undefined) return reason(unreadable.file);
+  const onDisk = yield* Effect.forEach(
+    flagged,
+    (entry) => {
+      const file = path.join(cwd, entry.file);
+      return fs.readLink(file).pipe(
+        Effect.map((target) => ({ ...entry, type: "SymbolicLink", target })),
+        Effect.catchIf(
+          (error) => errorCode(error) === "EINVAL",
+          () => fs.stat(file).pipe(Effect.map((info) => ({ ...entry, type: info.type }))),
+        ),
+        Effect.catchIf(
+          (error) => errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR",
+          () => Effect.succeed(null),
+        ),
+      );
+    },
+    { concurrency: 16 },
+  );
+  const files: Array<{ readonly id: string; readonly file: string }> = [];
+  // Without core.symlinks a tracked link is a regular file holding its target, compared unfiltered.
+  const linkFiles: typeof files = [];
+  for (const entry of onDisk) {
+    if (entry === null) continue;
+    if (entry.type === "File") (entry.mode === "120000" ? linkFiles : files).push(entry);
+    else if (!("target" in entry) || entry.mode !== "120000") return reason(entry.file);
+    // Hashing a link's path would hash the file it points to.
+    else if ((yield* inspect(["hash-object", "--stdin"], entry.target)).stdout.trim() !== entry.id)
+      return reason(entry.file);
+  }
+  const hashPaths = (entries: ReadonlyArray<{ readonly file: string }>, flags: string[]) =>
+    entries.length === 0
+      ? Effect.succeed([])
+      : inspect(
+          ["hash-object", ...flags, "--stdin-paths"],
+          entries.map(({ file }) => `${file}\n`).join(""),
+        ).pipe(Effect.map((result) => result.stdout.split("\n")));
+  const worktreeIds = yield* hashPaths(files, []);
+  const linkIds = yield* hashPaths(linkFiles, ["--no-filters"]);
+  const changed =
+    files.find(({ id }, i) => worktreeIds[i] !== id) ??
+    linkFiles.find(({ id }, i) => linkIds[i] !== id);
+  return changed === undefined ? null : reason(changed.file);
+});
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
@@ -106,6 +208,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly cwd: string;
   readonly worktreePath: string;
   readonly force: boolean;
+  /** Interactive removal can ask to discard a specific set of changes. */
+  readonly review?: {
+    readonly confirmed: string | undefined;
+    readonly hash: (text: string) => Effect.Effect<string>;
+  };
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -265,9 +372,21 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     const present = (target: string) =>
       fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
     if (yield* present(path.join(adminDir, "modules"))) return yield* submodules;
-    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-z"], boundEnv);
-    for (const entry of index.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue;
+    const index = yield* gitOutput(worktreePath, ["ls-files", "--stage", "-v", "-z"], boundEnv);
+    const entries = index.split("\0");
+    if (input.review && entries.some((entry) => /^[a-zS] /.test(entry))) {
+      const hidden = yield* hiddenTrackedChange(worktreePath, (command) =>
+        input.execute({ ...command, env: boundEnv }),
+      ).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.fail(refuse("could not fully inspect the worktree", cause)),
+        }),
+      );
+      if (hidden !== null) return yield* refuse(`the worktree ${hidden}`);
+    }
+    for (const entry of entries) {
+      if (!entry.startsWith("160000 ", 2)) continue;
       const submodule = entry.slice(entry.indexOf("\t") + 1);
       if (yield* present(path.join(worktreePath, submodule, ".git"))) return yield* submodules;
     }
@@ -278,7 +397,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         ...statusConfig,
         "status",
         "--porcelain",
-        "--untracked-files=normal",
+        ...(input.review
+          ? ["-z", "--no-renames", "--untracked-files=all"]
+          : ["--untracked-files=normal"]),
         "--ignore-submodules=none",
       ],
       maxOutputBytes: STATUS_CHECK_MAX_BYTES,
@@ -286,18 +407,43 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       env: boundEnv,
     });
-    if (status.stdout !== "" || status.stdoutTruncated)
-      return yield* refuse(
-        `'${worktreePath}' contains modified or untracked files, use --force to delete it`,
-      );
+    if (input.review && status.stderr !== "")
+      return yield* refuse("could not fully inspect the worktree");
+    if (status.stdout !== "" || status.stdoutTruncated) {
+      if (!input.review || status.stdoutTruncated)
+        return yield* refuse(`'${worktreePath}' contains modified or untracked files`);
+      // With -z, --no-renames and all untracked files, each record names one path.
+      // A directory that Git would not descend into is itself a repository.
+      const paths = status.stdout
+        .split("\0")
+        .filter(Boolean)
+        .map((entry) => entry.slice(3));
+      if (paths.some((file) => file.endsWith("/")))
+        return yield* refuse("the worktree contains a nested Git repository");
+      const digest = yield* input.review.hash(`${worktreePath}\0${status.stdout}`);
+      if (input.review.confirmed !== digest) {
+        return yield* new GitCommandError({
+          operation: input.operation,
+          command: "git worktree remove",
+          cwd: input.cwd,
+          detail: "The worktree contains modified or untracked files.",
+          worktreeChanges: { paths: paths.slice(0, 8), count: paths.length, digest },
+        });
+      }
+    }
   }
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* removeFolder(worktreePath).pipe(
+  const folderFailure = yield* removeFolder(
+    worktreePath,
+    !input.force && input.review !== undefined,
+  ).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
+  if (folderFailure === "nested")
+    return yield* refuse("the worktree contains a nested Git repository");
   if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly

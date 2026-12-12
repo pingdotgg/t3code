@@ -8994,6 +8994,13 @@
   "e7948a6f2bea1555": "Archivieren konnte nicht rückgängig gemacht werden",
   "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
   "82c8341b89d7abbf": "Den Worktree auch löschen?",
+  "256ef63290790eb4": "Worktree löschen und nicht committete Änderungen verwerfen?",
+  "7cc039b8ec42386c": [
+    "Lokale Änderungen und nicht verfolgte Dateien in ",
+    ["path"],
+    " gehen dauerhaft verloren."
+  ],
+  "4280e052ecfa5ed3": ["…und ", ["count"], " weitere"],
   "0ee960d023f87dd9": "Diese Verbindung kann keine Worktrees mehr entfernen.",
   "e0cbb5c79ac6b295": "Worktree konnte nicht gelöscht werden",
   "3599d3336a5a308f": "Worktree gelöscht, aber der Git-Status konnte nicht aktualisiert werden",

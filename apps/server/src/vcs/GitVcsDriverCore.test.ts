@@ -7920,6 +7920,59 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("only discards the worktree changes that the user confirmed", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const path = yield* makeTmpDir("git-worktree-");
+        yield* git(cwd, ["worktree", "add", "--detach", path]);
+        yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(path, "README.md", "draft");
+        const first = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
+        assert.deepEqual(first.worktreeChanges?.paths, ["README.md"]);
+
+        yield* writeTextFile(path, "notes.txt", "late edit");
+        const stale = yield* driver
+          .removeWorktree({
+            cwd,
+            path,
+            discardChanges: first.worktreeChanges!.digest,
+          })
+          .pipe(Effect.flip);
+        assert.deepEqual(stale.worktreeChanges?.paths, ["README.md", "notes.txt"]);
+        assert.equal(NodeFS.readFileSync(NodePath.join(path, "notes.txt"), "utf8"), "late edit");
+        yield* driver.removeWorktree({ cwd, path, discardChanges: stale.worktreeChanges!.digest });
+        assert.isFalse(NodeFS.existsSync(path));
+      }),
+    );
+
+    it.effect("keeps an ignored nested checkout and its worktree registration", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const path = yield* makeTmpDir("git-worktree-");
+        yield* git(cwd, ["worktree", "add", "--detach", path]);
+        const other = yield* makeTmpDir();
+        yield* initRepoWithCommit(other);
+        const nested = NodePath.join(path, "build", "nested");
+        yield* git(other, ["worktree", "add", "--detach", nested]);
+        yield* writeTextFile(nested, "README.md", "nested edit");
+        yield* writeTextFile(cwd, ".git/info/exclude", "build/\n");
+        assert.equal(yield* git(path, ["status", "--porcelain"]), "");
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const error = yield* driver.removeWorktree({ cwd, path }).pipe(Effect.flip);
+        assert.include(error.detail, "nested Git repository");
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(nested, "README.md"), "utf8"),
+          "nested edit",
+        );
+        assert.notInclude(yield* git(other, ["worktree", "list", "--porcelain"]), "prunable");
+        assert.equal(yield* git(path, ["status", "--porcelain"]), "");
+      }),
+    );
+
     it.effect("keeps the junctions of a worktree that git refuses to remove", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

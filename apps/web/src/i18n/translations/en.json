@@ -8760,6 +8760,13 @@
   "e7948a6f2bea1555": "Failed to undo archive",
   "99a1e8b0fadf39c2": "This thread is the only one linked to this worktree:",
   "82c8341b89d7abbf": "Delete the worktree too?",
+  "256ef63290790eb4": "Delete the worktree and discard uncommitted changes?",
+  "7cc039b8ec42386c": [
+    "You will permanently lose local changes and untracked files in ",
+    ["path"],
+    "."
+  ],
+  "4280e052ecfa5ed3": ["…and ", ["count"], " more"],
   "0ee960d023f87dd9": "This connection can no longer remove worktrees.",
   "e0cbb5c79ac6b295": "Failed to delete worktree",
   "3599d3336a5a308f": "Worktree deleted, but Git status refresh failed",

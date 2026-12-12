@@ -16,6 +16,7 @@ import {
   type ThreadId,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type VcsRemoveWorktreeInput,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
@@ -48,6 +49,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { hiddenTrackedChange } from "../vcs/worktreeRemoval.ts";
 import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
@@ -230,12 +232,9 @@ export class TaskFolders extends Context.Service<
      * Removes the worktree at `path` for good, or the whole task folder when `path` is its root
      * or project folder. Refuses while a registered project's folder lies inside what would go.
      */
-    readonly removeWorktree: (input: {
-      readonly cwd: string;
-      readonly path: string;
-      readonly force: boolean;
-      readonly projectCommands: ProjectCommandsNow;
-    }) => Effect.Effect<void, TaskFolderError | GitCommandError>;
+    readonly removeWorktree: (
+      input: VcsRemoveWorktreeInput & { readonly projectCommands: ProjectCommandsNow },
+    ) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /**
      * Threads using the worktree at `worktreePath`, archived ones included: at it or in a folder
      * inside it, as written or once symbolic links are resolved.
@@ -1016,6 +1015,42 @@ const make = Effect.gen(function* () {
   // record is still there: a later removal has nothing of the project's to tear down either.
   const neverLaidOut = new Set<string>();
 
+  // An approved teardown can delete the whole folder before Git checks a single checkout.
+  const canTearDown = Effect.fn("TaskFolders.canTearDown")(
+    function* (root: string, checkouts: ReadonlyArray<TaskFolderCheckout>) {
+      const registered = new Set(checkouts.map((checkout) => checkout.worktreePath));
+      // Status misses ignored repositories. Inspect directories without listing every ignored
+      // file in Git output, including folders beside the registered checkouts.
+      const pending = [root];
+      while (pending.length > 0) {
+        const directory = pending.pop()!;
+        const entries = yield* fileSystem.readDirectoryEntries(directory);
+        if (!registered.has(directory)) {
+          const has = (name: string) => entries.some((entry) => entry.name.toLowerCase() === name);
+          if (has(".git") || (has("head") && has("objects") && has("refs"))) return false;
+        }
+        for (const entry of entries) {
+          if (entry.type === "Unknown") return false;
+          if (entry.type === "Directory") pending.push(path.join(directory, entry.name));
+        }
+      }
+      for (const { worktreePath: cwd } of checkouts) {
+        if (!(yield* fileSystem.exists(cwd))) continue;
+        const status = yield* gitDriver.execute({
+          operation: "TaskFolders.checkTeardown",
+          cwd,
+          args: ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"],
+        });
+        if (status.stdout !== "" || status.stderr !== "") return false;
+        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute)) !== null) return false;
+      }
+      return true;
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+    Effect.orElseSucceed(() => false),
+  );
+
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
     taskFolder: TaskFolder,
     input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root">,
@@ -1047,6 +1082,7 @@ const make = Effect.gen(function* () {
           : []),
       ];
       const allGo = Effect.gen(function* () {
+        if (!input.force && !input.inspect) return yield* canTearDown(taskFolder.root, checkouts);
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
@@ -1807,10 +1843,15 @@ const make = Effect.gen(function* () {
       }
     }
     if (taskFolder === null) {
-      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+      return yield* git.removeWorktree({
+        cwd: input.cwd,
+        path: input.path,
+        discardChanges: input.discardChanges,
+      });
     }
+    // One confirmation cannot cover other repositories or files beside their checkouts.
     const { kept } = yield* removeLocked(taskFolder, {
-      force: input.force,
+      force: false,
       forget: true,
       projectCommands: input.projectCommands,
     });
