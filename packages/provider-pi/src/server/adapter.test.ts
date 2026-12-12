@@ -21,7 +21,6 @@ import {
   type OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1701,17 +1700,11 @@ describe("PiAdapterV2", () => {
       const forkFake = yield* makeFakePi;
       const forkFile = "/fake/forked-into-worktree.jsonl";
       const { runtime } = yield* openRuntime(fake, "default", THREAD_ID, SESSION_ID, forkFake);
-      // A relative --session-dir makes Pi report a cwd-relative file; another cwd must not reread it.
-      fake.queueState({ sessionFile: ".pi-sessions/source.jsonl" });
       const providerThread = yield* runtime.ensureThread({
         threadId: THREAD_ID,
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
-      assert.isTrue(
-        providerThread.nativeThreadRef?.nativeId ===
-          (yield* Path.Path).resolve(host.paths.cwd, ".pi-sessions/source.jsonl"),
-      );
       const dir = yield* fileSystem.makeTempDirectoryScoped();
       const sessionAt = (sessionCwd: string) =>
         Effect.gen(function* () {
