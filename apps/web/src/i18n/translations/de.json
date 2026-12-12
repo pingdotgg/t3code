@@ -13184,5 +13184,10 @@
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
   "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
-  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen."
+  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
+  "06a48b11c750b7b0": "Standardansicht für Diffs",
+  "57d8044d716d2202": "Zuletzt verwendet",
+  "7bdb3af520427e1f": "Wähle, was beim Öffnen des Diff-Bereichs angezeigt wird.",
+  "dc9d180e96f555d9": "Diff-Ansicht auf Standard zurücksetzen",
+  "10cdbdf501bf252b": "nicht eingecheckt Änderungen letzter Turn zuletzt verwendet Diff Seitenleiste"
 }

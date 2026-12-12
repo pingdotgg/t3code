@@ -12396,5 +12396,10 @@
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
   "33a463528e3f883a": "Unused pairing links stop working too.",
   "bac62ec12d456c64": "Start with every session",
-  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port."
+  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
+  "06a48b11c750b7b0": "Default diff scope",
+  "57d8044d716d2202": "Last used",
+  "7bdb3af520427e1f": "Choose what the diff panel shows when you open it.",
+  "dc9d180e96f555d9": "Reset diff scope to default",
+  "10cdbdf501bf252b": "uncommitted changes latest turn last used diff sidebar"
 }

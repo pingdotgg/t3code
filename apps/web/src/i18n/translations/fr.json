@@ -12989,5 +12989,10 @@
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
-  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port."
+  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
+  "06a48b11c750b7b0": "Vue des différences par défaut",
+  "57d8044d716d2202": "Dernière utilisée",
+  "7bdb3af520427e1f": "Choisissez ce que le panneau des différences affiche à son ouverture.",
+  "dc9d180e96f555d9": "Rétablir la vue des différences par défaut",
+  "10cdbdf501bf252b": "non validés changements dernier tour dernière utilisée différences barre latérale"
 }

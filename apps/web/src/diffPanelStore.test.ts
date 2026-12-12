@@ -70,7 +70,7 @@ describe("diffPanelStore", () => {
     store.selectBranchBaseRef(ref, "origin/dev");
     store.selectTurn(ref, latestTurnId);
     store.reconcileTurnSelection(ref, []);
-    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref)).toEqual({
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref, "last-used")).toEqual({
       kind: "branch",
       baseRef: "origin/dev",
     });
@@ -183,24 +183,24 @@ describe("diffPanelStore", () => {
     const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
     const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
     const selection = (threadRef: typeof ref) =>
-      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef);
+      selectThreadDiffPanelSelection(useDiffPanelStore.getState(), threadRef, "last-used");
     const store = useDiffPanelStore.getState();
     expect(selection(other)).toEqual({ kind: "branch", baseRef: null });
 
     store.selectBranchBaseRef(ref, "origin/dev");
     store.setDefaultScope("latest-turn");
     expect(selection(other)).toEqual({ kind: "latest-turn" });
-    store.selectDefaultScope(ref);
+    store.selectDefaultScope(ref, "last-used");
     expect(selection(ref)).toEqual({ kind: "latest-turn" });
 
     store.setDefaultScope("unstaged");
     store.selectGitScope(other, "branch");
     expect(selection(other)).toEqual({ kind: "branch", baseRef: null });
-    store.selectDefaultScope(other);
+    store.selectDefaultScope(other, "last-used");
     expect(selection(other)).toEqual({ kind: "unstaged" });
 
     store.setDefaultScope("branch");
-    store.selectDefaultScope(ref);
+    store.selectDefaultScope(ref, "last-used");
     expect(selection(ref)).toEqual({ kind: "branch", baseRef: "origin/dev" });
   });
 });

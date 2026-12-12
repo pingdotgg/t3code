@@ -12930,5 +12930,10 @@
   "bd119eaca90fe559": ["Se cerrará la sesión de: ", ["clients"], "."],
   "33a463528e3f883a": "Los enlaces de emparejamiento sin usar también dejan de funcionar.",
   "bac62ec12d456c64": "Iniciar con cada sesión",
-  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto."
+  "18865b1ff5d8d40d": "Si no, los agentes lo inician la primera vez que usan una de sus herramientas. Actívalo para un servidor que vigile archivos o abra un puerto.",
+  "06a48b11c750b7b0": "Vista de diferencias predeterminada",
+  "57d8044d716d2202": "Última usada",
+  "7bdb3af520427e1f": "Elige qué muestra el panel de diferencias al abrirlo.",
+  "dc9d180e96f555d9": "Restablecer la vista de diferencias predeterminada",
+  "10cdbdf501bf252b": "sin confirmar cambios último turno última usada diferencias barra lateral"
 }

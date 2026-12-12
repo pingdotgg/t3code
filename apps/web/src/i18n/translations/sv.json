@@ -12670,5 +12670,10 @@
   "bd119eaca90fe559": ["Loggas ut: ", ["clients"], "."],
   "33a463528e3f883a": "Oanvända parkopplingslänkar slutar också fungera.",
   "bac62ec12d456c64": "Starta med varje session",
-  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port."
+  "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
+  "06a48b11c750b7b0": "Standardvy för diffar",
+  "57d8044d716d2202": "Senast använd",
+  "7bdb3af520427e1f": "Välj vad diffpanelen visar när du öppnar den.",
+  "dc9d180e96f555d9": "Återställ diffvyn till standard",
+  "10cdbdf501bf252b": "ocommittade ändringar senaste tur senast använd diff sidopanel"
 }
