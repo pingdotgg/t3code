@@ -55,6 +55,7 @@ export function SidebarThreadHeader({
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
+  const clearThreadSearchLabel = gt`Clear thread search`;
   const newThreadLabel = newThreadShortcutLabel
     ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
     : gt`New thread`;
@@ -111,19 +112,24 @@ export function SidebarThreadHeader({
           </Menu>
         ) : null}
         {isSearching ? (
-          <Button
-            type="button"
-            size="icon-micro"
-            variant="ghost-muted"
-            className="shrink-0"
-            aria-label={gt`Clear thread search`}
-            onClick={() => {
-              onClearSearch();
-              searchInputRef.current?.focus();
-            }}
+          <SharedTooltipTrigger
+            label={clearThreadSearchLabel}
+            render={
+              <Button
+                type="button"
+                size="icon-micro"
+                variant="ghost-muted"
+                className="shrink-0"
+                aria-label={clearThreadSearchLabel}
+                onClick={() => {
+                  onClearSearch();
+                  searchInputRef.current?.focus();
+                }}
+              />
+            }
           >
             <XIcon className="size-3" />
-          </Button>
+          </SharedTooltipTrigger>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
