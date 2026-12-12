@@ -652,6 +652,51 @@ describe("ssh tunnel scripts", () => {
       }),
   );
 
+  it.effect("reuses the local port when an idle tunnel is rebuilt", () =>
+    Effect.gen(function* () {
+      let reservations = 0;
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) {
+          return Effect.succeed(
+            makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport 22\n`),
+          );
+        }
+        if (args.includes("-N")) {
+          return Effect.succeed(makeRunningProcess(() => undefined));
+        }
+        return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+      });
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(
+          NetService.NetService,
+          NetService.NetService.of({
+            ...testNetService,
+            reserveLoopbackPort: () => Effect.sync(() => 41_773 + reservations++),
+          }),
+        ),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const first = yield* manager.ensureEnvironment(target, { claimTunnel: true });
+        assert(first.tunnelClaim !== undefined);
+        yield* manager.finishTunnelClaim(first.tunnelClaim, false);
+        const second = yield* manager.ensureEnvironment(target, { claimTunnel: true });
+        assert(second.tunnelClaim !== undefined);
+        assert.strictEqual(second.httpBaseUrl, "http://127.0.0.1:41773/");
+        assert.strictEqual(reservations, 1);
+        yield* manager.finishTunnelClaim(second.tunnelClaim, false);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect("fails with a readiness error when ssh never connects", () =>
     Effect.gen(function* () {
       const tunnelSpawned = yield* Deferred.make<void>();
