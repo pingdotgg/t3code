@@ -837,6 +837,21 @@ function fetchFailureDetail(stderr: string): string | undefined {
   ) {
     return "Git could not access the remote repository. Check the remote URL and repository permissions on the server.";
   }
+  // Git words any failure to build the pack as possible corruption. A partial clone used as a
+  // remote also names its promisor remote, for each object it never downloaded.
+  if (
+    lines.some((line) =>
+      /^(?:remote: )?(?:fatal: git upload-pack: )?aborting due to possible repository corruption on the remote side\.?$/i.test(
+        line,
+      ),
+    )
+  ) {
+    return lines.some((line) =>
+      /^remote: fatal: could not fetch [0-9a-f]+ from promisor remote$/i.test(line),
+    )
+      ? "The remote repository is a partial clone missing objects this fetch needs; it cannot send objects it never downloaded. Fetch in that repository, then retry."
+      : "The remote repository could not send what this fetch needs: it may be missing objects or have failed to build the pack. Check that repository, then retry.";
+  }
   if (isRefLockFailure(stderr)) {
     return "Git could not update a local reference. Another Git operation or a stale lock may be blocking the fetch; check the repository on the server, then retry.";
   }

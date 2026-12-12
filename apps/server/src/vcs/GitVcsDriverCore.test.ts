@@ -1865,6 +1865,28 @@ it.effect.each([
     expected: "broken local ref",
   },
   {
+    // What a local partial clone prints when it serves a fetch of a blob it never downloaded.
+    name: "partial clone remote",
+    stderr: [
+      "remote: warning: lazy fetching disabled; some objects may not be available        ",
+      "remote: fatal: could not fetch 3b18e512dba79e4c8300dd08aeb37f8e728b8dad from promisor remote        ",
+      "error: git upload-pack: git-pack-objects died with error.",
+      "fatal: git upload-pack: aborting due to possible repository corruption on the remote side.",
+      "remote: aborting due to possible repository corruption on the remote side.",
+      "fatal: protocol error: bad pack header",
+    ].join("\n"),
+    expected: "a partial clone missing objects",
+  },
+  {
+    name: "remote pack failure",
+    stderr: [
+      "error: git upload-pack: git-pack-objects died with error.",
+      "fatal: git upload-pack: aborting due to possible repository corruption on the remote side.",
+      "fatal: protocol error: bad pack header",
+    ].join("\n"),
+    expected: "could not send what this fetch needs",
+  },
+  {
     name: "unknown failure",
     stderr: "fatal: unexpected remote failure",
     expected: "git fetch origin failed",
