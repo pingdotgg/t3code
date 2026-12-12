@@ -17,6 +17,7 @@ const SNIPPET_LENGTH = 200;
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "checks-passed"; readonly count: number; readonly required: boolean }
+  | { readonly kind: "checks-not-passed"; readonly checks: ReadonlyArray<PullRequestCheck> }
   | {
       readonly kind: "checks-finished";
       readonly passed: number;
@@ -77,6 +78,7 @@ export function evaluatePullRequestWatch(
   let failedChecks = headMoved ? [] : watch.failedChecks;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
+  let notPassedChecks = headMoved ? [] : (watch.notPassedChecks ?? []);
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
   const owedBefore = owedChecks;
   let awaitingApproval = headMoved ? [] : (watch.awaitingApproval ?? []);
@@ -143,9 +145,12 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
+  // A required check passes only on a success run; a skipped or neutral run proves nothing.
   const passedNow =
     awaitingApproval.length === 0 &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    (required.length > 0
+      ? gate.every((check) => check.status === "success")
+      : gate.every((check) => check.status !== "pending" && !isFailedCheck(check)));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
@@ -165,6 +170,10 @@ export function evaluatePullRequestWatch(
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
+    // A required check that skipped or finished neutral has not passed, whatever the others did.
+    const notPassed = required.filter(
+      (check) => check.status === "skipped" || check.status === "neutral",
+    );
     owedChecks = owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
@@ -178,7 +187,7 @@ export function evaluatePullRequestWatch(
               .filter((check) => check.required !== true && check.status === "pending")
               .map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
+    } else if (settled && owed.length > 0 && notPassed.length === 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
@@ -201,15 +210,33 @@ export function evaluatePullRequestWatch(
         });
       }
     }
+    // Say once that the required checks have not passed rather than leaving the watch silent on
+    // a blocking state.
+    const announcing =
+      !checksBaseline &&
+      awaitingApproval.length === 0 &&
+      !gateFailed &&
+      gate.every((check) => check.status !== "pending");
+    if (announcing) {
+      const newlyNotPassed = notPassed.filter((check) => !notPassedChecks.includes(check.name));
+      if (newlyNotPassed.length > 0) {
+        changes.push({ kind: "checks-not-passed", checks: newlyNotPassed });
+      }
+    }
+    // A skipped check stays told while unrelated checks rerun; its own rerun clears it.
+    notPassedChecks = announcing
+      ? notPassed.map((check) => check.name)
+      : notPassedChecks.filter((name) => notPassed.some((check) => check.name === name));
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
-    passedChecks = gateFailed
-      ? []
-      : !passedNow
-        ? told
-        : required.length > 0
-          ? gateNames
-          : [...new Set([...told, ...gateNames])];
+    passedChecks =
+      gateFailed || notPassed.length > 0
+        ? []
+        : !passedNow
+          ? told
+          : required.length > 0
+            ? gateNames
+            : [...new Set([...told, ...gateNames])];
   }
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
@@ -294,6 +321,7 @@ export function evaluatePullRequestWatch(
       failedChecks,
       passed,
       passedChecks,
+      notPassedChecks,
       owedChecks,
       awaitingApproval,
       approvalAnnounced,
@@ -434,6 +462,11 @@ function changeLines(
       return [
         `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
       ];
+    case "checks-not-passed":
+      return [
+        `- Required checks have not passed${context.commit}:`,
+        ...listed(change.checks, failedCheckLine),
+      ];
     case "remarks":
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
@@ -462,6 +495,7 @@ function changeLines(
 const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-failed": "checks failed",
   "checks-passed": "checks passed",
+  "checks-not-passed": "required checks not passed",
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",

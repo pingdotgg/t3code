@@ -93,6 +93,11 @@ export const ThreadPullRequestWatch = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   /**
+   * Required checks the agent was told skipped or finished neutral on this head. Absent on watches
+   * saved before it existed.
+   */
+  notPassedChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /**
    * Marks one wake owed once every check has finished: the checks still pending when the required
    * ones passed early, or the failed ones while a failure keeps the required ones from passing.
    */

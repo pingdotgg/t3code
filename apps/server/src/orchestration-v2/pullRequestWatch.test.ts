@@ -489,6 +489,76 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
+  // regression: #51668 a skipped run left from a draft is not evidence that the check passed
+  it("does not call a skipped or neutral required check a pass", () => {
+    const build = (status: PullRequestCheck["status"]) => ({
+      ...check("build", status),
+      required: true,
+    });
+    const skipped = detail({ checks: [build("skipped")] });
+    const first = evaluatePullRequestWatch(watch(), skipped, noRemarks);
+    assert.deepEqual(first.changes, [{ kind: "checks-not-passed", checks: [build("skipped")] }]);
+    assert.deepEqual(evaluatePullRequestWatch(first.next, skipped, noRemarks).changes, []);
+
+    const message = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: first.next.headSha,
+      report: first,
+    });
+    assert.include(message.text, "- Required checks have not passed on aaaaaaa:");
+    assert.include(message.text, "- build (skipped)");
+    assert.equal(message.notification.outcome, "updated");
+
+    // A watch started on the draft records the skipped run, then reports it once it is the news.
+    const draft = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), skipped, noRemarks);
+    assert.deepEqual(draft.changes, []);
+    assert.deepEqual(evaluatePullRequestWatch(draft.next, skipped, noRemarks).changes, [
+      { kind: "checks-not-passed", checks: [build("skipped")] },
+    ]);
+
+    // Neutral proves no more than skipped.
+    const neutral = detail({ checks: [build("neutral")] });
+    assert.deepEqual(evaluatePullRequestWatch(watch(), neutral, noRemarks).changes, [
+      { kind: "checks-not-passed", checks: [build("neutral")] },
+    ]);
+
+    // Another required check rerunning does not re-announce the one that still skipped.
+    const gates = (test: PullRequestCheck["status"]) =>
+      detail({ checks: [build("skipped"), { ...check("test", test), required: true }] });
+    const runningElsewhere = evaluatePullRequestWatch(first.next, gates("pending"), noRemarks);
+    assert.deepEqual(runningElsewhere.changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(runningElsewhere.next, gates("success"), noRemarks).changes,
+      [],
+    );
+
+    // The run that follows still reports the pass once, and later reads of it stay quiet.
+    const rerun = evaluatePullRequestWatch(
+      first.next,
+      detail({ checks: [build("pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(rerun.changes, []);
+    const green = detail({ checks: [build("success")] });
+    const passed = evaluatePullRequestWatch(rerun.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+
+    // Advisory checks finishing do not claim every check passed while a required one skipped.
+    const early = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [build("success"), check("e2e", "pending")] }),
+      noRemarks,
+    );
+    assert.deepEqual(early.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    const skippedAfter = detail({ checks: [build("skipped"), check("e2e", "success")] });
+    const finished = evaluatePullRequestWatch(early.next, skippedAfter, noRemarks);
+    assert.deepEqual(finished.changes, [{ kind: "checks-not-passed", checks: [build("skipped")] }]);
+    assert.deepEqual(evaluatePullRequestWatch(finished.next, skippedAfter, noRemarks).changes, []);
+  });
+
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",
