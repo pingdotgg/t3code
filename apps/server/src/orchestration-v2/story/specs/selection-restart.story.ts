@@ -79,14 +79,14 @@ describe("Spec: Selection Restart & Account Switches", () => {
     );
   });
 
-  const accountSwitchModes = ["active", "pooled", "separate-home"] as const;
+  const accountSwitchModes = ["active", "pooled", "active-pooled", "separate-home"] as const;
 
   it.effect.each(accountSwitchModes)(
     "preserves native history only for compatible account switches (%s)",
     (mode) => {
-      const active = mode === "active";
+      const active = mode === "active" || mode === "active-pooled";
       const separateHome = mode === "separate-home";
-      const pooled = mode === "pooled";
+      const pooled = mode === "pooled" || mode === "active-pooled";
       const capabilities = pooled
         ? {}
         : {
