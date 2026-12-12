@@ -45,7 +45,12 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  EXTERNAL_ISSUE_TRACKER,
+  parseExternalIssueUrl,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
@@ -58,6 +63,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
@@ -1407,6 +1413,10 @@ function ThreadListRowView(props: ThreadRowData) {
       ? undefined
       : () => {
           if (thread.issues?.length !== 1) return openThread();
+          if (firstIssue.tracker === EXTERNAL_ISSUE_TRACKER) {
+            if (parseExternalIssueUrl(firstIssue.url) !== null) openUrl(firstIssue.url);
+            return;
+          }
           navigation.push("Issue", {
             environmentId: thread.environmentId,
             projectId: firstIssue.projectId,

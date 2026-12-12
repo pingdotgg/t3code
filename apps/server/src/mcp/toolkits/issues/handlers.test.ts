@@ -377,6 +377,7 @@ describe("issue toolkit handlers", () => {
       const harness = yield* makeHarness();
       const result = yield* harness.call("link_issue", {
         url: "https://github.com/T3Tools/T3Code/issues/7",
+        key: "999",
       });
       expect(result).toEqual({
         projectId: PROJECT_ID,
@@ -403,6 +404,75 @@ describe("issue toolkit handlers", () => {
           source: "agent",
         },
       ]);
+    }),
+  );
+
+  it.effect("unlinks an external issue by URL and key after its host gains a tracker", () =>
+    Effect.gen(function* () {
+      const issueLayer = IssueService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            projectLayer,
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+            Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+              list: () => Effect.succeed(new Map()),
+            }),
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([]),
+            ),
+          ),
+        ),
+      );
+      const harness = yield* makeHarness([], issueLayer);
+      const url = "https://Tasks.Example.com:8443/acme/api/issues/12?view=full#details";
+      const key = "OPS-12";
+      const ref = {
+        projectId: PROJECT_ID,
+        tracker: IssueTrackerKind.make("external"),
+        host: "tasks.example.com:8443",
+        scope: "tasks.example.com:8443",
+        key,
+      };
+      expect(yield* harness.call("link_issue", { url, key })).toEqual({
+        ...ref,
+        url,
+        alreadyLinked: false,
+      });
+      expect(yield* Ref.get(harness.links)).toEqual([
+        { threadId: THREAD_ID, ref, url, title: key, displayKey: key, source: "agent" },
+      ]);
+
+      const linked = yield* makeHarness(
+        [{ ...ref, url, title: key, displayKey: key, source: "agent", linkedAt: detail.createdAt }],
+        Layer.mock(IssueService.IssueService)({
+          resolveUrl: () =>
+            Effect.succeed({
+              ...ref,
+              tracker: GITHUB,
+              scope: "acme/api",
+              key: "12",
+              writable: true,
+            }),
+        }),
+      );
+      expect(
+        yield* linked.call("unlink_issue", {
+          url: "https://tasks.example.com:8443/acme/api/issues/12",
+          key,
+        }),
+      ).toMatchObject({ ...ref, url, wasLinked: true });
+
+      for (const params of [{ url }, { url: "file:///OPS-12", key }]) {
+        expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueOperationError",
+          operation: "resolveUrl",
+        });
+      }
+      expect(yield* harness.call("read_issue", { url, key }).pipe(Effect.flip)).toMatchObject({
+        _tag: "IssueOperationError",
+        operation: "resolveUrl",
+      });
     }),
   );
 

@@ -1,5 +1,7 @@
 import {
+  EXTERNAL_ISSUE_TRACKER,
   IssueOperationError,
+  parseExternalIssueUrl,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
@@ -111,11 +113,16 @@ const make = Effect.gen(function* () {
    */
   const resolveTarget = Effect.fn("IssuesToolkit.resolveTarget")(function* (
     input: IssueTargetInput,
+    allowExternal = false,
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
+      const resolved = yield* issues.resolveUrl(
+        input.url,
+        preferred,
+        allowExternal ? input.key : undefined,
+      );
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
@@ -129,7 +136,7 @@ const make = Effect.gen(function* () {
   });
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
-  const identityOf = (target: ResolvedTarget) => ({
+  const identityOf = (target: Omit<ResolvedTarget, "writable" | "issue">) => ({
     projectId: target.projectId,
     tracker: target.tracker,
     host: target.host,
@@ -272,7 +279,7 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
         const projectId = input.projectId ?? thread.projectId;
-        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId }, true);
         // A project that only lent its tracker to read the issue does not own the link: the
         // asked-for project's issues would never show it.
         if (!target.writable && target.projectId !== projectId) {
@@ -281,8 +288,10 @@ const make = Effect.gen(function* () {
             detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
           });
         }
-        // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+        const issue =
+          target.tracker === EXTERNAL_ISSUE_TRACKER && target.url !== null
+            ? { url: target.url, displayKey: target.key, title: target.key }
+            : (target.issue ?? (yield* issues.linkMetadata(refOf(target))));
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({
@@ -300,11 +309,27 @@ const make = Effect.gen(function* () {
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const target = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        const links = thread.issues ?? [];
+        const { url, key } = input;
+        const host = url === undefined ? undefined : parseExternalIssueUrl(url)?.host;
+        const external =
+          host === undefined || key === undefined
+            ? undefined
+            : links.find((link) =>
+                threadIssueKeysEqual(link, {
+                  tracker: EXTERNAL_ISSUE_TRACKER,
+                  host,
+                  scope: host,
+                  key,
+                }),
+              );
+        const target =
+          external ??
+          (yield* resolveTarget(
+            { ...input, projectId: input.projectId ?? thread.projectId },
+            true,
+          ));
+        const existing = external ?? links.find((link) => threadIssueKeysEqual(link, target));
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
           .unlink({ threadId: thread.id, key: target })
