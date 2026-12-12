@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
+  collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
@@ -130,7 +131,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
-      loadComposerDraft(target, originalText);
+      const referenced = new Set(
+        collectComposerContextReferences(originalText).map((reference) => reference.contextId),
+      );
+      loadComposerDraft(
+        target,
+        originalText,
+        (entry.context?.records ?? []).filter((record) => referenced.has(record.contextId)),
+      );
       uikit().dismissSheet();
       return;
     }

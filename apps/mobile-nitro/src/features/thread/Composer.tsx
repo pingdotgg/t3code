@@ -513,14 +513,21 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
 }
 
 // Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+const draftLoaders = new Map<
+  string,
+  (text: string, records?: ReadonlyArray<ComposerContextRecord>) => void
+>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/** Puts `text` in the thread's composer, if it is on screen. */
-export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  draftLoaders.get(draftKeyOf(ref))?.(text);
+/** Puts `text` and the records its chips name in the thread's composer, if it is on screen. */
+export function loadComposerDraft(
+  ref: ScopedThreadRef,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> = [],
+): void {
+  draftLoaders.get(draftKeyOf(ref))?.(text, records);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
@@ -1312,7 +1319,10 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        draftLoaders.set(composerKey, (text, records) => {
+          if (records && records.length > 0) restoreComposerDraft(composerKey, text, records);
+          latestReplaceDraft.current(text);
+        });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -1370,7 +1380,7 @@ export function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               endQueuedRunEdit(props.threadRef);
-              replaceDraft("");
+              clearDraft();
               clearDraftAttachments(composerKey, environmentId);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}

@@ -551,6 +551,7 @@ export interface ChatComposerProps {
     readonly attachment: ContractChatAttachment;
     readonly url: string | null;
     readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
+    readonly annotationContextIds?: ReadonlyArray<ComposerContextId> | undefined;
   }> | null;
   removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
