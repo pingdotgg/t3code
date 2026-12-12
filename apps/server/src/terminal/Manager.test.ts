@@ -438,6 +438,14 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
   }
 });
 
+it("neutralizes an inherited idle prompt without guessing bash prompt text", () => {
+  const prompt = "\u001b]133;A\u0007user@host:~$ ";
+  const history = `before\n\u001b]133;C\u0007echo HELLO_REPRO\r\nHELLO_REPRO\r\n${prompt}`;
+  const neutralized = TerminalManager.neutralizeInheritedHistory(history, 5_000, 8 * 1024 * 1024);
+  expect(neutralized).not.toContain(prompt);
+  expect(neutralized).toContain("HELLO_REPRO\r\n");
+});
+
 it("resends a stripped query without the controls history already ran", () => {
   const omitted: string[] = [];
   expect(TerminalManager.sanitizeTerminalHistoryChunk("", "a\u001b[6\nnb", omitted)).toEqual({

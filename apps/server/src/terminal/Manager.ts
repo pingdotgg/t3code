@@ -1428,7 +1428,11 @@ const INHERITED_INPUT_RESET =
   "\u001b[?1;9;66;67;1000;1002;1003;1004;1005;1006;1015;2004l" +
   "\u001b[?25;1035;1036h\u001b[<100u\u001b[=0;1u\u001b[>4m";
 
-function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes: number): string {
+export function neutralizeInheritedHistory(
+  history: string,
+  maxLines: number,
+  maxBytes: number,
+): string {
   // Scan exactly the cold replay window, reserving the entire longest reset so
   // neither the server nor the client can trim away the entry after we choose its exit.
   const resetBytes = history.includes("\u001b")
@@ -1441,6 +1445,15 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
     Math.max(0, maxBytes - resetBytes),
   ).value();
   if (!history.includes("\u001b")) return history;
+  // Shell integration identifies an idle prompt without guessing prompt text.
+  // Strip the prompt block introduced by OSC 133;A after the last completed command.
+  const idlePrompt = history.matchAll(/\u001b\]133;A(?:;[^\u0007\u001b]*)?(?:\u0007|\u001b\\)/gu);
+  const idlePromptStarts = Array.from(idlePrompt, (match) => match.index ?? 0);
+  if (idlePromptStarts.length > 0) {
+    const promptStart = idlePromptStarts.at(-1)!;
+    const commandEnd = history.lastIndexOf("\u001b]133;C", promptStart);
+    if (commandEnd >= 0) history = history.slice(0, promptStart);
+  }
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.
   let alternateScreen: number | undefined;
