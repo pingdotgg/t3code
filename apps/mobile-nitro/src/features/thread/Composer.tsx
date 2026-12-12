@@ -939,7 +939,10 @@ export function Composer(props: {
     };
     if (queuedEdit !== null) {
       const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
-      if (failure === null) clearDraft();
+      if (failure === null) {
+        clearDraft();
+        restoreDraft(queuedEdit.draft.text, queuedEdit.draft.records);
+      }
       settle(failure, false);
       return;
     }
@@ -1358,7 +1361,8 @@ export function Composer(props: {
             onPress={() => {
               if (savingEdit) return;
               endQueuedRunEdit(props.threadRef);
-              replaceDraft("");
+              clearDraft();
+              restoreDraft(queuedEdit.draft.text, queuedEdit.draft.records);
               clearDraftAttachments(composerKey, environmentId);
             }}
             layout={{ height: 36, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}

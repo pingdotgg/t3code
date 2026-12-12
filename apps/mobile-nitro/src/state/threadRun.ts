@@ -27,6 +27,7 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
+import { readComposerDraft } from "./composerDrafts.ts";
 import { type QueuedRunEdit, queuedRunEditKey, queuedRunEdits } from "./queuedRunEdits.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { appendReviewCommentReferences, restoreReviewComments } from "./reviewComments.ts";
@@ -175,10 +176,19 @@ export function useQueuedRunEditSaving(ref: ThreadRef): boolean {
  * Opens a queued message in the composer; the edit ends by itself if the run starts. Its text
  * then stays in the composer as the thread's draft, so the comments added to it follow.
  */
-export function beginQueuedRunEdit(ref: ThreadRef, edit: Omit<QueuedRunEdit, "reviewComments">) {
+export function beginQueuedRunEdit(
+  ref: ThreadRef,
+  edit: Omit<QueuedRunEdit, "reviewComments" | "draft">,
+) {
+  const key = threadKey(ref);
   queuedRunEdits.begin(
-    threadKey(ref),
-    { ...edit, reviewComments: [] },
+    key,
+    {
+      ...edit,
+      reviewComments: [],
+      // Editing another message next keeps the draft the first edit set aside.
+      draft: queuedRunEdits.get(key)?.draft ?? readComposerDraft(key),
+    },
     {
       runs: makeQueuedRunsAtom({
         threadId: ref.threadId,

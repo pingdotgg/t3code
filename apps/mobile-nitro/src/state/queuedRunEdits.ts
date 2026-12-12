@@ -9,6 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
+import type { ComposerDraft } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import type { PendingReviewComment } from "./reviewComments.ts";
 
@@ -22,6 +23,8 @@ export interface QueuedRunEdit {
   readonly followsThreadSelection: boolean;
   /** Quotes and comments added while editing. They live on the edit so they end with it. */
   readonly reviewComments: ReadonlyArray<PendingReviewComment>;
+  /** The thread's unsent draft, set aside while the composer holds this edit and put back after. */
+  readonly draft: ComposerDraft;
 }
 
 export const queuedRunEditKey = (ref: {
