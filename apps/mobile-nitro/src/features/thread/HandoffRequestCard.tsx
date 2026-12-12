@@ -288,7 +288,7 @@ export function HandoffForm(props: {
   };
 
   if (onClose && finished) return null;
-  if (onClose && thread?.handoff?.state === "departing") {
+  if (onClose && (thread?.handoff?.state === "pending" || thread?.handoff?.state === "departing")) {
     return (
       <>
         <ThreadHandoffCard thread={thread} />
