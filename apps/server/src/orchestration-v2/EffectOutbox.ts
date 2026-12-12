@@ -406,6 +406,30 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- A steer can wait for an answer. Let the answer and Stop pass the steer and
+            -- work it blocks, but never a session change or another running operation.
+            AND NOT (
+              candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
+              AND (
+                active.effect_type = 'provider-turn.steer'
+                OR (
+                  active.status = 'pending'
+                  AND active.effect_type IN (
+                    'provider-session.apply-thread-title', 'provider-session.apply-model-selection',
+                    'attachment.cleanup'
+                  )
+                )
+              )
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_effect_outbox AS steer
+                WHERE steer.thread_id = candidate.thread_id
+                  AND steer.effect_type = 'provider-turn.steer'
+                  AND steer.status = 'running'
+                  AND steer.rowid <= active.rowid
+                  AND json_extract(steer.payload_json, '$.providerSessionId')
+                    = json_extract(candidate.payload_json, '$.providerSessionId')
+              )
+            )
         )
         AND ${
           maxRunningTitleGenerations === undefined

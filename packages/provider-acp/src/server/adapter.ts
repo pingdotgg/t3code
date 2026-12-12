@@ -71,6 +71,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -726,6 +727,8 @@ export interface AcpAdapterV2Flavor {
    * An agent that refuses it with -32600 (its turn ended first) gets the steer as a plain prompt.
    */
   readonly steerPromptMeta?: NonNullable<EffectAcpSchema.PromptRequest["_meta"]>;
+  /** This agent refuses a steer until it has processed the answer to its native request. */
+  readonly isPromptBlockedByPendingRequest?: (error: EffectAcpErrors.AcpError) => boolean;
   /**
    * Optional per-turn boundary classifier for `steersWithPrompt` flavors whose agent can finish
    * an in-flight reply before starting a steered prompt.
@@ -2991,7 +2994,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        const pendingWirePrompts = new Set<object>();
+        const pendingWirePrompts = new Set<{ readonly turnId: ActiveAcpTurn["providerTurnId"] }>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -11825,7 +11828,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
           return Effect.acquireUseRelease(
             Effect.sync(() => {
-              const pending = {};
+              const pending = { turnId: context.providerTurnId };
               pendingWirePrompts.add(pending);
               return pending;
             }),
@@ -12073,23 +12076,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       error.success._tag === "AcpRequestError" &&
                       error.success.code === -32800);
                   const failure = Cause.squash(cause);
+                  const blocked =
+                    Result.isSuccess(error) &&
+                    flavor.isPromptBlockedByPendingRequest?.(error.success) === true;
+                  // A rejected steer can leave an earlier prompt open in the agent.
+                  const cancel =
+                    !interrupted &&
+                    blocked &&
+                    (pendingWirePrompts
+                      .values()
+                      .some(({ turnId }) => turnId === context.providerTurnId) ||
+                      (yield* Ref.get(pendingRuntimeRequests))
+                        .values()
+                        .some(
+                          ({ runtimeRequest }) =>
+                            runtimeRequest.providerTurnId === context.providerTurnId,
+                        ))
+                      ? runtime.cancel
+                      : undefined;
                   // A resumed prompt stands in for an outcome failure, which always restarts.
                   if (
                     !interrupted &&
-                    (context.outcomeResumed ||
+                    (blocked ||
+                      context.outcomeResumed ||
                       flavor.restartRuntimeAfterPromptError?.(failure) === true)
                   ) {
                     yield* requireRuntimeRestart;
                   }
-                  // An agent that answered with an error may still finish tools it started,
-                  // never pending ones; any other failure means its process or pipe is gone.
-                  const agentAnswered =
-                    Result.isSuccess(error) && error.success._tag === "AcpRequestError";
+                  // A reusable agent can still finish tools it started. A blocked agent
+                  // will be replaced, so its work must settle with this turn.
+                  const canFinishTools =
+                    !blocked && Result.isSuccess(error) && error.success._tag === "AcpRequestError";
                   if (!interrupted) {
                     yield* terminalizeOpenForegroundTools(context, "failed", {
-                      unstartedOnly: agentAnswered,
+                      unstartedOnly: canFinishTools,
                     });
-                    if (!agentAnswered) {
+                    if (!canFinishTools) {
                       yield* terminalizeOpenSubagents(context, "failed");
                       yield* clearTerminatedBackgroundWork();
                     }
@@ -12113,8 +12135,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }),
                     ),
                   );
+                  return cancel;
                 }),
-              ).pipe(Effect.asVoid),
+              ).pipe(
+                // Cancel can drain callbacks, so release the callback permit first.
+                Effect.flatMap((result) => Option.getOrUndefined(result) ?? Effect.void),
+                Effect.ignore,
+              ),
             ),
           );
         };
@@ -12723,7 +12750,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* cancelUnsettledReplyVerification(context);
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
+                  const blockedByRequest = flavor.isPromptBlockedByPendingRequest;
+                  const nextResponse = Ref.get(nativeResponseAcknowledgements).pipe(
+                    Effect.map((responses) =>
+                      responses.values().find((entry) => entry.generation === generation),
+                    ),
+                  );
                   if (trackSteer && context.steerBoundary !== undefined) {
+                    const waiting =
+                      blockedByRequest !== undefined && (yield* nextResponse) !== undefined;
                     const existingReply = lastAssistantReply(context);
                     const decision = context.steerBoundary.onSteerQueued({
                       previousPromptSettled: previousPromptSettled || wasPromptSettled,
@@ -12737,7 +12772,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       // Close and mark the finished prior reply before the steer prompt launches
                       // so an immediate steer chunk cannot merge into the previous segment.
                       yield* finalizePreSteerReply(context, existingReply);
-                    } else if (decision === "defer") {
+                    }
+                    if (decision === "defer" || waiting) {
                       pendingSteer = {
                         messageId: turnInput.message.messageId,
                         dispatched,
@@ -12746,6 +12782,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         released: false,
                       };
                       context.pendingPromptSteers.push(pendingSteer);
+                      if (waiting) yield* emitPendingSteer(context, pendingSteer);
                     }
                   }
                   if (previousPromptSettled) {
@@ -12777,7 +12814,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const trackedSteer = pendingSteer;
                   const runPromptAttempt = Effect.fnUntraced(function* (
                     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+                    superseded: () => boolean,
                   ) {
+                    // The request map drops an answer before the transport sends it. Its
+                    // acknowledgement spans both phases. Wait outside both runtime permits.
+                    if (blockedByRequest !== undefined) {
+                      const stopped = () =>
+                        context.interrupted || context.finalized || superseded();
+                      while (true) {
+                        if (
+                          stopped() ||
+                          (yield* Ref.get(runtimeCallbackGeneration)) !== generation
+                        ) {
+                          return { stopReason: "cancelled" as const };
+                        }
+                        const response = yield* nextResponse;
+                        if (response === undefined) break;
+                        yield* Deferred.await(response.acknowledgement).pipe(
+                          Effect.raceFirst(Deferred.await(context.completed)),
+                          // A failed write can leave the agent waiting for the answer.
+                          Effect.tapError(() =>
+                            runRuntimeCallbackAtGeneration(
+                              generation,
+                              Effect.suspend(() =>
+                                stopped() ? Effect.void : requireRuntimeRestart,
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                    }
                     if (trackedSteer === undefined) {
                       return yield* runtime.prompt(payload, {
                         dispatched,
@@ -12809,10 +12875,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       sendPromptWhenIdle(
                         context,
                         () =>
-                          runPromptAttempt({
-                            prompt: steerPrompt,
-                            ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
-                          }).pipe(
+                          runPromptAttempt(
+                            {
+                              prompt: steerPrompt,
+                              ...(steerMeta === undefined ? {} : { _meta: steerMeta }),
+                            },
+                            superseded,
+                          ).pipe(
                             // The turn ended before it took the steer, so it starts the next
                             // prompt, unless Stop or a later steer came first.
                             Effect.catchIf(
@@ -12823,7 +12892,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 !context.interrupted &&
                                 !context.finalized &&
                                 !superseded(),
-                              () => runPromptAttempt({ prompt: steerPrompt }),
+                              () => runPromptAttempt({ prompt: steerPrompt }, superseded),
                             ),
                             Effect.tapError(() =>
                               trackedSteer !== undefined
@@ -12853,6 +12922,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           ),
                         superseded,
                       ).pipe(
+                        // The agent can still be processing the answer or opening a new request.
+                        Effect.retry({
+                          times: 10,
+                          schedule: Schedule.spaced("100 millis"),
+                          while: (error) =>
+                            blockedByRequest?.(error) === true &&
+                            !context.interrupted &&
+                            !context.finalized &&
+                            !superseded(),
+                        }),
                         Effect.tapError(() =>
                           trackSteer && context.steerBoundary !== undefined && superseded()
                             ? runRuntimeCallbackAtGeneration(
