@@ -102,6 +102,8 @@ function Field(props: {
   readonly placeholder: string;
   readonly defaultValue: string;
   readonly onChange: (text: string) => void;
+  /** Rewrites an edit before the field accepts it, so the field shows what is stored. */
+  readonly normalizeEdit?: (previous: string, next: string) => string;
   readonly inputRef?: Ref<TextInputRef>;
 }) {
   return (
@@ -112,6 +114,9 @@ function Field(props: {
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
           onTextChanged={(change) => props.onChange(change.text)}
+          onBeforeTextChange={(edit) =>
+            props.normalizeEdit?.(edit.text, edit.proposedText) ?? edit.proposedText
+          }
           layout={{ height: 44 }}
         />
       </View>
@@ -397,10 +402,16 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
   };
   const onTextChanged = (text: string) => {
     // The field echoes browseTo's own setText.
-    if (text === path || environment === null) return;
-    const posix = environment.platform !== "" && !isWindowsPlatform(environment.platform);
-    commit(resolvePastedPath(path, text, posix));
+    if (text !== path) commit(text);
   };
+  const normalizeEdit = (previous: string, next: string) =>
+    resolvePastedPath(
+      previous,
+      next,
+      environment !== null &&
+        environment.platform !== "" &&
+        !isWindowsPlatform(environment.platform),
+    );
   // Registered roots are absolute and `~` expands on the host, so ask the host for its home.
   const resolveHomePath = async (value: string): Promise<string> => {
     if (!/^~(?:[\\/]|$)/.test(value) || environment === null) return value;
@@ -416,7 +427,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
       ? `${home.value.parentPath.replace(/[\\/]+$/, "")}${value.slice(1)}`
       : value;
   };
-  return { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath };
+  return { path, seed, browseTo, onTextChanged, normalizeEdit, inputRef, resolveHomePath };
 }
 
 function FolderBrowser(props: {
@@ -532,7 +543,7 @@ function LocalFolderScreen(props: {
     environment?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } =
+  const { path, seed, browseTo, onTextChanged, normalizeEdit, inputRef, resolveHomePath } =
     usePathInput(environment);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -649,6 +660,7 @@ function LocalFolderScreen(props: {
             placeholder="~/projects/my-app"
             defaultValue={seed}
             onChange={onTextChanged}
+            normalizeEdit={normalizeEdit}
           />
           <Button
             label={
@@ -713,10 +725,8 @@ export function AddProjectDestinationScreen() {
     ? getCloneDirectoryPath(remoteUrl, true, repositoryName)
     : null;
   const cloneDirectoryName = ghqDirectoryPath?.split("/").at(-1) ?? repositoryName;
-  const { path, seed, browseTo, onTextChanged, inputRef, resolveHomePath } = usePathInput(
-    environment,
-    ghqDirectoryPath ?? repositoryName,
-  );
+  const { path, seed, browseTo, onTextChanged, normalizeEdit, inputRef, resolveHomePath } =
+    usePathInput(environment, ghqDirectoryPath ?? repositoryName);
   const [submitting, setSubmitting] = useState(false);
   const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -870,6 +880,7 @@ export function AddProjectDestinationScreen() {
             placeholder="~/projects/my-app"
             defaultValue={seed}
             onChange={onTextChanged}
+            normalizeEdit={normalizeEdit}
           />
           <Button
             label={submitting ? m(msg("Starting clone…")) : m(msg("Clone project"))}

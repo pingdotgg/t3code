@@ -317,6 +317,8 @@ function FormField(props: {
   readonly label: string;
   readonly defaultValue: string;
   readonly onChange: (value: string) => void;
+  /** Rewrites an edit before the field accepts it, so the field shows what is stored. */
+  readonly normalizeEdit?: (previous: string, next: string) => string;
   readonly placeholder?: string;
   readonly disabled?: boolean;
   readonly multiline?: boolean;
@@ -332,7 +334,11 @@ function FormField(props: {
         placeholder={props.placeholder ?? ""}
         multiline={props.multiline === true}
         onTextChanged={(change) => props.onChange(change.text)}
-        onBeforeTextChange={(edit) => (props.disabled === true ? edit.text : edit.proposedText)}
+        onBeforeTextChange={(edit) =>
+          props.disabled === true
+            ? edit.text
+            : (props.normalizeEdit?.(edit.text, edit.proposedText) ?? edit.proposedText)
+        }
         layout={props.multiline === true ? { minHeight: 96 } : { minHeight: 32 }}
       />
     </View>
@@ -997,15 +1003,9 @@ function ScheduledTaskEditor(props: {
             placeholder="/path/to/worktree"
             defaultValue={draft.checkoutPath}
             disabled={disabled}
-            onChange={(checkoutPath) =>
-              updateDraft((current) => ({
-                ...current,
-                checkoutPath: resolvePastedPath(
-                  current.checkoutPath,
-                  checkoutPath,
-                  isPosixOs(config?.environment.platform.os),
-                ),
-              }))
+            onChange={(checkoutPath) => updateDraft((current) => ({ ...current, checkoutPath }))}
+            normalizeEdit={(previous, next) =>
+              resolvePastedPath(previous, next, isPosixOs(config?.environment.platform.os))
             }
           />
         ) : null}
