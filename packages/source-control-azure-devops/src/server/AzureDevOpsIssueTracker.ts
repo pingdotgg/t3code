@@ -169,9 +169,9 @@ function involvementClause(involvement: IssueInvolvement): string {
       return " AND [System.AssignedTo] = @Me";
     case "authored":
       return " AND [System.CreatedBy] = @Me";
-    // WIQL over REST has no way to ask who was mentioned (`@RecentMentions` is a web portal
-    // macro), so a mention filter has nothing to narrow by.
+    // Azure keeps mentions for 30 days only, so older ones drop out of this list.
     case "mentioned":
+      return " AND [System.Id] IN (@RecentMentions)";
     case "all":
       return "";
   }
