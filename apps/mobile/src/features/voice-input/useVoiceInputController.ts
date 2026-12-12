@@ -1,6 +1,6 @@
 import { StackActions, useFocusEffect, useRoute, useNavigation } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
-import { useCallback, useEffect, useRef } from "react";
+import { use, useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
@@ -10,6 +10,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
+import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
@@ -37,6 +38,7 @@ export function useVoiceInputController(input: {
   const { session } = global;
   const route = useRoute();
   const navigation = useNavigation();
+  const closeInspectorSheet = use(InspectorSheetContext);
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
   latestInput.current = input;
@@ -65,7 +67,9 @@ export function useVoiceInputController(input: {
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
     const recording = captured.recording;
     if (recording && !recording.selected && !appAtomRegistry.get(voiceInputAvailableAtom)) {
-      navigation.navigate("SettingsVoice");
+      const openVoice = () => navigation.navigate("SettingsVoice");
+      if (closeInspectorSheet) closeInspectorSheet(openVoice);
+      else openVoice();
       return;
     }
     void session.start(
@@ -120,7 +124,7 @@ export function useVoiceInputController(input: {
       },
       recording?.selected ? { kind: "record", save: recording.save } : undefined,
     );
-  }, [navigation, route.key, route.name, route.params, session]);
+  }, [closeInspectorSheet, navigation, route.key, route.name, route.params, session]);
   const owns = global.ownerKey === input.ownerKey;
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
   const state = owns && !globalNote ? global.state : IDLE_STATE;
