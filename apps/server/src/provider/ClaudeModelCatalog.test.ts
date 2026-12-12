@@ -19,6 +19,7 @@ import {
   scopeClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
   withClaudeCodeModelRoutes,
+  withClaudeReportedUltracode,
 } from "./ClaudeModelCatalog.ts";
 
 const manifest = (): ModelManifestData => ({
@@ -385,5 +386,72 @@ describe("Claude model catalog", () => {
       { value: "haiku", resolvedModel: "claude-haiku-4-5-20251001" },
     ]);
     assert.strictEqual(firstParty, BUNDLED_CLAUDE_MODEL_CATALOG);
+  });
+
+  it("gives reported Mythos models, including gateway routes to them, an Ultracode toggle", () => {
+    const reported = (value: string, resolvedModel?: string) => ({
+      value,
+      ...(resolvedModel ? { resolvedModel } : {}),
+      displayName: "",
+      description: "",
+    });
+    const { models } = claudeReportedModels(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      [],
+      [
+        reported("claude-mythos-5-2[1m]"),
+        reported("claude-mythos-5.1"),
+        reported("gateway-route", "claude-mythos-5-1"),
+        reported("other-route", "other-model"),
+      ],
+    );
+    assert.deepStrictEqual(
+      models.map((model) => [
+        model.slug,
+        model.capabilities?.optionDescriptors?.map((descriptor) => descriptor.id),
+      ]),
+      [
+        ["claude-mythos-5-2[1m]", ["ultracode"]],
+        ["claude-mythos-5.1", ["ultracode"]],
+        ["gateway-route", ["ultracode"]],
+        ["other-route", []],
+      ],
+    );
+  });
+
+  it("keeps the Ultracode toggle on a reported Mythos model that is also a custom model", () => {
+    const effort = {
+      id: "effort",
+      label: "Reasoning",
+      type: "select" as const,
+      options: [{ id: "high", label: "High" }],
+    };
+    const custom = (slug: string) => ({
+      slug,
+      name: slug,
+      isCustom: true,
+      capabilities: { optionDescriptors: [effort] },
+    });
+    const models = withClaudeReportedUltracode(
+      [custom("claude-mythos-5-2"), custom("gateway-route"), custom("other-route")],
+      [
+        { value: "claude-mythos-5-2[1m]", displayName: "", description: "" },
+        {
+          value: "gateway-route",
+          resolvedModel: "claude-mythos-5-1",
+          displayName: "",
+          description: "",
+        },
+        { value: "other-route", displayName: "", description: "" },
+      ],
+    );
+    assert.deepStrictEqual(
+      models.map((model) => model.capabilities?.optionDescriptors),
+      [
+        [effort, { id: "ultracode", label: "Ultracode", type: "boolean" }],
+        [effort, { id: "ultracode", label: "Ultracode", type: "boolean" }],
+        [effort],
+      ],
+    );
   });
 });

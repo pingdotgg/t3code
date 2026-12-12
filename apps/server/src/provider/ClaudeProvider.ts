@@ -74,6 +74,7 @@ import {
   type ClaudeEffortLevel,
   type ClaudeModelCatalog,
   claudeReportedModels,
+  withClaudeReportedUltracode,
   formatClaudeVersionUpgradeMessage,
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
@@ -887,9 +888,12 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   );
   const models = capClaudeCatalogEffort(
     modelCatalog,
-    claudeProviderModels(
-      [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
-      claudeSettings.customModels,
+    withClaudeReportedUltracode(
+      claudeProviderModels(
+        [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
+        claudeSettings.customModels,
+      ),
+      capabilities?.models,
     ),
     capabilities?.effortCapSources ?? [],
   );

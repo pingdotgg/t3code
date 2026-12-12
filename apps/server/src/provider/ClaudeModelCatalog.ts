@@ -171,8 +171,54 @@ const CLAUDE_EFFORT_LABELS: Readonly<Record<string, string>> = {
   max: "Max",
 };
 
+// Mythos is account-gated, so it stays out of the manifest: released servers fetch that file from
+// main and would list it for every account. Claude Code reports it only where it is available.
+const CLAUDE_REPORTED_ULTRACODE_MODELS = new Set(["claude-mythos-5-1", "claude-mythos-5-2"]);
+
+function claudeReportedModelOffersUltracode(id: string): boolean {
+  return CLAUDE_REPORTED_ULTRACODE_MODELS.has(id.replaceAll(".", "-"));
+}
+
+const CLAUDE_REPORTED_ULTRACODE_DESCRIPTOR = {
+  id: "ultracode",
+  label: "Ultracode",
+  type: "boolean",
+} as const;
+
 function stripClaudeContextWindowSuffix(value: string): string {
   return value.replace(/\[[^\]]*\]$/, "").trim();
+}
+
+/** A custom entry replaces the reported one, so it takes that entry's Ultracode toggle. */
+export function withClaudeReportedUltracode(
+  models: ReadonlyArray<ServerProviderModel>,
+  reported: ReadonlyArray<ClaudeModelInfo> | undefined,
+): ReadonlyArray<ServerProviderModel> {
+  const ultracodeIds = new Set(
+    (reported ?? []).flatMap((info) => {
+      const ids = [info.value, info.resolvedModel ?? ""].map((id) =>
+        stripClaudeContextWindowSuffix(id).toLowerCase(),
+      );
+      return ids.some(claudeReportedModelOffersUltracode) ? ids.filter(Boolean) : [];
+    }),
+  );
+  return models.map((model) => {
+    const descriptors = model.capabilities?.optionDescriptors ?? [];
+    if (
+      !model.isCustom ||
+      !ultracodeIds.has(stripClaudeContextWindowSuffix(model.slug).toLowerCase()) ||
+      descriptors.some((descriptor) => descriptor.id === "ultracode")
+    ) {
+      return model;
+    }
+    return {
+      ...model,
+      capabilities: {
+        ...model.capabilities,
+        optionDescriptors: [...descriptors, CLAUDE_REPORTED_ULTRACODE_DESCRIPTOR],
+      },
+    };
+  });
 }
 
 export function claudeReportedModels(
@@ -230,20 +276,25 @@ export function claudeReportedModels(
       name: routedModel ?? (info.displayName.trim() || slug),
       isCustom: false,
       capabilities: {
-        optionDescriptors: efforts.length
-          ? [
-              {
-                id: "effort",
-                label: "Reasoning",
-                type: "select",
-                // `default` is not an effort, so choosing it sends none and Claude Code picks.
-                options: [
-                  { id: "default", label: "Default", isDefault: true },
-                  ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
-                ],
-              },
-            ]
-          : [],
+        optionDescriptors: [
+          ...(efforts.length
+            ? [
+                {
+                  id: "effort",
+                  label: "Reasoning",
+                  type: "select" as const,
+                  // `default` is not an effort, so choosing it sends none and Claude Code picks.
+                  options: [
+                    { id: "default", label: "Default", isDefault: true },
+                    ...efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id })),
+                  ],
+                },
+              ]
+            : []),
+          ...(ids.some(claudeReportedModelOffersUltracode)
+            ? [CLAUDE_REPORTED_ULTRACODE_DESCRIPTOR]
+            : []),
+        ],
       },
     });
   }
