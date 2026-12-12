@@ -1897,6 +1897,54 @@ body {
   overscroll-behavior: auto;
 }
 
+/* iOS WebKit viewport shell. On iPhone and iPad (Safari, Brave, Chrome),
+   lib/iosKeyboardViewport.ts tracks the real visible area via --ios-viewport-height
+   and overrides 100svh/100dvh on html, body, #root, sidebar-wrapper, and
+   sidebar-inset. Brave iOS can shrink window.innerHeight alongside
+   visualViewport.height while 100svh stays full screen, and the default
+   min-height: calc(100svh + ...) lets iOS scroll the header off screen.
+   Every selector ends on an id, tag, class, or rare attribute so restyles stay cheap. */
+html[data-ios-viewport],
+html[data-ios-viewport] body {
+  height: var(--ios-viewport-height, 100dvh);
+  min-height: 0 !important;
+  max-height: var(--ios-viewport-height, 100dvh);
+  overflow: hidden !important;
+}
+
+html[data-ios-viewport] #root {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--ios-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+html[data-ios-viewport] .surface-grain[data-slot="sidebar-inset"],
+html[data-ios-viewport] #root > .h-dvh {
+  height: 100% !important;
+  min-height: 0 !important;
+}
+
+/* AppSidebarLayout uses h-dvh! (an important utility): an important declaration in
+   an earlier layer outranks it, whereas an unlayered declaration does not. */
+@layer base {
+  html[data-ios-viewport] .group\/sidebar-wrapper {
+    height: 100% !important;
+    min-height: 0 !important;
+  }
+}
+
+/* The home indicator sits under the software keyboard: collapse the safe-area spacer. */
+html[data-ios-keyboard] [data-chat-composer-safe-area] {
+  height: 0.5rem;
+}
+
+/* Prevent a drag starting on the header or composer overlay from panning the page
+   under the pinned root; scrolling lists inside keep their own gestures. */
+html[data-ios-keyboard] :is(header[data-chat-header], [data-chat-composer-overlay]) {
+  touch-action: pinch-zoom;
+}
+
 .electron-windows {
   --desktop-window-right-resize-inset: 6px;
 }
@@ -2700,6 +2748,11 @@ code {
    widgets while the caret is on styled text. */
 .composer-tiptap {
   position: relative;
+}
+
+/* Keep composer scroll gestures from chaining into the pinned iOS shell. */
+html[data-ios-viewport] .composer-tiptap {
+  overscroll-behavior: contain;
 }
 
 /* Tiptap's injected base CSS disables ligatures; match sent messages.

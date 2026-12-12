@@ -11,9 +11,13 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import { installIosKeyboardViewport } from "./lib/iosKeyboardViewport";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+
+const stopIosKeyboardViewport = isElectron ? () => {} : installIosKeyboardViewport();
+import.meta.hot?.dispose(stopIosKeyboardViewport);
 
 const router = startAppServices();
 
