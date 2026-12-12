@@ -10577,11 +10577,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* runtime.setMode(policyMode);
           }
           const modeState = yield* runtime.getModeState;
+          // setMode writes to the mode config option when one exists, so a pick must be one of its values.
+          const modeConfigOption = (yield* runtime.getConfigOptions).find(
+            (option) => option.category === "mode" && option.type === "select",
+          );
+          const offeredModeIds =
+            modeConfigOption?.type === "select"
+              ? modeConfigOption.options.flatMap((entry) =>
+                  "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+                )
+              : (modeState?.availableModes.map((mode) => mode.id) ?? []);
           if (
             !modeLocked &&
             modeSelection !== undefined &&
             typeof modeSelection.value === "string" &&
-            modeState?.availableModes.some((mode) => mode.id === modeSelection.value) === true &&
+            offeredModeIds.includes(modeSelection.value) &&
+            modeState !== undefined &&
             modeState.currentModeId !== modeSelection.value
           ) {
             yield* runtime.setMode(modeSelection.value);
