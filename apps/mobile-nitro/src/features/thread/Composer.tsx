@@ -611,6 +611,9 @@ export function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  // Cancel during an edit's upload ends the edit; the pending save then drops quietly instead of
+  // reading the ended edit as one whose message already started.
+  const editCancelled = useRef(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
@@ -908,6 +911,7 @@ export function Composer(props: {
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
+    editCancelled.current = false;
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
@@ -932,7 +936,9 @@ export function Composer(props: {
       restoreDraftAttachments(composerKey, environmentId, sending);
     };
     if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
+      const failure = editCancelled.current
+        ? null
+        : await saveQueuedRunEdit(props.threadRef, text, references, records);
       if (failure === null) clearDraft();
       settle(failure, false);
       return;
@@ -1350,7 +1356,8 @@ export function Composer(props: {
           </Text>
           <Pressable
             onPress={() => {
-              if (savingEdit || uploading) return;
+              if (savingEdit) return;
+              editCancelled.current = true;
               endQueuedRunEdit(props.threadRef);
               replaceDraft("");
               clearDraftAttachments(composerKey, environmentId);
@@ -1360,7 +1367,7 @@ export function Composer(props: {
             <Text
               fontSize={15}
               fontWeight="medium"
-              color={savingEdit || uploading ? theme.muted : theme.primaryText}
+              color={savingEdit ? theme.muted : theme.primaryText}
             >
               {m(msg("Cancel"))}
             </Text>
