@@ -12452,6 +12452,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               createdAt: startedAt,
               updatedAt: startedAt,
             });
+            if (
+              turnInput.runtimePolicy.interactionMode === "plan" &&
+              turnInput.runtimePolicy.runtimeMode === "auto" &&
+              flavor.sessionModeForPolicy?.(turnInput.runtimePolicy) === "auto"
+            ) {
+              const modes = yield* runtime.getModeState;
+              if (
+                modes !== undefined &&
+                isAcpPlanModeId(modes.currentModeId) &&
+                modes.availableModes.some((mode) => mode.id === "auto")
+              ) {
+                yield* emitNotice(context, {
+                  severity: "warning",
+                  title: "Plan mode replaces Auto for this turn",
+                  description:
+                    "The agent uses one session mode at a time. Commands may need manual approval.",
+                });
+              }
+            }
             yield* emitSkippedMcpServersNotice(context);
             if (followsAgentWorkState)
               yield* runtimeCallbackPermit.withPermit(syncNativeChildren(context));
