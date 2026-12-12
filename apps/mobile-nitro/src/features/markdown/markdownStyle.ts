@@ -36,7 +36,7 @@ const LINK_ICON_KINDS = new Set([
   "gitlab",
 ]);
 
-/** Native link pills parse opaque hex only. */
+/** Native link variants parse opaque hex only. */
 function hex(theme: Theme, color: string): string {
   return flattenThemeColor(color, theme.variables["--color-screen"]);
 }
@@ -59,7 +59,7 @@ function chipAccent(theme: Theme, accent: string): string {
 
 const fileLinkColors = new WeakMap<Theme, string>();
 
-/** The color file link pills take in `theme`. */
+/** The color file links take in `theme`. */
 export function fileLinkColor(theme: Theme): string {
   let color = fileLinkColors.get(theme);
   if (color === undefined) {

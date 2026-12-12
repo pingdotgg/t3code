@@ -179,9 +179,6 @@ internal fun linkAt(layout: Layout, x: Int, y: Int): String? {
   val line = layout.getLineForVertical(y)
   if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null
   val offset = layout.getOffsetForHorizontal(line, x.toFloat())
-  val pill = spanned.getSpans(offset, offset, MarkdownPillLinkSpan::class.java).firstOrNull()
-    ?: if (offset > 0) spanned.getSpans(offset - 1, offset, MarkdownPillLinkSpan::class.java).firstOrNull() else null
-  if (pill != null) return pill.url
   return spanned.getSpans(offset, offset, MarkdownLinkSpan::class.java).firstOrNull()?.url
 }
 

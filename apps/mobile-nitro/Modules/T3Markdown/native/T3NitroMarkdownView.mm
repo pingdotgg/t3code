@@ -132,20 +132,10 @@ static LinkVariantConfig *_Nullable T3LinkVariant(id value)
   variant.fontFamily = T3String(entry[@"fontFamily"]);
   NSString *icon = T3IconPath(entry[@"icon"]);
   UIColor *tint = T3ColorFromHex(entry[@"iconTint"]);
-  NSDictionary *pillValue = entry[@"pill"];
-  if ([pillValue isKindOfClass:[NSDictionary class]]) {
-    LinkPillConfig *pill = [[LinkPillConfig alloc] init];
-    pill.label = T3String(pillValue[@"label"]);
-    pill.iconUri = icon;
-    pill.iconTintColor = tint;
-    pill.borderRadius = [pillValue[@"radius"] doubleValue];
-    pill.paddingHorizontal = [pillValue[@"paddingHorizontal"] doubleValue];
-    pill.paddingVertical = [pillValue[@"paddingVertical"] doubleValue];
-    pill.borderWidth = 0;
-    pill.borderColor = UIColor.clearColor;
-    variant.pill = pill;
-  } else if (icon.length > 0) {
+  NSString *label = T3String(entry[@"label"]);
+  if (icon.length > 0 || label.length > 0) {
     LinkInlineIconConfig *inlineIcon = [[LinkInlineIconConfig alloc] init];
+    inlineIcon.label = label;
     inlineIcon.iconUri = icon;
     inlineIcon.iconTintColor = tint;
     variant.inlineIcon = inlineIcon;
