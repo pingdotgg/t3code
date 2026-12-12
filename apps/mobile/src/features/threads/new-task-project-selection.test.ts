@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
+  filterProjectScopes,
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
@@ -76,6 +77,17 @@ describe("getProjectScopeSelectionTarget", () => {
     // With nothing connected, the usual order still applies.
     expect(target([], "server")).toBe(server);
     expect(target([])).toBe(mac);
+  });
+});
+
+describe("filterProjectScopes", () => {
+  it("finds a project typed without its accents", () => {
+    const composed = makeScope([makeProject("cv", "environment", { title: "Résumé" })]);
+    const decomposed = makeScope([
+      makeProject("cv", "environment", { title: "Re\u0301sume\u0301" }),
+    ]);
+    expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
+    expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
   });
 });
 

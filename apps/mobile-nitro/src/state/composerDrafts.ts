@@ -4,7 +4,7 @@ import {
   type ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
@@ -127,13 +127,20 @@ export function setComposerDraftText(key: string, text: string): void {
 
 /**
  * Adds the record a mention chip names; false when the draft already holds as many records as a
- * message can carry. A record already attached is kept once.
+ * message can carry. A record already attached is replaced, so a renamed thread sends its new title.
  */
 export function addComposerDraftRecord(key: string, record: ComposerContextRecord): boolean {
   const { records } = readComposerDraft(key);
-  if (records.some((existing) => existing.contextId === record.contextId)) return true;
-  if (records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
-  update(key, (draft) => ({ ...draft, records: [...draft.records, record] }));
+  const attached = records.some((existing) => existing.contextId === record.contextId);
+  if (!attached && records.length >= COMPOSER_CONTEXT_MAX_RECORDS) return false;
+  update(key, (draft) => ({
+    ...draft,
+    records: attached
+      ? draft.records.map((existing) =>
+          existing.contextId === record.contextId ? record : existing,
+        )
+      : [...draft.records, record],
+  }));
   return true;
 }
 
@@ -142,9 +149,8 @@ export function composerDraftContext(
   key: string,
   text: string,
 ): ReadonlyArray<ComposerContextRecord> {
-  return readComposerDraft(key).records.filter((record) =>
-    text.includes(formatComposerContextReference(record)),
-  );
+  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
 }
 
 export function clearComposerDraft(key: string): void {

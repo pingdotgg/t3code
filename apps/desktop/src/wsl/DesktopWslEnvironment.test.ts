@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the executed suite runs the generated install script through a real POSIX shell.
+// oxlint-disable effecttsgo/node-builtin-import -- the executed suite runs the generated install script through a real POSIX shell.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

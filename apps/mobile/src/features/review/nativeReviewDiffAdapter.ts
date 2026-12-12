@@ -1,5 +1,6 @@
 import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
-import { diffChangeMarker } from "@t3tools/shared/diffExcerpt";
+import { diffChangeMarker, findDiffExcerpt } from "@t3tools/shared/diffExcerpt";
+import { isFileReviewSectionId } from "@t3tools/shared/reviewCommentFormat";
 import type { NativeReviewDiffRow, NativeReviewDiffTheme } from "../diffs/nativeReviewDiffSurface";
 import type { NativeReviewDiffFile } from "../diffs/nativeReviewDiffTypes";
 import * as Arr from "effect/Array";
@@ -36,9 +37,17 @@ const LONE_FILE_HEADER =
 export const NATIVE_REVIEW_DIFF_CONTENT_WIDTH = 2_800;
 
 export function buildNativeReviewSnippetRows(
-  comment: Pick<ReviewInlineComment, "id" | "diff" | "fenceLanguage">,
+  comment: Pick<ReviewInlineComment, "id" | "diff" | "fenceLanguage"> & {
+    readonly sectionId?: string;
+  },
 ): NativeReviewDiffRow[] {
-  if ((comment.fenceLanguage ?? "diff") !== "diff" || !comment.diff.trim()) return [];
+  if (
+    (comment.sectionId && isFileReviewSectionId(comment.sectionId)) ||
+    (comment.fenceLanguage ?? "diff") !== "diff" ||
+    !comment.diff.trim()
+  ) {
+    return [];
+  }
   const lines = comment.diff.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
   // A file header is a `--- ` line followed by `+++ `, or one shaped like a header on its own.
   // Any other `--- ` or `+++ ` line is a changed `-- ` or `++ ` line.
@@ -61,7 +70,7 @@ export function reviewCommentDiffText(diff: string): string {
 }
 
 export function buildReviewCommentPatch(comment: ReviewInlineComment): string {
-  if ((comment.fenceLanguage ?? "diff") !== "diff") {
+  if (isFileReviewSectionId(comment.sectionId) || (comment.fenceLanguage ?? "diff") !== "diff") {
     return "";
   }
   if (!comment.diff.trim()) {
@@ -175,7 +184,7 @@ interface PreparedNativeReviewFileRows {
   readonly filePath: string;
   /** One diff marker per source line, to match a note's excerpt against. */
   readonly changeMarkers: string;
-  readonly lineCount: number;
+  readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -497,7 +506,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
     fileId: file.id,
     filePath: file.path,
     changeMarkers: lineRows.map((line) => diffChangeMarker(line.change)).join(""),
-    lineCount: lineRows.length,
+    lines: lineRows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -523,8 +532,10 @@ function insertFileComments(
 
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
-    if (comment.startIndex >= file.lineCount) continue;
-    const endIndex = Math.min(comment.endIndex, file.lineCount - 1);
+    // A refresh can move the quoted lines; follow them before trusting the stored indices.
+    const found = findDiffExcerpt(file.lines, comment.diff, comment.startIndex) ?? comment;
+    if (found.startIndex >= file.lines.length) continue;
+    const endIndex = Math.min(found.endIndex, file.lines.length - 1);
     if (endIndex < 0) continue;
     const existing = commentsByEndIndex.get(endIndex);
     if (existing) {
@@ -612,7 +623,7 @@ function pickCommentedFile(
     return prefix.length > 0 && sides.startsWith(prefix);
   });
   if (matches.length === 1) return matches[0]!;
-  return files.find((file) => file.lineCount > comment.startIndex) ?? files[0]!;
+  return files.find((file) => file.lines.length > comment.startIndex) ?? files[0]!;
 }
 
 function buildCommentedNativeReviewDiffData(

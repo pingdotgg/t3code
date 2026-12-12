@@ -20,6 +20,8 @@ export declare class T3MarkdownView extends View {
   linksJson: string;
   /** Sizes the view to its text when offered more width than it needs (a chat bubble). */
   hugsContent: boolean;
+  /** `$…$` stays as typed instead of being typeset as math (a user's own message). */
+  literalMath: boolean;
   /** A line break inside a paragraph stays a line break, as typed (a user's own message). */
   preserveSoftBreaks: boolean;
   /**

@@ -1,4 +1,5 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { foldSearchText } from "@t3tools/shared/path";
 import { ArrowDownUpIcon, LanguagesIcon, SearchIcon } from "lucide-react";
 import { T, useGT, useLocale } from "gt-react";
 import { useState } from "react";
@@ -44,12 +45,12 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
   const locale = useLocale();
   const [languageSearch, setLanguageSearch] = useState("");
   const { search, onSearch, selectedLanguages, sort, sortLabels } = props;
-  const needle = languageSearch.trim().normalize("NFC").toLocaleLowerCase();
+  const needle = foldSearchText(languageSearch.trim());
   const visibleLanguages = props.languages.filter(
     (code) =>
       !needle ||
-      code.includes(needle) ||
-      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
+      code.toLowerCase().includes(needle) ||
+      foldSearchText(languageLabel(code, locale)).includes(needle),
   );
   const languagesLabel =
     selectedLanguages.length === 0

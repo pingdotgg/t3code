@@ -8,9 +8,6 @@
       "import": "./src/index.ts"
     }
   },
-  "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit"
-  },
   "devDependencies": {
     "@types/node": "catalog:",
     "koffi": "3.3.6"

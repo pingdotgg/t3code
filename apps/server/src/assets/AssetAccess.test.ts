@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests inject swaps at the native open boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- tests inject swaps at the native open boundary.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import {
   AssetAccessError,
   AssetCreateUrlInput,
+  AssetCreateUrlResult,
   AssetPreviewTypeValidationError,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
@@ -56,6 +57,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
   return { ...actual, open: vi.fn(actual.open), realpath: vi.fn(actual.realpath) };
 });
+
+const decodeCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
+const decodeCreateUrlResult = Schema.decodeEffect(AssetCreateUrlResult);
 
 const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-asset-access-test-",
@@ -117,10 +121,10 @@ const gitHubMedia = sourceControlDefinitions.mediaUrl(
 
 /** Only GitHub's driver, as with TanStack Source's feature flag off (the default). */
 const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-    {
-      driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
-      instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
+  Layer.succeed(
+    BuiltInDrivers.SourceControlDrivers,
+    BuiltInDrivers.fromInstances([
+      fakeSourceControlDriverInstance(gitHubMedia.kind, {
         pullRequests: null,
         fetchMedia: (request) =>
           TestClock.adjust(upstreamMillis()).pipe(
@@ -134,8 +138,8 @@ const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = 
             ),
           ),
       }),
-    },
-  ]);
+    ]),
+  );
 
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
@@ -1207,6 +1211,23 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("issues URLs the contracts accept for images in deeply nested folders", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
+      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const filePath = path.join(directory, "diagram.png");
+      yield* fileSystem.writeFileString(filePath, "png bytes");
+      const input = yield* decodeCreateUrlInput({
+        resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
+      });
+      const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+      yield* decodeCreateUrlResult(result);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("issues exact workspace URLs for every non-HTML preview", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1505,22 +1526,21 @@ describe("AssetAccess", () => {
     }> = [];
     const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
     const media = sourceControlDefinitions.mediaUrl(url)!;
-    const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-      {
-        driver: { kind: media.definition.kind, definition: media.definition },
-        instance: fakeSourceControlDriverInstance(media.definition.kind, {
-          pullRequests: null,
-          fetchMedia: (request) =>
-            Effect.sync(() => {
-              fetched.push(request);
-              return HttpClientResponse.fromWeb(
-                HttpClientRequest.get(request.url),
-                new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
-              );
-            }),
+    const instance = fakeSourceControlDriverInstance(media.definition.kind, {
+      pullRequests: null,
+      fetchMedia: (request) =>
+        Effect.sync(() => {
+          fetched.push(request);
+          return HttpClientResponse.fromWeb(
+            HttpClientRequest.get(request.url),
+            new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
+          );
         }),
-      },
-    ]);
+    });
+    const layerDrivers = Layer.succeed(
+      BuiltInDrivers.SourceControlDrivers,
+      BuiltInDrivers.fromInstances([instance]),
+    );
     // Clients that predate `repository` get the checkout's.
     const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () =>
@@ -1612,10 +1632,7 @@ describe("AssetAccess", () => {
       const layerRealDrivers = Layer.effect(
         BuiltInDrivers.SourceControlDrivers,
         Effect.all([GitHubDriver.driver.make, TanStackSourceDriver.driver.make]).pipe(
-          Effect.map(([github, tanstack]) => [
-            { driver: GitHubDriver.driver, instance: github },
-            { driver: TanStackSourceDriver.driver, instance: tanstack },
-          ]),
+          Effect.map(BuiltInDrivers.fromInstances),
         ),
       ).pipe(
         Layer.provide(

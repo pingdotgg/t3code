@@ -74,7 +74,8 @@ export function deriveBottomControlInsets(metrics: NativeLayoutMetrics | null) {
  * the status block covers one end of that band, so the rest of it is free. Null otherwise.
  */
 export function deriveSharedTopBand(metrics: NativeLayoutMetrics | null) {
-  if (!metrics || metrics.safeArea.top <= 0) return null;
+  // iPad also reports a one-ended status occlusion in landscape, but its status bar is not shared.
+  if (metrics?.hasHinge !== true || metrics.safeArea.top <= 0) return null;
   const blocks = metrics.reservedRegions.filter(
     (region) =>
       region.kind === "occlusion" && region.y <= 0 && region.height >= metrics.safeArea.top - 1,
