@@ -4,6 +4,17 @@ extension UIAction.Identifier {
     static let restoreDraft = Self("thread.restoreDraft")
 }
 
+// Stop following a growing reply on contact. UIKit still owns the link,
+// selection, long press and pan gestures.
+private final class LinkContact: UIGestureRecognizer {
+    weak var timeline: TimelineViewController?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+        if let touch = touches.first { timeline?.holdLink(at: touch.location(in: view)) }
+    }
+}
+
 final class TimelineViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     var onReadingStopped: (() -> Void)?
     var onReaderVisibility: ((Bool) -> Void)?
@@ -51,6 +62,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private lazy var listTop = list.topAnchor.constraint(equalTo: view.topAnchor)
     var onJumpButton: ((UIButton, UIAction) -> UIView)?
     private weak var jumpControls: UIView?
+    private weak var jumpButton: UIButton?
+    private var jumpPauses = false
     private weak var messageIndex: MessageIndexController?
     private var findSession: TimelineFindSession?
     private var lastQuery: String?
@@ -266,6 +279,9 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         view.backgroundColor = .appBackground
         list.backgroundColor = .clear
         list.accessibilityIdentifier = "thread.timeline"
+        let contact = LinkContact()
+        contact.timeline = self
+        list.addGestureRecognizer(contact)
         list.alwaysBounceVertical = true
         list.keyboardDismissMode = .interactive
         list.contentInsetAdjustmentBehavior = .never
@@ -289,32 +305,65 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
     }
 
+    private var liveReply: Bool {
+        !isCached && (filter.activeRun != nil || items.last?.isStreaming == true) && bottom > -list.contentInset.top + 1
+    }
+
+    fileprivate func holdLink(at point: CGPoint) {
+        guard followsLatest, liveReply, let index = list.indexPathForItem(at: point),
+              let cell = list.cellForItem(at: index) as? TimelineCell, cell.link(at: point, in: list) != nil else { return }
+        holdPosition()
+    }
+
+    private func holdPosition() {
+        beginReading()
+        rememberPosition()
+        onReadingStopped?()
+    }
+
     private func updateJump() {
-        let hidden = followsEnd || bottom - list.contentOffset.y < max(96, viewport.height / 4)
-        if let jumpControls {
+        guard let onJumpButton else { return }
+        let live = liveReply
+        let pause = live && followsLatest
+        let hidden = followsEnd ? !pause : !live && bottom - list.contentOffset.y < max(96, viewport.height / 4)
+        if let jumpControls, let jumpButton {
             if jumpControls.isHidden != hidden { jumpControls.isHidden = hidden }
+            if !hidden, pause != jumpPauses { configureJump(jumpButton, pause: pause) }
             return
         }
-        guard !hidden, let onJumpButton else { return }
+        guard !hidden else { return }
         var config = UIButton.Configuration.filled()
-        config.image = UIImage(systemName: "arrow.down.to.line", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
         config.baseBackgroundColor = .tertiarySystemFill
         config.baseForegroundColor = .label
         config.background.backgroundInsets = .init(top: 6, leading: 6, bottom: 6, trailing: 6)
         config.cornerStyle = .capsule
         config.contentInsets = .zero
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.scrollToBottom() })
+        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            if jumpPauses { holdPosition() } else { scrollToBottom() }
+        })
         let history = UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) {
             [weak self] _ in self?.showMessageIndex()
         }
         button.menu = UIMenu(children: [history])
-        button.accessibilityIdentifier = "timeline.jump"
-        button.accessibilityLabel = String(localized: "Jump to latest message")
+        jumpButton = button
+        configureJump(button, pause: pause)
         button.translatesAutoresizingMaskIntoConstraints = false
         let height = button.heightAnchor.constraint(equalToConstant: 44)
         height.priority = .init(999)
         height.isActive = true
         jumpControls = onJumpButton(button, history)
+    }
+
+    private func configureJump(_ button: UIButton, pause: Bool) {
+        jumpPauses = pause
+        let name = pause ? String(localized: "Pause auto-scroll") : String(localized: "Jump to latest message")
+        button.accessibilityIdentifier = pause ? "timeline.pause" : "timeline.jump"
+        button.accessibilityLabel = name
+        button.accessibilityHint = pause ? String(localized: "The reply keeps streaming.") : nil
+        let symbol = pause ? "pause.fill" : "arrow.down.to.line"
+        button.configuration?.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        if button.configuration?.title != nil { button.configuration?.title = name }
     }
 
     override func viewDidAppear(_ animated: Bool) {

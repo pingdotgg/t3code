@@ -617,12 +617,15 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     }
 
     func fileMenu(at point: CGPoint, in collection: UICollectionView) -> UIMenu? {
+        link(at: point, in: collection).flatMap(menu(for:))
+    }
+
+    func link(at point: CGPoint, in collection: UICollectionView) -> URL? {
         let local = body.convert(point, from: collection)
         guard !body.isHidden, body.bounds.contains(local), let character = body.characterRange(at: local) else { return nil }
         let index = body.offset(from: body.beginningOfDocument, to: character.start)
-        guard index < body.textStorage.length, let url = body.textStorage.attribute(.link, at: index, effectiveRange: nil) as? URL
-        else { return nil }
-        return menu(for: url)
+        guard index < body.textStorage.length else { return nil }
+        return body.textStorage.attribute(.link, at: index, effectiveRange: nil) as? URL
     }
 
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {

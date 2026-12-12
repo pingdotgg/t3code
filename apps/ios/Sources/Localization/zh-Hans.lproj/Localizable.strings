@@ -2257,3 +2257,5 @@
 "Not opened" = "未打开";
 "Opened" = "已打开";
 "Unopened diffs" = "未打开的差异";
+"Pause auto-scroll" = "暂停自动滚动";
+"The reply keeps streaming." = "回复仍会继续接收。";

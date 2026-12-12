@@ -2257,3 +2257,5 @@
 "Not opened" = "Sin abrir";
 "Opened" = "Abierto";
 "Unopened diffs" = "Diferencias sin abrir";
+"Pause auto-scroll" = "Pausar el desplazamiento automático";
+"The reply keeps streaming." = "La respuesta seguirá llegando.";

@@ -2257,3 +2257,5 @@
 "Not opened" = "열지 않음";
 "Opened" = "열어 봄";
 "Unopened diffs" = "열지 않은 변경 내역";
+"Pause auto-scroll" = "자동 스크롤 일시 정지";
+"The reply keeps streaming." = "답변은 계속 수신됩니다.";

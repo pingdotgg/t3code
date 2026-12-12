@@ -2257,3 +2257,5 @@
 "Not opened" = "未表示";
 "Opened" = "表示済み";
 "Unopened diffs" = "未表示の差分";
+"Pause auto-scroll" = "自動スクロールを一時停止";
+"The reply keeps streaming." = "返信は引き続き届きます。";
