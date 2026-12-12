@@ -3775,7 +3775,6 @@
   "f58539dda26ef3a3": "Hilo movido",
   "bec2ae5558e973aa": "desde otra máquina",
   "50f167ba2a9765f4": "Traspaso de contexto",
-  "f3ea92a83471df49": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "0470729a34dd357e": [
     "Usa ",
     ["usage"],
@@ -14209,5 +14208,7 @@
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
   "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes.",
   "470341a4a623a54a": "Envía o elimina los mensajes en cola antes de mover este hilo.",
-  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor."
+  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor.",
+  "c63f48eea21990d6": "El chat y los cambios locales se moverán juntos. Esta copia quedará en modo de solo lectura.",
+  "f8ee7f39aa37e22a": "No se pudieron cargar los proyectos."
 }

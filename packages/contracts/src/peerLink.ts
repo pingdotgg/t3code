@@ -45,6 +45,8 @@ export type PeerLinkName = typeof PeerLinkName.Type;
 export const PeerLinkCreateInput = Schema.Struct({
   /** Where the peer answers: an https, Tailscale, LAN or loopback base URL. */
   url: TrimmedNonEmptyString,
+  /** The link the user agreed to replace, or null if they agreed to create a new one. */
+  expectedLinkedAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
   /** More addresses for the same peer, tried after `url`. */
   alternateUrls: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** A pairing code from the peer (`t3 pair` there, or its Connections settings). */

@@ -1690,7 +1690,11 @@ export function AddProjectDestinationScreen(props: {
     const handoff = props.handoff;
     const targetId = environment.environmentId;
     const move = async (projectId: ProjectId) => {
-      if (!handoff || !navigation.isFocused()) return;
+      if (!handoff) return;
+      if (!navigation.isFocused()) {
+        Dialog.alert(m(msg("Project added")), m(msg("The thread could not be moved.")));
+        return;
+      }
       const reason = readHandoffBlockReason(handoff, handoff.turnItemId === undefined);
       if (reason) {
         setError(reason);

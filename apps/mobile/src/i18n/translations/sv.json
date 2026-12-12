@@ -3748,7 +3748,6 @@
   "f58539dda26ef3a3": "Tråd flyttad",
   "bec2ae5558e973aa": "från en annan dator",
   "50f167ba2a9765f4": "Kontextöverlämning",
-  "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "0470729a34dd357e": [
     "Använder ",
     ["usage"],
@@ -14066,5 +14065,7 @@
   "66e4b3e778f6dc5b": ["Flytta till ", ["machine"]],
   "98e49c7a31366df9": "Flytten börjar när den här omgången och dess subagenter är klara.",
   "470341a4a623a54a": "Skicka eller ta bort meddelandena i kön innan du flyttar tråden.",
-  "98bbf65d736c002d": "På den här servern måste du vänta tills arbetet är klart innan du flyttar tråden."
+  "98bbf65d736c002d": "På den här servern måste du vänta tills arbetet är klart innan du flyttar tråden.",
+  "c63f48eea21990d6": "Chatten och dina lokala ändringar flyttas tillsammans. Den här kopian blir skrivskyddad.",
+  "f8ee7f39aa37e22a": "Det gick inte att läsa in projekten."
 }

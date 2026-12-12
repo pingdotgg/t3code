@@ -10574,7 +10574,6 @@
   "eb1ec0903b8ed338": "This machine has no linked machines.",
   "6984eaf8ef935d1e": "Move thread",
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
-  "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "560be3ec0622a04c": "running",
   "f854bef94bef8739": "failed",
   "5eec9a47686ed263": "stopped",
@@ -23177,5 +23176,7 @@
   "98e49c7a31366df9": "The move will start when this turn and its subagents finish.",
   "d95c0ec500affcbd": "Hide",
   "470341a4a623a54a": "Send or remove queued messages before moving this thread.",
-  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server."
+  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server.",
+  "f8ee7f39aa37e22a": "Could not load projects.",
+  "c63f48eea21990d6": "Your chat and local changes move together. This copy becomes read-only."
 }

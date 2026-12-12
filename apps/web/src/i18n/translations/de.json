@@ -10870,7 +10870,6 @@
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
   "6984eaf8ef935d1e": "Thread verschieben",
   "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
-  "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "560be3ec0622a04c": "läuft",
   "f854bef94bef8739": "fehlgeschlagen",
   "5eec9a47686ed263": "gestoppt",
@@ -23556,5 +23555,7 @@
   "98e49c7a31366df9": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind.",
   "d95c0ec500affcbd": "Ausblenden",
   "470341a4a623a54a": "Sende oder entferne Nachrichten in der Warteschlange, bevor du diesen Thread verschiebst.",
-  "98bbf65d736c002d": "Warte, bis die Arbeit abgeschlossen ist, bevor du diesen Thread auf diesem Server verschiebst."
+  "98bbf65d736c002d": "Warte, bis die Arbeit abgeschlossen ist, bevor du diesen Thread auf diesem Server verschiebst.",
+  "f8ee7f39aa37e22a": "Projekte konnten nicht geladen werden.",
+  "c63f48eea21990d6": "Dein Chat und deine lokalen Änderungen werden zusammen verschoben. Diese Kopie wird schreibgeschützt."
 }

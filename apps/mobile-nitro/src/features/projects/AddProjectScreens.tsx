@@ -737,7 +737,11 @@ export function AddProjectDestinationScreen() {
     dismissKeyboard();
     setError(null);
     const finishHandoff = async (projectId: ProjectId) => {
-      if (!handoff || !navigation.isFocused()) return;
+      if (!handoff) return;
+      if (!navigation.isFocused()) {
+        alert(mNow(msg("Project added")), mNow(msg("The thread could not be moved.")));
+        return;
+      }
       const reason = readHandoffBlockReason(handoff, handoff.turnItemId === undefined);
       if (reason) {
         setError(reason);

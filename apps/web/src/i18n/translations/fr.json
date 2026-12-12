@@ -10808,7 +10808,6 @@
   "eb1ec0903b8ed338": "Cette machine n’a aucune machine associée.",
   "6984eaf8ef935d1e": "Déplacer le fil",
   "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
-  "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "560be3ec0622a04c": "en cours",
   "f854bef94bef8739": "en échec",
   "5eec9a47686ed263": "arrêtée",
@@ -23585,5 +23584,7 @@
   "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés.",
   "d95c0ec500affcbd": "Masquer",
   "470341a4a623a54a": "Envoyez ou supprimez les messages en attente avant de déplacer ce fil.",
-  "98bbf65d736c002d": "Sur ce serveur, attendez la fin du travail avant de déplacer ce fil."
+  "98bbf65d736c002d": "Sur ce serveur, attendez la fin du travail avant de déplacer ce fil.",
+  "f8ee7f39aa37e22a": "Impossible de charger les projets.",
+  "c63f48eea21990d6": "La conversation et vos modifications locales seront déplacées ensemble. Cette copie passera en lecture seule."
 }

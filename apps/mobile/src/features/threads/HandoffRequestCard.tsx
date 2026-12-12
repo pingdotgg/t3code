@@ -30,6 +30,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListRow } from "../../components/ui/ListRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -44,7 +45,7 @@ import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { readHandoffBlockReason } from "./readHandoffBlockReason";
 import { useHandoffProject } from "./useHandoffProject";
-import { LINK_ACCESS_CHOICES } from "./LinkRequestCard";
+import { accessLabel, LINK_ACCESS_CHOICES } from "./LinkRequestCard";
 
 const TITLE = msg("Move this thread");
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -121,6 +122,7 @@ export function HandoffForm(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const [showAccess, setShowAccess] = useState(false);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState<"linking" | "moving" | "declining" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -150,9 +152,11 @@ export function HandoffForm(props: {
   const select = (machine: EnvironmentId) => {
     setError(null);
     setAccess(HANDOFF_LINK_DEFAULT_ACCESS);
+    setShowAccess(false);
     setPicked(machine);
   };
-  const disabled = submitting !== null || !canMove || !threadCanStartHandoff(handoff);
+  const disabled =
+    submitting !== null || !canMove || !threadCanStartHandoff(handoff, thread?.linkOrigin);
   const mayLink = useEnvironmentScope(needsLink?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? needsLink : undefined;
   const target = toLink ?? (blocked ? undefined : chosen);
@@ -209,6 +213,7 @@ export function HandoffForm(props: {
       const outcome = await linkHandoffMachine({
         environmentId,
         machine: toLink,
+        expectedLinkedAt: chosen?.replaceLinkedAt ?? null,
         access,
         mint: mintPairingCodeOn,
         link,
@@ -223,11 +228,16 @@ export function HandoffForm(props: {
     }
     const reason = readHandoffBlockReason(threadRef, item === undefined);
     if (reason) {
-      if (!navigation.isFocused()) fail(reason);
+      fail(reason);
       return;
     }
     if (project.clone) {
       if (navigation.isFocused()) project.clone();
+      else
+        Dialog.alert(
+          toLink ? m(msg`Linked ${{ target: toLink.label }}`) : m(TITLE),
+          m(msg("The thread could not be moved.")),
+        );
     } else await answer("moving", () => move(target.environmentId));
   };
 
@@ -261,7 +271,7 @@ export function HandoffForm(props: {
               ? (targets.error ?? gt`Loading machines…`)
               : choices.length === 0
                 ? gt`No destination available. Connect another machine in Settings.`
-                : gt`The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.`}
+                : gt`Your chat and local changes move together. This copy becomes read-only.`}
         </Text>
       </View>
       {failure !== null ? (
@@ -319,30 +329,44 @@ export function HandoffForm(props: {
       {toLink !== undefined ? (
         <>
           <Text className="font-sans text-xs text-foreground-muted">
-            {chosen?.relink
+            {chosen?.replaceLinkedAt
               ? gt`Moving will replace the link to ${{ machine: toLink.label }} with the access you choose.`
               : gt`Linking lets agents here work on ${{ machine: toLink.label }}. You can revoke the link in Sharing & access.`}
           </Text>
-          <SettingsSection title={gt`Link access`}>
-            {/* A thread cannot be moved over a read-only link. */}
-            {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
-              (choice, index) => (
-                <ListChoiceRow
-                  key={choice.access}
-                  label={m(choice.label)}
-                  description={m(choice.description)}
-                  selected={choice.access === access}
-                  separated={index > 0}
-                  disabled={disabled}
-                  onPress={() => setAccess(choice.access)}
-                />
-              ),
-            )}
-          </SettingsSection>
+          {showAccess ? (
+            <SettingsSection title={gt`Link access`}>
+              {/* A thread cannot be moved over a read-only link. */}
+              {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
+                (choice, index) => (
+                  <ListChoiceRow
+                    key={choice.access}
+                    label={m(choice.label)}
+                    description={m(choice.description)}
+                    selected={choice.access === access}
+                    separated={index > 0}
+                    disabled={disabled}
+                    onPress={() => {
+                      setAccess(choice.access);
+                      setShowAccess(false);
+                    }}
+                  />
+                ),
+              )}
+            </SettingsSection>
+          ) : (
+            <SettingsSection>
+              <ListRow
+                label={gt`Link access`}
+                detail={accessLabel(access, m)}
+                disabled={disabled}
+                onPress={() => setShowAccess(true)}
+              />
+            </SettingsSection>
+          )}
         </>
       ) : null}
       {project.picker}
-      {needsProject && project.picker === null && project.clone === undefined ? (
+      {needsProject && !projectId && project.picker === null && project.clone === undefined ? (
         <Text className="font-sans text-xs text-foreground-muted">
           {chosen?.reason ?? gt`No project is available on this machine.`}
         </Text>

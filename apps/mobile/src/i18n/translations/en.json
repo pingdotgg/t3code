@@ -3713,7 +3713,6 @@
   "f58539dda26ef3a3": "Thread moved",
   "bec2ae5558e973aa": "from another machine",
   "50f167ba2a9765f4": "Context handoff",
-  "f3ea92a83471df49": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "0470729a34dd357e": [
     "Using ",
     ["usage"],
@@ -13976,5 +13975,7 @@
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
   "98e49c7a31366df9": "The move will start when this turn and its subagents finish.",
   "470341a4a623a54a": "Send or remove queued messages before moving this thread.",
-  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server."
+  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server.",
+  "c63f48eea21990d6": "Your chat and local changes move together. This copy becomes read-only.",
+  "f8ee7f39aa37e22a": "Could not load projects."
 }

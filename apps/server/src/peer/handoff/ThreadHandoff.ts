@@ -29,6 +29,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -718,17 +719,12 @@ const make = Effect.gen(function* () {
     return { bundle, extras: packed.extras };
   }, Effect.scoped);
 
-  const recovering = new Map<ThreadId, string>();
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
     thread: OrchestrationV2AppThread,
     handoff: Departing,
   ) {
     const threadId = thread.id;
-    const stopRecovering = () => {
-      if (recovering.get(threadId) === handoff.handoffId) recovering.delete(threadId);
-    };
     let confirming = handoff.confirmingImport ? handoff : undefined;
-    if (confirming) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread);
     const source = { environmentId: hereId, threadId, handoffId: handoff.handoffId };
     const findImport = Effect.gen(function* () {
@@ -763,13 +759,14 @@ const make = Effect.gen(function* () {
       });
     });
     const result = yield* Effect.gen(function* () {
-      // Older versions saved no branch inventory. A replacement upload must carry its
-      // own refs, but its refusal cannot rule out the original import still landing.
-      const legacy = confirming !== undefined && handoff.phase === undefined;
-      if (legacy) {
+      // Confirmation must still work when the original transcript or checkout is unavailable.
+      if (confirming) {
         const landed = yield* findImport;
         if (landed) return landed;
       }
+      // Older versions saved no branch inventory. A replacement upload must carry its
+      // own refs, but its refusal cannot rule out the original import still landing.
+      const legacy = confirming !== undefined && handoff.phase === undefined;
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -846,10 +843,7 @@ const make = Effect.gen(function* () {
         ...(bundle === undefined ? {} : { sentBundle: bundle }),
       } as const;
       if (!confirming) {
-        yield* setHandoff(threadId, "departing", importing, "confirming-import").pipe(
-          Effect.tap(() => Effect.sync(() => recovering.set(threadId, handoff.handoffId))),
-          Effect.uninterruptible,
-        );
+        yield* setHandoff(threadId, "departing", importing, "confirming-import");
       }
       let reply = yield* Effect.result(importThere);
       if (
@@ -883,7 +877,6 @@ const make = Effect.gen(function* () {
         label: handoff.label,
         lastError: result.failure.message,
       });
-      stopRecovering();
       return yield* result.failure;
     }
     const departed: OrchestrationV2ThreadHandoff = {
@@ -894,7 +887,6 @@ const make = Effect.gen(function* () {
       threadId: result.success.threadId,
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
-    stopRecovering();
     return departed;
   });
 
@@ -912,10 +904,7 @@ const make = Effect.gen(function* () {
       ),
     );
     const handoff = thread.handoff;
-    if (handoff?.state !== "departing") {
-      recovering.delete(threadId);
-      return handoff;
-    }
+    if (handoff?.state !== "departing") return handoff;
     const { handoffId } = handoff;
     if (departing.has(handoffId)) return undefined;
     departing.add(handoffId);
@@ -984,7 +973,8 @@ const make = Effect.gen(function* () {
           });
         }
         const reason = needsNewLink(link, now);
-        if (reason !== null) return Effect.succeed({ ...destination, relink: true, reason });
+        if (reason !== null)
+          return Effect.succeed({ ...destination, replaceLinkedAt: link.linkedAt, reason });
         if (!inspectProjects) {
           return Effect.succeed({ ...destination, reason: null, checking: true });
         }
@@ -994,7 +984,9 @@ const make = Effect.gen(function* () {
             Effect.succeed({
               ...destination,
               reason: error.message,
-              ...(PeerMcpClient.isPeerLinkRejected(error.cause) ? { relink: true as const } : {}),
+              ...(PeerMcpClient.isPeerLinkRejected(error.cause)
+                ? { replaceLinkedAt: link.linkedAt }
+                : {}),
             }),
           ),
         );
@@ -1384,39 +1376,24 @@ const make = Effect.gen(function* () {
   const start_: ThreadHandoff["Service"]["start_"] = () =>
     forkParked(
       Effect.gen(function* () {
-        const snapshot = yield* projections.getShellSnapshot().pipe(Effect.option);
-        const missedSnapshot = Option.isNone(snapshot);
-        const pending = new Set<ThreadId>();
-        // Moves a restart cut short, or that were waiting for a turn that ended meanwhile.
-        yield* Effect.forEach(
-          Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shells) =>
-              shells.threads.filter(
-                (shell) =>
-                  shell.handoff?.state === "pending" || shell.handoff?.state === "departing",
-              ),
-          }),
-          (shell) => {
-            if (shell.handoff?.state === "pending") pending.add(shell.id);
-            return settle(shell.id).pipe(Effect.forkIn(handoffs));
-          },
-          { discard: true },
+        const snapshot = yield* projections.getShellSnapshot().pipe(
+          // oxlint-disable-next-line t3code/no-unbounded-retry -- Departing moves may never emit another event. Retry until the snapshot is readable or this background service closes.
+          Effect.retry(Schedule.spaced("3 seconds")),
         );
-        // Turns that ended from the snapshot on, during that sweep included, still settle.
-        const ended = Option.match(snapshot, {
-          onNone: () => threads.streamDomainEvents,
-          onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
-        });
-        yield* ended.pipe(
+        const moves = new Map<ThreadId, HandoffState>();
+        const track = (id: ThreadId, state: HandoffState | undefined) => {
+          if (state === "pending" || state === "departing") moves.set(id, state);
+          else moves.delete(id);
+        };
+        for (const shell of snapshot.threads) track(shell.id, shell.handoff?.state);
+        yield* threads.streamDomainEventsFrom(snapshot.snapshotSequence).pipe(
           Stream.filter((event) => {
             if (event.type === "thread.metadata-updated") {
-              if (event.payload.handoff?.state === "pending") pending.add(event.threadId);
-              else pending.delete(event.threadId);
+              track(event.threadId, event.payload.handoff?.state);
               return false;
             }
             // Subagents can finish after the last run event. Only follow the threads waiting to move.
-            if (!pending.has(event.threadId) && !missedSnapshot) return false;
+            if (moves.get(event.threadId) !== "pending") return false;
             return (
               (event.type === "run.updated" &&
                 ThreadManagement.isTerminalRunStatus(event.payload.status)) ||
@@ -1430,8 +1407,8 @@ const make = Effect.gen(function* () {
           Stream.map((event) => event.threadId),
           Stream.merge(
             Stream.tick("30 seconds").pipe(
-              // A failed read at the final work event leaves no further event to wake a pending move.
-              Stream.flatMap(() => Stream.fromIterable([...pending, ...recovering.keys()])),
+              // Tick immediately on startup. Even a failed first read leaves the move in the sweep.
+              Stream.flatMap(() => Stream.fromIterable([...moves.keys()])),
             ),
           ),
           // Each thread settles on its own fiber: one stalled move must not hold up the others.

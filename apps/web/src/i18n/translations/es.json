@@ -10731,7 +10731,6 @@
   "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
   "6984eaf8ef935d1e": "Mover hilo",
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
-  "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "560be3ec0622a04c": "en curso",
   "f854bef94bef8739": "fallida",
   "5eec9a47686ed263": "detenida",
@@ -23477,5 +23476,7 @@
   "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes.",
   "d95c0ec500affcbd": "Ocultar",
   "470341a4a623a54a": "Envía o elimina los mensajes en cola antes de mover este hilo.",
-  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor."
+  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor.",
+  "f8ee7f39aa37e22a": "No se pudieron cargar los proyectos.",
+  "c63f48eea21990d6": "El chat y los cambios locales se moverán juntos. Esta copia quedará en modo de solo lectura."
 }

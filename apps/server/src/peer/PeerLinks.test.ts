@@ -136,6 +136,7 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
         url: b.url,
         pairingCode: pairing.credential,
         access: "auto",
+        expectedLinkedAt: null,
       });
       expect(linked).toMatchObject({
         environmentId: box.environmentId,
@@ -143,6 +144,16 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
         urls: [b.url],
         access: "auto",
       });
+      // A picker opened before this link was created cannot overwrite it when cloning finishes.
+      const stale = yield* a.links
+        .link({
+          url: b.url,
+          pairingCode: "unused",
+          access: "full-access",
+          expectedLinkedAt: null,
+        })
+        .pipe(Effect.flip);
+      expect(stale.message).toContain("link changed");
       // B lists the link under A's name, where it can be revoked.
       expect((yield* linkedSessions(b)).map((session) => session.client.label)).toEqual([
         "T3 Code · Laptop",

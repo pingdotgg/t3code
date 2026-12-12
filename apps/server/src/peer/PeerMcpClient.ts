@@ -141,8 +141,11 @@ const fromLinkError = (error: PeerLinkError) => {
   if (error.reason === "unknown_link") {
     return new PeerLinkRejected({ code: "invalid_request", message: error.message });
   }
-  if (error.reason === "expired" || error.reason === "incompatible") {
+  if (error.reason === "expired") {
     return new PeerLinkRejected({ code: "capability_denied", message: error.message });
+  }
+  if (error.reason === "incompatible") {
+    return new OrchestratorMcpFailure({ code: "capability_denied", message: error.message });
   }
   return new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 };

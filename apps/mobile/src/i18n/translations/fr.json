@@ -3792,7 +3792,6 @@
   "f58539dda26ef3a3": "Fil déplacé",
   "bec2ae5558e973aa": "depuis une autre machine",
   "50f167ba2a9765f4": "Transfert de contexte",
-  "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "0470729a34dd357e": [
     "Utilise ",
     ["usage"],
@@ -14254,5 +14253,7 @@
   "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
   "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés.",
   "470341a4a623a54a": "Envoyez ou supprimez les messages en attente avant de déplacer ce fil.",
-  "98bbf65d736c002d": "Sur ce serveur, attendez la fin du travail avant de déplacer ce fil."
+  "98bbf65d736c002d": "Sur ce serveur, attendez la fin du travail avant de déplacer ce fil.",
+  "c63f48eea21990d6": "La conversation et vos modifications locales seront déplacées ensemble. Cette copie passera en lecture seule.",
+  "f8ee7f39aa37e22a": "Impossible de charger les projets."
 }

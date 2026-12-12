@@ -22,6 +22,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -555,6 +556,16 @@ const make = Effect.gen(function* () {
           );
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
+    const linkChanged = () =>
+      new PeerLinkError({
+        reason: "pairing_rejected",
+        message: "The link changed on another device. Check the destination and try again.",
+      });
+    if (
+      input.expectedLinkedAt !== undefined &&
+      !Equal.equals(input.expectedLinkedAt, stored?.linkedAt ?? null)
+    )
+      return yield* linkChanged();
     const current =
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
@@ -607,6 +618,12 @@ const make = Effect.gen(function* () {
     const previous = yield* Effect.gen(function* () {
       const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
       const previous = yield* readRow(peer.environmentId);
+      // Sign-in happens over the network. Recheck the original row inside the write transaction.
+      if (
+        input.expectedLinkedAt !== undefined &&
+        Option.getOrUndefined(previous)?.secret_name !== Option.getOrUndefined(row)?.secret_name
+      )
+        return yield* linkChanged();
       yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
@@ -628,10 +645,21 @@ const make = Effect.gen(function* () {
           last_error = NULL
       `.pipe(Effect.catch(failStorage));
       return previous;
-    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    }).pipe(
+      sql.withTransaction,
+      Effect.catchTags({ SqlError: failStorage }),
+      Effect.onError(() =>
+        secrets
+          .remove(secretName)
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(
+              revokeAtPeer(peer.environmentId, JSON.stringify(origins), issued.access_token),
+            ),
+          ),
+      ),
+    );
     yield* linksChanged;
-    // Linking again replaces the old token. A racing link may leave its own
-    // behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
     }
@@ -670,8 +698,8 @@ const make = Effect.gen(function* () {
 
   const decodeLinks = (rows: ReadonlyArray<PeerLinkRow>) => Effect.forEach(rows, toLink);
   const storedLinks = readRows.pipe(Effect.flatMap(decodeLinks));
-  // The CLI writes through a separate process. Refresh open pickers on changes to the
-  // stored link or its eligibility, but not on reachability checks or token renewals.
+  // The CLI writes through a separate process. A renewal can race a project check
+  // that saw the previous expiry, even if neither sample saw an expired link.
   const watchStored = SubscriptionRef.changes(revision).pipe(
     Stream.merge(Stream.tick("3 seconds").pipe(Stream.drop(1))),
     Stream.mapEffect(() =>
@@ -692,6 +720,7 @@ const make = Effect.gen(function* () {
           return (
             row.secret_name === other?.secret_name &&
             row.label === other.label &&
+            row.expires_at === other.expires_at &&
             row.expired === other.expired
           );
         }),

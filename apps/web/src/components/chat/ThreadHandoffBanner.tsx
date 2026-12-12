@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -31,7 +31,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ComposerBanner } from "./ComposerBanner";
-import { ThreadHandoffProgress } from "./ThreadHandoffProgress";
+import { handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
 type HandoffShell = Pick<EnvironmentThreadShell, "environmentId" | "id" | "handoff"> & {
@@ -86,6 +86,7 @@ export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
+  const messages = useMessages();
   const navigate = useNavigate();
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
@@ -189,11 +190,7 @@ export function useThreadHandoffBannerItem(
         variant: "info",
         icon,
         title: gt`Moving to ${{ machine }}…`,
-        children: (
-          <ComposerBanner.Body className="pb-1">
-            <ThreadHandoffProgress handoff={handoff} />
-          </ComposerBanner.Body>
-        ),
+        description: handoffProgress(handoff, messages),
       };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);

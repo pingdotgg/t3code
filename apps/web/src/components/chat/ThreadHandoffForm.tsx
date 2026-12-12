@@ -33,6 +33,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import type { LinkEnvironmentPrefill } from "../settings/LinkedEnvironmentsSettings";
 import { LinkAccessPicker } from "../settings/LinkAccessPicker";
 import { Button } from "../ui/button";
 import {
@@ -46,7 +47,6 @@ import {
 } from "../ui/dialog";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { ThreadHandoffProgress } from "./ThreadHandoffProgress";
 import { useHandoffProject } from "./useHandoffProject";
 
 const LinkEnvironmentDialog = lazy(async () => ({
@@ -69,7 +69,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
   const canLink = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
   const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
-  const [pairing, setPairing] = useState<{ choice: EnvironmentId | null } | null>(null);
+  const [pairing, setPairing] = useState<LinkEnvironmentPrefill | null>(null);
   const [submitting, setSubmitting] = useState<"linking" | "moving" | "declining" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two clicks can land before a render.
@@ -106,11 +106,14 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
   const mayMint = useEnvironmentScope(needsLink?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayMint ? needsLink : undefined;
   const target = toLink ?? (blocked ? undefined : chosen);
-  const manualLink = toLink ? undefined : (needsLink ?? (chosen?.relink ? chosen : undefined));
+  const manualLink = toLink
+    ? undefined
+    : (needsLink ?? (chosen?.replaceLinkedAt ? chosen : undefined));
   const needsProject =
     suggestedProject === undefined &&
     (toLink !== undefined || chosen?.projectSelectionRequired === true);
-  const disabled = submitting !== null || !canMove || !threadCanStartHandoff(handoff);
+  const disabled =
+    submitting !== null || !canMove || !threadCanStartHandoff(handoff, shell?.linkOrigin);
   const project = useHandoffProject(
     shell,
     target?.environmentId,
@@ -151,6 +154,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
       const outcome = await linkHandoffMachine({
         environmentId,
         machine: toLink,
+        expectedLinkedAt: chosen?.replaceLinkedAt ?? null,
         access,
         mint: mintPairingCodeOn,
         link,
@@ -163,6 +167,8 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
         return;
       }
     }
+    // The thread and its sidebar row show progress even when the move outlives this dialog.
+    onClose?.();
     setSubmitting("turnItemId" in choice ? "declining" : "moving");
     const result =
       "turnItemId" in choice
@@ -170,9 +176,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
         : await start({ environmentId, input: { threadId, ...choice, turnItemId: request?.id } });
     inFlight.current = false;
     setSubmitting(null);
-    if (result._tag === "Success") {
-      onClose?.();
-    } else if (!isAtomCommandInterrupted(result)) {
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       fail(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
     }
@@ -182,12 +186,16 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
     if (target) void answer({ environmentId: target.environmentId, projectId });
   };
 
-  const description = (
-    <T>
-      The thread moves with its conversation and its code, including commits you have not pushed and
-      uncommitted changes. This copy becomes read-only.
-    </T>
-  );
+  const description = gt`Your chat and local changes move together. This copy becomes read-only.`;
+  const previousError =
+    handoff?.state === "failed" &&
+    handoff.environmentId === wanted &&
+    !blocked &&
+    !blockedReason &&
+    !submitting
+      ? handoff.lastError
+      : null;
+  const issue = error ?? targets.error ?? previousError;
   const choices = [...options, ...unlinked];
   const fields = (
     <>
@@ -233,7 +241,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
       {toLink ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">
-            {chosen?.relink
+            {chosen?.replaceLinkedAt
               ? gt`Moving will replace the link to ${{ machine: toLink.label }} with the access you choose.`
               : gt`Linking lets agents here work on ${{ machine: toLink.label }}. You can revoke the link in Sharing & access.`}
           </p>
@@ -241,14 +249,18 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
         </div>
       ) : null}
       {project.picker}
-      {needsProject && project.picker === null && !project.clone && !chosen?.reason ? (
+      {needsProject &&
+      !project.projectId &&
+      project.picker === null &&
+      !project.clone &&
+      !chosen?.reason ? (
         <p className="text-xs text-muted-foreground">
           <T>No project is available on this machine.</T>
         </p>
       ) : null}
-      {(error ?? targets.error) !== null ? (
+      {issue ? (
         <p role="alert" className="text-xs text-destructive">
-          {error ?? targets.error}
+          {issue}
         </p>
       ) : !canMove ? (
         <p className="text-xs text-muted-foreground">
@@ -261,17 +273,46 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
           <T>The move will start when this turn and its subagents finish.</T>
         </p>
       ) : null}
-      <div className="flex items-center gap-2">
+      {pairing && canLink ? (
+        <Suspense fallback={gt`Loading…`}>
+          <LinkEnvironmentDialog
+            open
+            environmentId={environmentId}
+            prefill={pairing}
+            onLinkedForMove={select}
+            onOpenChange={(open) => {
+              if (!open) setPairing(null);
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
+  const actions = (
+    <>
+      <div className="me-auto flex flex-wrap items-center gap-2">
         {canLink && canMove ? (
           <Button
             size="xs"
             variant="ghost-muted"
             disabled={disabled}
-            onClick={() => setPairing({ choice: manualLink?.environmentId ?? null })}
+            onClick={() =>
+              setPairing({
+                choice: manualLink?.environmentId ?? null,
+                ...(manualLink && chosen?.replaceLinkedAt
+                  ? {
+                      replace: {
+                        environmentId: manualLink.environmentId,
+                        linkedAt: chosen.replaceLinkedAt,
+                      },
+                    }
+                  : {}),
+              })
+            }
           >
             <LinkIcon />
             {manualLink
-              ? chosen?.relink
+              ? chosen?.replaceLinkedAt
                 ? gt`Link again`
                 : gt({ context: "verb, links an environment" })`Link`
               : gt`Link another machine`}
@@ -292,23 +333,6 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
           </Button>
         ) : null}
       </div>
-      {pairing && canLink ? (
-        <Suspense fallback={gt`Loading…`}>
-          <LinkEnvironmentDialog
-            open
-            environmentId={environmentId}
-            prefill={pairing}
-            onLinkedForMove={select}
-            onOpenChange={(open) => {
-              if (!open) setPairing(null);
-            }}
-          />
-        </Suspense>
-      ) : null}
-    </>
-  );
-  const actions = (
-    <>
       {request ? (
         <Button
           size="sm"
@@ -363,9 +387,7 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
       </section>
     );
   }
-  // The destination can open before the start command finishes adopting the thread.
-  if (handoff?.state === "departed") return null;
-  const moving = handoff?.state === "departing" ? handoff : null;
+  if (handoff && handoff.state !== "failed") return null;
   return (
     <Dialog
       open
@@ -373,25 +395,13 @@ export function ThreadHandoffForm({ threadRef, request, onClose, isOpen }: Hando
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            {moving ? gt`Moving to ${{ machine: moving.label }}…` : gt`Continue on another machine`}
-          </DialogTitle>
-          <DialogDescription>
-            {moving ? <ThreadHandoffProgress handoff={moving} /> : description}
-          </DialogDescription>
+          <DialogTitle>{gt`Move thread`}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {moving ? null : <DialogPanel>{fields}</DialogPanel>}
-        <DialogFooter>
-          {moving ? (
-            <Button variant="outline" size="sm" onClick={onClose}>
-              <T>Hide</T>
-            </Button>
-          ) : (
-            actions
-          )}
-        </DialogFooter>
+        <DialogPanel>{fields}</DialogPanel>
+        <DialogFooter variant="bare">{actions}</DialogFooter>
       </DialogPopup>
     </Dialog>
   );

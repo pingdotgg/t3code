@@ -123,7 +123,7 @@ export function handoffDestinations(
       : undefined);
   const chosen = options.find((option) => option.environmentId === selected);
   const needsLink =
-    chosen === undefined || chosen.relink
+    chosen === undefined || chosen.replaceLinkedAt
       ? candidates.find((machine) => machine.environmentId === selected)
       : undefined;
   const blocked =
@@ -155,6 +155,8 @@ export function handoffActionLabel(
       ? resolve(msg("Add project, link and move"))
       : resolve(msg("Add project and move"));
   if (toLink)
-    return chosen?.relink ? resolve(msg("Relink and move")) : resolve(msg("Link and move"));
+    return chosen?.replaceLinkedAt
+      ? resolve(msg("Relink and move"))
+      : resolve(msg("Link and move"));
   return chosen ? resolve(msg`Move to ${{ machine: chosen.label }}`) : resolve(msg("Move thread"));
 }

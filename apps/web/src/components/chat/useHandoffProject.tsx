@@ -67,25 +67,30 @@ export function useHandoffProject(
     projectId: project?.id,
     clone,
     picker:
-      needsProject && candidates.length > 0 ? (
-        <Select
-          value={project?.id ?? null}
-          disabled={disabled}
-          onValueChange={(projectId) => {
-            if (projectId && targetId) setPicked({ environmentId: targetId, projectId });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
-            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup alignItemWithTrigger={false}>
-            {candidates.map((candidate) => (
-              <SelectItem key={candidate.id} value={candidate.id}>
-                {candidate.title} · {candidate.workspaceRoot}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+      needsProject &&
+      candidates.length > 0 &&
+      (matches.length !== 1 || picked?.environmentId === targetId) ? (
+        <div className="space-y-1.5">
+          <span className="text-xs font-medium">{gt`Destination project`}</span>
+          <Select
+            value={project?.id ?? null}
+            disabled={disabled}
+            onValueChange={(projectId) => {
+              if (projectId && targetId) setPicked({ environmentId: targetId, projectId });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
+              <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup alignItemWithTrigger={false}>
+              {candidates.map((candidate) => (
+                <SelectItem key={candidate.id} value={candidate.id}>
+                  {candidate.title} · {candidate.workspaceRoot}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </div>
       ) : null,
   };
 }

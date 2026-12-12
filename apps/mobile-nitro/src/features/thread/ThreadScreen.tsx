@@ -706,7 +706,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     shell !== null &&
     !isProviderSubagent &&
     shell.archivedAt === null &&
-    threadCanStartHandoff(shell.handoff);
+    threadCanStartHandoff(shell.handoff, shell.linkOrigin);
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
   const pendingSideChats = sideChats.filter(resolveThreadRequest);

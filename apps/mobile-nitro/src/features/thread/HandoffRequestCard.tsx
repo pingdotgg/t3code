@@ -44,12 +44,12 @@ import { useEnvironmentScope } from "../../state/server.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, impactHaptic } from "../../ui/uikit.ts";
-import { LINK_ACCESS_CHOICES } from "./LinkRequestCard.tsx";
+import { accessLabel, LINK_ACCESS_CHOICES } from "./LinkRequestCard.tsx";
 import { Card, RequestError, RequestNote, RequestOutcome } from "./RequestCards.tsx";
 import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
 import { readHandoffBlockReason } from "./readHandoffBlockReason.ts";
@@ -168,6 +168,7 @@ export function HandoffForm(props: {
       ? (errorDisplayMessage(Cause.squash(targetsResult.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
+  const [showAccess, setShowAccess] = useState(false);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
   const [submitting, setSubmitting] = useState<"linking" | "moving" | "declining" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -197,9 +198,11 @@ export function HandoffForm(props: {
   const select = (machine: EnvironmentId) => {
     setError(null);
     setAccess(HANDOFF_LINK_DEFAULT_ACCESS);
+    setShowAccess(false);
     setPicked(machine);
   };
-  const disabled = submitting !== null || !canMove || !threadCanStartHandoff(handoff);
+  const disabled =
+    submitting !== null || !canMove || !threadCanStartHandoff(handoff, thread?.linkOrigin);
   const mayLink = useEnvironmentScope(needsLink?.environmentId ?? null, AuthAccessWriteScope);
   const toLink = mayLink ? needsLink : undefined;
   const target = toLink ?? (blocked ? undefined : chosen);
@@ -261,6 +264,7 @@ export function HandoffForm(props: {
       const outcome = await linkHandoffMachine({
         environmentId,
         machine: toLink,
+        expectedLinkedAt: chosen?.replaceLinkedAt ?? null,
         access,
         mint: mintPairingCodeOn,
         link: (input) =>
@@ -279,11 +283,16 @@ export function HandoffForm(props: {
     }
     const reason = readHandoffBlockReason(threadRef, item === undefined);
     if (reason) {
-      if (!navigation.isFocused()) fail(reason);
+      fail(reason);
       return;
     }
     if (project.clone) {
       if (navigation.isFocused()) project.clone();
+      else
+        alert(
+          toLink ? mNow(msg`Linked ${{ target: toLink.label }}`) : mNow(TITLE),
+          mNow(msg("The thread could not be moved.")),
+        );
     } else await answer("moving", () => move(target.environmentId));
   };
 
@@ -321,11 +330,7 @@ export function HandoffForm(props: {
               ? (targetsError ?? m(msg("Loading machines…")))
               : choices.length === 0
                 ? m(msg("No destination available. Connect another machine in Settings."))
-                : m(
-                    msg(
-                      "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
-                    ),
-                  )}
+                : m(msg("Your chat and local changes move together. This copy becomes read-only."))}
         </RequestNote>
       </View>
       {failure !== null ? (
@@ -382,7 +387,7 @@ export function HandoffForm(props: {
       {toLink !== undefined ? (
         <>
           <RequestNote>
-            {chosen?.relink
+            {chosen?.replaceLinkedAt
               ? m(
                   msg`Moving will replace the link to ${{ machine: toLink.label }} with the access you choose.`,
                 )
@@ -390,22 +395,39 @@ export function HandoffForm(props: {
                   msg`Linking lets agents here work on ${{ machine: toLink.label }}. You can revoke the link in Sharing & access.`,
                 )}
           </RequestNote>
-          <GroupedSection title={m(msg("Link access"))}>
-            {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map((choice) => (
-              <ChoiceRow
-                key={choice.access}
-                label={m(choice.label)}
-                description={m(choice.description)}
-                selected={choice.access === access}
+          {showAccess ? (
+            <GroupedSection title={m(msg("Link access"))}>
+              {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map(
+                (choice) => (
+                  <ChoiceRow
+                    key={choice.access}
+                    label={m(choice.label)}
+                    description={m(choice.description)}
+                    selected={choice.access === access}
+                    disabled={disabled}
+                    onPress={() => {
+                      setAccess(choice.access);
+                      setShowAccess(false);
+                    }}
+                  />
+                ),
+              )}
+            </GroupedSection>
+          ) : (
+            <GroupedSection>
+              <GroupedRow
+                title={m(msg("Link access"))}
+                detail={accessLabel(access, m)}
                 disabled={disabled}
-                onPress={() => setAccess(choice.access)}
+                chevron
+                onPress={() => setShowAccess(true)}
               />
-            ))}
-          </GroupedSection>
+            </GroupedSection>
+          )}
         </>
       ) : null}
       {project.picker}
-      {needsProject && project.picker === null && project.clone === undefined ? (
+      {needsProject && !projectId && project.picker === null && project.clone === undefined ? (
         <RequestNote>
           {chosen?.reason ?? m(msg("No project is available on this machine."))}
         </RequestNote>

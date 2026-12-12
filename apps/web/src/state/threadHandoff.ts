@@ -4,11 +4,15 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { createThreadDialog } from "../components/chat/threadOverlayRetention";
+import { m } from "../i18n/messages";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 
-export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
+export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(
+  connectionAtomRuntime,
+  m,
+);
 
 /** Whether `environmentId` offers links and this client may move its threads over one. */
 export const canMoveThreadsAtom = Atom.family((environmentId: EnvironmentId | null) =>

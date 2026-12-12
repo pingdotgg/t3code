@@ -617,7 +617,14 @@ it.live.each([
           yield* fileSystem.remove(laptopRepo, { recursive: true });
           // The new session can read the original import but cannot write through its old link.
           yield* linkTo(a.links, b, "approval-required");
-          yield* (yield* a.restartHandoff).settle(threadId);
+          const probes = yield* Ref.get(b.probes);
+          yield* (yield* a.restartHandoff).start_();
+          yield* until(
+            a.orchestrator,
+            threadId,
+            ({ thread }) => thread.handoff?.state === "departed",
+          );
+          expect(yield* Ref.get(b.probes)).toBe(probes + 1);
         } else {
           yield* start;
         }
@@ -767,7 +774,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         phase: "confirming",
         sentBundle: { branches: [{ branch, commit, lfs: true }] },
       });
-      // Confirm from the persisted upload. Only the import should need a peer probe.
+      // A single lookup confirms the original import without sending anything again.
       yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# changed after upload\n");
       const probes = yield* Ref.get(b.probes);
       yield* (yield* a.restartHandoff).settle(threadId);

@@ -263,6 +263,7 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
 export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
+  readonly replace?: Pick<PeerLinkSummary, "environmentId" | "linkedAt">;
   readonly address?: string;
   /** With `address`: more addresses for the same machine, used while `address` is left as is. */
   readonly alternateAddresses?: ReadonlyArray<string>;
@@ -494,11 +495,17 @@ export function LinkEnvironmentDialog({
             prefilledAddress && prefill?.saved ? [url, ...alternateUrls] : null,
           );
     const code = through === null ? await resolvePairingCode() : null;
+    const replace = prefill?.replace;
+    const guard = !onLinkedForMove
+      ? {}
+      : replace && selected === replace.environmentId
+        ? { expectedEnvironmentId: replace.environmentId, expectedLinkedAt: replace.linkedAt }
+        : { expectedLinkedAt: null };
     const result =
       through !== null
         ? throughInput === null
           ? null
-          : await link({ environmentId, input: { ...throughInput, access } })
+          : await link({ environmentId, input: { ...throughInput, ...guard, access } })
         : code === null
           ? null
           : await link({
@@ -516,6 +523,7 @@ export function LinkEnvironmentDialog({
                         expectedLabel: prefilledExpected.label,
                       }
                     : {}),
+                ...guard,
                 pairingCode: code,
                 access,
               },

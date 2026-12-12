@@ -9,6 +9,7 @@ import {
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { msg, type M } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -198,9 +199,11 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
 export async function linkHandoffMachine({
   environmentId,
   link,
+  expectedLinkedAt,
   ...options
 }: Omit<Parameters<typeof linkWithMintedCode>[0], "link"> & {
   readonly environmentId: EnvironmentId;
+  readonly expectedLinkedAt: DateTime.Utc | null;
   readonly link: (target: {
     readonly environmentId: EnvironmentId;
     readonly input: PeerLinkCreateInput;
@@ -210,7 +213,7 @@ export async function linkHandoffMachine({
   const outcome = await linkWithMintedCode({
     ...options,
     link: async (input) => {
-      const result = await link({ environmentId, input });
+      const result = await link({ environmentId, input: { ...input, expectedLinkedAt } });
       if (result._tag === "Success") return Result.succeed(result.value);
       interrupted = isAtomCommandInterrupted(result);
       return Result.fail(interrupted ? null : squashAtomCommandFailure(result));
@@ -222,6 +225,7 @@ export async function linkHandoffMachine({
 /** Moving threads to linked environments, as one environment's server does it. */
 export function createThreadHandoffEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  resolve: M,
 ) {
   const sameThread = {
     mode: "singleFlight" as const,
@@ -303,7 +307,8 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
                 label: selected.label,
                 projectId: null,
                 reason:
-                  errorDisplayMessage(Cause.squash(checked.cause)) ?? "Could not load projects.",
+                  errorDisplayMessage(Cause.squash(checked.cause), resolve) ??
+                  resolve(msg("Could not load projects.")),
               }
             : checked.value.options.find(
                 (option) => option.environmentId === selected.environmentId,
@@ -365,9 +370,13 @@ export const threadAwaitsAdoption = (thread: {
 }): boolean =>
   isMovedThreadId(thread.id) && thread.linkOrigin != null && linkOriginIsFenced(thread.linkOrigin);
 
-/** A thread can start a move unless one is waiting, under way or done. */
-export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
-  handoff == null || handoff.state === "failed";
+/** Local folder changes only need the move state. Transfers also require an unfenced thread. */
+export const threadCanStartHandoff = (
+  handoff: ThreadHandoff | null | undefined,
+  origin?: OrchestrationV2ThreadShell["linkOrigin"] | null,
+): boolean =>
+  (handoff == null || handoff.state === "failed") &&
+  (origin == null || !linkOriginIsFenced(origin));
 
 /** The copy left behind takes no messages once the move is under way. */
 export const threadHandoffClosesComposer = (

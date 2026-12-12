@@ -20,6 +20,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { useState } from "react";
 
+import { m } from "../i18n/messages.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
 import { relayEnvironmentDiscovery } from "./cloud.ts";
@@ -33,7 +34,10 @@ import { environmentSession } from "./server.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
-export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
+export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(
+  connectionAtomRuntime,
+  m,
+);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
 const activeRelayUrlsAtom = createActiveRelayUrlsAtom(
