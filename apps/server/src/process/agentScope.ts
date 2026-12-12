@@ -249,6 +249,8 @@ export const make = Effect.gen(function* () {
       });
       // Swap that a cgroup above the agents forbids (memory.swap.max 0, as some VM
       // images set on user.slice) stalls them at MemoryHigh like no swap at all.
+      // The walk ends at /sys/fs/cgroup itself: in a container with its own cgroup
+      // namespace, that is the container's cgroup and holds its swap limit.
       let agentsControlGroup = "";
       const swapForbidden = Effect.gen(function* () {
         if (agentsControlGroup === "") {
@@ -262,10 +264,10 @@ export const make = Effect.gen(function* () {
             agentsControlGroup = parseKeyValues(shown.value.stdout).get("ControlGroup") ?? "";
           }
         }
-        for (let group = agentsControlGroup; group.length > 1; group = path.dirname(group)) {
+        for (let group = agentsControlGroup || "/"; ; group = path.dirname(group)) {
           if ((yield* readCgroupFile(group, "memory.swap.max")).trim() === "0") return true;
+          if (path.dirname(group) === group) return false;
         }
-        return false;
       });
       // VMs and containers can resize RAM live, so each launch re-checks the total
       // the limits came from. A failed update is retried by the next launch.
