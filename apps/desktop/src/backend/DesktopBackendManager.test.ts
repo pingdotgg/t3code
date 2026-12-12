@@ -1,6 +1,8 @@
 import {
   SERVER_EXIT_CODE_MANAGED_POLICY,
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
+  DESKTOP_BROWSER_SOCKET_PATH,
+  DESKTOP_BROWSER_SOCKET_SECRET_HEADER,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
   DesktopTelemetryControlMessage,
@@ -13,6 +15,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -395,6 +398,94 @@ describe("DesktopBackendManager", () => {
         '{"version":1,"type":"desktopTelemetryHello","electronPid":123}\n',
       );
     }),
+  );
+
+  it.live(
+    "authenticates the WSL browser socket and exchanges messages while Tailscale waits for forwarding",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const commandHandled = yield* Deferred.make<string>();
+          const eventReceived = yield* Deferred.make<{
+            readonly path: string | undefined;
+            readonly secret: string | string[] | undefined;
+            readonly event: string;
+          }>();
+          const childExit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+          const server = yield* Effect.acquireRelease(
+            Effect.sync(() => new NodeWS.WebSocketServer({ host: "127.0.0.1", port: 0 })),
+            (server) =>
+              Effect.promise(
+                () =>
+                  new Promise<void>((resolve) => {
+                    for (const client of server.clients) client.terminate();
+                    server.close(() => resolve());
+                  }),
+              ),
+          );
+          if (!server.address()) {
+            yield* Effect.promise(
+              () => new Promise<void>((resolve) => server.once("listening", resolve)),
+            );
+          }
+          const address = server.address();
+          if (typeof address !== "object" || address === null)
+            throw new Error("Missing socket port");
+          const secret = "browser-bootstrap-secret";
+          const event = '{"type":"attached","threadId":"thread","tabId":"tab"}\n';
+          const command = '{"type":"release","threadId":"thread","tabId":"tab"}';
+          server.on("connection", (socket, request) => {
+            socket.once("message", (data) => {
+              Deferred.doneUnsafe(
+                eventReceived,
+                Effect.succeed({
+                  path: request.url,
+                  secret: request.headers[DESKTOP_BROWSER_SOCKET_SECRET_HEADER],
+                  event: data.toString(),
+                }),
+              );
+              socket.send(`${command}\n`);
+            });
+          });
+          const layerSpawner = Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() =>
+              Effect.succeed(makeProcess({ exitCode: Deferred.await(childExit) })),
+            ),
+          );
+          const loopbackProbed = yield* Deferred.make<void>();
+          const httpClientLayer = layerHttpClient((request) =>
+            new URL(request.url).origin === pollingConfig.httpBaseUrl.origin
+              ? Deferred.succeed(loopbackProbed, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.succeed(responseForRequest(request, 200)),
+          );
+          const running = yield* DesktopBackendManager.runBackendProcess({
+            ...pollingConfig,
+            bootstrap: { ...pollingConfig.bootstrap, desktopBrowserSocketSecret: secret },
+            httpBaseUrl: new URL(`http://127.0.0.1:${address.port}`),
+            hostTailscaleServe: { tailscaleServeEnabled: true, tailscaleServePort: 8443 },
+            desktopTelemetryStream: Stream.empty,
+            desktopBrowserStream: Stream.make(new TextEncoder().encode(event)),
+            onDesktopBrowserCommand: (line) =>
+              Deferred.succeed(commandHandled, line).pipe(Effect.asVoid),
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(layerSpawner, httpClientLayer, Layer.mock(NetService.NetService, {})),
+            ),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+          yield* Deferred.await(loopbackProbed);
+          assert.deepEqual(yield* Deferred.await(eventReceived), {
+            path: DESKTOP_BROWSER_SOCKET_PATH,
+            secret,
+            event,
+          });
+          assert.equal(yield* Deferred.await(commandHandled), command);
+          yield* Deferred.succeed(childExit, ChildProcessSpawner.ExitCode(0));
+          assert.equal((yield* Fiber.join(running)).code.pipe(Option.getOrUndefined), 0);
+        }),
+      ),
   );
 
   it.effect("reports child exit before waiting for trailing output to drain", () =>

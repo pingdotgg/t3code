@@ -14,6 +14,7 @@ import {
   markPreviewSessionClosing,
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { readEnvironmentHasDesktopBrowser } from "~/state/entities";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 interface ClosePreviewSessionInput<E> {
@@ -31,9 +32,11 @@ export async function closePreviewSession<E>(
 ): Promise<AtomCommandResult<void, E>> {
   // Unmounting a webview destroys its page, so a tab this window renders stays mounted until the
   // server has unloaded it.
+  const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
   const keepMounted = rendersServerTabNatively(
     input.threadRef.environmentId,
-    appAtomRegistry.get(primaryEnvironmentIdAtom),
+    primaryEnvironmentId,
+    readEnvironmentHasDesktopBrowser(primaryEnvironmentId),
     input.snapshot,
   );
   if (keepMounted) markPreviewSessionClosing(input.threadRef, input.tabId);
