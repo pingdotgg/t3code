@@ -183,6 +183,11 @@ const folderProbes = Effect.gen(function* () {
 
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
+  const isDirectory = (target: string) =>
+    fileSystem.stat(target).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    );
 
   // Sandboxes and containment checks work on what a path resolves to, not on a symlink's name.
   const realPath = (target: string) =>
@@ -194,15 +199,11 @@ const folderProbes = Effect.gen(function* () {
     folder: ProjectTrackedFolder,
   ): Effect.fn.Return<WorkspaceFolder> {
     if (yield* exists(path.join(folder.path, ".git"))) return { ...folder, state: "git" };
-    return { ...folder, state: (yield* exists(folder.path)) ? "plain" : "missing" };
+    return { ...folder, state: (yield* isDirectory(folder.path)) ? "plain" : "missing" };
   });
 
   // A linked worktree and a submodule keep `.git` as a file; both follow another repository.
-  const ownsHistory = (folder: string) =>
-    fileSystem.stat(path.join(folder, ".git")).pipe(
-      Effect.map((info) => info.type === "Directory"),
-      Effect.orElseSucceed(() => false),
-    );
+  const ownsHistory = (folder: string) => isDirectory(path.join(folder, ".git"));
 
   const childFolders = (folder: string) =>
     fileSystem.readDirectory(folder).pipe(

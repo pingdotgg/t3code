@@ -381,6 +381,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const inside = folder("web", "app", "packages", "web");
       const repository = folder("api", "api");
       const missing = folder("gone", "gone");
+      const replaced = folder("manuals", "manuals");
       const linked = folder("shared", "app", "linked");
       const shared = path.join(tmp, "shared");
       const worktree = path.join(tmp, "tree");
@@ -404,6 +405,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       for (const directory of [inside.path, shared]) {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
+      yield* fileSystem.writeFileString(replaced.path, "release notes");
       yield* fileSystem.symlink(shared, linked.path);
       yield* fileSystem.makeDirectory(path.join(tmp, "elsewhere", "x", ".git"), {
         recursive: true,
@@ -418,6 +420,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             { ...inside, state: "plain" },
             { ...repository, state: "git" },
             { ...missing, state: "missing" },
+            { ...replaced, state: "missing" },
             { ...linked, state: "plain" },
           ],
         });
@@ -466,7 +469,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }).pipe(
         Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [inside, repository, missing, linked] }),
+          layerFor({
+            workspaceRoot,
+            trackedFolders: [inside, repository, missing, replaced, linked],
+          }),
         ),
       );
     }),
