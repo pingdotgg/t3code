@@ -18,6 +18,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -209,6 +210,37 @@ describe("runProcess", () => {
 
       expect(result.stdout).toBe("stdin payload");
       expect(result.code).toBe(0);
+    }),
+  );
+
+  it.effect("marks processRunner.runProcessCore as routine only when routine is true", () =>
+    Effect.gen(function* () {
+      const ended: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            ended.push(span);
+          };
+          return span;
+        },
+      });
+      const spawner = makeSpawner(() => Effect.succeed(makeHandle({ stdout: "ok" })));
+      const run = runWith(spawner);
+
+      yield* Effect.gen(function* () {
+        yield* run({ command: "git", args: ["status"], routine: true });
+        yield* run({ command: "git", args: ["status"] });
+        yield* run({ command: "git", args: ["status"], routine: false });
+      }).pipe(Effect.withTracer(tracer));
+
+      const coreSpans = ended.filter((span) => span.name === "processRunner.runProcessCore");
+      expect(coreSpans).toHaveLength(3);
+      expect(coreSpans[0]?.attributes.get("t3.trace.routine")).toBe(true);
+      expect(coreSpans[1]?.attributes.has("t3.trace.routine")).toBe(false);
+      expect(coreSpans[2]?.attributes.has("t3.trace.routine")).toBe(false);
     }),
   );
 });

@@ -22,6 +22,7 @@ import {
 } from "../sourceControl/sourceControlDefinitions.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
@@ -170,54 +171,55 @@ const IPV4 = /^[\d.]+$/u;
 // Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at.
 // A dotted host may have a separate SSH endpoint; only a public forge or another configured
 // remote's host confirms the replacement. `ssh -G` opens no connection.
-const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
-  function* (remoteUrl: string, remotes: ReadonlyMap<string, string>) {
-    const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
-    if (!match) return remoteUrl;
-    const [, scheme = "", user = "", host = "", rest = ""] = match;
-    if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
-    const processRunner = yield* ProcessRunner.ProcessRunner;
-    const result = yield* processRunner
-      .run({
-        command: "ssh",
-        args: ["-G", `${user}${host}`],
-        timeout: Duration.seconds(5),
-        maxOutputBytes: 64_000,
-        outputMode: "truncate",
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(Effect.option);
-    if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
-    const hostName = result.value.stdout
-      .split("\n")
-      .find((line) => line.startsWith("hostname "))
-      ?.slice("hostname ".length)
-      .trim()
-      .toLowerCase();
-    if (
-      hostName === undefined ||
-      !SSH_HOST_NAME.test(hostName) ||
-      IPV4.test(hostName) ||
-      hostName === host.toLowerCase()
+const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl", {
+  attributes: routineSpan,
+})(function* (remoteUrl: string, remotes: ReadonlyMap<string, string>) {
+  const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
+  if (!match) return remoteUrl;
+  const [, scheme = "", user = "", host = "", rest = ""] = match;
+  if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const result = yield* processRunner
+    .run({
+      command: "ssh",
+      args: ["-G", `${user}${host}`],
+      timeout: Duration.seconds(5),
+      maxOutputBytes: 64_000,
+      outputMode: "truncate",
+      timeoutBehavior: "timedOutResult",
+      routine: true,
+    })
+    .pipe(Effect.option);
+  if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
+  const hostName = result.value.stdout
+    .split("\n")
+    .find((line) => line.startsWith("hostname "))
+    ?.slice("hostname ".length)
+    .trim()
+    .toLowerCase();
+  if (
+    hostName === undefined ||
+    !SSH_HOST_NAME.test(hostName) ||
+    IPV4.test(hostName) ||
+    hostName === host.toLowerCase()
+  )
+    return remoteUrl;
+  const resolvedUrl = `${scheme}${user}${hostName}${rest}`;
+  if (
+    host.includes(".") &&
+    !sourceControlDefinitions.findByPublicHost(
+      sourceControlDefinitions.repositoryKeyFromRemote(resolvedUrl).split("/")[0]!,
+    ) &&
+    !Array.from(remotes.values()).some(
+      (url) =>
+        (/^https?:\/\//iu.test(url) || isSshRemoteUrl(url)) &&
+        parseGitRemoteHost(url)?.host === hostName,
     )
-      return remoteUrl;
-    const resolvedUrl = `${scheme}${user}${hostName}${rest}`;
-    if (
-      host.includes(".") &&
-      !sourceControlDefinitions.findByPublicHost(
-        sourceControlDefinitions.repositoryKeyFromRemote(resolvedUrl).split("/")[0]!,
-      ) &&
-      !Array.from(remotes.values()).some(
-        (url) =>
-          (/^https?:\/\//iu.test(url) || isSshRemoteUrl(url)) &&
-          parseGitRemoteHost(url)?.host === hostName,
-      )
-    ) {
-      return remoteUrl;
-    }
-    return resolvedUrl;
-  },
-);
+  ) {
+    return remoteUrl;
+  }
+  return resolvedUrl;
+});
 
 function buildRepositoryOrigin(
   originUrl: string | undefined,
@@ -276,158 +278,162 @@ const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
   LC_ALL: "C",
 });
 
-const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
-  function* (cwd: string) {
-    const processRunner = yield* ProcessRunner.ProcessRunner;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const env = gitEnv(yield* HostProcess.Platform);
+const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey", {
+  attributes: routineSpan,
+})(function* (cwd: string) {
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const env = gitEnv(yield* HostProcess.Platform);
 
-    // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
-    const isFolder = yield* fileSystem.stat(cwd).pipe(
-      Effect.map((info) => info.type === "Directory"),
+  // `git -C` cannot enter a missing folder or a file, so every probe below would fail.
+  const isFolder = yield* fileSystem.stat(cwd).pipe(
+    Effect.map((info) => info.type === "Directory"),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+    Effect.orElseSucceed(() => true),
+  );
+  if (!isFolder) return undefined;
+
+  // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
+  const topLevelResult = yield* processRunner
+    .run({
+      command: "git",
+      args: ["-C", cwd, "rev-parse", "--show-cdup", "--show-toplevel"],
+      env,
+      timeoutBehavior: "timedOutResult",
+      routine: true,
+    })
+    .pipe(Effect.option);
+  if (topLevelResult._tag === "None" || topLevelResult.value.timedOut) {
+    return undefined;
+  }
+  const hasEntry = (target: string) =>
+    fileSystem.lstat(target).pipe(
+      Effect.as(true),
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       Effect.orElseSucceed(() => true),
     );
-    if (!isFolder) return undefined;
-
-    // git is always a real executable; cmd shell mode would split spaced paths on re-tokenization.
-    const topLevelResult = yield* processRunner
+  const hasSkippedCheckout = Effect.fn("RepositoryIdentityResolver.hasSkippedCheckout", {
+    attributes: routineSpan,
+  })(function* (levels = Infinity) {
+    if (levels === 0) return false;
+    const physical = yield* fileSystem.realPath(cwd).pipe(Effect.option);
+    if (physical._tag === "None") return true;
+    if (levels === Infinity) {
+      const start = physical.value.split(path.sep).join("/");
+      const stopBefore = (ancestor: string) => {
+        const prefix = `${ancestor.split(path.sep).join("/").replace(/\/$/u, "")}/`;
+        if (start.startsWith(prefix) && start.length > prefix.length)
+          levels = Math.min(levels, start.slice(prefix.length).split("/").length);
+      };
+      const mount =
+        /^fatal: not a git repository \(or any parent up to mount point ([\s\S]+?)\)\r?\nStopping at filesystem boundary /mu.exec(
+          topLevelResult.value.stderr,
+        )?.[1];
+      if (mount) stopBefore(mount);
+      const ceilings = (yield* HostProcess.Environment).GIT_CEILING_DIRECTORIES;
+      let resolveSymlinks = true;
+      for (const entry of ceilings?.split(path.sep === "\\" ? ";" : ":") ?? []) {
+        if (!entry) resolveSymlinks = false;
+        else if (path.isAbsolute(entry)) {
+          const ceiling = resolveSymlinks
+            ? yield* fileSystem.realPath(entry).pipe(Effect.orElseSucceed(() => undefined))
+            : entry;
+          if (ceiling) stopBefore(ceiling);
+        }
+      }
+    }
+    let directory = physical.value;
+    for (let depth = 0; depth < levels; depth++) {
+      if (yield* hasEntry(path.join(directory, ".git"))) return true;
+      const config = path.join(directory, "config");
+      if (
+        yield* fileSystem.stat(config).pipe(
+          Effect.map((info) => info.type === "File"),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+          Effect.orElseSucceed(() => true),
+        )
+      ) {
+        const bare = yield* processRunner
+          .run({
+            command: "git",
+            args: ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"],
+            env,
+            timeoutBehavior: "timedOutResult",
+            routine: true,
+          })
+          .pipe(Effect.option);
+        if (bare._tag === "None" || bare.value.timedOut || bare.value.stdout.trim() === "true")
+          return true;
+        if (
+          bare.value.code !== 0 &&
+          (yield* hasEntry(path.join(directory, "objects"))) &&
+          (yield* hasEntry(path.join(directory, "refs")))
+        )
+          return true;
+      }
+      const parent = path.dirname(directory);
+      if (parent === directory) return false;
+      directory = parent;
+    }
+    return false;
+  });
+  if (topLevelResult.value.code === 0) {
+    // Git appends LF on every platform; a preceding CR belongs to the path.
+    const [, climb, rootPath] =
+      /^((?:\.\.\/)*)\n([\s\S]+)\n$/u.exec(topLevelResult.value.stdout) ?? [];
+    if (
+      climb === undefined ||
+      !rootPath ||
+      (yield* hasSkippedCheckout(climb.length / "../".length))
+    )
+      return undefined;
+    return new RepositoryIdentityCacheKey({ rootPath, isBare: false });
+  }
+  // Explicit Git directories preserve safe.bareRepository=explicit for both layouts.
+  for (const [gitDir, entry] of [
+    [".", "HEAD"],
+    [".git", ".git"],
+  ] as const) {
+    // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
+    // when its target is missing, as git reads a symlinked HEAD's target text.
+    if (!(yield* hasEntry(path.join(cwd, entry)))) continue;
+    const bareResult = yield* processRunner
       .run({
         command: "git",
-        args: ["-C", cwd, "rev-parse", "--show-cdup", "--show-toplevel"],
+        args: [
+          "-C",
+          cwd,
+          `--git-dir=${gitDir}`,
+          "rev-parse",
+          "--is-bare-repository",
+          "--absolute-git-dir",
+        ],
         env,
         timeoutBehavior: "timedOutResult",
+        routine: true,
       })
       .pipe(Effect.option);
-    if (topLevelResult._tag === "None" || topLevelResult.value.timedOut) {
-      return undefined;
+    if (bareResult._tag === "None" || bareResult.value.timedOut) return undefined;
+    if (bareResult.value.code !== 0) {
+      if (entry === ".git" || (yield* hasEntry(path.join(cwd, "objects")))) return undefined;
+      continue;
     }
-    const hasEntry = (target: string) =>
-      fileSystem.lstat(target).pipe(
-        Effect.as(true),
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-        Effect.orElseSucceed(() => true),
-      );
-    const hasSkippedCheckout = Effect.fn("RepositoryIdentityResolver.hasSkippedCheckout")(
-      function* (levels = Infinity) {
-        if (levels === 0) return false;
-        const physical = yield* fileSystem.realPath(cwd).pipe(Effect.option);
-        if (physical._tag === "None") return true;
-        if (levels === Infinity) {
-          const start = physical.value.split(path.sep).join("/");
-          const stopBefore = (ancestor: string) => {
-            const prefix = `${ancestor.split(path.sep).join("/").replace(/\/$/u, "")}/`;
-            if (start.startsWith(prefix) && start.length > prefix.length)
-              levels = Math.min(levels, start.slice(prefix.length).split("/").length);
-          };
-          const mount =
-            /^fatal: not a git repository \(or any parent up to mount point ([\s\S]+?)\)\r?\nStopping at filesystem boundary /mu.exec(
-              topLevelResult.value.stderr,
-            )?.[1];
-          if (mount) stopBefore(mount);
-          const ceilings = (yield* HostProcess.Environment).GIT_CEILING_DIRECTORIES;
-          let resolveSymlinks = true;
-          for (const entry of ceilings?.split(path.sep === "\\" ? ";" : ":") ?? []) {
-            if (!entry) resolveSymlinks = false;
-            else if (path.isAbsolute(entry)) {
-              const ceiling = resolveSymlinks
-                ? yield* fileSystem.realPath(entry).pipe(Effect.orElseSucceed(() => undefined))
-                : entry;
-              if (ceiling) stopBefore(ceiling);
-            }
-          }
-        }
-        let directory = physical.value;
-        for (let depth = 0; depth < levels; depth++) {
-          if (yield* hasEntry(path.join(directory, ".git"))) return true;
-          const config = path.join(directory, "config");
-          if (
-            yield* fileSystem.stat(config).pipe(
-              Effect.map((info) => info.type === "File"),
-              Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
-              Effect.orElseSucceed(() => true),
-            )
-          ) {
-            const bare = yield* processRunner
-              .run({
-                command: "git",
-                args: ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"],
-                env,
-                timeoutBehavior: "timedOutResult",
-              })
-              .pipe(Effect.option);
-            if (bare._tag === "None" || bare.value.timedOut || bare.value.stdout.trim() === "true")
-              return true;
-            if (
-              bare.value.code !== 0 &&
-              (yield* hasEntry(path.join(directory, "objects"))) &&
-              (yield* hasEntry(path.join(directory, "refs")))
-            )
-              return true;
-          }
-          const parent = path.dirname(directory);
-          if (parent === directory) return false;
-          directory = parent;
-        }
-        return false;
-      },
-    );
-    if (topLevelResult.value.code === 0) {
-      // Git appends LF on every platform; a preceding CR belongs to the path.
-      const [, climb, rootPath] =
-        /^((?:\.\.\/)*)\n([\s\S]+)\n$/u.exec(topLevelResult.value.stdout) ?? [];
-      if (
-        climb === undefined ||
-        !rootPath ||
-        (yield* hasSkippedCheckout(climb.length / "../".length))
-      )
-        return undefined;
-      return new RepositoryIdentityCacheKey({ rootPath, isBare: false });
-    }
-    // Explicit Git directories preserve safe.bareRepository=explicit for both layouts.
-    for (const [gitDir, entry] of [
-      [".", "HEAD"],
-      [".git", ".git"],
-    ] as const) {
-      // An explicit --git-dir fails unless the folder has this entry; a symlink counts even
-      // when its target is missing, as git reads a symlinked HEAD's target text.
-      if (!(yield* hasEntry(path.join(cwd, entry)))) continue;
-      const bareResult = yield* processRunner
-        .run({
-          command: "git",
-          args: [
-            "-C",
-            cwd,
-            `--git-dir=${gitDir}`,
-            "rev-parse",
-            "--is-bare-repository",
-            "--absolute-git-dir",
-          ],
-          env,
-          timeoutBehavior: "timedOutResult",
-        })
-        .pipe(Effect.option);
-      if (bareResult._tag === "None" || bareResult.value.timedOut) return undefined;
-      if (bareResult.value.code !== 0) {
-        if (entry === ".git" || (yield* hasEntry(path.join(cwd, "objects")))) return undefined;
-        continue;
-      }
 
-      const [isBare, ...rootLines] = bareResult.value.stdout.split("\n");
-      const rootPath = rootLines.join("\n").replace(/\n$/, "");
-      // A checkout's .git directory contains remotes but is not a project root.
-      return isBare === "true" && rootPath.length > 0
-        ? new RepositoryIdentityCacheKey({ rootPath, isBare: true })
-        : null;
-    }
-    if (!/^fatal: not a git repository \(or /mu.test(topLevelResult.value.stderr)) return undefined;
-    return (yield* hasSkippedCheckout()) ? undefined : null;
-  },
-);
+    const [isBare, ...rootLines] = bareResult.value.stdout.split("\n");
+    const rootPath = rootLines.join("\n").replace(/\n$/, "");
+    // A checkout's .git directory contains remotes but is not a project root.
+    return isBare === "true" && rootPath.length > 0
+      ? new RepositoryIdentityCacheKey({ rootPath, isBare: true })
+      : null;
+  }
+  if (!/^fatal: not a git repository \(or /mu.test(topLevelResult.value.stderr)) return undefined;
+  return (yield* hasSkippedCheckout()) ? undefined : null;
+});
 
 const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   "RepositoryIdentityResolver.resolveFromCacheKey",
+  { attributes: routineSpan },
 )(function* (cacheKey: RepositoryIdentityCacheKey) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const env = gitEnv(yield* HostProcess.Platform);
@@ -438,6 +444,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
         args: ["-C", cacheKey.rootPath, ...(cacheKey.isBare ? ["--git-dir=."] : []), ...args],
         env,
         timeoutBehavior: "timedOutResult",
+        routine: true,
       })
       .pipe(Effect.option);
   const [remoteResult, configResult] = yield* Effect.all(

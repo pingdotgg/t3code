@@ -1005,6 +1005,7 @@ export const make = Effect.gen(function* () {
         cwd,
         args: ["config", "--get-all", `remote.${remoteName}.url`],
         allowNonZeroExit: true,
+        routine: true,
       })
       .pipe(Effect.map((result) => result.stdout.split("\n", 1)[0]?.trim() || null));
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
@@ -2291,6 +2292,7 @@ export const make = Effect.gen(function* () {
           cwd,
           args: ["remote"],
           timeoutMs: 5_000,
+          routine: true,
         })
         .pipe(
           Effect.map((result) => parseRemoteNames(result.stdout)),
@@ -2476,7 +2478,9 @@ export const make = Effect.gen(function* () {
           { concurrency: "unbounded" },
         );
 
-  const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext")(function* (
+  const resolveBranchHeadContext = Effect.fn("resolveBranchHeadContext", {
+    attributes: routineSpan,
+  })(function* (
     cwd: string,
     details: { branch: string; upstreamRef: string | null; remoteName?: string },
   ) {
@@ -2569,11 +2573,9 @@ export const make = Effect.gen(function* () {
   });
 
   // Remote names can contain slashes; match refs literally.
-  const findRemoteTrackingRemote = Effect.fn("findRemoteTrackingRemote")(function* (
-    cwd: string,
-    branch: string,
-    preferredRemoteName: string | null,
-  ) {
+  const findRemoteTrackingRemote = Effect.fn("findRemoteTrackingRemote", {
+    attributes: routineSpan,
+  })(function* (cwd: string, branch: string, preferredRemoteName: string | null) {
     if (branch.length === 0) return null;
     return yield* Effect.gen(function* () {
       const remoteNames = yield* readLookupRemotes(
@@ -2591,6 +2593,7 @@ export const make = Effect.gen(function* () {
             ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
           ],
           timeoutMs: 5_000,
+          routine: true,
         })).stdout
           .split("\n")
           .map(trimAsciiWhitespace)
@@ -2605,10 +2608,9 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const findPublishedBranchRemote = Effect.fn("findPublishedBranchRemote")(function* (
-    cwd: string,
-    branch: string,
-  ) {
+  const findPublishedBranchRemote = Effect.fn("findPublishedBranchRemote", {
+    attributes: routineSpan,
+  })(function* (cwd: string, branch: string) {
     const localRef = `refs/heads/${branch}`;
     const remoteNames = yield* readLookupRemotes(
       cwd,
@@ -2626,6 +2628,7 @@ export const make = Effect.gen(function* () {
         ...remoteNames.map((name) => `refs/remotes/${name}/${branch}`),
       ],
       timeoutMs: 5_000,
+      routine: true,
     });
     const oidByRef = new Map(
       refs.stdout
@@ -2654,6 +2657,7 @@ export const make = Effect.gen(function* () {
               args: ["merge-base", "--is-ancestor", remote.oid, localOid],
               allowNonZeroExit: true,
               timeoutMs: 5_000,
+              routine: true,
             })
             .pipe(
               Effect.flatMap((result) => {
@@ -2681,7 +2685,9 @@ export const make = Effect.gen(function* () {
   });
 
   // worktree add can set the branch's base as upstream; that is not its published PR head.
-  const resolveLookupHeadContext = Effect.fn("resolveLookupHeadContext")(function* (
+  const resolveLookupHeadContext = Effect.fn("resolveLookupHeadContext", {
+    attributes: routineSpan,
+  })(function* (
     cwd: string,
     details: {
       branch: string;
@@ -2739,10 +2745,9 @@ export const make = Effect.gen(function* () {
     return { headContext: ownNameContext, lookup: true };
   });
 
-  const isUnpublishedBranch = Effect.fn("isUnpublishedBranch")(function* (
-    cwd: string,
-    headContext: Pick<BranchHeadContext, "headBranch" | "localBranch">,
-  ) {
+  const isUnpublishedBranch = Effect.fn("isUnpublishedBranch", {
+    attributes: routineSpan,
+  })(function* (cwd: string, headContext: Pick<BranchHeadContext, "headBranch" | "localBranch">) {
     if (headContext.headBranch.length === 0) {
       return false;
     }
@@ -2753,6 +2758,7 @@ export const make = Effect.gen(function* () {
           cwd,
           args: ["for-each-ref", "--count=1", "--format=%(refname)", pattern],
           timeoutMs: 5_000,
+          routine: true,
         })
         .pipe(Effect.map((result) => result.stdout.trim().length > 0));
 
@@ -4120,6 +4126,7 @@ export const make = Effect.gen(function* () {
             "--format=%(refname)%00%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(objectname)",
             `refs/heads/${branch}`,
           ],
+          routine: true,
         })
         .pipe(Effect.map((result) => result.stdout)),
     );
@@ -4133,6 +4140,7 @@ export const make = Effect.gen(function* () {
             cwd: cacheCwd,
             args: ["config", "--get-regexp", "^remote\\..*\\.url$"],
             allowNonZeroExit: true,
+            routine: true,
           })
           .pipe(Effect.map((result) => result.stdout)),
       ],
@@ -4148,7 +4156,9 @@ export const make = Effect.gen(function* () {
     options.freshGitState
       ? withPrLookupGitReads(effect, cacheCwd)
       : withRecentLocalStatusGitReads(effect, cacheCwd);
-  const lookupBranchPullRequest = Effect.fn("lookupBranchPullRequest")(function* (
+  const lookupBranchPullRequest = Effect.fn("lookupBranchPullRequest", {
+    attributes: routineSpan,
+  })(function* (
     cacheCwd: string,
     branch: string,
     options: {
@@ -4201,6 +4211,7 @@ export const make = Effect.gen(function* () {
             operation: "GitManager.branchPullRequest.remoteTrackingRefs",
             cwd: cacheCwd,
             args: ["for-each-ref", "--format=%(refname)", "refs/remotes"],
+            routine: true,
           })
           .pipe(
             Effect.map((trackingRefs) => {
@@ -4372,6 +4383,7 @@ export const make = Effect.gen(function* () {
 
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",
+    { attributes: routineSpan },
   )(function* ({ cwd, branch }, options) {
     const cacheCwd = yield* normalizeStatusCacheKey(cwd);
     const refresh = options?.refresh === true;

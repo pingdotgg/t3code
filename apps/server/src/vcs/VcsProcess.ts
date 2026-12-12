@@ -372,7 +372,8 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const runUnbounded = Effect.fn("VcsProcess.runUnbounded")(function* (
+  // VcsProcess.run and VcsProcess.spawn already trace the outer call and child process execution.
+  const runUnbounded = Effect.fnUntraced(function* (
     input: VcsProcessInput,
     trace?: ReturnType<typeof makeCheckpointGitTrace>,
     stage?: CheckpointGitStage,

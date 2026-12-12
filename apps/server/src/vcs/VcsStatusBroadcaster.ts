@@ -497,9 +497,9 @@ export const make = Effect.gen(function* () {
     return evictExcessStatuses(next, cwd);
   };
 
-  const getCachedStatus = Effect.fn("VcsStatusBroadcaster.getCachedStatus")(function* (
-    cwd: string,
-  ) {
+  const getCachedStatus = Effect.fn("VcsStatusBroadcaster.getCachedStatus", {
+    attributes: routineSpan,
+  })(function* (cwd: string) {
     return yield* Ref.modify(cacheRef, (cache) => {
       const cached = cache.get(cwd) ?? null;
       return [cached, cached ? retainCachedStatus(cache, cwd, cached) : cache] as const;
