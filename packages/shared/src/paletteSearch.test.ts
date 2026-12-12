@@ -675,6 +675,17 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
   });
 });
 
+describe("rankSearchItems", () => {
+  it("ranks very large thread histories without dropping or reordering tied matches", () => {
+    const threads = Array.from({ length: 150_000 }, (_, index) => index);
+    const match = { score: 1, quality: 1, strong: true };
+    const ranked = rankSearchItems(threads, () => match);
+
+    expect(ranked).toHaveLength(threads.length);
+    expect(ranked.findIndex(({ item }, index) => item !== threads[index])).toBe(-1);
+  });
+});
+
 describe("rankSearchGroups", () => {
   it("orders groups by their best match and keeps the given order on ties", () => {
     const groups = rankSearchGroups(
