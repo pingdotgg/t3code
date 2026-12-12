@@ -19,6 +19,8 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 
 > Note: Git `push` and `clone` still require Git SSH/HTTPS credentials on the server, separate from API tokens.
 
+> Note: GitHub API requests to an Enterprise host that is only reachable through a proxy use the proxy Git is configured with for it, for example `git config --global http.https://github.example.com.proxy socks5h://localhost:8080`. HTTP(S) and SOCKS5 proxies work, hosts listed in `NO_PROXY` go direct as they do for Git, and T3 Code rereads the setting within 5 minutes. Images in pull request descriptions do not go through this proxy yet.
+
 > Note: With several `gt` servers and no `fj` login, `owner/repo` and newly published repositories go to `gt`'s default server (`gt config set default_host https://your-server`). With several `gt` accounts on one server, pick one with `gt auth switch <user> --host https://your-server`. If an SSH remote uses a different host name than the server's web address, run `gt config set ssh_host <ssh-host> --host https://your-server`.
 
 ## Start, clone, or publish a project
