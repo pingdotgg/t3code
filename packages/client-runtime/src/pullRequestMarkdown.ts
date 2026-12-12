@@ -40,8 +40,6 @@ type PullRequestBodyTableCell = {
 // A fence may open right after a list marker: `- ```ts` starts code inside the item.
 const FENCE_PATTERN = /^\s{0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
 const LIST_ITEM_PATTERN = /^\s{0,3}(?:[-+*]|(\d{1,9})[.)]) /u;
-// Four or more characters of indent, which `FENCE_PATTERN` never matches.
-const INDENTED_FENCE_CLOSE_PATTERN = /^[ \t]{4,}(?:`{3,}|~{3,})[ \t]*\r?$/u;
 
 /** Tabs advance to the next multiple of four, as Markdown measures indentation. */
 function indentColumns(line: string): number {
@@ -475,13 +473,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     ) {
       openFence = null;
     }
-    // In a list item a closer may sit four or more columns in; only the parse can tell.
+    // In a list item a closer may sit four or more columns in, and an unclosed fence ends with
+    // the item; only the parse can tell.
     if (
       openFence?.flushLeft === false &&
-      INDENTED_FENCE_CLOSE_PATTERN.test(line) &&
+      line.trim() &&
       (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "code-end"
     ) {
       openFence = null;
+      markdown.push(line);
+      continue;
     }
     const fenceMatch = FENCE_PATTERN.exec(line);
     if (openFence === null && fenceMatch !== null) {
