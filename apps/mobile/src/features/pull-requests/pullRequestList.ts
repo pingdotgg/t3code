@@ -1,4 +1,9 @@
 import {
+  buildProjectGroups,
+  type ProjectGroup,
+} from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
   pullRequestListKey,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
@@ -15,6 +20,7 @@ import {
   type PullRequestListInput,
   type PullRequestListResult,
   type PullRequestListStatsInput,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react-native";
 import { compareTimestamps } from "../../lib/time";
@@ -38,6 +44,44 @@ export {
   withoutScratchProjectScope,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
+
+export function pullRequestProjectGroups(projects: readonly EnvironmentProject[]) {
+  const groups = buildProjectGroups({
+    projects: projects
+      .filter((project) => !project.isScratch)
+      .map((project) => {
+        if (!project.repositoryIdentity?.origin) return project;
+        // The list queries each checkout's PR repository. A fork has its own PRs.
+        const { origin: _origin, ...repositoryIdentity } = project.repositoryIdentity;
+        return { ...project, repositoryIdentity };
+      }),
+    settings: {
+      sidebarProjectGroupingMode: "repository",
+      sidebarProjectGroupingOverrides: {},
+    },
+  });
+  const labelCounts = new Map<string, number>();
+  for (const group of groups) {
+    labelCounts.set(group.label, (labelCounts.get(group.label) ?? 0) + 1);
+  }
+  return groups.map((group) =>
+    labelCounts.get(group.label)! > 1
+      ? { ...group, label: `${group.label} · ${group.key}` }
+      : group,
+  );
+}
+
+export function findPullRequestProjectGroup(
+  groups: readonly ProjectGroup[],
+  controls: PullRequestListControls,
+) {
+  return groups.find((group) =>
+    group.memberProjectRefs.some(
+      (ref) =>
+        ref.projectId === controls.projectId && ref.environmentId === controls.projectEnvironmentId,
+    ),
+  );
+}
 
 export type EnvironmentPullRequestListEntry = PullRequestListEntry & {
   readonly environmentId: EnvironmentId;
@@ -250,6 +294,10 @@ export function patchPullRequestListEntry(
 export function pullRequestListInput(
   controls: PullRequestListControls,
   query: string,
+  scope?: {
+    readonly environmentId: EnvironmentId;
+    readonly projectRefs: readonly ScopedProjectRef[];
+  },
 ): PullRequestListInput {
   const parsed = parsePullRequestQuery(query);
   return {
@@ -257,7 +305,15 @@ export function pullRequestListInput(
     involvement: controls.involvement,
     filters: boundPullRequestFilters(combinePullRequestFilters(controls.filters, parsed.filters)),
     limit: PR_LIST_PAGE_SIZE,
-    ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+    ...(scope
+      ? {
+          projectIds: scope.projectRefs
+            .filter((ref) => ref.environmentId === scope.environmentId)
+            .map((ref) => ref.projectId),
+        }
+      : controls.projectId
+        ? { projectId: ProjectId.make(controls.projectId) }
+        : {}),
     ...(parsed.text ? { query: parsed.text } : {}),
   };
 }
