@@ -312,7 +312,21 @@ export function WorkflowInbox({
       ? undefined
       : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
+  const omittedQuestions = allRuns
+    ? 0
+    : Math.max(0, (snapshot?.unlisted?.questions ?? 0) - (unlisted.data?.questions?.length ?? 0));
+  const omittedLabel =
+    omittedQuestions === 0
+      ? null
+      : gt`${plural(
+          { count: omittedQuestions },
+          {
+            one: part`${{ count: omittedQuestions }} older question omitted`,
+            other: part`${{ count: omittedQuestions }} older questions omitted`,
+          },
+        )}`;
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
+  const omittedOnly = open.length === 0 && omittedLabel !== null;
   const openKeys = new Set(open.map((row) => row.key));
   /** A question still to decide here: open on the server and not answered in this session. */
   const askOpen = (ask: WorkflowInboxAsk | null): ask is WorkflowInboxAsk =>
@@ -1252,7 +1266,7 @@ export function WorkflowInbox({
                   ? gt`Has not run yet.`
                   : gt`No run matches the filter.`
                 : open.length === 0
-                  ? gt`Nothing waits on you.`
+                  ? (omittedLabel ?? gt`Nothing waits on you.`)
                   : gt`No question matches the filter.`}
             </p>
           ) : (
@@ -1298,10 +1312,17 @@ export function WorkflowInbox({
             </div>
           )}
           <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate tabular-nums">
+            <span
+              className={cn("min-w-0 flex-1 tabular-nums", omittedLabel === null && "truncate")}
+            >
               {allRuns
                 ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${{ count: waiting }} waiting on you`}`
-                : gt`${{ count: shownWaiting }} waiting`}
+                : omittedLabel === null
+                  ? gt`${{ count: shownWaiting }} waiting`
+                  : gt`${{ count: shownWaiting }} shown`}
+              {omittedLabel === null || (omittedOnly && queue.length === 0)
+                ? null
+                : ` · ${omittedLabel}`}
               {answered.size === 0 ? null : ` · ${gt`${{ count: answered.size }} answered`}`}
             </span>
             {allRuns && skipped > 0 ? (
@@ -1324,7 +1345,7 @@ export function WorkflowInbox({
           ) : namedMissing ? (
             notHere
           ) : selected === null ? (
-            allRuns ? (
+            allRuns || omittedOnly ? (
               <div className="flex-1" />
             ) : (
               <QueueClear

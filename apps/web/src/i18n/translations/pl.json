@@ -24000,6 +24000,18 @@
   "8e97cf734b4463e7": "Utwórz",
   "2ec0d5108fd6cebe": "Nie ma jeszcze workflowów. Utwórz tu pierwszy plik albo poproś agenta, żeby napisał jeden w tym folderze.",
   "5601350626e8cfe9": "Nie wczytuje się",
+  "84f53d25f141a18c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pominięto ", ["count"], " starsze pytanie"],
+        "few": ["Pominięto ", ["count"], " starsze pytania"],
+        "many": ["Pominięto ", ["count"], " starszych pytań"],
+        "other": ["Pominięto ", ["count"], " starszego pytania"]
+      }
+    ]
+  ],
   "4ac409f8bf70ce6e": "Inne",
   "7d6347e616f3d1dd": "Nie udało się wczytać uruchomień workflowów",
   "e9afc8b777d5ad22": "Tego uruchomienia tu nie ma",
@@ -24038,6 +24050,7 @@
   ],
   "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
   "eea200a1bede92b3": [["count"], " oczekuje"],
+  "d7dd5a304034e0f5": ["Wyświetlono ", ["count"]],
   "417e75621733422e": [["count"], " z odpowiedzią"],
   "63b544ca065ab8d5": "Ukryj pominięte",
   "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
