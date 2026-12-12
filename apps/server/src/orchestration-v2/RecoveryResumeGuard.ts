@@ -8,10 +8,15 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { usageWindowCapacity } from "@t3tools/provider-core/server/usageLimits";
+import { fullReadAt } from "@t3tools/provider-core/server/usageLimits";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
-import { usageWindowAppliesToModel } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  usageObservationFresh,
+  usageWindowAppliesToModel,
+  usageWindowLimitEnd,
+} from "@t3tools/shared/usageLimits";
 import { recordedUsageLimitEnd, refusalEnds, refusalHolds } from "./AccountRouting.ts";
 import { typedByPersonInClient } from "./CommandPolicy.ts";
 import type { RecordedUsageLimit } from "./ProjectionStore.ts";
@@ -276,20 +281,10 @@ function providerHasActiveLimit(
   nowMs: number,
   recordedLimits: ReadonlyMap<ProviderInstanceId, ReadonlyArray<RecordedUsageLimit>>,
 ): boolean {
-  if (provider.usageLimits?.usageAllowed === false) return true;
   const limits = provider.usageLimits;
-  if (limits && limits.unavailable?.reason !== "unsupported") {
-    for (const window of limits.windows) {
-      const cap = usageWindowCapacity(limits, window, nowMs);
-      if (
-        cap.evidence === "measured" &&
-        cap.remainingPercent !== null &&
-        cap.remainingPercent <= 0
-      ) {
-        return true;
-      }
-    }
-  }
+  if (limits?.usageAllowed === false) return true;
+  if (limits?.unavailable?.reason !== "unsupported" && exhaustedUsageWindow(provider, nowMs))
+    return true;
   const refusals = recordedLimits.get(provider.instanceId) ?? [];
   return refusals.some(
     (refusal) =>
@@ -330,16 +325,23 @@ export function evaluateRecoveryScarcity(input: {
   if (!limits || limits.unavailable?.reason === "unsupported" || limits.windows.length === 0) {
     return { kind: "allow", reason: "sufficient_headroom" };
   }
-  let minRemaining: number | null = null;
-  for (const window of limits.windows) {
-    if (!usageWindowAppliesToModel(target, window, canonicalTargetModel)) continue;
-    const cap = usageWindowCapacity(limits, window, input.nowMs);
-    if (cap.evidence !== "measured" || cap.remainingPercent === null) continue;
-    minRemaining =
-      minRemaining === null ? cap.remainingPercent : Math.min(minRemaining, cap.remainingPercent);
+  // A routing estimate can reach zero without any usage. For a stream-only login,
+  // deferring on that estimate would prevent the turn that refreshes the reading.
+  if (exhaustedUsageWindow(target, input.nowMs, canonicalTargetModel)) {
+    return { kind: "defer", reason: "low_remaining_headroom", remainingPercent: 0 };
   }
-  if (minRemaining === null) {
-    return { kind: "allow", reason: "sufficient_headroom" };
+  const readAt = fullReadAt(limits);
+  let minRemaining = 100;
+  for (const window of limits.windows) {
+    // The exhaustion check above already accounts for banked resets and pooled limits.
+    if (
+      window.usedPercent >= 100 ||
+      !usageWindowAppliesToModel(target, window, canonicalTargetModel) ||
+      !usageObservationFresh(window.observedAt ?? readAt, input.nowMs) ||
+      usageWindowLimitEnd(limits, window) <= input.nowMs
+    )
+      continue;
+    minRemaining = Math.min(minRemaining, 100 - window.usedPercent);
   }
   if (minRemaining <= SCARCITY_REMAINING_PERCENT_THRESHOLD) {
     return {

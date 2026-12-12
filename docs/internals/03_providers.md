@@ -153,6 +153,11 @@ Auto trusts it for a tenth of the window duration, bounded between ten minutes a
 then discounts the remaining room as the reading ages. Save the provider's original measurement
 in quota history. Repeated events for a different meter must never extend a reset or hold.
 
+MCP usage meters report the provider's original `usedPercent` alongside Auto's estimate of
+`remainingPercent`. The two can add up to less than 100 as the reading ages. Use fresh
+observations for recovery thresholds. A projection alone cannot block an unattended resume.
+An actual exhausted window still holds until its reset or the bounded fallback expires.
+
 After restart, restore readings only when the active credential or login confirms ownership.
 A Claude setup token has a provisional fingerprint local to this server. Never publish it as
 a login key to linked servers. Restore neither permission to spend nor a positive balance

@@ -608,6 +608,115 @@ describe("RecoveryResumeGuard pure policy", () => {
     );
   });
 
+  const weeklyStream = (remainingPercent: number): ServerProvider => {
+    const provider = makeProvider({
+      instanceId: CLAUDE_A,
+      driver: CLAUDE_DRIVER,
+      model: "claude-opus-4-6",
+      remainingPercent,
+      resetAt: DateTime.formatIso(DateTime.add(T0, { days: 7 })),
+    });
+    return { ...provider, usageLimits: { ...provider.usageLimits!, streamOnly: true } };
+  };
+
+  it("does not defer a recovery on projected weekly consumption", () => {
+    const decide = (target: ServerProvider, nowMs: number) =>
+      evaluateRecoveryScarcity({
+        providers: [target],
+        targetInstanceId: CLAUDE_A,
+        targetModel: "claude-opus-4-6",
+        sourceDriver: CLAUDE_DRIVER,
+        startedByUser: false,
+        nowMs,
+        recordedLimits: new Map(),
+      });
+    const fourDaysLater = DateTime.toEpochMillis(DateTime.add(T0, { days: 4 }));
+    // A turn is the only way to refresh this reading. Its routing estimate is below 15%.
+    assert.equal(decide(weeklyStream(60), fourDaysLater).kind, "allow");
+    const low = weeklyStream(12);
+    assert.deepEqual(decide(low, T0_MS + 10 * 60_000), {
+      kind: "defer",
+      reason: "low_remaining_headroom",
+      remainingPercent: 12,
+    });
+    assert.equal(decide(low, T0_MS + 10 * 60_000 + 1).kind, "allow");
+    const spent = weeklyStream(0);
+    assert.deepEqual(decide(spent, fourDaysLater), {
+      kind: "defer",
+      reason: "low_remaining_headroom",
+      remainingPercent: 0,
+    });
+    assert.equal(
+      decide(spent, DateTime.toEpochMillis(DateTime.add(T0, { days: 7 }))).kind,
+      "allow",
+    );
+    assert.equal(
+      decide(
+        {
+          ...spent,
+          usageLimits: { ...spent.usageLimits!, usageAllowed: true },
+        },
+        T0_MS,
+      ).kind,
+      "allow",
+    );
+    const { resetsAt: _reset, ...withoutReset } = spent.usageLimits!.windows[0]!;
+    const bounded = {
+      ...spent,
+      usageLimits: { ...spent.usageLimits!, windows: [withoutReset] },
+    };
+    const holdEnd = T0_MS + 5 * 60 * 60_000;
+    assert.equal(decide(bounded, holdEnd - 1).kind, "defer");
+    assert.equal(decide(bounded, holdEnd).kind, "allow");
+  });
+
+  it("requires actual exhaustion on a peer before deferring recovery spillover", () => {
+    const now = DateTime.add(T0, { days: 4 });
+    const target = makeProvider({
+      instanceId: CODEX_A,
+      driver: CODEX_DRIVER,
+      model: "gpt-5.4",
+      remainingPercent: 25,
+      now,
+    });
+    const decide = (peer: ServerProvider) =>
+      evaluateRecoveryScarcity({
+        providers: [peer, target],
+        targetInstanceId: CODEX_A,
+        targetModel: "gpt-5.4",
+        sourceDriver: CLAUDE_DRIVER,
+        startedByUser: false,
+        nowMs: DateTime.toEpochMillis(now),
+        recordedLimits: new Map(),
+      });
+    assert.equal(decide(weeklyStream(50)).kind, "allow");
+    const spent = weeklyStream(0);
+    assert.deepEqual(decide(spent), {
+      kind: "defer",
+      reason: "lockout_spillover_headroom",
+      remainingPercent: 25,
+    });
+    assert.equal(
+      decide({
+        ...spent,
+        usageLimits: { ...spent.usageLimits!, usageAllowed: true },
+      }).kind,
+      "allow",
+    );
+    assert.equal(
+      decide({
+        ...spent,
+        usageLimits: {
+          ...spent.usageLimits!,
+          windows: [
+            { ...spent.usageLimits!.windows[0]!, id: "monthly_spend", scope: "spending-cap" },
+          ],
+        },
+      }).kind,
+      "allow",
+    );
+  });
+
   it("defers unattended resumes under scarcity and exempts chats started by the user", () => {
     const scarceTarget = makeProvider({
       instanceId: ANTIGRAVITY_A,
