@@ -4938,6 +4938,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "step down",
     "inherited effort",
     "additionalDetails",
+    "rerouted",
     "stale pin",
     "unrecorded prompt",
     "second rejection",
@@ -5021,6 +5022,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           });
         }
+        if (scenario === "rerouted") {
+          entries.push({
+            type: "emit_inbound",
+            frame: {
+              method: "model/rerouted",
+              params: {
+                threadId: nativeThreadId,
+                turnId: "first",
+                fromModel: CODEX_TEST_MODEL_SELECTION.model,
+                toModel: "gpt-6-luna",
+                reason: "highRiskCyberActivity",
+              },
+            },
+          });
+        }
         entries.push(complete("first", "failed"));
         const reload = (
           id: number,
@@ -5061,6 +5077,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   cwd: "/workspace",
                   model: CODEX_TEST_MODEL_SELECTION.model,
                   config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, model_reasoning_effort: "max" },
+                  approvalsReviewer: "user",
+                  approvalPolicy: {
+                    granular: {
+                      mcp_elicitations: true,
+                      request_permissions: false,
+                      rules: false,
+                      sandbox_approval: false,
+                      skill_approval: false,
+                    },
+                  },
+                  sandbox: "danger-full-access",
                 },
               },
             },
@@ -5128,7 +5155,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             failResume: scenario === "resume error",
           });
           if (scenario === "second rejection") reload(11, "manual", prompt);
-          if (scenario === "resume error") reload(10, "manual", prompt, { alreadyUnloaded: true });
+          if (scenario === "resume error") {
+            entries.push({
+              type: "emit_inbound",
+              label: "late-closed",
+              frame: { method: "thread/closed", params: { threadId: nativeThreadId } },
+            });
+            reload(10, "manual", prompt, { alreadyUnloaded: true });
+          }
         }
 
         const closing = yield* Deferred.make<void>();
@@ -5231,7 +5265,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }
         assert.deepEqual(
           harness.events.filter((event) => event.type === "thread_model_selection.updated"),
-          scenario === "stale pin"
+          scenario === "stale pin" || scenario === "rerouted"
             ? []
             : [
                 {
@@ -5258,7 +5292,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
           scenario === "stale pin"
             ? []
-            : ["Codex rejected Persistent for gpt-5.4. Retrying with Max."],
+            : [
+                `Codex rejected Persistent for ${scenario === "rerouted" ? "gpt-6-luna" : "gpt-5.4"}. Retrying with Max.`,
+              ],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
