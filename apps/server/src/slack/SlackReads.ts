@@ -11,6 +11,7 @@ import {
   SlackError,
   type SlackListInput,
   type SlackListTab,
+  type SlackMessage,
   type SlackPerson,
   type SlackReadInput,
   type SlackReadThreadInput,
@@ -32,7 +33,12 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
-import { mentionNames, SlackDirectory, type SlackConversationInfo } from "./SlackDirectory.ts";
+import {
+  mentionNames,
+  SLACKBOT_ID,
+  SlackDirectory,
+  type SlackConversationInfo,
+} from "./SlackDirectory.ts";
 import { SlackGateway, type SlackToolArgs, type SlackToolResponse } from "./SlackGateway.ts";
 import { SlackLocalState } from "./SlackLocalState.ts";
 import { SlackSearchBudget } from "./SlackSearchBudget.ts";
@@ -46,7 +52,10 @@ import {
 import {
   conversationInfoFromStored,
   conversationKindFromId,
+  historyMessageText,
+  messageFromHistory,
   messageFromStored,
+  rowFromHistoryMessage,
   rowFromSearchMessage,
   rowFromStoredMessage,
   searchMessageText,
@@ -65,6 +74,7 @@ type SearchMessage = NonNullable<
   NonNullable<SlackToolResponse<"slack_search">["results"]>["messages"]
 >[number];
 type HistoryResponse = SlackToolResponse<"slack_get_channel_history">;
+type HistoryMessage = NonNullable<HistoryResponse["messages"]>[number];
 type ChannelType = NonNullable<SlackToolArgs["slack_search"]["channel_types"]>[number];
 
 const SEARCH_LIMIT = 20;
@@ -81,7 +91,6 @@ const MAX_NEWER_PAGES = 5;
 const THREAD_READ_SCAN = 50;
 const CONVERSATION_FRESH_MS = 10 * 60_000;
 const READER_FRESH_MS = 30_000;
-const CLAIM_WAIT = "3 seconds";
 const DAY_MS = 24 * 60 * 60_000;
 const LOCAL_CURSOR_PREFIX = "local:";
 /** A history sync whose window reaches back to this has stored the whole conversation. */
@@ -106,6 +115,12 @@ interface SearchHit {
   readonly channelId: SlackChannelId;
   readonly ts: SlackTs;
   readonly threadTs: SlackTs | undefined;
+}
+
+interface ThroughEntry extends SearchHit {
+  readonly parent?: HistoryMessage;
+  readonly lastReply?: HistoryMessage;
+  readonly degraded?: boolean;
 }
 
 interface TabRuntime {
@@ -321,11 +336,10 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  // The identity reaches `setIdentity` only after the store has claimed the copy for it, so a copy
-  // left by another account is never served while the stream is still connecting.
+  // The identity reaches `setIdentity` only after the store has claimed the copy for it. Until then
+  // a copy left by another account must not be served, so reads go to Slack and leave the store alone.
   const trustsLocalCopy = Effect.fnUntraced(function* () {
-    if ((yield* Deferred.isDone(claimed)) || !(yield* local(store.hasOwner))) return true;
-    return Option.isSome(yield* Deferred.await(claimed).pipe(Effect.timeoutOption(CLAIM_WAIT)));
+    return (yield* Deferred.isDone(claimed)) || !(yield* local(store.hasOwner));
   });
 
   const teamId = Ref.get(state).pipe(Effect.map(({ current }) => current?.teamId));
@@ -742,12 +756,197 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const historyAuthor = (message: HistoryMessage): Effect.Effect<SlackPerson | null> => {
+    const id = Option.getOrUndefined(decodeUserId(message.user));
+    const name = message.author_name?.trim();
+    const isBot = message.bot_id !== undefined || id === SLACKBOT_ID;
+    if (name) return Effect.succeed({ ...(id === undefined ? {} : { id }), name, isBot });
+    if (id !== undefined) return directory.person(id);
+    return Effect.succeed(isBot ? { name: null, isBot } : null);
+  };
+
+  const readThroughThreadSummary = Effect.fn("SlackReads.readThroughThreadSummary")(
+    function* (entry: ThroughEntry & { readonly threadTs: SlackTs }) {
+      const first = yield* gateway.call("slack_get_thread_replies", {
+        channel_id: entry.channelId,
+        thread_ts: entry.threadTs,
+        limit: 1,
+        resolve_names: true,
+      });
+      const parent =
+        first.messages?.find((message) => message.ts === entry.threadTs) ?? first.messages?.[0];
+      const latestReply = optionalTs(parent?.latest_reply);
+      if (latestReply === undefined || compareSlackTs(latestReply, entry.ts) <= 0) {
+        return { ...entry, ...(parent === undefined ? {} : { parent }) };
+      }
+      const last = yield* gateway.call("slack_get_thread_replies", {
+        channel_id: entry.channelId,
+        thread_ts: entry.threadTs,
+        oldest: tsBefore(latestReply),
+        limit: 1,
+        resolve_names: true,
+      });
+      const lastReply = last.messages?.find((message) => message.ts === latestReply);
+      return {
+        ...entry,
+        ...(parent === undefined ? {} : { parent }),
+        ...(lastReply === undefined ? {} : { lastReply }),
+      };
+    },
+    (effect, entry) =>
+      effect.pipe(
+        Effect.catchIf(
+          (error) => error.reason === "not-found" || error.reason === "missing-scope",
+          (error): Effect.Effect<ThroughEntry> =>
+            Effect.succeed({ ...entry, degraded: error.reason === "missing-scope" }),
+        ),
+      ),
+  );
+
+  const readThroughEntries = Effect.fnUntraced(function* (tab: SlackListTab) {
+    if (tab === "dms") {
+      const { response, degraded } = yield* runSearch({
+        query: "*",
+        channel_types: DM_TYPES,
+        limit: SEARCH_LIMIT,
+      });
+      const entries: ReadonlyArray<ThroughEntry> = newestPerConversation(
+        searchHits(response),
+        LIST_CONVERSATION_LIMIT,
+      );
+      return { entries, degraded };
+    }
+    if (tab === "threads") {
+      const { response, degraded } = yield* runSearch({
+        query: "is:thread from:me",
+        channel_types: ALL_TYPES,
+        limit: SEARCH_LIMIT,
+      });
+      const threads = newestPerKey(
+        searchHits(response).map((entry) => ({ ...entry, threadTs: entry.threadTs ?? entry.ts })),
+        (entry) => `${entry.channelId}/${entry.threadTs}`,
+        LIST_THREAD_LIMIT,
+      );
+      const entries = yield* Effect.forEach(threads, readThroughThreadSummary, {
+        concurrency: INFO_CONCURRENCY,
+      });
+      return { entries, degraded };
+    }
+    const { response, degraded } = yield* runSearch({
+      query: "from:me",
+      channel_types: CHANNEL_TYPES,
+      limit: SEARCH_LIMIT,
+    });
+    const candidates = newestPerConversation(
+      searchHits(response).filter(
+        (entry) => entry.channelId.startsWith("C") || entry.channelId.startsWith("G"),
+      ),
+      Number.POSITIVE_INFINITY,
+    );
+    // Legacy private channels share the G prefix with group DMs; only the channel info tells them apart.
+    const channels = yield* Effect.filter(
+      candidates,
+      (entry) =>
+        entry.channelId.startsWith("C")
+          ? Effect.succeed(true)
+          : conversationInfo(entry.channelId).pipe(
+              Effect.map((info) => info?.summary.kind === "private-channel"),
+            ),
+      { concurrency: INFO_CONCURRENCY },
+    );
+    return {
+      entries: channels.slice(0, LIST_CONVERSATION_LIMIT) as ReadonlyArray<ThroughEntry>,
+      degraded,
+    };
+  });
+
+  const readThroughRow = Effect.fnUntraced(function* (
+    tab: SlackListTab,
+    entry: ThroughEntry,
+    team: SlackTeamId | undefined,
+  ) {
+    const info = yield* conversationInfo(entry.channelId);
+    const infoDegraded = info === undefined || info.degraded;
+    if (tab !== "threads") {
+      const ref = { channelId: entry.channelId };
+      const row = rowFromSearchMessage({
+        message: entry.hit,
+        teamId: team,
+        info,
+        author: searchAuthor(entry.hit),
+        seenTs: yield* localState.seenTs(slackConversationKey(ref)),
+        withUnreadCount: tab === "dms",
+        userNames: yield* mentionNames(directory, searchMessageText(entry.hit)),
+      });
+      return { row: { ...row, ref }, degraded: infoDegraded };
+    }
+    const threadTs = entry.threadTs ?? entry.ts;
+    const { parent, lastReply } = entry;
+    const context = {
+      teamId: team,
+      info: {
+        summary: info?.summary ?? {
+          id: entry.channelId,
+          kind: conversationKindFromId(entry.channelId),
+          name: entry.hit.channel_name ?? null,
+        },
+        readable: info?.readable ?? true,
+        degraded: infoDegraded,
+        // A thread the user replied in is read at least up to their own reply.
+        slackLastReadTs: maxSlackTs(optionalTs(parent?.last_read), entry.ts),
+        latestTs: optionalTs(parent?.latest_reply),
+        unreadCountDisplay: undefined,
+      } satisfies SlackConversationInfo,
+      author: lastReply === undefined ? searchAuthor(entry.hit) : yield* historyAuthor(lastReply),
+      userNames: yield* mentionNames(
+        directory,
+        lastReply === undefined ? searchMessageText(entry.hit) : historyMessageText(lastReply),
+      ),
+      seenTs: yield* localState.seenTs(
+        slackConversationKey({ channelId: entry.channelId, threadTs }),
+      ),
+    };
+    const row =
+      lastReply === undefined
+        ? rowFromSearchMessage({ ...context, message: entry.hit, threadTs })
+        : rowFromHistoryMessage({
+            ...context,
+            channelId: entry.channelId,
+            message: { ...lastReply, thread_ts: threadTs },
+            ...(entry.hit.permalink === undefined ? {} : { permalink: entry.hit.permalink }),
+          });
+    const replyCount = parent?.reply_count;
+    return {
+      row: replyCount === undefined ? row : { ...row, replyCount },
+      degraded: infoDegraded || entry.degraded === true,
+    };
+  });
+
+  const readThroughList = Effect.fn("SlackReads.readThroughList")(function* (tab: SlackListTab) {
+    const { epoch } = yield* Ref.get(state);
+    const now = yield* Clock.currentTimeMillis;
+    const { entries, degraded } = yield* readThroughEntries(tab);
+    const team = yield* teamId;
+    const prepared = yield* Effect.forEach(entries, (entry) => readThroughRow(tab, entry, team), {
+      concurrency: INFO_CONCURRENCY,
+    });
+    if ((yield* Ref.get(state)).epoch !== epoch) return yield* identityChanged;
+    return {
+      tab,
+      rows: prepared.map(({ row }) => row).sort((a, b) => compareSlackTs(b.ts, a.ts)),
+      fetchedAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+      stale: false,
+      degraded: degraded || prepared.some((row) => row.degraded),
+    };
+  });
+
   const listConversations = Effect.fn("SlackReads.listConversations")(function* ({
     tab,
   }: SlackListInput) {
+    if (!(yield* trustsLocalCopy())) return yield* readThroughList(tab);
     const { epoch, tabs } = yield* Ref.get(state);
     let stored = yield* local(store.listEntries(tab));
-    if (Option.isNone(stored.fetchedAt) || tabs[tab].mustAwait || !(yield* trustsLocalCopy())) {
+    if (Option.isNone(stored.fetchedAt) || tabs[tab].mustAwait) {
       yield* Deferred.await(yield* startRefresh(tab));
       stored = yield* local(store.listEntries(tab));
     }
@@ -826,17 +1025,20 @@ export const make = Effect.gen(function* () {
       : gateway.call("slack_get_thread_replies", { ...args, thread_ts: ref.threadTs });
   };
 
-  const decodeHistory = (
+  const decodeMessages = (
     channelId: SlackChannelId,
-    response: HistoryResponse,
+    messages: ReadonlyArray<HistoryMessage>,
     fetchedAt: number,
   ): ReadonlyArray<SlackStoredMessage> =>
-    (response.messages ?? [])
+    messages
       .flatMap((message) => {
         const stored = storedMessageFromHistory(channelId, message, fetchedAt);
         return stored === undefined ? [] : [stored];
       })
       .sort((a, b) => compareSlackTs(SlackTs.make(a.ts), SlackTs.make(b.ts)));
+
+  const decodeHistory = (channelId: SlackChannelId, response: HistoryResponse, fetchedAt: number) =>
+    decodeMessages(channelId, response.messages ?? [], fetchedAt);
 
   const storeRefOf = (ref: ConversationRef) => ({
     channelId: ref.channelId,
@@ -1031,6 +1233,68 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  // Slack pages a thread's replies oldest first from the parent, so the replies just below
+  // `beforeTs` are the end of a forward walk; only the newest `limit` of them are kept.
+  const fetchOlderThread = Effect.fnUntraced(function* (
+    ref: ConversationRef,
+    beforeTs: string | undefined,
+    limit: number,
+  ) {
+    const window: Array<{ readonly ts: SlackTs; readonly message: HistoryMessage }> = [];
+    let hasMore = false;
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_BACKFILL_PAGES; page++) {
+      const response: HistoryResponse = yield* fetchHistory(ref, {
+        limit: HISTORY_PAGE_LIMIT,
+        latest: beforeTs,
+        cursor,
+      });
+      let reached = false;
+      for (const message of response.messages ?? []) {
+        const ts = optionalTs(message.ts);
+        if (ts === undefined) continue;
+        if (beforeTs !== undefined && compareSlackTs(ts, SlackTs.make(beforeTs)) >= 0) {
+          reached = true;
+        } else {
+          window.push({ ts, message });
+        }
+      }
+      window.sort((a, b) => compareSlackTs(a.ts, b.ts));
+      if (window.length > limit) {
+        window.splice(0, window.length - limit);
+        hasMore = true;
+      }
+      cursor = response.has_more ? response.response_metadata?.next_cursor || undefined : undefined;
+      if (reached || cursor === undefined) {
+        return { messages: window.map(({ message }) => message), hasMore };
+      }
+    }
+    return yield* new SlackError({
+      reason: "failed",
+      message: "This Slack thread is too long to page back through.",
+    });
+  });
+
+  const fetchOlder = Effect.fnUntraced(function* (
+    ref: ConversationRef,
+    beforeTs: string | undefined,
+    limit: number,
+  ): Effect.fn.Return<
+    { readonly messages: ReadonlyArray<HistoryMessage>; readonly hasMore: boolean },
+    SlackError
+  > {
+    if (ref.threadTs !== undefined) return yield* fetchOlderThread(ref, beforeTs, limit);
+    const response = yield* fetchHistory(ref, { limit, latest: beforeTs });
+    const messages = (response.messages ?? []).filter((message) => {
+      const ts = optionalTs(message.ts);
+      return (
+        ts !== undefined &&
+        (beforeTs === undefined || compareSlackTs(ts, SlackTs.make(beforeTs)) < 0)
+      );
+    });
+    return { messages, hasMore: response.has_more === true };
+  });
+
   const olderPage = Effect.fnUntraced(function* (
     ref: ConversationRef,
     beforeTs: string | undefined,
@@ -1054,17 +1318,14 @@ export const make = Effect.gen(function* () {
       return { messages: stored, nextCursor: undefined };
     }
     const from = oldestStored ?? beforeTs;
-    const response = yield* fetchHistory(ref, { limit: limit - stored.length, latest: from });
-    const fetched = decodeHistory(ref.channelId, response, now).filter(
-      (message) =>
-        from === undefined || compareSlackTs(SlackTs.make(message.ts), SlackTs.make(from)) < 0,
-    );
+    const older = yield* fetchOlder(ref, from, limit - stored.length);
+    const fetched = decodeMessages(ref.channelId, older.messages, now);
     yield* local(store.upsertMessages(fetched.filter(isWithin(historyCutoffTs(now)))));
     const messages = [...fetched, ...stored];
     const oldest = messages[0]?.ts;
     return {
       messages,
-      nextCursor: response.has_more && oldest !== undefined ? localCursor(oldest) : undefined,
+      nextCursor: older.hasMore && oldest !== undefined ? localCursor(oldest) : undefined,
     };
   });
 
@@ -1125,17 +1386,109 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const conversationResult = Effect.fnUntraced(function* (input: {
+    readonly ref: { readonly channelId: SlackChannelId; readonly threadTs?: SlackTs };
+    readonly info: SlackConversationInfo;
+    readonly messages: ReadonlyArray<SlackMessage>;
+    readonly nextCursor: string | undefined;
+    readonly slackLastReadTs: SlackTs | undefined;
+    readonly latestKnownTs: SlackTs | undefined;
+  }): Effect.fn.Return<SlackConversation> {
+    const { ref, info, messages, nextCursor, slackLastReadTs, latestKnownTs } = input;
+    const seenTs = yield* localState.seenTs(slackConversationKey(ref));
+    const team = (yield* teamId) ?? info.summary.teamId;
+    return {
+      ref,
+      conversation: {
+        ...info.summary,
+        ...(team === undefined ? {} : { teamId: team }),
+        ...(info.topic === undefined ? {} : { topic: info.topic }),
+      },
+      messages,
+      ...(nextCursor ? { nextCursor } : {}),
+      unread: isSlackUnread({ latestTs: latestKnownTs, slackLastReadTs, seenTs }),
+      ...(slackLastReadTs === undefined ? {} : { slackLastReadTs }),
+      ...(seenTs === undefined ? {} : { seenTs }),
+      permalink: team === undefined ? "" : slackWebUrl({ ...ref, teamId: team }),
+    };
+  });
+
+  // The reader as it was before the local copy existed: Slack's page, nothing stored. A local
+  // cursor from an earlier page still resolves, against Slack's history instead of the copy.
+  const readThrough = Effect.fnUntraced(function* (input: SlackReadInput) {
+    const { channelId, threadTs, after, cursor } = input;
+    const info = yield* directory.conversation(channelId);
+    if (!info.readable) {
+      return yield* new SlackError({
+        reason: "not-found",
+        message: "Slack cannot show this conversation.",
+      });
+    }
+    const limit = input.limit ?? DEFAULT_READ_LIMIT;
+    const ref = { channelId, threadTs };
+    const localBefore = cursor?.startsWith(LOCAL_CURSOR_PREFIX)
+      ? optionalTs(cursor.slice(LOCAL_CURSOR_PREFIX.length))
+      : undefined;
+    if (cursor?.startsWith(LOCAL_CURSOR_PREFIX) && localBefore === undefined) {
+      return yield* new SlackError({ reason: "failed", message: "Invalid Slack page cursor." });
+    }
+    let page: {
+      readonly messages: ReadonlyArray<HistoryMessage>;
+      readonly nextCursor: string | undefined;
+    };
+    if (localBefore !== undefined) {
+      const older = yield* fetchOlder(ref, localBefore, limit);
+      const oldest = optionalTs(older.messages[0]?.ts);
+      page = {
+        messages: older.messages,
+        nextCursor: older.hasMore && oldest !== undefined ? localCursor(oldest) : undefined,
+      };
+    } else {
+      const response = yield* fetchHistory(ref, { limit, cursor, oldest: after });
+      page = {
+        messages: response.messages ?? [],
+        nextCursor: response.has_more ? response.response_metadata?.next_cursor : undefined,
+      };
+    }
+
+    const ordered = page.messages
+      .flatMap((message) => {
+        const ts = optionalTs(message.ts);
+        return ts === undefined || (after !== undefined && compareSlackTs(ts, after) <= 0)
+          ? []
+          : [{ ts, message }];
+      })
+      .sort((a, b) => compareSlackTs(a.ts, b.ts));
+    const messages = yield* Effect.forEach(
+      ordered,
+      ({ message }) =>
+        historyAuthor(message).pipe(
+          Effect.map((author) => messageFromHistory({ message, author })),
+        ),
+      { concurrency: INFO_CONCURRENCY },
+    );
+    const parent = page.messages.find((message) => message.ts === threadTs);
+    return yield* conversationResult({
+      ref: { channelId, ...(threadTs === undefined ? {} : { threadTs }) },
+      info,
+      messages,
+      nextCursor: page.nextCursor,
+      slackLastReadTs:
+        threadTs === undefined ? info.slackLastReadTs : optionalTs(parent?.last_read),
+      latestKnownTs: maxSlackTs(
+        ordered.at(-1)?.ts,
+        threadTs === undefined ? info.latestTs : optionalTs(parent?.latest_reply),
+        after,
+      ),
+    });
+  });
+
   const readConversation = Effect.fn("SlackReads.readConversation")(function* (
     input: SlackReadInput,
   ) {
     const { channelId, threadTs, after } = input;
+    if (!(yield* trustsLocalCopy())) return yield* readThrough(input);
     const now = yield* Clock.currentTimeMillis;
-    if (!(yield* trustsLocalCopy())) {
-      return yield* new SlackError({
-        reason: "unavailable",
-        message: "Slack is still connecting. Try again in a moment.",
-      });
-    }
     const info = yield* readerInfo(channelId, now);
     if (!info.readable) {
       return yield* new SlackError({
@@ -1164,32 +1517,21 @@ export const make = Effect.gen(function* () {
         : (yield* local(store.threadLastReads([{ channelId, threadTs }]))).get(
             storeKey({ channelId, threadTs }),
           );
-    const slackLastReadTs =
-      threadTs === undefined
-        ? info.slackLastReadTs
-        : maxSlackTs(optionalTs(threadLastRead), newestOwnTs(page.messages, me));
-    const latestKnownTs = maxSlackTs(
-      optionalTs(page.messages.at(-1)?.ts),
-      threadTs === undefined ? info.latestTs : optionalTs(parent?.latestReplyTs),
-      after,
-    );
-    const seenTs = yield* localState.seenTs(slackConversationKey(ref));
-    const team = (yield* teamId) ?? info.summary.teamId;
-    const { nextCursor } = page;
-    return {
+    return yield* conversationResult({
       ref,
-      conversation: {
-        ...info.summary,
-        ...(team === undefined ? {} : { teamId: team }),
-        ...(info.topic === undefined ? {} : { topic: info.topic }),
-      },
+      info,
       messages,
-      ...(nextCursor ? { nextCursor } : {}),
-      unread: isSlackUnread({ latestTs: latestKnownTs, slackLastReadTs, seenTs }),
-      ...(slackLastReadTs === undefined ? {} : { slackLastReadTs }),
-      ...(seenTs === undefined ? {} : { seenTs }),
-      permalink: team === undefined ? "" : slackWebUrl({ ...ref, teamId: team }),
-    };
+      nextCursor: page.nextCursor,
+      slackLastReadTs:
+        threadTs === undefined
+          ? info.slackLastReadTs
+          : maxSlackTs(optionalTs(threadLastRead), newestOwnTs(page.messages, me)),
+      latestKnownTs: maxSlackTs(
+        optionalTs(page.messages.at(-1)?.ts),
+        threadTs === undefined ? info.latestTs : optionalTs(parent?.latestReplyTs),
+        after,
+      ),
+    });
   });
 
   const readThread = Effect.fn("SlackReads.readThread")(function* (input: SlackReadThreadInput) {

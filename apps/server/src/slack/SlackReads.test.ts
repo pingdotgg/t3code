@@ -286,6 +286,38 @@ describe("SlackReads.listConversations from the local copy", () => {
       });
     }));
 
+  test("lists from Slack, not the stored rows, until the account is claimed, and stores nothing", () =>
+    Effect.gen(function* () {
+      const store = yield* SlackStore.SlackStore;
+      yield* store.claimOwner(ident);
+      const first = yield* setup({
+        ...directoryHandlers,
+        slack_search: () => Effect.succeed({ results: { messages: [adaMorning] } }),
+      });
+      yield* first.reads.setIdentity(ident);
+      yield* first.reads.listConversations({ tab: "dms" });
+
+      const restarted = yield* setup({
+        ...directoryHandlers,
+        slack_search: () => Effect.succeed({ results: { messages: [adaLunch] } }),
+      });
+      expect(yield* restarted.reads.listConversations({ tab: "dms" })).toStrictEqual({
+        tab: "dms",
+        rows: [{ ...adaRow, author: { id: "UADA", name: "Ada Park", isBot: false } }],
+        fetchedAt: epoch,
+        stale: false,
+        degraded: false,
+      });
+      expect(restarted.argsOf("slack_search")).toHaveLength(1);
+      expect((yield* store.listEntries("dms")).entries.map((entry) => entry.sortTs)).toStrictEqual([
+        "10.000000",
+      ]);
+
+      yield* restarted.reads.setIdentity(ident);
+      const served = yield* restarted.reads.listConversations({ tab: "dms" });
+      expect(served.rows.map((row) => row.key)).toStrictEqual(["DADA@10.000000"]);
+    }));
+
   test("refreshes a restarted server's tab behind its stored rows and publishes the new list", () =>
     Effect.gen(function* () {
       const first = yield* setup({
@@ -1296,7 +1328,82 @@ describe("SlackReads.readConversation from the local copy", () => {
       expect(argsOf("slack_get_thread_replies").at(-1)).toMatchObject({ latest: recentReply });
     }));
 
-  test("serves nothing from a copy left by an earlier run until the account is claimed", () =>
+  test("pages every reply below the floor of a long thread, newest first, without looping on the parent", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("40 days");
+      const parent = secondsTs(500_000);
+      const recentReply = secondsTs(3_400_000);
+      const oldReplies = Array.from({ length: 250 }, (_, index) => secondsTs(500_001 + index));
+      const everything = [parent, ...oldReplies, recentReply];
+      const { reads, store } = yield* setup({
+        ...directoryHandlers,
+        slack_get_thread_replies: ({ latest, cursor, limit }) => {
+          const below = everything.filter(
+            (ts) => latest === undefined || Number.parseFloat(ts) < Number.parseFloat(latest),
+          );
+          const offset = cursor === undefined ? 0 : Number(cursor);
+          const size = limit ?? 100;
+          return Effect.succeed({
+            messages: below
+              .slice(offset, offset + size)
+              .map((ts) => ({ ts, user: "UADA", text: `r${ts}` })),
+            has_more: offset + size < below.length,
+            response_metadata: { next_cursor: String(offset + size) },
+          });
+        },
+      });
+      const now = yield* Clock.currentTimeMillis;
+      yield* store.upsertConversations([deploysConversation(now)]);
+      yield* store.upsertMessages(
+        [parent, oldReplies[0] ?? parent, recentReply].map((ts) =>
+          storedMessage(ts, { threadTs: parent }),
+        ),
+      );
+      yield* store.replaceListEntries(
+        "threads",
+        [
+          {
+            tab: "threads",
+            channelId: "CDEPLOYS",
+            threadTs: parent,
+            sortTs: recentReply,
+            reason: null,
+          },
+        ],
+        now,
+      );
+      yield* store.setHistorySync(
+        { channelId: "CDEPLOYS", threadTs: parent },
+        { syncedAt: now, oldestTs: "0.000000", complete: true, newestSyncedTs: recentReply },
+      );
+      expect(yield* store.pruneMessagesOlderThan(secondsTs(864_000))).toBe(1);
+
+      const threadTs = SlackTs.make(parent);
+      const reopened = yield* reads.readConversation({ channelId: deploys, threadTs });
+      const seen = new Set(tsList(reopened));
+      const pages: Array<ReadonlyArray<string>> = [];
+      let cursor = reopened.nextCursor;
+      while (cursor !== undefined && pages.length < 10) {
+        expect(cursor).not.toBe(`local:${parent}`);
+        const page = yield* reads.readConversation({
+          channelId: deploys,
+          threadTs,
+          cursor,
+          limit: 50,
+        });
+        pages.push(tsList(page));
+        for (const ts of tsList(page)) seen.add(ts);
+        cursor = page.nextCursor;
+      }
+      expect(pages.map((page) => page.length)).toStrictEqual([50, 50, 50, 50, 50, 1]);
+      expect(pages[0]?.at(-1)).toBe(oldReplies.at(-1));
+      expect(pages.at(-1)).toStrictEqual([parent]);
+      expect([...seen].sort((a, b) => Number.parseFloat(a) - Number.parseFloat(b))).toStrictEqual(
+        everything,
+      );
+    }));
+
+  test("reads through to Slack, never the stored copy, until the account is claimed", () =>
     Effect.gen(function* () {
       const { reads, store, argsOf } = yield* setup({
         ...directoryHandlers,
@@ -1307,23 +1414,33 @@ describe("SlackReads.readConversation from the local copy", () => {
       yield* store.claimOwner({ userId: "UME", teamId: "TTEAM" });
       yield* store.upsertConversations([deploysConversation(now)]);
       yield* store.upsertMessages([storedMessage("10.000000")]);
-      yield* store.setHistorySync(
-        { channelId: "CDEPLOYS", threadTs: null },
-        { syncedAt: now, oldestTs: "0.000000", complete: true, newestSyncedTs: "10.000000" },
-      );
+      const sync = {
+        syncedAt: now,
+        oldestTs: "0.000000",
+        complete: true,
+        newestSyncedTs: "10.000000",
+      };
+      yield* store.setHistorySync({ channelId: "CDEPLOYS", threadTs: null }, sync);
 
-      const waiting = yield* reads
-        .readConversation({ channelId: deploys })
-        .pipe(failure, Effect.forkScoped);
-      yield* TestClock.adjust("3 seconds");
-      expect((yield* Fiber.join(waiting)).reason).toBe("unavailable");
-      expect(argsOf("slack_get_channel_history")).toStrictEqual([]);
+      const live = yield* reads.readConversation({ channelId: deploys });
+      expect(tsList(live)).toStrictEqual(["61.000000"]);
+      expect(argsOf("slack_get_channel_history")).toStrictEqual([
+        { channel_id: "CDEPLOYS", limit: 50, resolve_names: true },
+      ]);
+      expect(
+        (yield* store.messages({ channelId: "CDEPLOYS", threadTs: null, limit: 10 })).map(
+          (message) => message.ts,
+        ),
+      ).toStrictEqual(["10.000000"]);
+      expect(yield* store.historySync({ channelId: "CDEPLOYS", threadTs: null })).toStrictEqual(
+        Option.some(sync),
+      );
 
       yield* reads.setIdentity(ident);
       expect(tsList(yield* reads.readConversation({ channelId: deploys }))).toStrictEqual([
         "10.000000",
       ]);
-      expect(argsOf("slack_get_channel_history")).toStrictEqual([]);
+      expect(argsOf("slack_get_channel_history")).toHaveLength(1);
     }));
 
   test("stores a first read and backfills older history behind it", () =>
