@@ -108,6 +108,7 @@ export function useSettingsScopeFilter() {
         ...buildProjectGroups(
           {
             projects,
+            groupScratchProjects: true,
             settings: {
               sidebarProjectGroupingMode: groupingMode,
               sidebarProjectGroupingOverrides: {},
