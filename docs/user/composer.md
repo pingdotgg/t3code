@@ -151,7 +151,7 @@ On mobile, **Background playback** allows speech to continue while the app is in
 
 ## Voice input
 
-On web and desktop, the microphone button and `mod+shift+d` use your selected mic action. Right-click or long-press the mic to choose **Dictate text** or **Record audio** for one take. See [Voice input](./voice-input.md) to set the default mic action and choose where dictation runs.
+On web and desktop, right-click or long-press the mic to switch between **Dictate text** and **Record audio**. The composer remembers the mode on this device. Click the button or press `mod+shift+d` to start. See [Voice input](./voice-input.md) for playback and transcription.
 
 ## Queued messages
 
