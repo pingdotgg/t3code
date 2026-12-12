@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
@@ -191,6 +191,8 @@ const SEND_SIZE = 40;
  */
 export function CommentComposer(props: {
   readonly placeholder: string;
+  readonly blocked?: string | null;
+  readonly children?: ReactNode;
   /** Defaults to the bottom safe area. */
   readonly bottomInset?: number;
   readonly onSend: (body: string) => Promise<string | null>;
@@ -201,7 +203,8 @@ export function CommentComposer(props: {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canSend = draft.trim() !== "" && !sending;
+  const message = props.blocked ?? error;
+  const canSend = draft.trim() !== "" && !sending && !props.blocked;
 
   const send = () => {
     if (!canSend) return;
@@ -230,16 +233,17 @@ export function CommentComposer(props: {
         gap: 6,
       }}
     >
-      {error === null ? null : (
+      {message === null ? null : (
         <Text
           fontSize={13}
           color={theme.danger}
           numberOfLines={0}
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
-          {error}
+          {message}
         </Text>
       )}
+      {props.children}
       <LiquidGlassView
         style={{
           cornerRadius: COMPOSER_MIN_HEIGHT / 2,

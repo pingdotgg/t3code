@@ -1,10 +1,18 @@
 import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@t3tools/contracts";
 import { foldSearchText } from "@t3tools/shared/path";
 
-import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
+import {
+  isSelected,
+  selectionChanges,
+  toggleSelection,
+  type SelectionDraft,
+} from "./pullRequestSelection.ts";
 
 type Labelled = Pick<IssueDetail, "labels">;
-type Assigned = Pick<IssueDetail, "assignees">;
+type Assigned = Pick<IssueDetail, "assignees"> & {
+  readonly capabilities?: Pick<IssueDetail["capabilities"], "singleAssignee">;
+};
+type AssigneeDraft = SelectionDraft<IssueAssigneeCandidate>;
 
 /**
  * The loaded people a query matches by name or by the tracker's own search, which also reads
@@ -22,7 +30,9 @@ function mergeIssueAssigneeCandidates(
     ...loaded.filter(
       (candidate) =>
         matched.has(candidate.id) ||
-        foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
+        foldSearchText(`${candidate.login} ${candidate.name ?? ""} ${candidate.id}`).includes(
+          needle,
+        ),
     ),
     ...searched.filter((candidate) => !known.has(candidate.id)),
   ];
@@ -81,25 +91,64 @@ export function issueLabelsAfterPicks(
   return [...names.filter((name) => !removed.has(name)), ...add.map((label) => label.name)];
 }
 
-export const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
-  detail.assignees.some((actor) => actor.login.toLowerCase() === candidate.login.toLowerCase());
+export const issueAssigneeIds = (detail: Assigned) =>
+  detail.assignees.map((actor) => actor.id ?? actor.login);
 
-/** People already assigned are written by login, the newly picked by the tracker's own id. */
+function matchesAssignee(actor: Assigned["assignees"][number], candidate: IssueAssigneeCandidate) {
+  return actor.id === undefined
+    ? actor.login.toLowerCase() === candidate.login.toLowerCase()
+    : actor.id === candidate.id;
+}
+
+const issueAssigneeHeld = (detail: Assigned, candidate: IssueAssigneeCandidate) =>
+  detail.assignees.some((actor) => matchesAssignee(actor, candidate));
+
+export function issueAssigneeSelected(
+  detail: Assigned,
+  draft: AssigneeDraft,
+  candidate: IssueAssigneeCandidate,
+) {
+  if (detail.capabilities?.singleAssignee) {
+    const [pick] = draft.values();
+    if (pick?.selected) return pick.item.id === candidate.id;
+  }
+  return isSelected(draft, candidate.id, issueAssigneeHeld(detail, candidate));
+}
+
+export function toggleIssueAssignee(
+  detail: Assigned,
+  draft: AssigneeDraft,
+  candidate: IssueAssigneeCandidate,
+): AssigneeDraft {
+  const held = issueAssigneeHeld(detail, candidate);
+  if (!detail.capabilities?.singleAssignee) {
+    return toggleSelection(draft, candidate.id, candidate, held);
+  }
+  if (!issueAssigneeSelected(detail, draft, candidate)) {
+    if (held) return new Map();
+    return new Map([[candidate.id, { item: candidate, selected: true }]]);
+  }
+  // Clear only the person we saw. A refresh may assign somebody else before close.
+  const [current] = detail.assignees;
+  if (!current) return new Map();
+  const id = current.id ?? current.login;
+  return new Map([[id, { item: { ...current, id }, selected: false }]]);
+}
+
 export function issueAssigneesAfterPicks(
   detail: Assigned,
-  draft: SelectionDraft<IssueAssigneeCandidate>,
+  draft: AssigneeDraft,
 ): ReadonlyArray<string> | null {
   const { add, remove } = selectionChanges(draft, (_, candidate) =>
     issueAssigneeHeld(detail, candidate),
   );
   if (add.length + remove.length === 0) return null;
-  const removed = new Set(remove.map((candidate) => candidate.login.toLowerCase()));
-  return [
-    ...detail.assignees
-      .map((actor) => actor.login)
-      .filter((login) => !removed.has(login.toLowerCase())),
-    ...add.map((candidate) => candidate.id),
-  ];
+  const added = add.map((candidate) => candidate.id);
+  if (detail.capabilities?.singleAssignee) return added;
+  const kept = detail.assignees.filter(
+    (actor) => !remove.some((candidate) => matchesAssignee(actor, candidate)),
+  );
+  return [...kept.map((actor) => actor.id ?? actor.login), ...added];
 }
 
 /** A picker's picks, the read of the issue they were made against, and the set they last wrote. */

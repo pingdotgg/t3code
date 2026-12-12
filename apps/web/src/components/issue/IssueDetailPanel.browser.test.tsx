@@ -54,6 +54,7 @@ const detail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
+  commentAudienceUnknown: false,
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
@@ -96,6 +97,13 @@ vi.mock(import("~/state/issues"), async (original) => {
     commentAudiences: true,
   };
   const serviceDeskAtom = Atom.make(AsyncResult.success(serviceDeskDetail));
+  const unknownAudienceAtom = Atom.make(
+    AsyncResult.success({
+      ...serviceDeskDetail,
+      commentAudiences: false,
+      commentAudienceUnknown: true,
+    }),
+  );
   const otherIssueAtom = Atom.make(
     AsyncResult.success({
       ...serviceDeskDetail,
@@ -124,7 +132,9 @@ vi.mock(import("~/state/issues"), async (original) => {
       ...actual.issueEnvironment,
       detail: (({ input }: { input: { key: string } }) =>
         input.key === "SUP-12"
-          ? serviceDeskAtom
+          ? state.commentAudienceUnknown
+            ? unknownAudienceAtom
+            : serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
             : detailAtom) as never,
@@ -223,6 +233,16 @@ describe("IssueDetailPanel", () => {
     await expect.element(field).toHaveValue("");
     await expect.element(internal).toBeInTheDocument();
 
+    state.commentAudienceUnknown = true;
+    await screen.rerender(panel("SUP-12"));
+    await expect.element(field).toHaveValue(body);
+    await expect.element(field).toBeDisabled();
+    await expect.element(send).toBeDisabled();
+    await expect
+      .element(screen.getByText("Comment visibility is unknown. Refresh the issue and try again."))
+      .toBeVisible();
+
+    state.commentAudienceUnknown = false;
     await screen.rerender(panel("SUP-12"));
     await expect.element(field).toHaveValue(body);
     await expect.element(reply).toBeInTheDocument();

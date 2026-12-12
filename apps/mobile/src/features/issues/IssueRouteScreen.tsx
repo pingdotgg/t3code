@@ -223,7 +223,7 @@ function IssueIdentity(props: {
           </Text>
         ) : null}
         {issue.assignees.map((actor) => (
-          <View key={actor.login} className="flex-row items-center gap-1.5">
+          <View key={actor.id ?? actor.login} className="flex-row items-center gap-1.5">
             <PullRequestAvatar actor={actor} size={18} />
             <Text className="text-xs font-t3-medium">{actor.login}</Text>
           </View>
@@ -598,7 +598,9 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
 
   const showComposer = detail?.capabilities.comment === true;
   const commentBlocked =
-    access?.comment === true ? null : (access?.blocked ?? gt`You cannot comment here.`);
+    access?.comment === true
+      ? null
+      : (access?.commentBlocked ?? access?.blocked ?? gt`You cannot comment here.`);
   const contentMaxWidth =
     Platform.OS === "android"
       ? ANDROID_READING_MAX_WIDTH

@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Det går inte att avgöra vem som kan se kommentarerna. Uppdatera ärendet och försök igen.",
   "20bcb51b72f81d18": "Läs in ändå",
   "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "1cddd78588e82fc5": "Chattar",
@@ -3048,6 +3049,7 @@
   "de1ce76602af2a2d": "Ett konto till",
   "27bc969b35a90c51": ["Anslut en andra ", ["tracker"], "-arbetsyta eller användare."],
   "4a2528bddfc4b083": "Begäran misslyckades.",
+  "b4954cddb49bfa0f": "Anslutningstyp",
   "cae1855877242c2a": "Ersätter…",
   "2972f2817ea47c52": "Ansluter…",
   "eeb8a7b783677172": "Ersätt",

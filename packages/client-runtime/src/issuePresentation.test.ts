@@ -23,6 +23,28 @@ function issue(overrides: { writable?: boolean; setState?: boolean; states?: typ
 }
 
 describe("issueWriteAccess", () => {
+  it("shows a refresh message when the tracker cannot determine comment visibility", () => {
+    const ordinary: IssueDetail = {
+      ...issue({}),
+      capabilities: { ...issue({}).capabilities, comment: true },
+      viewerPermissions: { ...issue({}).viewerPermissions, comment: true },
+    };
+    expect(issueWriteAccess(ordinary, true)).toMatchObject({ comment: true, commentBlocked: null });
+    expect(
+      issueWriteAccess(
+        {
+          ...ordinary,
+          viewerPermissions: { ...ordinary.viewerPermissions, comment: false },
+          commentAudienceUnknown: true,
+        },
+        true,
+      ),
+    ).toMatchObject({
+      comment: false,
+      commentBlocked: "Comment visibility is unknown. Refresh the issue and try again.",
+    });
+  });
+
   it("offers no state when the issue cannot be moved", () => {
     expect(issueWriteAccess(issue({ setState: false }), true).states).toEqual([]);
     expect(issueWriteAccess(issue({ writable: false }), true).states).toEqual([]);

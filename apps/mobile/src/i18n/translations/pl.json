@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Nie można ustalić widoczności komentarzy. Odśwież zgłoszenie i spróbuj ponownie.",
   "20bcb51b72f81d18": "Wczytaj mimo to",
   "ff043b6f11a3c75e": "Ten plik jest za duży, aby wyświetlić podgląd.",
   "1cddd78588e82fc5": "Czaty",
@@ -3175,6 +3176,7 @@
   "de1ce76602af2a2d": "Inne konto",
   "27bc969b35a90c51": ["Połącz drugi obszar roboczy lub użytkownika ", ["tracker"], "."],
   "4a2528bddfc4b083": "Żądanie nie powiodło się.",
+  "b4954cddb49bfa0f": "Typ połączenia",
   "cae1855877242c2a": "Replacing…",
   "2972f2817ea47c52": "Łączenie…",
   "eeb8a7b783677172": "Zastąp",

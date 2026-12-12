@@ -15,6 +15,7 @@ import {
   IssueTrackerAccountId,
   IssueTrackerConnectionError,
   IssueTrackerKind,
+  issueTrackerCredentialForm,
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
@@ -260,18 +261,24 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    const wanted = api.standalone.credential.fields ?? [];
-    const missing = wanted.find((field) => input.fields?.[field.key] === undefined);
-    if (missing !== undefined) {
+    const form = issueTrackerCredentialForm(api.standalone.credential, input.fields ?? {});
+    if (input.fields?.["mode"] !== undefined && form.mode !== input.fields["mode"]) {
       return yield* new IssueTrackerConnectionError({
         tracker: input.tracker,
         reason: "rejected",
-        detail: `${api.standalone.displayName} needs its ${missing.label.toLowerCase()} too.`,
+        detail: `${api.standalone.displayName} does not support that connection type.`,
+      });
+    }
+    if (form.missing !== undefined) {
+      return yield* new IssueTrackerConnectionError({
+        tracker: input.tracker,
+        reason: "rejected",
+        detail: `${api.standalone.displayName} needs its ${form.missing.label.toLowerCase()} too.`,
       });
     }
     const credential: IssueTrackerCredential = {
       token,
-      fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
+      fields: form.values,
     };
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
     const probed = yield* api.probeCredential(credential).pipe(

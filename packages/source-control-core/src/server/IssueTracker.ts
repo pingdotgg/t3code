@@ -12,6 +12,7 @@ import type {
   IssueCommentAudience,
   IssueCommentsPage,
   IssueCreateResult,
+  IssueDetail,
   IssueEvent,
   IssueInvolvement,
   IssueListSort,
@@ -70,6 +71,8 @@ export interface IssueScopeTarget {
 export interface IssueTarget extends IssueScopeTarget {
   /** The issue's native id within the scope: `"123"` on GitHub, `"ENG-123"` on Linear. */
   readonly key: string;
+  /** Workspace named by a standalone issue link, when resolving that link. */
+  readonly expectedWorkspace?: string;
 }
 
 /** An issue as the tracker sees it, before the service attaches project context. */
@@ -90,7 +93,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly states: ReadonlyArray<IssueState>;
   readonly reactions?: ReadonlyArray<IssueReaction>;
   readonly comments: ReadonlyArray<IssueComment>;
-  readonly commentAudiences?: boolean | undefined;
+  readonly commentAudiences?: IssueDetail["commentAudiences"];
+  readonly commentAudienceUnknown?: IssueDetail["commentAudienceUnknown"];
   /** Where older comments carry on; null once the conversation is whole. */
   readonly commentsCursor: string | null;
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
@@ -207,7 +211,10 @@ export interface IssueTrackerApi {
 
   /** Only called when `capabilities.labels` or `capabilities.assignees` is true. */
   readonly listCandidates?: (
-    input: IssueScopeTarget & { readonly query?: string | undefined },
+    input: IssueScopeTarget & {
+      readonly key?: string | undefined;
+      readonly query?: string | undefined;
+    },
   ) => Effect.Effect<IssueCandidates, IssueTrackerError>;
 }
 

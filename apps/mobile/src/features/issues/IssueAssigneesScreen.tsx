@@ -1,15 +1,16 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtom } from "@effect/atom-react";
 import {
-  issueAssigneeHeld,
-  issueAssigneeSearchView,
+  issueAssigneeIds,
   issueAssigneesAfterPicks,
+  issueAssigneeSearchView,
+  issueAssigneeSelected,
   issuePicksAfterFailedWrite,
   issuePicksFor,
   issueWriteAfterPicks,
   noIssuePicks,
+  toggleIssueAssignee,
 } from "@t3tools/client-runtime/issue-selection";
-import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueAssigneeCandidate } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
@@ -62,8 +63,6 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
   const current = { ...own, written: stored.basis === detail ? stored.written : null };
   const draft = current.draft;
   const allowed = access?.assignees === true;
-  const held = (candidate: IssueAssigneeCandidate) =>
-    detail ? issueAssigneeHeld(detail, candidate) : false;
   const candidates = view.candidates;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks are sent when the sheet leaves the navigation stack, however it is dismissed
   useEffect(
@@ -72,7 +71,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
         if (!detail) return;
         const assignees = issueWriteAfterPicks(
           issueAssigneesAfterPicks(detail, draft),
-          detail.assignees.map((actor) => actor.login),
+          issueAssigneeIds(detail),
           current.written,
         );
         if (assignees === null) return;
@@ -97,10 +96,12 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       candidates={candidates.map((candidate) => ({
         key: candidate.id,
         title: candidate.login,
-        ...(candidate.name ? { subtitle: candidate.name } : {}),
+        ...(candidate.name
+          ? { subtitle: candidate.name === candidate.login ? candidate.id : candidate.name }
+          : {}),
         leading: <PullRequestAvatar actor={candidate} size={24} />,
         // Sent when the sheet closes; a failure puts the tracker's answer back.
-        selected: isSelected(draft, candidate.id, held(candidate)),
+        selected: detail ? issueAssigneeSelected(detail, draft, candidate) : false,
       }))}
       allowed={allowed}
       notice={
@@ -114,8 +115,8 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
       truncated={result.data?.truncated === true}
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
-        if (candidate) {
-          setPicks({ ...current, draft: toggleSelection(draft, id, candidate, held(candidate)) });
+        if (candidate && detail) {
+          setPicks({ ...current, draft: toggleIssueAssignee(detail, draft, candidate) });
         }
       }}
     />

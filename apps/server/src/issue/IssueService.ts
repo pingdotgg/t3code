@@ -725,6 +725,7 @@ const make = Effect.gen(function* () {
                 cwd: project.project.workspaceRoot,
                 host: project.host,
                 scope: project.scope,
+                key: input.key,
                 ...(input.query?.trim() ? { query: input.query.trim() } : {}),
               })
               .pipe(Effect.mapError(toIssueError("candidates"))),
@@ -970,6 +971,21 @@ const make = Effect.gen(function* () {
       ];
       const ordered = [...preferred(exact), ...preferred(onTracker)];
       const accounts = [...new Set(ordered.map((project) => project.accountId))];
+      const readIssue = (project: SupportedProject) =>
+        project.api
+          .getIssue({
+            cwd: project.project.workspaceRoot,
+            host: project.host,
+            scope: link.scope,
+            key: link.key,
+            expectedWorkspace: standalone.link.workspace,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")));
+      const matchesWorkspace = (issue: TrackerIssueDetail): boolean => {
+        const canonicalUrl = parseUrl(issue.url);
+        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
+        return canonical?.workspace === standalone.link.workspace;
+      };
       if (accounts.length === 0) {
         // No project is bound to the tracker: the caller's project, the No project included,
         // reads the link with the environment's credential.
@@ -980,17 +996,8 @@ const make = Effect.gen(function* () {
           { projectId: preferredProjectId, tracker, scope: link.scope },
           standalone.api,
         );
-        const issue = yield* served.api
-          .getIssue({
-            cwd: served.project.workspaceRoot,
-            host: served.host,
-            scope: link.scope,
-            key: link.key,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")));
-        const canonicalUrl = parseUrl(issue.url);
-        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
-        if (canonical === null || canonical.workspace !== standalone.link.workspace) {
+        const issue = yield* readIssue(served);
+        if (!matchesWorkspace(issue)) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
             reason: "not-found",
@@ -1011,22 +1018,13 @@ const make = Effect.gen(function* () {
       for (const accountId of accounts) {
         const found = serve(onTracker.filter((project) => project.accountId === accountId));
         if (found === null) continue;
-        const read = yield* found.lender.api
-          .getIssue({
-            cwd: found.lender.project.workspaceRoot,
-            host: found.lender.host,
-            scope: link.scope,
-            key: link.key,
-          })
-          .pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
+        const read = yield* readIssue(found.lender).pipe(Effect.result);
         if (read._tag === "Failure") {
           // Another workspace's account not having the key is a miss, not why the link failed.
           if (failure === null || isNotFound(failure)) failure = read.failure;
           continue;
         }
-        const canonicalUrl = parseUrl(read.success.url);
-        const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
-        if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+        if (matchesWorkspace(read.success)) {
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
       }

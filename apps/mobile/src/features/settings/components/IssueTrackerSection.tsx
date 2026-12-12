@@ -8,11 +8,12 @@ import {
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  IssueTrackerConnection,
-  IssueTrackerConnectionList,
-  ProjectId,
+import {
+  issueTrackerCredentialForm,
+  type EnvironmentId,
+  type IssueTrackerConnection,
+  type IssueTrackerConnectionList,
+  type ProjectId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
@@ -159,13 +160,13 @@ export function IssueTrackerCredentialForm(props: {
   const { environmentId, tracker } = props;
   const connect = useAtomCommand(issueTrackerEnvironment.connect, { reportFailure: false });
   const [draft, setDraft] = useState("");
-  const fields = tracker.credential.fields ?? [];
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>(
     props.addAccount ? {} : (tracker.fields ?? {}),
   );
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const complete = fields.every((field) => drafts[field.key]?.trim());
+  const form = issueTrackerCredentialForm(tracker.credential, drafts);
+  const complete = form.missing === undefined;
   const submit = async (token: string | null) => {
     if (token !== null && !complete) return;
     setBusy(true);
@@ -176,13 +177,7 @@ export function IssueTrackerCredentialForm(props: {
         tracker: tracker.tracker,
         token,
         ...(props.addAccount ? { addAccount: true } : { accountId: tracker.accountId }),
-        ...(token === null || fields.length === 0
-          ? {}
-          : {
-              fields: Object.fromEntries(
-                fields.map((field) => [field.key, drafts[field.key]!.trim()]),
-              ),
-            }),
+        ...(token === null || Object.keys(form.values).length === 0 ? {} : { fields: form.values }),
       },
     });
     setBusy(false);
@@ -194,12 +189,36 @@ export function IssueTrackerCredentialForm(props: {
     const error = squashAtomCommandFailure(result);
     setFailure(issueTrackerConnectFailure(error) ?? gt`The request failed.`);
   };
-  const helpUrl = tracker.credential.helpUrl;
+  const { helpUrl, options } = form;
   const locked = props.disabled || busy;
   const replacing = tracker.connected && !props.addAccount;
   return (
     <View className="gap-3 p-4">
-      {fields.map((field) => (
+      {options ? (
+        <Menu
+          title={gt`Connection type`}
+          actions={options.map(({ key, title }) => ({
+            id: key,
+            title,
+            state: key === form.mode ? "on" : "off",
+            attributes: { disabled: locked },
+          }))}
+          onPressAction={({ nativeEvent }) => {
+            setDraft("");
+            setFailure(null);
+            setDrafts({ ...drafts, mode: nativeEvent.event });
+          }}
+        >
+          <SettingsRow
+            icon={undefined}
+            label={gt`Connection type`}
+            valuePosition="trailing"
+            value={form.modeTitle}
+            disabled={locked}
+          />
+        </Menu>
+      ) : null}
+      {form.fields.map((field) => (
         <ConnectionFormField
           key={field.key}
           label={field.label}
@@ -208,16 +227,20 @@ export function IssueTrackerCredentialForm(props: {
           placeholder={field.placeholder ?? field.label}
           editable={!locked}
           value={drafts[field.key] ?? ""}
-          onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
+          onChangeText={(value) => {
+            setFailure(null);
+            setDrafts({ ...drafts, [field.key]: value });
+          }}
         />
       ))}
       <SecretTextInput
-        accessibilityLabel={tracker.credential.label}
-        placeholder={
-          replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
-        }
+        accessibilityLabel={form.label}
+        placeholder={replacing ? gt`Saved. Enter a new value to replace it` : form.label}
         value={draft}
-        onChangeText={setDraft}
+        onChangeText={(value) => {
+          setFailure(null);
+          setDraft(value);
+        }}
         onSubmitEditing={(value) => {
           if (value.trim()) void submit(value.trim());
         }}

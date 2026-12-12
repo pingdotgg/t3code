@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Det går inte att avgöra vem som kan se kommentarerna. Uppdatera ärendet och försök igen.",
   "58340a699c9ec941": "Sidochatt",
   "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
   "ee478f4526b4ca8f": "Tråd",
@@ -17241,6 +17242,7 @@
   ],
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "08cbda46f4044edb": "Inte kopplad",
+  "b4954cddb49bfa0f": "Anslutningstyp",
   "de1ce76602af2a2d": "Ett konto till",
   "27bc969b35a90c51": ["Anslut en andra ", ["tracker"], "-arbetsyta eller användare."],
   "88800e359e197493": ["För det nya ", ["tracker"], "-kontot."],

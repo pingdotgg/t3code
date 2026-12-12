@@ -107,6 +107,8 @@ export const ISSUE_CANDIDATES_QUERY_MAX_LENGTH = 320;
 
 export const IssueCandidatesInput = Schema.Struct({
   ...IssueScopeRef.fields,
+  /** The issue being edited, when the tracker filters candidates by issue. */
+  key: Schema.optional(TrimmedNonEmptyString),
   /** A name or email to search people for, where the candidates offer `assigneeSearch`. */
   query: Schema.optional(
     Schema.String.check(Schema.isMaxLength(ISSUE_CANDIDATES_QUERY_MAX_LENGTH)),
@@ -129,7 +131,13 @@ export const IssueSummary = Schema.Struct({
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
-  assignees: Schema.Array(IssueActor),
+  assignees: Schema.Array(
+    Schema.Struct({
+      ...IssueActor.fields,
+      /** Stable write identity when the visible login is a non-unique display name. */
+      id: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
 });
@@ -221,6 +229,8 @@ export const IssueCapabilities = Schema.Struct({
   comment: Schema.Boolean,
   labels: Schema.Boolean,
   assignees: Schema.Boolean,
+  /** A new pick replaces the current assignee. */
+  singleAssignee: Schema.optional(Schema.Boolean),
   /** Reactions can be read and written on the issue and its comments. */
   reactions: Schema.Boolean,
   /** The scope offers starting points for a new issue. */
@@ -270,6 +280,8 @@ export const IssueDetail = Schema.Struct({
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
   commentAudiences: Schema.optional(Schema.Boolean),
+  /** Commenting is disabled until the tracker can determine the audience. */
+  commentAudienceUnknown: Schema.optional(Schema.Boolean),
   /** Where older comments carry on; null once the conversation is whole. */
   commentsCursor: Schema.NullOr(TrimmedNonEmptyString),
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
@@ -606,6 +618,20 @@ export const IssueLinkedThreadsResult = Schema.Struct({
 });
 export type IssueLinkedThreadsResult = typeof IssueLinkedThreadsResult.Type;
 
+const IssueTrackerCredentialForm = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  helpUrl: Schema.NullOr(TrimmedNonEmptyString),
+  fields: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        key: TrimmedNonEmptyString,
+        label: TrimmedNonEmptyString,
+        placeholder: Schema.NullOr(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
+});
+
 /**
  * A tracker that is not a git host: it is reached with its own credential rather than a
  * checkout's, and a project opts into it by binding one of the tracker's scopes. Everything a
@@ -619,26 +645,44 @@ export const StandaloneIssueTrackerDescriptor = Schema.Struct({
   /** What the tracker calls its container, in the singular: "team" on Linear, "project" on Jira. */
   scopeNoun: TrimmedNonEmptyString,
   credential: Schema.Struct({
-    /** What the tracker calls the credential: "Personal API key", "API token". */
-    label: TrimmedNonEmptyString,
-    /** Where to mint one, or null when the tracker has no stable page for it. */
-    helpUrl: Schema.NullOr(TrimmedNonEmptyString),
-    /**
-     * What the tracker must be told beside the secret, in the order a form asks: a Jira site, the
-     * account's email. None of it is secret. Absent for a tracker its key alone identifies.
-     */
-    fields: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          key: TrimmedNonEmptyString,
-          label: TrimmedNonEmptyString,
-          placeholder: Schema.NullOr(TrimmedNonEmptyString),
-        }),
-      ),
+    ...IssueTrackerCredentialForm.fields,
+    /** Alternate forms are selected with the reserved `mode` credential field. */
+    modes: Schema.optional(
+      Schema.Struct({
+        defaultTitle: TrimmedNonEmptyString,
+        alternatives: Schema.Array(
+          Schema.Struct({
+            key: TrimmedNonEmptyString,
+            title: TrimmedNonEmptyString,
+            ...IssueTrackerCredentialForm.fields,
+          }),
+        ),
+      }),
     ),
   }),
 });
 export type StandaloneIssueTrackerDescriptor = typeof StandaloneIssueTrackerDescriptor.Type;
+
+export function issueTrackerCredentialForm(
+  credential: StandaloneIssueTrackerDescriptor["credential"],
+  drafts: Readonly<Record<string, string>>,
+) {
+  const { modes } = credential;
+  const alternate = modes?.alternatives.find(({ key }) => key === drafts["mode"]);
+  const form = alternate ?? credential;
+  const fields = form.fields ?? [];
+  const values = Object.fromEntries(fields.map(({ key }) => [key, drafts[key]?.trim() ?? ""]));
+  return {
+    label: form.label,
+    helpUrl: form.helpUrl,
+    mode: alternate?.key ?? "",
+    modeTitle: alternate?.title ?? modes?.defaultTitle,
+    options: modes ? [{ key: "", title: modes.defaultTitle }, ...modes.alternatives] : undefined,
+    fields,
+    missing: fields.find(({ key }) => !values[key]),
+    values: alternate === undefined ? values : { ...values, mode: alternate.key },
+  };
+}
 
 export const MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES = 250;
 

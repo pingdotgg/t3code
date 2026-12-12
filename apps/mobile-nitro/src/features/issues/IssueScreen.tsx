@@ -5,6 +5,7 @@ import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/
 import type {
   IssueActor,
   IssueComment,
+  IssueCommentAudience,
   IssueDetail,
   IssueEvent,
   IssueEventReference,
@@ -44,13 +45,21 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
-import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
+import {
+  Badge,
+  CommentComposer,
+  FilterChips,
+  LabelPills,
+  ListMessage,
+  TextButton,
+} from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import {
   type IssueParams,
   issueIdentity,
+  issueParamsKey,
   issueTarget,
   refreshIssueLists,
   useIssueAccess,
@@ -247,7 +256,10 @@ function Identity(props: Rows["identity"]) {
           </Text>
         ) : null}
         {detail.assignees.map((actor) => (
-          <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <View
+            key={actor.id ?? actor.login}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+          >
             <Avatar actor={actor} size={18} />
             <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
               {actor.login}
@@ -595,6 +607,9 @@ function CommentRow(props: Rows["comment"]) {
             {relativeTime(comment.createdAt, props.nowMs)}
           </Text>
         </View>
+        {comment.internal ? (
+          <Badge icon="lock.fill" label={m(msg("Internal note"))} color={theme.warningForeground} />
+        ) : null}
         {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
         {comment.reactions !== undefined ? (
           <Reactions
@@ -741,7 +756,7 @@ function IssueDetailsInspectorPane(props: {
 export function IssueScreen() {
   const route = useRoute().params as DetailRoutes["Issue"];
   const params = useMemo(() => issueIdentity(route), [route]);
-  return <IssueRoute params={params} />;
+  return <IssueRoute key={issueParamsKey(params)} params={params} />;
 }
 
 function IssueRoute(props: { readonly params: IssueParams }) {
@@ -760,6 +775,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const [busy, setBusy] = useState<"comment" | "state" | null>(null);
+  const [audience, setAudience] = useState<IssueCommentAudience>("internal");
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -904,18 +920,26 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   };
 
   const sendComment = async (body: string) => {
-    if (access?.comment !== true) return access?.blocked ?? mNow(msg("You cannot comment here."));
+    if (access?.comment !== true) {
+      return access?.commentBlocked ?? access?.blocked ?? mNow(msg("You cannot comment here."));
+    }
     setBusy("comment");
     const failure = commandError(
       await runAtomCommand(
         appAtomRegistry,
         issues.comment,
-        { ...target, input: { ...target.input, body } },
+        {
+          ...target,
+          input: { ...target.input, body, ...(detail?.commentAudiences ? { audience } : {}) },
+        },
         { reportFailure: false },
       ),
     );
     setBusy(null);
-    if (failure === null) refreshIssueLists(target.environmentId);
+    if (failure === null) {
+      setAudience("internal");
+      refreshIssueLists(target.environmentId);
+    }
     return failure;
   };
 
@@ -1040,6 +1064,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           <KeyboardInset layout={{ flex: 1 }}>
             {list}
             <CommentComposer
+              blocked={access?.commentBlocked ?? null}
               placeholder={
                 access?.comment === true
                   ? m(msg("Leave a comment"))
@@ -1047,7 +1072,20 @@ function IssueRoute(props: { readonly params: IssueParams }) {
               }
               bottomInset={insets.bottom}
               onSend={sendComment}
-            />
+            >
+              {detail.commentAudiences ? (
+                <FilterChips<IssueCommentAudience>
+                  options={[
+                    { value: "internal", label: m(msg("Internal note")) },
+                    { value: "public", label: m(msg("Reply to customer")) },
+                  ]}
+                  selected={audience}
+                  onSelect={(value) => {
+                    if (busy !== "comment" && access?.comment) setAudience(value);
+                  }}
+                />
+              ) : null}
+            </CommentComposer>
           </KeyboardInset>
         ) : (
           list

@@ -2,7 +2,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import {
+  IssueCandidatesInput,
   IssueTrackerAccountId,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
@@ -10,13 +13,17 @@ import {
   type OrchestrationProjectShell,
   type ProjectId,
 } from "@t3tools/contracts";
+import * as JiraDriver from "@t3tools/issue-tracker-jira/server/driver";
 import {
   IssueTrackerError,
   type IssueTrackerApi,
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
 } from "@t3tools/source-control-core/server/IssueTracker";
-import { IssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import {
+  IssueTrackerAccount,
+  IssueTrackerHost,
+} from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -29,6 +36,7 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB = IssueTrackerKind.make("github");
 const LINEAR = IssueTrackerKind.make("linear");
+const decodeCandidates = Schema.decodeUnknownSync(IssueCandidatesInput);
 
 /** A standalone tracker shaped like Linear: its own host, team keys for scopes, `ENG-1` keys. */
 function fakeStandaloneTracker(
@@ -504,6 +512,121 @@ describe("IssueService", () => {
 });
 
 describe("IssueService with a standalone tracker", () => {
+  it.effect("serves Jira browse URLs from the matching connected workspace", () =>
+    Effect.gen(function* () {
+      const jira = IssueTrackerKind.make("jira");
+      const dcAccount = IssueTrackerAccountId.make("datacenter");
+      const server = "https://jira.test:8443/Support";
+      const calls: URL[] = [];
+      let switchConnection = false;
+      let reads = 0;
+      const tracker = yield* JiraDriver.make.pipe(
+        Effect.provideService(IssueTrackerHost, {
+          credentials: {
+            get: () =>
+              Effect.map(IssueTrackerAccount, (account) =>
+                Option.some(
+                  account === dcAccount
+                    ? {
+                        token: "dc",
+                        fields: {
+                          mode: "data-center",
+                          server:
+                            switchConnection && reads++ > 0
+                              ? "https://replacement.test/Jira"
+                              : server,
+                        },
+                      }
+                    : { token: "cloud", fields: { site: "acme", email: "user@acme.test" } },
+                ),
+              ),
+          },
+        }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request, url) =>
+            Effect.sync(() => {
+              calls.push(url);
+              const answer = url.pathname.endsWith("/issue/ENG-1")
+                ? {
+                    id: "1",
+                    key: "ENG-1",
+                    fields: {
+                      summary: url.hostname,
+                      status: { name: "Open" },
+                      project: { key: "ENG", projectTypeKey: "software" },
+                      created: "2026-07-01T00:00:00Z",
+                      updated: "2026-07-02T00:00:00Z",
+                    },
+                  }
+                : url.pathname.endsWith("/comment")
+                  ? { comments: [], total: 0 }
+                  : url.pathname.endsWith("/assignable/search")
+                    ? url.searchParams.get("issueKey") === "ENG-1"
+                      ? [{ name: "editor" }]
+                      : []
+                    : {};
+              return HttpClientResponse.fromWeb(request, Response.json(answer));
+            }),
+          ),
+        ),
+      );
+      const cloud = project({ id: "cloud" });
+      const dc = project({ id: "dc" });
+      const service = yield* makeService({
+        projects: [cloud, dc],
+        trackers: [tracker],
+        bindings: {
+          cloud: { tracker: jira, scope: "ENG" },
+          dc: { tracker: jira, accountId: dcAccount, scope: "ENG" },
+        },
+      });
+
+      const url = `${server}/browse/ENG-1`;
+      expect(yield* service.resolveUrl(`${url}?focusedCommentId=2`, cloud.id)).toMatchObject({
+        projectId: dc.id,
+        writable: true,
+        issue: { url, title: "jira.test" },
+      });
+      expect([...new Set(calls.map((call) => call.host))]).toEqual(["jira.test:8443"]);
+
+      calls.length = 0;
+      for (const mismatched of [url.replace(":8443", ""), url.replace("/Support", "/support")]) {
+        expect(yield* service.resolveUrl(mismatched, dc.id).pipe(Effect.flip)).toMatchObject({
+          operation: "resolveUrl",
+          reason: "not-found",
+        });
+      }
+      expect(calls).toEqual([]);
+      expect(
+        yield* service.resolveUrl("https://acme.atlassian.net/browse/ENG-1", dc.id),
+      ).toMatchObject({
+        projectId: cloud.id,
+        issue: { title: "acme.atlassian.net" },
+      });
+
+      const candidates = decodeCandidates({
+        projectId: dc.id,
+        tracker: jira,
+        scope: "ENG",
+        key: "ENG-1",
+        query: "editor",
+      });
+      expect(yield* service.candidates(candidates)).toMatchObject({
+        assignees: [{ id: "editor" }],
+      });
+
+      calls.length = 0;
+      switchConnection = true;
+      expect(yield* service.resolveUrl(url, dc.id)).toMatchObject({
+        projectId: dc.id,
+        issue: { url },
+      });
+      expect(reads).toBe(1);
+      expect([...new Set(calls.map((call) => call.host))]).toEqual(["jira.test:8443"]);
+    }),
+  );
+
   it.effect("reads each project's team as the account it is bound with", () =>
     Effect.gen(function* () {
       const asWhom = Effect.map(IssueTrackerAccount, (account) => account ?? "first");

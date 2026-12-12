@@ -1,13 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  issueAssigneeSearchView,
+  issueAssigneeIds,
   issueAssigneesAfterPicks,
+  issueAssigneeSearchView,
+  issueAssigneeSelected,
   issueLabelsAfterPicks,
   issuePicksFor,
   issueWriteAfterPicks,
   matchingIssueLabels,
   noIssuePicks,
+  toggleIssueAssignee,
   type IssuePicks,
 } from "./issueSelection.ts";
 import { emptySelection, toggleSelection } from "./pullRequestSelection.ts";
@@ -28,11 +31,36 @@ describe("issue picker picks", () => {
   });
 
   it("keeps assignees by login and adds new ones by the tracker's id", () => {
-    const detail = { assignees: [person("Julius", "u1"), person("theo", "u2")] };
-    let draft = emptySelection<ReturnType<typeof person>>();
-    draft = toggleSelection(draft, "u1", person("julius", "u1"), true);
-    draft = toggleSelection(draft, "u3", person("mark", "u3"), false);
+    const detail = {
+      assignees: ["Julius", "theo"].map((login) => ({ login, name: null, avatarUrl: null })),
+    };
+    const removed = toggleIssueAssignee(detail, emptySelection(), person("julius", "u1"));
+    const draft = toggleIssueAssignee(detail, removed, person("mark", "u3"));
     expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["theo", "u3"]);
+  });
+
+  it("distinguishes assignable accounts with the same display name", () => {
+    const alexA = person("Alex Smith", "alex.a");
+    const alexB = person("Alex Smith", "alex.b");
+    const detail = { assignees: [alexA], capabilities: { singleAssignee: true } };
+    const empty = emptySelection<ReturnType<typeof person>>();
+    expect(issueAssigneeSelected(detail, empty, alexA)).toBe(true);
+    expect(issueAssigneeSelected(detail, empty, alexB)).toBe(false);
+    const draft = toggleIssueAssignee(detail, empty, alexB);
+    expect(issueAssigneeSelected(detail, draft, alexA)).toBe(false);
+    expect(issueAssigneeSelected(detail, draft, alexB)).toBe(true);
+    expect(issueAssigneesAfterPicks(detail, draft)).toEqual(["alex.b"]);
+    const revert = toggleIssueAssignee(detail, draft, alexA);
+    expect(issueAssigneesAfterPicks(detail, revert)).toBeNull();
+    expect(issueWriteAfterPicks(null, issueAssigneeIds(detail), ["alex.b"])).toEqual(["alex.a"]);
+    const cleared = toggleIssueAssignee(detail, draft, alexB);
+    expect(issueAssigneesAfterPicks(detail, cleared)).toEqual([]);
+    // A refresh while the picker was open can reveal a different assignment.
+    const third = person("Casey", "casey");
+    const refreshed = { ...detail, assignees: [third] };
+    expect(issueAssigneesAfterPicks(refreshed, cleared)).toBeNull();
+    expect(issueAssigneesAfterPicks(refreshed, revert)).toBeNull();
+    expect(issueAssigneeSelected(refreshed, cleared, third)).toBe(true);
   });
 
   it("builds a second write on the first while the detail has not caught up", () => {

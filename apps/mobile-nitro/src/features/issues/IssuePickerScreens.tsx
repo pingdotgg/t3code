@@ -1,8 +1,10 @@
 import {
-  issueAssigneeHeld,
+  issueAssigneeIds,
   issueAssigneesAfterPicks,
+  issueAssigneeSelected,
   issueLabelsAfterPicks,
   matchingIssueLabels,
+  toggleIssueAssignee,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -92,14 +94,14 @@ export function IssueAssigneesScreen() {
     picksAtom: issueAssigneePicksFamily(issueParamsKey(params)),
     field: "assignees",
     after: issueAssigneesAfterPicks,
-    held: (detail) => detail.assignees.map((actor) => actor.login),
+    held: issueAssigneeIds,
     failureTitle: m(msg("Couldn't change assignees")),
   });
   const { detail, access, draft } = picker;
   const allowed = access?.assignees === true;
   const needle = foldSearchText(query.trim());
   const candidates = (picker.candidates?.assignees ?? []).filter((candidate) =>
-    foldSearchText(`${candidate.login} ${candidate.name ?? ""}`).includes(needle),
+    foldSearchText(`${candidate.login} ${candidate.name ?? ""} ${candidate.id}`).includes(needle),
   );
   return (
     <IssueCandidatesScreen
@@ -111,17 +113,15 @@ export function IssueAssigneesScreen() {
       candidates={candidates.map((candidate) => ({
         key: candidate.id,
         title: candidate.login,
-        ...(candidate.name ? { subtitle: candidate.name } : {}),
+        ...(candidate.name
+          ? { subtitle: candidate.name === candidate.login ? candidate.id : candidate.name }
+          : {}),
         leading: candidate.avatarUrl ? (
           <RemoteImage url={candidate.avatarUrl} size={24} />
         ) : (
           <Icon name="person.crop.circle" size={24} color={theme.iconMuted} />
         ),
-        selected: isSelected(
-          draft,
-          candidate.id,
-          detail ? issueAssigneeHeld(detail, candidate) : false,
-        ),
+        selected: detail ? issueAssigneeSelected(detail, draft, candidate) : false,
       }))}
       allowed={allowed}
       notice={
@@ -135,10 +135,7 @@ export function IssueAssigneesScreen() {
       truncated={picker.candidates?.truncated === true}
       onToggle={(id) => {
         const candidate = candidates.find((entry) => entry.id === id);
-        if (candidate && detail)
-          picker.setDraft(
-            toggleSelection(draft, id, candidate, issueAssigneeHeld(detail, candidate)),
-          );
+        if (candidate && detail) picker.setDraft(toggleIssueAssignee(detail, draft, candidate));
       }}
     />
   );

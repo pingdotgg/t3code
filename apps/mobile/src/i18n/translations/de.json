@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Die Sichtbarkeit der Kommentare ist unbekannt. Aktualisiere den Vorgang und versuche es erneut.",
   "20bcb51b72f81d18": "Trotzdem laden",
   "ff043b6f11a3c75e": "Diese Datei ist zu groß für die Vorschau.",
   "1cddd78588e82fc5": "Chats",
@@ -3044,6 +3045,7 @@
   "de1ce76602af2a2d": "Weiteres Konto",
   "27bc969b35a90c51": ["Verbinde einen zweiten ", ["tracker"], "-Workspace oder -Nutzer."],
   "4a2528bddfc4b083": "Die Anfrage ist fehlgeschlagen.",
+  "b4954cddb49bfa0f": "Verbindungstyp",
   "cae1855877242c2a": "Wird ersetzt…",
   "2972f2817ea47c52": "Wird verbunden…",
   "eeb8a7b783677172": "Ersetzen",

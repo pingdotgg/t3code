@@ -1,4 +1,5 @@
 {
+  "8708664ed15c807f": "Se desconoce la visibilidad de los comentarios. Actualiza la incidencia y vuelve a intentarlo.",
   "20bcb51b72f81d18": "Cargar de todos modos",
   "ff043b6f11a3c75e": "Este archivo es demasiado grande para la vista previa.",
   "1cddd78588e82fc5": "Chats",
@@ -3074,6 +3075,7 @@
   "de1ce76602af2a2d": "Otra cuenta",
   "27bc969b35a90c51": ["Conecta un segundo espacio de trabajo o usuario de ", ["tracker"], "."],
   "4a2528bddfc4b083": "La solicitud falló.",
+  "b4954cddb49bfa0f": "Tipo de conexión",
   "cae1855877242c2a": "Reemplazando…",
   "2972f2817ea47c52": "Conectando…",
   "eeb8a7b783677172": "Reemplazar",

@@ -9,7 +9,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import type { EnvironmentId, IssueCommentAudience, IssueRef } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react";
 import { ArrowUpIcon, ChevronDownIcon } from "lucide-react";
-import { useContext, useRef } from "react";
+import { useContext, useId, useRef } from "react";
 import { flushSync } from "react-dom";
 
 import { m } from "~/i18n/messages";
@@ -54,6 +54,8 @@ export function IssueCommentComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   const locked = blocked !== null || submitting;
+  const reasonId = useId();
+  const showReason = blocked !== null && body.length > 0;
   const speech = useTextFieldSpeech({
     environmentId,
     projectId: reference.projectId,
@@ -123,6 +125,7 @@ export function IssueCommentComposer({
                   audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
                 )}
                 aria-label={gt`Add a comment`}
+                aria-describedby={showReason ? reasonId : undefined}
                 placeholder={blocked ?? gt`Leave a comment`}
                 value={body}
                 // Lock while posting because success clears the draft.
@@ -143,6 +146,11 @@ export function IssueCommentComposer({
                 }}
               />
             </TextFieldDictationCover>
+            {showReason ? (
+              <p id={reasonId} role="status" className="px-3.5 pb-2 text-sm text-muted-foreground">
+                {blocked}
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5">
               {audiences ? (
                 <Menu>
