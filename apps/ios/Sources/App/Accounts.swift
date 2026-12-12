@@ -213,16 +213,17 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
 
         func add(_ page: Page, _ title: String, _ icon: String, detail: String? = nil,
                  terms: @autoclosure () -> [String] = []) {
-            var subtitle = detail
             if !words.isEmpty {
                 let fields = [title, detail ?? ""]
                 let missing = words.filter { term in !fields.contains { $0.localizedStandardContains(term) } }
                 if !missing.isEmpty {
-                    guard let match = terms().first(where: { label in missing.allSatisfy(label.localizedStandardContains) }) else { return }
-                    subtitle = match
+                    for label in terms() where missing.allSatisfy(label.localizedStandardContains) {
+                        rows.append(Row(page: page, title: title, symbol: icon, detail: label))
+                    }
+                    return
                 }
             }
-            rows.append(Row(page: page, title: title, symbol: icon, detail: subtitle))
+            rows.append(Row(page: page, title: title, symbol: icon, detail: detail))
         }
 
         func finishSection(_ title: String? = nil) {
@@ -252,7 +253,9 @@ final class AccountsViewController: UITableViewController, UISearchResultsUpdati
             String(localized: "Light theme"), String(localized: "Dark theme"), String(localized: "Text size"),
             String(localized: "Code size"), String(localized: "Terminal text size"), String(localized: "Tool calls in chat"),
             String(localized: "Wrap code lines"),
-            String(localized: "Follow text size"), String(localized: "Reset text sizes"), String(localized: "Zen"),
+            String(localized: "Code") + " · " + String(localized: "Follow text size"),
+            String(localized: "Terminal") + " · " + String(localized: "Follow text size"),
+            String(localized: "Reset text sizes"), String(localized: "Zen"),
         ] + AppAppearance.Palette.allCases.map(\.title))
         if !words.isEmpty {
             add(.threadRows, String(localized: "Thread rows"), "list.bullet.rectangle", detail: String(localized: "Appearance"),

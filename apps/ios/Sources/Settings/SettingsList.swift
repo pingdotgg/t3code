@@ -25,6 +25,10 @@ class SettingsList: UITableViewController {
             self.rows = rows
             self.footer = footer
         }
+
+        func label(for row: Row) -> String {
+            title.map { $0 + " · " + row.title } ?? row.title
+        }
     }
 
     struct Row {
@@ -74,10 +78,28 @@ class SettingsList: UITableViewController {
     private func revealMatch() {
         guard let match = initialSearchMatch, !tableView.isDragging, !tableView.isDecelerating else { return }
         for (section, group) in sections.enumerated() where !group.rows.isEmpty {
-            let row = group.rows.firstIndex { $0.title == match || $0.detail == match }
+            let row = group.rows.firstIndex { $0.title == match || $0.detail == match || group.label(for: $0) == match }
             guard row != nil || group.title == match else { continue }
             initialSearchMatch = nil
-            tableView.scrollToRow(at: IndexPath(row: row ?? 0, section: section), at: .middle, animated: false)
+            let path = IndexPath(row: row ?? 0, section: section)
+            tableView.scrollToRow(at: path, at: .middle, animated: false)
+            // Self-sizing rows can move the target during the first layout.
+            // Bring its section name into view before the user starts scrolling.
+            if group.title != nil {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let table = tableView, table.window != nil, !table.isTracking,
+                          !table.isDecelerating, !table.isDragging, sections.indices.contains(section),
+                          sections[section].title == group.title, sections[section].rows.indices.contains(path.row) else { return }
+                    table.layoutIfNeeded()
+                    let page = table.bounds.inset(by: table.adjustedContentInset)
+                    let header = table.rectForHeader(inSection: section)
+                    let target = table.rectForRow(at: path)
+                    if target.maxY - header.minY <= page.height - 12 {
+                        let limit = max(0, table.contentSize.height - page.height)
+                        table.contentOffset.y = min(limit, header.minY) - table.adjustedContentInset.top
+                    }
+                }
+            }
             return
         }
     }
@@ -135,7 +157,7 @@ class SettingsList: UITableViewController {
             control.row = cell
             control.isOn = enabled
             control.isEnabled = change != nil
-            control.accessibilityLabel = row.title
+            control.accessibilityLabel = sections[indexPath.section].label(for: row)
             control.addAction(UIAction { action in
                 guard let toggle = action.sender as? UISwitch else { return }
                 change?(toggle.isOn)
