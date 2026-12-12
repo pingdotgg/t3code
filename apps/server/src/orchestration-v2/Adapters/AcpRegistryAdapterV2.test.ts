@@ -3325,6 +3325,20 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #54236 a worktree handoff must not count its caller's own running turn
+  it.effect("does not report the live turn's running root as background work", () =>
+    Effect.gen(function* () {
+      const session = yield* openClaudeReplaySession([
+        ...claudeFrames.open,
+        ...claudeFrames.prompt(1),
+        claudeMarker("root running"),
+      ]);
+      yield* session.runtime.startTurn(session.turnInput(1));
+      yield* session.throughMarker("root running");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("fails active Claude work and releases its children when the process exits", () =>
     Effect.gen(function* () {
       const session = yield* openClaudeReplaySession([
