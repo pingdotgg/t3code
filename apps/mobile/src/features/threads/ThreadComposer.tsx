@@ -53,6 +53,7 @@ import {
   useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
 import { keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
+import { threadComposerDraftKey } from "../../state/new-task-draft-key";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
@@ -286,7 +287,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           : StackActions.push("ThreadSettingsSheet", {
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
+              draftKey: props.draftKey ?? composerOwnerKey,
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -298,7 +299,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-  const composerDraftKey = props.draftKey ?? composerOwnerKey;
+  const composerDraftKey = threadComposerDraftKey({
+    isDraft: props.isDraft === true,
+    draftKey: props.draftKey,
+    threadKey: composerOwnerKey,
+  });
   const readResetGeneration = useComposerDraftResetGeneration(composerDraftKey);
   const {
     text: draftMessage,
@@ -366,7 +371,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       name: attachment.name,
       mimeType: attachment.mimeType,
       sizeBytes: String(attachment.sizeBytes),
-      draftKey: composerDraftKey,
+      draftKey: composerDraftKey ?? undefined,
     });
   };
   const { onSendMessage, onChangeDraftMessage, onShowUsageLimits } = props;
@@ -461,10 +466,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
     label: props.selectedThread.title || gt`Untitled thread`,
-    readDraftMessage: () => getComposerDraftSnapshot(composerDraftKey).text,
+    readDraftMessage: () =>
+      composerDraftKey === null ? null : getComposerDraftSnapshot(composerDraftKey).text,
     selection: composerMenu.selection,
     hidden: props.hidden,
-    onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
+    onChangeDraftMessage: (text) => {
+      if (composerDraftKey !== null) setComposerDraftText(composerDraftKey, text);
+    },
     onChangeSelection: composerMenu.onSelectionChange,
   });
   const isSubmissionLocked =
@@ -533,6 +541,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Dictation adds the content and lifts its own lock before the queued send runs.
   const canSendAfterDictation =
     (props.canOperateThread || props.connectionState !== "connected") &&
+    composerDraftKey !== null &&
     !contextImports[composerDraftKey] &&
     props.interactionLocked !== true &&
     queuedEdit?.saving !== true &&
@@ -588,7 +597,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onEditorFocusChange?.(false);
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (composerDraftKey === null || isSubmissionLocked || sendBlockedReason !== null) return;
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
@@ -1038,6 +1047,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
                       const canAttach =
                         maxBytes !== null &&
+                        composerDraftKey !== null &&
                         countComposerDraftAttachmentsAfterSelection(composerDraftKey, {
                           text: paste.value,
                           ...paste.selection,
@@ -1164,7 +1174,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   state={voiceInput.state}
                   statusLabel={voicePresentation.statusLabel}
                   isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
+                  disabled={isSubmissionLocked || composerDraftKey === null}
                   onStart={voiceInput.start}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
