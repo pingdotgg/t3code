@@ -52,7 +52,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect("keys a remote behind an SSH host alias by the host ssh config resolves it to", () =>
+  it.effect("keys and clones a remote behind an SSH host alias at the host it stands for", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const aliasDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -61,22 +61,32 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const plainDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repository-identity-ssh-plain-test-",
       });
+      const forkDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-ssh-fork-test-",
+      });
 
       yield* git(aliasDir, ["init"]);
       yield* git(aliasDir, ["remote", "add", "origin", "git@github.com-personal:owner/repo.git"]);
       yield* git(plainDir, ["init"]);
       yield* git(plainDir, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
+      yield* git(forkDir, ["init"]);
+      yield* git(forkDir, ["remote", "add", "upstream", "gitea:team/repo#2%20.git"]);
+      yield* git(forkDir, ["remote", "add", "origin", "ssh://git@github.com-personal/me/repo.git"]);
 
       const runner = yield* ProcessRunner.ProcessRunner;
-      // Stands in for `Host github.com-personal` / `HostName github.com` in ~/.ssh/config.
+      // Stands in for these `Host` entries in ~/.ssh/config.
+      const sshConfig: Record<string, string> = {
+        "github.com-personal": "user git\nhostname github.com\nport 22\n",
+        gitea: "user git\nhostname git.example.com\nport 2222\n",
+      };
       const resolver = yield* RepositoryIdentityResolver.make().pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, {
           run: (input) =>
             input.command === "ssh" && input.args.includes("-G")
               ? Effect.succeed({
-                  stdout: input.args.some((arg) => arg.includes("github.com-personal"))
-                    ? "user git\nhostname github.com\nport 22\n"
-                    : `hostname ${input.args.at(-1) ?? ""}\nport 22\n`,
+                  stdout:
+                    sshConfig[input.args.at(-1)?.split("@").at(-1) ?? ""] ??
+                    `hostname ${input.args.at(-1) ?? ""}\nport 22\n`,
                   stderr: "",
                   code: ChildProcessSpawner.ExitCode(0),
                   timedOut: false,
@@ -91,10 +101,25 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
       const aliasIdentity = yield* resolver.resolve(aliasDir);
       const plainIdentity = yield* resolver.resolve(plainDir);
+      const forkIdentity = yield* resolver.resolve(forkDir);
 
       expect(plainIdentity?.canonicalKey).toBe("github.com/owner/repo");
+      expect(plainIdentity?.locator.cloneUrl).toBeUndefined();
       expect(aliasIdentity?.canonicalKey).toBe(plainIdentity?.canonicalKey);
       expect(aliasIdentity?.locator.remoteUrl).toBe("git@github.com-personal:owner/repo.git");
+      expect(aliasIdentity?.locator.cloneUrl).toBe("git@github.com:owner/repo.git");
+      // A userless remote takes the alias's login, and scp syntax turns into a URL for its port.
+      // The key reads the path as scp sends it, so `#` and `%20` stay part of the name.
+      expect(forkIdentity?.canonicalKey).toBe("git.example.com/team/repo%232%20");
+      expect(forkIdentity?.locator).toMatchObject({
+        remoteUrl: "gitea:team/repo#2%20.git",
+        cloneUrl: "ssh://git@git.example.com:2222/team/repo#2%2520.git",
+      });
+      expect(forkIdentity?.origin).toMatchObject({
+        canonicalKey: "github.com/me/repo",
+        remoteUrl: "ssh://git@github.com-personal/me/repo.git",
+        cloneUrl: "ssh://git@github.com/me/repo.git",
+      });
     }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 

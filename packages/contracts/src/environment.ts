@@ -280,16 +280,24 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;
 
+/**
+ * `remoteUrl` with an SSH host alias from the server's ssh config replaced by the host, port and
+ * login it stands for, so another machine can clone it. Absent when `remoteUrl` needs no change.
+ */
+const RemoteCloneUrl = Schema.optionalKey(TrimmedNonEmptyString);
+
 export const RepositoryIdentityLocator = Schema.Struct({
   source: Schema.Literal("git-remote"),
   remoteName: GitRefName,
   remoteUrl: TrimmedNonEmptyString,
+  cloneUrl: RemoteCloneUrl,
 });
 export type RepositoryIdentityLocator = typeof RepositoryIdentityLocator.Type;
 
 export const RepositoryOrigin = Schema.Struct({
   canonicalKey: TrimmedNonEmptyString,
   remoteUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  cloneUrl: RemoteCloneUrl,
   displayName: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type RepositoryOrigin = typeof RepositoryOrigin.Type;
