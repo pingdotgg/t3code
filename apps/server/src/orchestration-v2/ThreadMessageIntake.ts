@@ -2,10 +2,11 @@ import { remapComposerContextAttachments } from "@t3tools/shared/composerContext
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
   AuthProvidersManageScope,
+  CommandId,
+  MessageId,
   type ChatAttachment,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -268,6 +269,8 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         threadId: command.threadId,
         text: command.text,
         ...(command.context !== undefined ? { context: command.context } : {}),
+        hasExistingReceipt: () =>
+          threads.hasReceipt(command.commandId).pipe(Effect.orElseSucceed(() => false)),
         ...(command.attachments !== undefined && command.attachments.length > 0
           ? {
               prepareAttachments: (botThreadId) =>
@@ -286,16 +289,13 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
                           ),
                         }
                       : {}),
+                    releaseOnFailure: (error: Orchestrator.OrchestratorV2Error) =>
+                      dispatchWasNotAccepted(error)
+                        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                            Effect.provide(attachmentContext),
+                          )
+                        : Effect.void,
                   })),
-                  Effect.catchCause((cause) =>
-                    Cause.hasInterruptsOnly(cause)
-                      ? Effect.interrupt
-                      : Effect.logWarning("Bot leading mention attachment claim failed", {
-                          botThreadId,
-                          sourceThreadId: command.threadId,
-                          cause,
-                        }).pipe(Effect.as(null)),
-                  ),
                   Effect.provide(attachmentContext),
                 ),
             }
@@ -359,6 +359,151 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
 ) {
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
+  if (
+    input.createdBy === "user" &&
+    input.initialMessage !== undefined &&
+    input.initialMessage.scheduledTaskId === undefined &&
+    input.initialMessage.senderThreadId === undefined &&
+    input.delegatedFrom === undefined &&
+    input.workflowRun === undefined
+  ) {
+    const botWatchReactor = yield* Effect.serviceOption(BotWatchReactor.BotWatchReactor);
+    if (
+      Option.isSome(botWatchReactor) &&
+      (yield* botWatchReactor.value.isLeadingMention({
+        threadId: input.threadId,
+        text: input.initialMessage.text,
+        context: input.initialMessage.context,
+      }))
+    ) {
+      const { initialMessage, ...launchWithoutMessage } = input;
+      const launched = yield* launches.launch(launchWithoutMessage);
+      const attachmentContext = yield* Effect.context<
+        FileSystem.FileSystem | ServerConfig.ServerConfig | DocumentText.DocumentText
+      >();
+      const threadsOpt = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+      const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
+      const messageId =
+        initialMessage.messageId ??
+        MessageId.make(`message:launch-bot-mention:${String(input.commandId)}`);
+      const routed = yield* botWatchReactor.value
+        .routeLeadingMention({
+          commandId: messageCommandId,
+          messageId,
+          threadId: launched.threadId,
+          text: initialMessage.text,
+          ...(initialMessage.context !== undefined ? { context: initialMessage.context } : {}),
+          ...(Option.isSome(threadsOpt)
+            ? {
+                hasExistingReceipt: () =>
+                  threadsOpt.value
+                    .hasReceipt(messageCommandId)
+                    .pipe(Effect.orElseSucceed(() => false)),
+              }
+            : {}),
+          ...(initialMessage.attachments.length > 0
+            ? {
+                prepareAttachments: (botThreadId) =>
+                  AttachmentClaims.claimPendingAttachments({
+                    threadId: botThreadId,
+                    attachments: initialMessage.attachments,
+                  }).pipe(
+                    Effect.map((claimed) => ({
+                      attachments: claimed.attachments,
+                      ...(initialMessage.context !== undefined
+                        ? {
+                            context: remapComposerContextAttachments(
+                              initialMessage.context,
+                              initialMessage.attachments,
+                              claimed.attachments,
+                            ),
+                          }
+                        : {}),
+                      releaseOnFailure: (error: Orchestrator.OrchestratorV2Error) =>
+                        dispatchWasNotAccepted(error)
+                          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                              Effect.provide(attachmentContext),
+                            )
+                          : Effect.void,
+                    })),
+                    Effect.provide(attachmentContext),
+                  ),
+              }
+            : {}),
+        })
+        .pipe(
+          Effect.catchIf(
+            (error): error is Orchestrator.OrchestratorV2Error =>
+              error._tag !== "AttachmentClaimError",
+            (cause) =>
+              Effect.fail(
+                new ThreadLaunch.ThreadLaunchError({
+                  operation: "dispatch-message",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: launched.threadId,
+                  cause,
+                }),
+              ),
+          ),
+        );
+      if (routed !== null) {
+        const projection = Option.isSome(threadsOpt)
+          ? yield* threadsOpt.value
+              .getThreadProjection(launched.threadId)
+              .pipe(Effect.orElseSucceed(() => launched.projection))
+          : launched.projection;
+        return {
+          ...launched,
+          projection,
+          sequence: routed.sequence,
+        };
+      }
+      // If Bot became unavailable mid-flight, continue launching the initial message on the thread.
+      if (Option.isSome(threadsOpt)) {
+        const dispatched = yield* dispatchCommand(
+          {
+            type: "message.dispatch",
+            commandId: messageCommandId,
+            threadId: launched.threadId,
+            messageId,
+            text: initialMessage.text,
+            attachments: initialMessage.attachments,
+            ...(initialMessage.context !== undefined ? { context: initialMessage.context } : {}),
+            modelSelection: input.modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: input.createdBy,
+            creationSource: input.creationSource,
+          },
+          { managesProviders: false },
+        ).pipe(
+          Effect.provideService(ThreadManagement.ThreadManagementService, threadsOpt.value),
+          Effect.catchIf(
+            (error): error is Exclude<typeof error, AttachmentClaims.AttachmentClaimError> =>
+              error._tag !== "AttachmentClaimError",
+            (cause) =>
+              Effect.fail(
+                new ThreadLaunch.ThreadLaunchError({
+                  operation: "dispatch-message",
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  threadId: launched.threadId,
+                  cause,
+                }),
+              ),
+          ),
+        );
+        const projection = yield* threadsOpt.value
+          .getThreadProjection(launched.threadId)
+          .pipe(Effect.orElseSucceed(() => launched.projection));
+        return {
+          ...launched,
+          projection,
+          sequence: dispatched.sequence,
+        };
+      }
+    }
+  }
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);
   }
