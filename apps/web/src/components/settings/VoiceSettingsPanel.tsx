@@ -1829,7 +1829,7 @@ export function VoiceSettingsPanel() {
             />
             <SettingsRow
               {...setting("dictation-shortcut-mode")}
-              title={gt`Dictation shortcut`}
+              title={gt`Voice shortcut`}
               description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
               control={
                 <Select
@@ -1839,7 +1839,7 @@ export function VoiceSettingsPanel() {
                       void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt`Dictation shortcut mode`}>
+                  <SelectTrigger size="sm" aria-label={gt`Voice shortcut mode`}>
                     <SelectValue>
                       {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
                     </SelectValue>

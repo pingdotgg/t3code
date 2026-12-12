@@ -2,6 +2,8 @@ import * as FileSystem from "effect/FileSystem";
 import {
   ChatAttachmentId,
   getProviderAttachmentLimitError,
+  isNativeAudioAttachment,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ChatAttachment,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -26,10 +28,23 @@ export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimErro
   },
 ) {}
 
+const hasRecordingMetadata = Schema.is(
+  Schema.Struct({
+    mimeType: Schema.String.check(Schema.isPattern(/^audio\/wav$/i)),
+    name: Schema.String.check(Schema.isPattern(/\.wav$/i)),
+    sizeBytes: Schema.Number.check(Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_FILE_BYTES)),
+  }),
+);
+
 export const validateAttachmentLimits = Effect.fn("AttachmentClaims.validateAttachmentLimits")(
   function* (attachments: ReadonlyArray<ChatAttachment>) {
     const error = getProviderAttachmentLimitError(attachments);
     if (error) return yield* new AttachmentClaimError({ message: error });
+    for (const attachment of attachments) {
+      if (isNativeAudioAttachment(attachment) && !hasRecordingMetadata(attachment)) {
+        return yield* new AttachmentClaimError({ message: "Invalid voice recording." });
+      }
+    }
   },
 );
 

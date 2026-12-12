@@ -1,12 +1,16 @@
+import { ContextMenu } from "@base-ui/react/context-menu";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { ClientSettings } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { MicIcon, XIcon } from "lucide-react";
-import { useEffect, useEffectEvent, type PointerEvent } from "react";
+import { AudioLinesIcon, CheckIcon, MicIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
 
+import { composerFloatingLayerProps } from "./composerEventScope";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
+import { updateClientSettings } from "~/hooks/useSettings";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
@@ -16,6 +20,7 @@ import {
   useVoiceInputSessionActivity,
 } from "~/speech/voiceInputSession";
 import { Button } from "../ui/button";
+import { MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -76,8 +81,14 @@ export function StopGlyph() {
   );
 }
 
+type AudioInput = {
+  action: ClientSettings["composerMicAction"];
+  recording: boolean;
+};
+
 type SpeechControlsProps = {
   state: VoiceInputState;
+  audioInput?: AudioInput | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -95,10 +106,103 @@ type SpeechControlsProps = {
   onPrewarm?: (() => void) | undefined;
 };
 
-/**
- * The one dictation control: a mic that becomes Stop while it records and a spinner while
- * dictation starts or the transcript is on its way. It never moves or grows.
- */
+function ComposerMicButton({
+  audioInput,
+  onStart,
+  onPrewarm,
+  shortcutLabel,
+}: Pick<SpeechControlsProps, "onStart" | "onPrewarm" | "shortcutLabel"> & {
+  audioInput: AudioInput;
+}) {
+  const gt = useGT();
+  const recordMode = audioInput.action === "record";
+  const label = recordMode ? gt`Record audio` : gt`Dictate text`;
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const shortcut = shortcutLabel ? ` (${shortcutLabel})` : "";
+
+  return (
+    <ContextMenu.Root open={open} onOpenChange={setOpen}>
+      <SharedTooltipTrigger
+        disabled={open}
+        render={
+          <ContextMenu.Trigger
+            className="touch-none select-none"
+            render={
+              <Button
+                ref={anchor}
+                className="shrink-0"
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={label}
+                onPointerDown={keepFocus}
+                onPointerEnter={recordMode ? undefined : onPrewarm}
+                onFocus={recordMode ? undefined : onPrewarm}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setOpen(true);
+                  }
+                }}
+                onClick={() => {
+                  if (!open) onStart();
+                }}
+              />
+            }
+          />
+        }
+        label={
+          <>
+            <div>{label + shortcut}</div>
+            <div>{gt`Right-click to switch modes`}</div>
+          </>
+        }
+      >
+        {recordMode ? <AudioLinesIcon /> : <MicIcon />}
+      </SharedTooltipTrigger>
+      <MenuPopup
+        anchor={anchor}
+        side="top"
+        align="end"
+        finalFocus={(closeType) => closeType === "keyboard"}
+        {...composerFloatingLayerProps}
+      >
+        <MenuRadioGroup
+          value={audioInput.action}
+          onValueChange={(action) => {
+            if (action === "dictate" || action === "record") {
+              void updateClientSettings({ composerMicAction: action });
+            }
+          }}
+        >
+          <MenuRadioItem value="dictate" closeOnClick>
+            <span className="flex items-center gap-2">
+              <MicIcon />
+              {gt`Dictate text`}
+            </span>
+          </MenuRadioItem>
+          <MenuRadioItem value="record" closeOnClick>
+            <span className="flex items-center gap-2">
+              <AudioLinesIcon />
+              {gt`Record audio`}
+            </span>
+          </MenuRadioItem>
+        </MenuRadioGroup>
+      </MenuPopup>
+    </ContextMenu.Root>
+  );
+}
+
+// A failed dictation can keep its audio. Other retryable errors need a fresh take.
+export function canRetryTranscription(state: VoiceInputState) {
+  return (
+    state.phase === "error" &&
+    state.errorCode === "transcription-failed" &&
+    state.errorAction === "retry"
+  );
+}
+
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -108,19 +212,36 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   const recording = phase === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (phase === "idle" || phase === "error") && download === null;
-  // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries = phase === "error" && props.state.errorCode === "transcription-failed";
+  const retries = canRetryTranscription(props.state);
+  if (idle && !retries && !props.disabled && props.audioInput) {
+    return (
+      <ComposerMicButton
+        audioInput={props.audioInput}
+        onStart={props.onStart}
+        onPrewarm={props.onPrewarm}
+        shortcutLabel={props.shortcutLabel}
+      />
+    );
+  }
+  const recordMode = props.audioInput?.action === "record" && !retries;
+  const recordingAudio = recording && props.audioInput?.recording;
   const label = idle
     ? retries
       ? gt`Retry transcription`
-      : gt`Start voice input`
+      : recordMode
+        ? gt`Record audio`
+        : gt`Start voice input`
     : recording
-      ? gt`Stop voice input`
-      : (resolveSpeechPresentation(
-          download ? { ...props.state, phase: "preparing" } : props.state,
-          download,
-          m,
-        ).status ?? "");
+      ? recordingAudio
+        ? gt`Finish recording`
+        : gt`Stop voice input`
+      : props.audioInput?.recording && phase === "transcribing"
+        ? gt`Saving…`
+        : (resolveSpeechPresentation(
+            download ? { ...props.state, phase: "preparing" } : props.state,
+            download,
+            m,
+          ).status ?? "");
   const showsShortcut = (idle || recording) && props.shortcutLabel;
   const onClick = () => {
     if (recording) props.onStop();
@@ -155,7 +276,19 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
+      {idle ? (
+        recordMode ? (
+          <AudioLinesIcon />
+        ) : (
+          <MicIcon />
+        )
+      ) : recordingAudio ? (
+        <CheckIcon />
+      ) : recording ? (
+        <StopGlyph />
+      ) : (
+        <Spinner aria-hidden size="sm" />
+      )}
     </SharedTooltipTrigger>
   );
 }

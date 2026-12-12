@@ -117,6 +117,7 @@ export const FileContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("file"),
   ...attachmentBinding,
+  nativeAudio: Schema.optionalKey(Schema.Literal(true)),
 });
 export type FileContextRecord = typeof FileContextRecord.Type;
 

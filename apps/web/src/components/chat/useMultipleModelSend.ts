@@ -20,7 +20,7 @@ import {
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
+import { releaseDraftAttachments, releaseRecordingUploads } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
@@ -277,6 +277,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       }
     };
     if (failedSelections.length > 0) {
+      releaseRecordingUploads(sendSnapshot.files);
       if (canRestoreDraft() && composerRef.current) {
         restoreFailedDraft();
       } else if (clearedDraft) {

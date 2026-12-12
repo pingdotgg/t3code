@@ -281,7 +281,18 @@ export function useComposerContextImport(input: {
     // Question cleanup can move an accepted image. Prepare its saved record before publishing it.
     const serialized = stagedImage ? await serializeComposerImages([stagedImage], []) : [];
     if (stagedImage && !ownsAttachment()) return;
-    const metadata = { name: record.name, mimeType: file.type, sizeBytes: file.size };
+    const metadata = {
+      name: record.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      ...(record.kind === "file" &&
+      record.nativeAudio &&
+      !questionPreparation &&
+      file.type === "audio/wav" &&
+      record.name.toLowerCase().endsWith(".wav")
+        ? { nativeAudio: true as const }
+        : {}),
+    };
     const allowDuplicates =
       getComposerDraft(composerDraftTarget)?.previewAnnotations.some(
         (annotation) => annotation.id === localId,
@@ -354,7 +365,14 @@ export function useComposerContextImport(input: {
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
     } else {
       const { committedIds } = addComposerFilesToDraft(
-        [{ type: "file", id: localId, ...metadata, file }],
+        [
+          {
+            type: "file",
+            id: localId,
+            ...metadata,
+            file,
+          },
+        ],
         { allowDuplicates: heldDifferentBytes },
       );
       if (!committedIds.includes(localId))
@@ -556,9 +574,7 @@ export function useComposerContextImport(input: {
           const held =
             record.kind === "file"
               ? heldFiles(
-                  copied
-                    ? { name: record.name, mimeType: copied.type, sizeBytes: copied.size }
-                    : record,
+                  copied ? { ...record, mimeType: copied.type, sizeBytes: copied.size } : record,
                 ).find((file) => isSameFile(file, copied, record.attachmentId, sourceEnvironmentId))
               : undefined;
           if (held) {

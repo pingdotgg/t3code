@@ -48,10 +48,17 @@ import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
   releaseDraftAttachments,
+  releaseRecordingUploads,
+  readAttachmentUpload,
+  retryAttachmentUpload,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
-import { buildMessageContext, isResponseContextRecord } from "../../lib/composerContextRecords";
+import {
+  buildMessageContext,
+  isResponseContextRecord,
+  prepareRecordingMessage,
+} from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -130,7 +137,6 @@ async function submitQueuedRunEdit(input: {
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
-  const editText = trimMessageText(content.prompt);
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
     const validateFiles = () => {
@@ -148,7 +154,13 @@ async function submitQueuedRunEdit(input: {
       if (reason !== null) throw new Error(reason);
     };
     validateFiles();
-    for (const file of files) startAttachmentUpload({ environmentId, image: file, draftTarget });
+    for (const file of files) {
+      const upload =
+        readAttachmentUpload(file.id)?.status === "failed"
+          ? retryAttachmentUpload
+          : startAttachmentUpload;
+      upload({ environmentId, image: file, draftTarget });
+    }
     await awaitAttachmentUploads(files.map((file) => file.id));
     await refreshExpiredAttachmentUploads({ environmentId, images: files, draftTarget });
     validateFiles();
@@ -188,26 +200,27 @@ async function submitQueuedRunEdit(input: {
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
+    const records = [
+      ...new Map(
+        [...keptRecords, ...newRecords].map((record) => [record.contextId, record] as const),
+      ).values(),
+    ];
+    const { text, attachments } = prepareRecordingMessage(
+      trimMessageText(content.prompt),
+      uploads,
+      records,
+    );
     const result = await input.editQueuedRun({
       environmentId,
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
-        text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
+        text: restoreAttachmentOnlyBootstrapPrompt(text, attachments.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
           messageId: editing.messageId,
-          attachments: uploads,
-          context: {
-            version: 1,
-            records: [
-              ...new Map(
-                [...keptRecords, ...newRecords].map(
-                  (record) => [record.contextId, record] as const,
-                ),
-              ).values(),
-            ],
-          },
+          attachments,
+          context: { version: 1, records },
         },
       },
     });
@@ -584,6 +597,7 @@ export function useQueuedRunEdit(input: {
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });
+    if (error !== null) releaseRecordingUploads(content.files);
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
     // Once the edit has closed, there are no newer changes left to save again.

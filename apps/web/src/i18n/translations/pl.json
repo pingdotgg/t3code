@@ -18780,7 +18780,7 @@
   "e576e5296c0e150a": "Composer: Uruchom w tle",
   "306462f7543ee037": "Composer: Wyślij i rozpocznij nowy wątek",
   "bc2de252931791fe": "Composer: Wyślij i przejdź do następnego wątku",
-  "b5bff551bd7a6858": "Composer: Rozpocznij lub zakończ dyktowanie",
+  "86e15cdeb0b7c786": "Edytor: rozpocznij lub zakończ wprowadzanie głosowe",
   "2f33fd4ba878579a": "Kolejka: Wyślij pierwszą wiadomość w kolejce",
   "f86dc7ceaa1160a9": "Kolejka: Edytuj ostatnią wiadomość w kolejce",
   "7becdc6f3255bcdb": "Panel boczny: Przełącz",
@@ -22370,8 +22370,8 @@
   ],
   "d72471303c3d1414": "Rozpoznawanie",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
-  "6b881c141776e1a9": "Skrót dyktowania",
-  "e8cf331376ab432d": "Tryb skrótu dyktowania",
+  "60da774fd634e7ca": "Skrót do wprowadzania głosowego",
+  "98b31100eb544877": "Tryb skrótu do wprowadzania głosowego",
   "f48607f0cd00eb41": "Transkrypcja",
   "4bd49aa9ad3673e4": "Transkrybuj za pomocą",
   "d8f0cf01b570f653": [
@@ -25084,5 +25084,11 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "14392977eaabf32d": "Dyktuj tekst",
+  "fb3692e31c480e22": "Nagraj dźwięk",
+  "81a8a5c96f72c08e": "Zakończ nagrywanie",
+  "b4c15e949ebb04e8": "Transkrybuj",
+  "3a9edaa1d05e43b2": "Kliknij prawym przyciskiem myszy, aby zmienić tryb",
+  "05bb0694bd6e4fe6": "Zanim odłożysz ten prompt, usuń nagranie lub zamień je na tekst."
 }

@@ -192,7 +192,7 @@ function mockPlatform(
   mocks.platforms.push(environmentId);
   return {
     recorder: {
-      uri: `blob:${environmentId}`,
+      uri: "data:application/octet-stream;base64,AAAAPw==", // One Float32 PCM sample.
       prepareToRecordAsync: async () => {
         mocks.microphoneRequests.push(environmentId);
       },
@@ -267,6 +267,7 @@ function setDestination(environmentId: string | null) {
 }
 
 function Probe(props: {
+  readonly disabled?: boolean;
   readonly projectId?: string;
   readonly projectName?: string;
   readonly cleanup?: boolean;
@@ -275,6 +276,7 @@ function Probe(props: {
   readonly persistent?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
+    disabled: props.disabled,
     environmentId: THREAD_ENV as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
@@ -339,6 +341,33 @@ it.each([["nothing is configured", {}]])(
     expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
   },
 );
+
+it("keeps a local take through reconnect and transcribes it in place on request", async () => {
+  setup({ destination: "env-a" });
+  await using screen = await render(<Probe />);
+  const save = vi.fn((_file: File) => true);
+  await act(() => mocks.voice.startAudioRecording(save));
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.connected.delete("env-a");
+  await screen.rerender(<Probe disabled />);
+  expect(mocks.voice.state.phase).toBe("recording");
+  mocks.prepared.clear();
+  mocks.connected.add("env-a");
+  await screen.rerender(<Probe />);
+  await act(() => mocks.voice.stop());
+  expect(save).toHaveBeenCalledOnce();
+  expect(mocks.transcribeCalls).toEqual([]);
+  const file = save.mock.calls[0]![0];
+  mocks.draft = "before [clip] after";
+  await act(async () => {
+    expect(await mocks.voice.transcribeAudioRecording(file, { start: 7, end: 13 })).toBe(true);
+  });
+  expect(mocks.microphoneRequests).toEqual(["env-a"]);
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("before dictated after", {
+    start: 15,
+    end: 15,
+  });
+});
 
 it.each([true])(
   "sends audio with silence filtering %s only to the chosen environment",

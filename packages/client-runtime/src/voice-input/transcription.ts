@@ -25,7 +25,10 @@ export type PreparedVoiceTranscription = {
 };
 
 export type VoiceTranscriber = {
-  readonly prepare: (options: VoiceTranscriptionOptions) => Promise<PreparedVoiceTranscription>;
+  readonly prepare: (
+    options: VoiceTranscriptionOptions,
+    batchOnly?: boolean,
+  ) => Promise<PreparedVoiceTranscription>;
 };
 
 const VoiceTranscriptionErrorCode = Schema.Literals([

@@ -124,6 +124,8 @@ function resolveCurrentFileDraftTarget(job: DraftFileOwner): ComposerThreadTarge
 
 /** Persist background completions even when no composer is mounted. */
 function stampDraftFileUpload(job: DraftFileOwner, attachmentId: string): void {
+  // A local recording is uploaded only for the current submission. A retry uses its original bytes.
+  if (job.image.type === "file" && job.image.nativeAudio && job.image.file) return;
   const draftTarget = resolveCurrentFileDraftTarget(job);
   if (draftTarget === undefined) {
     return;
@@ -659,6 +661,7 @@ export function getUploadedAttachments(input: {
       mimeType: image.mimeType,
       sizeBytes: image.sizeBytes,
       ...(image.source ? { source: image.source } : {}),
+      ...(image.type === "file" && image.nativeAudio ? { nativeAudio: true as const } : {}),
     });
   }
   return attachments;
@@ -691,5 +694,11 @@ export function releaseDraftAttachments(
 ): void {
   for (const attachment of attachments) {
     releaseDraftAttachment(attachment);
+  }
+}
+
+export function releaseRecordingUploads(files: ReadonlyArray<ComposerFileAttachment>): void {
+  for (const file of files) {
+    if (file.nativeAudio && file.file) releaseDraftAttachment(file);
   }
 }

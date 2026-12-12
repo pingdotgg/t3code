@@ -68,6 +68,7 @@ import {
   PullRequestChip,
   UnresolvedChip,
 } from "./contextChipParts";
+import { ComposerAudioChip } from "./chat/ComposerAudioChip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
@@ -280,6 +281,7 @@ function ImageContextChip(props: {
 function FileContextChip(props: {
   record: ComposerFileAttachment;
   upload: AttachmentUploadState | undefined;
+  readStart?: (() => number | undefined) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -287,6 +289,17 @@ function FileContextChip(props: {
   const actions = use(ComposerContextActionsContext);
   const needsReattach = composerFileNeedsReattach(props.record);
   const uploadSuffix = useUploadStatusSuffix(props.record.id, props.upload);
+  const recording = actions.recording;
+  if (props.record.nativeAudio && props.record.file && recording) {
+    return (
+      <ComposerAudioChip
+        file={props.record.file}
+        disabled={recording.disabled}
+        onRemove={() => recording.remove(props.record, props.readStart?.())}
+        onTranscribe={() => recording.transcribe(props.record, props.readStart?.())}
+      />
+    );
+  }
   const suffix = needsReattach ? gt`attach again` : uploadSuffix;
   const size = formatAttachmentSize(props.record.sizeBytes, messages, locale);
   const isVideo = videoMimeType(props.record) !== null;
@@ -557,6 +570,7 @@ function UnresolvedContextChip(props: { label: string }) {
 
 interface ComposerContextRenderContext {
   label: string;
+  readStart?: (() => number | undefined) | undefined;
 }
 
 const composerContextPresentationRegistry = createContextPresentationRegistry<
@@ -602,7 +616,11 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === "file",
       render: (entry, context) =>
         entry.kind === "file" ? (
-          <FileContextChip record={entry.record} upload={entry.upload} />
+          <FileContextChip
+            record={entry.record}
+            upload={entry.upload}
+            readStart={context.readStart}
+          />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),
@@ -676,9 +694,11 @@ export function ComposerContextReferenceChip(props: {
   kind: string;
   contextId: string;
   label: string;
+  readStart?: () => number | undefined;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
+    readStart: props.readStart,
   });
 }

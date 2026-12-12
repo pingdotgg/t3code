@@ -595,9 +595,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const userAudio = userFiles.filter(
     (file) => file.downloadable !== false && filePreviewKind(file) === "audio",
   );
-  const otherUserFiles = userFiles.filter(
-    (file) => !isVideoAttachment(file) && !userAudio.includes(file),
-  );
   const unknownAttachments = (row.message.attachments ?? []).filter(
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
@@ -636,24 +633,35 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
-  const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
-    (occurrence) => {
-      const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
-      return record?.kind === "file" || record?.kind === "image"
-        ? [
-            {
-              attachmentId: record.attachmentId,
-              contextId: occurrence.contextId,
-              source: occurrence.source,
-            },
-          ]
-        : [];
-    },
-  );
+  const attachmentReferences = collectComposerContextReferences(resolvedContext.text, {
+    rendered: true,
+  }).flatMap((occurrence) => {
+    const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
+    return record?.kind === "file" || record?.kind === "image"
+      ? [
+          {
+            attachmentId: record.attachmentId,
+            contextId: occurrence.contextId,
+            source: occurrence.source,
+          },
+        ]
+      : [];
+  });
   const chippedAttachmentIds = new Set(
     attachmentReferences.map((reference) => reference.attachmentId),
   );
   const regularImages = userImages.filter((image) => !isAnnotationScreenshot(image));
+  // The inline chip also represents a pending audio upload until it can play.
+  const otherUserFiles = userFiles.filter(
+    (file) =>
+      !isVideoAttachment(file) &&
+      !userAudio.includes(file) &&
+      !(
+        file.downloadable === false &&
+        chippedAttachmentIds.has(file.id) &&
+        filePreviewKind(file) === "audio"
+      ),
+  );
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images or videos sent without words show as media, not as a bubble around them.
   const mediaOnly =
@@ -736,17 +744,18 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           ?.trim() ?? "",
       ).trim()
     : "";
-  const mediaCopyRecords = mediaOnly
+  const copyMediaOnly = mediaOnly || (userAudio.length > 0 && !resolvedContext.text);
+  const mediaCopyRecords = copyMediaOnly
     ? resolvedContext.records.flatMap((record) => {
         const known = asKnownContextRecord(record);
         return (known?.kind === "image" || known?.kind === "file") &&
           (regularImages.some((image) => image.id === known.attachmentId) ||
-            userVideos.some((file) => file.id === known.attachmentId))
+            userFiles.some((file) => file.id === known.attachmentId))
           ? [known]
           : [];
       })
     : [];
-  const copyRecords = mediaOnly ? mediaCopyRecords : resolvedContext.records;
+  const copyRecords = copyMediaOnly ? mediaCopyRecords : resolvedContext.records;
   const contextClipboardFragment =
     copyRecords.length === 0
       ? null
@@ -816,10 +825,32 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     }
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
+  const standaloneAudio = audioOnly
+    ? userAudio
+    : userAudio.filter((file) => !chippedAttachmentIds.has(file.id));
+  const renderAudio = (file: ChatFileAttachment, copyMarkdown?: string) => (
+    <InlineAudioPreview
+      key={file.id}
+      name={file.name}
+      variant={audioOnly ? "bubble" : "chip"}
+      environmentId={ctx.activeThreadEnvironmentId}
+      resource={{
+        _tag: "attachment",
+        attachmentId: file.id,
+        fileName: file.name,
+        mimeType: file.mimeType,
+        disposition: "inline",
+      }}
+      {...(copyMarkdown ? { copyMarkdown } : {})}
+      onOpen={() => onFileOpen(file)}
+    />
+  );
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
-    if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
-      return null;
+    if (record?.kind === "file") {
+      const audio = userAudio.find((file) => file.id === record.attachmentId);
+      if (audio) return renderAudio(audio, formatComposerContextReference(record));
+    }
     const annotationImage =
       record?.kind === "preview-annotation"
         ? (annotationImages.get(record.contextId) ?? null)
@@ -1130,24 +1161,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             )}
           >
             {!mediaAboveText && mediaBlock}
-            {userAudio.length > 0 ? (
+            {standaloneAudio.length > 0 ? (
               <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
-                {userAudio.map((file) => (
-                  <InlineAudioPreview
-                    key={file.id}
-                    name={file.name}
-                    variant={audioOnly ? "bubble" : "chip"}
-                    environmentId={ctx.activeThreadEnvironmentId}
-                    resource={{
-                      _tag: "attachment",
-                      attachmentId: file.id,
-                      fileName: file.name,
-                      mimeType: file.mimeType,
-                      disposition: "inline",
-                    }}
-                    onOpen={() => ctx.onFileOpen(file)}
-                  />
-                ))}
+                {standaloneAudio.map((file) => renderAudio(file))}
               </div>
             ) : null}
             {fileCardsOnly ? (

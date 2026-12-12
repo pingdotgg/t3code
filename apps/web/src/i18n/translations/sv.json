@@ -17261,7 +17261,7 @@
   "e576e5296c0e150a": "Inmatningsfält: starta i bakgrunden",
   "306462f7543ee037": "Inmatningsfält: skicka och starta ny tråd",
   "bc2de252931791fe": "Inmatningsfält: skicka och gå till nästa tråd",
-  "b5bff551bd7a6858": "Inmatningsfält: starta eller avsluta diktering",
+  "86e15cdeb0b7c786": "Meddelandefält: starta eller avsluta röstinmatning",
   "2f33fd4ba878579a": "Kö: skicka första köade meddelandet",
   "f86dc7ceaa1160a9": "Kö: redigera senaste köade meddelandet",
   "7becdc6f3255bcdb": "Sidofält: växla",
@@ -20762,8 +20762,8 @@
   ],
   "d72471303c3d1414": "Igenkänning",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",
-  "6b881c141776e1a9": "Kortkommando för diktering",
-  "e8cf331376ab432d": "Läge för dikteringskortkommando",
+  "60da774fd634e7ca": "Kortkommando för röstinmatning",
+  "98b31100eb544877": "Läge för kortkommando för röstinmatning",
   "f48607f0cd00eb41": "Transkribering",
   "4bd49aa9ad3673e4": "Transkribera med",
   "d8f0cf01b570f653": [["label"], " kan inte transkribera ljud lokalt. Välj ett annat mål."],
@@ -23277,5 +23277,11 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "14392977eaabf32d": "Diktera text",
+  "fb3692e31c480e22": "Spela in ljud",
+  "81a8a5c96f72c08e": "Avsluta inspelning",
+  "b4c15e949ebb04e8": "Transkribera",
+  "3a9edaa1d05e43b2": "Högerklicka för att byta läge",
+  "05bb0694bd6e4fe6": "Transkribera eller ta bort inspelningen innan du lägger undan den här prompten."
 }
