@@ -34,6 +34,7 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import {
   makeProviderReplayGate,
@@ -56,15 +57,16 @@ import {
   makeTurnInput,
 } from "./AcpAdapterV2.testkit.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { AcpRegistryAdapterV2Driver } from "@t3tools/provider-acp-registry/server";
+import {
+  AcpRegistryAdapterV2Driver,
+  AcpRegistryDriver,
+} from "@t3tools/provider-acp-registry/server";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapterV2,
 } from "@t3tools/provider-acp-registry/testing";
 
-const decodeAcpRegistryAdapterSettings = Schema.decodeUnknownEffect(
-  AcpRegistryAdapterV2Driver.configSchema,
-);
+const decodeAcpRegistryAdapterSettings = Schema.decodeUnknownEffect(AcpRegistryDriver.configSchema);
 
 const layerHost = TestProviderHost.layer().pipe(
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -1338,13 +1340,19 @@ describe("AcpRegistryAdapterV2", () => {
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {
       const steering = Effect.fn("steering")(function* (config: Record<string, unknown>) {
-        const instanceId = ProviderInstanceId.make("acp-registry-steering");
-        const adapter = yield* makeAcpRegistryAdapterV2({
-          selfInvocation: yield* resolveSelfInvocation(),
-          instanceId,
-          settings: yield* decodeAcpRegistryAdapterSettings(config),
-          environment: {},
-        }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+        const adapter = yield* AcpRegistryAdapterV2Driver.create({
+          instanceId: ProviderInstanceId.make("acp-registry-steering"),
+          displayName: undefined,
+          environment: [],
+          enabled: true,
+          config: yield* decodeAcpRegistryAdapterSettings(config),
+        }).pipe(
+          Effect.provide(layerInjectedRuntimeCatalog),
+          Effect.provideService(
+            ProviderEventLoggers.ProviderEventLoggers,
+            ProviderEventLoggers.NoOpProviderEventLoggers,
+          ),
+        );
         const { turns } = yield* adapter.getCapabilities();
         return {
           supportsInterrupt: turns.supportsInterrupt,
