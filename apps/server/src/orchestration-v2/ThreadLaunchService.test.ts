@@ -3019,7 +3019,11 @@ it.effect("starts the agent of a new worktree thread only after its branch is re
       releaseEffects = outbox
         .listByCommandId(CommandId.make(`${input.commandId}:release`))
         .pipe(Effect.orDie);
-      const launched = yield* launches.launch(input);
+      const launched = yield* launches.launch({
+        ...input,
+        title: "Private working title",
+        titleRenamed: true,
+      });
       yield* Deferred.await(branchNameStarted);
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter(
@@ -3030,6 +3034,8 @@ it.effect("starts the agent of a new worktree thread only after its branch is re
         ),
         Stream.runHead,
       );
+      yield* TestClock.adjust("9 seconds");
+      assert.equal(harness.renameBranch.mock.calls.length, 0);
       yield* Deferred.succeed(allowBranchName, undefined);
       assert.isFalse(
         yield* Deferred.await(releasedAtRename),
@@ -3072,6 +3078,95 @@ it.effect("names a new worktree thread's branch while its worktree is being crea
         }),
       );
       assert.equal(yield* Deferred.await(renamedTo), "generated-branch");
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect.each(["early", "late"])(
+  "uses the generated title (%s) when branch naming stalls",
+  (timing) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        serverSettings: { branchNamePrefix: "work" },
+        generateTitle: () => Effect.succeed({ title: "Fix client / server handshake" }),
+        generateBranchName: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(stopped, undefined)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const titles = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const input = launchInput({
+          command: "launch:slow-branch",
+          thread: "thread:slow-branch",
+          message: "Fix the connection",
+          workspace: { type: "worktree", baseRef: "main" },
+        });
+        const launched = yield* launches.launch({ ...input, generateTitle: true });
+        yield* Deferred.await(started);
+        if (timing === "late") yield* TestClock.adjust("9 seconds");
+        yield* titles.execute({
+          threadId: launched.threadId,
+          requestId: input.commandId,
+          kind: { type: "initial", messageId: MessageId.make("Fix the connection:id") },
+        });
+        if (timing === "early") {
+          yield* TestClock.adjust("7 seconds");
+          assert.isFalse(yield* Deferred.isDone(stopped));
+        }
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* Deferred.isDone(stopped));
+        const projection = yield* preparationSettled(launched.threadId);
+        assert.equal(projection.thread.branch, "work/fix-client-server-handshake");
+        assert.equal(harness.renameBranch.mock.calls.length, 1);
+        assert.equal(projection.runs.length, 1);
+        assert.equal(projection.runs[0]?.status, "starting");
+        assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect("never names a branch from a title generated while custom instructions were active", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.as({ branch: "t3/fix-connection" }),
+        ),
+      generateTitle: ({ instructions }) =>
+        Effect.succeed({ title: instructions || "Default title" }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const titles = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const input = launchInput({
+        command: "launch:custom-title",
+        thread: "thread:custom-title",
+        message: "Fix the connection",
+        workspace: { type: "worktree", baseRef: "main" },
+      });
+      const launched = yield* launches.launch({ ...input, generateTitle: true });
+      yield* Deferred.await(started);
+      yield* settings.updateSettings({ threadTitleInstructions: "Private title" });
+      yield* titles.execute({
+        threadId: launched.threadId,
+        requestId: input.commandId,
+        kind: { type: "initial", messageId: MessageId.make("Fix the connection:id") },
+      });
+      yield* settings.updateSettings({ threadTitleInstructions: "" });
+      yield* TestClock.adjust("9 seconds");
+      yield* Deferred.succeed(finish, undefined);
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.thread.title, "Private title");
+      assert.equal(projection.thread.branch, "t3/fix-connection");
     }).pipe(Effect.provide(harness.layer));
   }),
 );

@@ -75,6 +75,7 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
+const BRANCH_TITLE_FALLBACK_DELAY = "8 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -717,13 +718,14 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration
+          const naming = {
+            mode: settings.branchNamingMode,
+            prefix: settings.branchNamePrefix,
+            instructions: settings.branchNameInstructions,
+          };
+          const generate = textGeneration
             .generateBranchName({
-              naming: {
-                mode: settings.branchNamingMode,
-                prefix: settings.branchNamePrefix,
-                instructions: settings.branchNameInstructions,
-              },
+              naming,
               cwd,
               message: message.text,
               attachments: message.attachments,
@@ -738,6 +740,45 @@ const make = Effect.gen(function* () {
                 exactName: settings.branchNamingMode === "custom",
               })),
             );
+          if (naming.mode !== "static" || settings.threadTitleInstructions !== "") {
+            return yield* generate;
+          }
+
+          const fromTitle = Effect.gen(function* () {
+            yield* Effect.sleep(BRANCH_TITLE_FALLBACK_DELAY);
+            // Capture the cursor before the read so a title completing during it isn't missed.
+            const afterSequence = yield* threads.getThreadEventSequence(threadId);
+            let thread = yield* projections.findThread(threadId);
+            if (thread?.titleRegeneration != null) {
+              yield* threads
+                .streamStoredEventsFrom({
+                  threadId,
+                  afterSequence,
+                  eventType: "thread.metadata-updated",
+                })
+                .pipe(
+                  Stream.filter(
+                    ({ event }) =>
+                      event.type === "thread.metadata-updated" &&
+                      event.payload.titleRegeneration == null,
+                  ),
+                  Stream.runHead,
+                );
+              thread = yield* projections.findThread(threadId);
+            }
+            // The queued title job can read different instructions from the branch job.
+            if (
+              thread?.titleEligibleForBranch !== true ||
+              thread.titleRegeneration != null ||
+              thread.forkedFrom != null ||
+              thread.lastTitleRegeneration != null
+            ) {
+              return yield* Effect.never;
+            }
+            const branch = formatGeneratedBranchName(thread.title.replaceAll("/", "-"), naming);
+            return { branch, exactName: false };
+          }).pipe(Effect.catch(() => Effect.never));
+          return yield* Effect.raceFirst(generate, fromTitle);
         },
       );
 

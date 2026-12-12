@@ -50,7 +50,7 @@ export class ThreadTitleRegenerationService extends Context.Service<
 >()("t3/orchestration-v2/ThreadTitleRegenerationService") {}
 
 type Outcome =
-  | { readonly status: "renamed"; readonly title: string }
+  | { readonly status: "renamed"; readonly title: string; readonly titleEligibleForBranch: boolean }
   | { readonly status: "unchanged" }
   | { readonly status: "failed"; readonly message: string };
 
@@ -99,7 +99,12 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`${input.requestId}:title-complete`),
         threadId: input.threadId,
         requestId: input.requestId,
-        ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
+        ...(input.outcome.status === "renamed"
+          ? {
+              title: input.outcome.title,
+              titleEligibleForBranch: input.outcome.titleEligibleForBranch,
+            }
+          : {}),
         ...(input.kind.type === "regenerate"
           ? {
               outcome: {
@@ -239,7 +244,12 @@ const make = Effect.gen(function* () {
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }
-        : { status: "renamed" as const, title: result.title };
+        : {
+            status: "renamed" as const,
+            title: result.title,
+            titleEligibleForBranch:
+              input.kind.type === "initial" && settings.threadTitleInstructions === "",
+          };
     }).pipe(
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
