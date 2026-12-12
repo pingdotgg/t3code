@@ -19479,6 +19479,14 @@
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
   "6dc60d2bf74253b3": "Alle Navigationseinträge anzeigen",
   "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "bc3081622d754cb0": "Warte, bis er fertig ist, oder stoppe ihn zuerst",
+  "c2dfef76d41696fa": "Auf oberste Ebene verschieben",
+  "822c9bd1468ccea8": "Thread konnte nicht verschoben werden",
+  "ea5212bf93f90549": "Verschoben",
+  "fa2776f385c68f3f": "Früherer übergeordneter Thread",
+  "f043b62d904321fd": "Thread konnte nicht verschoben werden",
+  "0445ef25c6ee2234": [["threadTitle"], " auf oberste Ebene verschieben"],
+  "10c414d7137575ec": "Auf oberste Ebene verschieben. Warte, bis er fertig ist, oder stoppe ihn zuerst.",
   "e164e8883d084536": "Wähle die Links für die Seitenleiste. Einstellungen bleibt immer sichtbar. Auf diesem Gerät gespeichert.",
   "7d79f3ae32610465": [
     {

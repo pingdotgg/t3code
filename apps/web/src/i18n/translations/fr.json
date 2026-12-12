@@ -19514,6 +19514,14 @@
   "be82bbfef472ab44": "Aucun paramètre trouvé",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
   "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "bc3081622d754cb0": "Attendez la fin ou arrêtez-le d'abord",
+  "c2dfef76d41696fa": "Déplacer au premier niveau",
+  "822c9bd1468ccea8": "Impossible de déplacer le fil",
+  "ea5212bf93f90549": "Déplacé",
+  "fa2776f385c68f3f": "Ancien fil parent",
+  "f043b62d904321fd": "Impossible de déplacer le fil",
+  "0445ef25c6ee2234": ["Déplacer ", ["threadTitle"], " au premier niveau"],
+  "10c414d7137575ec": "Déplacer au premier niveau. Attendez la fin ou arrêtez-le d'abord.",
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
   "7d79f3ae32610465": [
     {

@@ -1,8 +1,12 @@
 import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { ThreadPopOutAvailability } from "@t3tools/client-runtime/state/thread-relationships";
+
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+
+const POP_OUT_BLOCKED_HINT = msg("Wait for it to finish or stop it first");
 
 export type ThreadActionMenuId =
   | "find"
@@ -26,6 +30,7 @@ export type ThreadActionMenuId =
   | "mark-unread"
   | "organize"
   | "hand-off"
+  | "pop-out"
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
@@ -142,6 +147,7 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
   /** Only for the open thread's menu: elsewhere these shortcuts would act on another thread. */
   readonly shortcutLabel?: (command: KeybindingCommand) => string | null;
+  readonly popOut?: ThreadPopOutAvailability;
 }
 
 /**
@@ -622,6 +628,18 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
+      : []),
+    ...(state.popOut === "available" || state.popOut === "blocked"
+      ? [
+          {
+            id: "pop-out" as const,
+            label: resolve(msg("Pop out to top level")),
+            icon: "square-arrow-out-up-right",
+            ...(state.popOut === "blocked"
+              ? { disabled: true, detail: resolve(POP_OUT_BLOCKED_HINT) }
+              : {}),
+          },
+        ]
       : []),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]

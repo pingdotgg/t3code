@@ -20867,6 +20867,14 @@
   "be82bbfef472ab44": "Nie znaleziono ustawień",
   "6dc60d2bf74253b3": "Pokaż wszystkie elementy nawigacji",
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
+  "bc3081622d754cb0": "Poczekaj, aż się zakończy, lub najpierw go zatrzymaj",
+  "c2dfef76d41696fa": "Wydziel na najwyższy poziom",
+  "822c9bd1468ccea8": "Nie udało się wydzielić wątku",
+  "ea5212bf93f90549": "Wydzielony",
+  "fa2776f385c68f3f": "Dawny wątek nadrzędny",
+  "f043b62d904321fd": "Nie można wydzielić wątku",
+  "0445ef25c6ee2234": ["Wydziel ", ["threadTitle"], " na najwyższy poziom"],
+  "10c414d7137575ec": "Wydziel na najwyższy poziom. Poczekaj, aż się zakończy, lub najpierw go zatrzymaj.",
   "e164e8883d084536": "Wybierz linki widoczne na pasku bocznym. Ustawienia są zawsze widoczne. Zapisano na tym urządzeniu.",
   "7d79f3ae32610465": [
     {
