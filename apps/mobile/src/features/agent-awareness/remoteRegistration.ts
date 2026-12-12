@@ -66,7 +66,7 @@ const AgentAwarenessOperation = Schema.Literals([
   "list-active-live-activities",
   "load-live-activity-prime-preferences",
   "prime-live-activity",
-  "load-registration-record",
+  "clear-registration-record",
 ]);
 
 export class AgentAwarenessOperationError extends Schema.TaggedError<AgentAwarenessOperationError>()(
@@ -415,11 +415,9 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
 
   const identity = relayTokenProviderIdentity ?? "";
   const storage = yield* MobileStorage.MobileStorage;
+  // undefined: the record could not be read, so it may still hold an older signature.
   const persisted = yield* storage.loadAgentAwarenessRegistrationRecord.pipe(
-    Effect.mapError(
-      (cause) => new AgentAwarenessOperationError({ operation: "load-registration-record", cause }),
-    ),
-    Effect.orElseSucceed(() => null),
+    Effect.orElseSucceed(() => undefined),
   );
   if (expectedGeneration !== deviceRegistrationGeneration) {
     // Signed out while the record loaded — do not resurrect the cleared
@@ -447,14 +445,16 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
     return;
   }
 
-  if (persisted && persisted.signature !== signature) {
+  if (persisted === undefined || (persisted && persisted.signature !== signature)) {
     // The relay can commit a send whose response is lost, so the saved record may no longer be
-    // what it holds.
+    // what it holds. Sending without clearing it could later skip a needed send.
     yield* storage.clearAgentAwarenessRegistrationRecord.pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          logRegistrationError("clear registration record before send failed", error);
-        }),
+      Effect.catch((cause) =>
+        expectedGeneration === deviceRegistrationGeneration
+          ? Effect.fail(
+              new AgentAwarenessOperationError({ operation: "clear-registration-record", cause }),
+            )
+          : Effect.void,
       ),
     );
     if (expectedGeneration !== deviceRegistrationGeneration) return;
