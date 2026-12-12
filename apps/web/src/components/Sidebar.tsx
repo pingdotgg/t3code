@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
+import { decodeProjectKeyParam } from "./coordinator/coordinatorHub.logic";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -1267,6 +1268,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const draftTerminalLabels = useDraftTerminalLabels();
 
+  const activeCoordinatorProjectKey = useMatches({
+    select: (matches) => {
+      for (const match of matches) {
+        if (match.routeId === "/_chat/coordinator/$projectKey") {
+          const raw = (match.params as { projectKey?: string }).projectKey;
+          return typeof raw === "string" ? decodeProjectKeyParam(raw) : null;
+        }
+      }
+      return null;
+    },
+  });
+  const openProjectCoordinatorHub = useStableCallback((projectGroup: SidebarProjectSnapshot) => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+    void router.navigate({
+      to: "/coordinator/$projectKey",
+      params: { projectKey: projectGroup.projectKey },
+    });
+  });
   const openProjectSettings = useStableCallback(
     (projectGroup: SidebarProjectSnapshot, projectRef?: ScopedProjectRef) => {
       if (isMobile) {
@@ -1310,6 +1331,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
+              { id: "coordinator-hub", label: gt`Open Coordinator Hub` },
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
@@ -1327,6 +1349,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
+          case "coordinator-hub":
+            openProjectCoordinatorHub(group);
+            return;
           case "new-thread":
             startThreadInProjectFolder(group);
             return;
@@ -3523,6 +3548,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onSetProjectScopeKeys={setProjectScopeKeys}
                   onToggleProjectScopeKey={toggleProjectScopeKey}
                   onOpenProjectSettings={openProjectSettings}
+                  onOpenProjectCoordinatorHub={openProjectCoordinatorHub}
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
               }
@@ -3971,7 +3997,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
+                              isCoordinatorHubActive={
+                                activeCoordinatorProjectKey === folder.group.projectKey
+                              }
                               onToggle={toggleProjectFolder}
+                              onOpenCoordinatorHub={openProjectCoordinatorHub}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
