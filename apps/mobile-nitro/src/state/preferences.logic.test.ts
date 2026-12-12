@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import {
   decodePreferences,
@@ -85,6 +86,18 @@ describe("decodePreferences", () => {
           sort: "updated",
           labels: ["bug"],
           assignee: null,
+        },
+        {
+          id: "view-3",
+          name: "Project bugs",
+          query: "",
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          labels: [],
+          assignee: null,
+          projectId: ProjectId.make("proj-1"),
+          projectEnvironmentId: EnvironmentId.make("env-1"),
         },
       ],
       workingShelfEnabled: false,

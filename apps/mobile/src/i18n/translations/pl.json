@@ -12288,8 +12288,6 @@
   "52df2c66071357de": "Filtruj wątki według projektu",
   "e0b74d6b4e32d3af": "Resetuj filtry wątków",
   "f046283284b14165": "Otwiera ustawienia środowiska",
-  "c690eb4cecfe1ee0": "Pokazuj wątki z każdego środowiska",
-  "95777969dc4e701b": "Pokazuj wątki z każdego projektu",
   "c9490daa2b447b64": "Odrzucić szkic?",
   "002002033d8524aa": ["“", ["title"], "” zostanie usunięty."],
   "1abf6226cbbaa6cb": "Odrzuć",
@@ -15214,6 +15212,7 @@
     },
     "% wykorzystano do tej pory"
   ],
+  "675ace56292fd9f2": "Filtruj według projektu",
   "7a101aceb8045610": [
     [
       "count",

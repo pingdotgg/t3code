@@ -129,7 +129,12 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
     ),
     has: Effect.fnUntraced(function* (id) {
       return yield* Effect.sync(() => {
-        return entries.has(id);
+        const entry = entries.get(id);
+        if (entry?.state === "ready" && entry.prepared.isInstalled?.() === false) {
+          entries.delete(id);
+          return false;
+        }
+        return entry !== undefined;
       });
     }),
     dropWhere: Effect.fnUntraced(function* (predicate) {
