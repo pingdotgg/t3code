@@ -511,27 +511,34 @@ export const layer: Layer.Layer<
                 }) as Event,
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
-          // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          // Clear the request with the runs. A crash before outbox settlement must not report
+          // this rewind as interrupted or clear a newer request accepted during the restore.
+          if (input.requestId !== undefined) {
             const thread = yield* projections.getThread(input.threadId);
-            events.push(
-              yield* makeEvent({
-                type: "thread.metadata-updated",
-                threadId: input.threadId,
-                providerInstanceId: thread.providerInstanceId,
-                occurredAt: now,
-                payload: {
-                  ...thread,
-                  rollbackUnrestored: {
-                    requestId: input.requestId,
-                    repositories: unrestorable.map(
-                      (repository) => repository.label ?? path.basename(repository.cwd),
-                    ),
+            const { rollbackRequestId, ...metadata } = thread;
+            if (rollbackRequestId === undefined || rollbackRequestId === input.requestId) {
+              events.push(
+                yield* makeEvent({
+                  type: "thread.metadata-updated",
+                  threadId: input.threadId,
+                  providerInstanceId: thread.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...metadata,
+                    rollbackUnrestored:
+                      unrestorable.length === 0
+                        ? null
+                        : {
+                            requestId: input.requestId,
+                            repositories: unrestorable.map(
+                              (repository) => repository.label ?? path.basename(repository.cwd),
+                            ),
+                          },
+                    updatedAt: now,
                   },
-                  updatedAt: now,
-                },
-              }),
-            );
+                }),
+              );
+            }
           }
           events.push(
             yield* makeEvent({

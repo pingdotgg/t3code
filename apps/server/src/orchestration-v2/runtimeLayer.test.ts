@@ -1260,17 +1260,36 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       });
       return {
         threadId,
-        rollback: (commandId: CommandId) =>
+        rollback: (commandId: CommandId, restoreFiles = false) =>
           orchestrator.dispatch({
             type: "checkpoint.rollback",
             commandId,
             threadId,
             checkpointId,
             scopeId: scope.id,
-            restoreFiles: false,
+            restoreFiles,
           }),
       };
     });
+
+  it.effect("retires an interrupted file rewind and lets the user request a new one", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { threadId, rollback } = yield* seedFailingRollbackThread("interrupted-rewind");
+      const requestId = CommandId.make("interrupted-rewind-request");
+      yield* rollback(requestId, true);
+      const claimed = Option.getOrThrow(yield* outbox.claimNext({ workerId: "lost" }));
+      assert.equal(claimed.commandId, requestId);
+
+      yield* recovery.recover;
+      assert.equal((yield* outbox.listByCommandId(requestId))[0]?.status, "cancelled");
+      assert.equal((yield* projections.getThread(threadId)).rollbackFailure?.requestId, requestId);
+      yield* rollback(CommandId.make("new-rewind-request"), true);
+      assert.isNull((yield* projections.getThread(threadId)).rollbackFailure);
+    }),
+  );
 
   it.effect("projects a rollback that fails every attempt and clears it on the next one", () =>
     Effect.gen(function* () {
@@ -1488,6 +1507,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             "rewound-native-thread",
           );
           assert.isNull(projection.thread.rollbackFailure);
+          assert.isUndefined(projection.thread.rollbackRequestId);
         });
 
       yield* rewind("non-git-rewind-first");
