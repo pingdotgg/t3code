@@ -30,6 +30,7 @@ const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBr
 const lineEncoder = new TextEncoder();
 const AGENT_INPUT_COMMAND =
   /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
+const AGENT_PRESS_COMMAND = /"method":"Input\./;
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
@@ -150,6 +151,8 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  /** The agent's last Input.* command; its own synthetic events echo back as trusted guest input. */
+  agentPressAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -861,6 +864,7 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
+      agentPressAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -1035,8 +1039,10 @@ export const make = Effect.gen(function* () {
         return;
       }
       // The server's own Playwright evaluates on every load; only a turn's commands are the agent's.
-      if (agentTurns.has(tab.key.threadId) && AGENT_INPUT_COMMAND.test(command.value.message))
+      if (agentTurns.has(tab.key.threadId) && AGENT_INPUT_COMMAND.test(command.value.message)) {
         tab.agentInputAt = performance.now();
+        if (AGENT_PRESS_COMMAND.test(command.value.message)) tab.agentPressAt = tab.agentInputAt;
+      }
       relayFor(tab).receive(command.value.message);
     });
 
@@ -1047,7 +1053,8 @@ export const make = Effect.gen(function* () {
 
   const humanInput = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    if (tab) tab.agentInputAt = Number.NEGATIVE_INFINITY;
+    // Page-load evaluations stop counting; the agent's own presses, which also arrive here, do not.
+    if (tab) tab.agentInputAt = tab.agentPressAt;
   };
 
   const agentLedPage = (source: Electron.WebContents) => {

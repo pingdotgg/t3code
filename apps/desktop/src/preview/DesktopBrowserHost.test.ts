@@ -1037,6 +1037,9 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      // The agent's press reaches the guest as trusted input, which reports back as a person's.
+      host.humanInput(debuggee.tab.webContents);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
     }),
   );
 
