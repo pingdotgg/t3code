@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 export const PendingThreadTriage = Schema.Struct({
   environmentId: EnvironmentId,
@@ -45,16 +46,19 @@ export interface ThreadTriageOutboxStoreShape {
   readonly clearEnvironment: (
     environmentId: EnvironmentId,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>;
+  /** Emits when another writer, such as another tab, changed what is stored. */
+  readonly changes: Stream.Stream<void>;
 }
 
 /**
  * `modify` replaces the stored text with `next(stored)`, or keeps it when that is null. Text that
- * no longer decodes reads as empty.
+ * no longer decodes reads as empty. `changes` defaults to none, for a store with one writer.
  */
 export function makeThreadTriageOutboxStore(
   modify: (
     next: (stored: string | null) => string | null,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>,
+  changes: Stream.Stream<void> = Stream.empty,
 ): ThreadTriageOutboxStoreShape {
   // Platforms whose `modify` reads and writes in separate steps rely on this to not interleave.
   const lock = Semaphore.makeUnsafe(1);
@@ -73,6 +77,7 @@ export function makeThreadTriageOutboxStore(
     );
   return {
     update,
+    changes,
     clearEnvironment: (environmentId) =>
       update((stored) =>
         stored.some((entry) => entry.environmentId === environmentId)
