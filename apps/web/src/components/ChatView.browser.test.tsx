@@ -1,3 +1,4 @@
+import appCss from "~/index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -49,14 +50,23 @@ import { pluginLiveStateAtomFamily } from "~/rpc/pluginCards";
 import { readEnvironment } from "~/state/environments";
 import { environmentShell } from "~/state/shell";
 
+// The inline details card takes its width from the stylesheet; the rest of this file relies on
+// unstyled layout, so only the tests that need the card load it.
+function applyAppStylesheet(): Disposable {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
 it("opens Lineage in the right panel alongside the Slack tab", async () => {
+  using _styles = applyAppStylesheet();
   const parent = threadWithHistory("lineage-parent", 1);
   const child = {
     ...threadWithHistory("lineage-child", 1),
     providerSubagentOf: parent.id,
-    olderSettled: true as const,
   };
-  await page.viewport(1800, 1200);
+  await page.viewport(1920, 1200);
   using _environment = installFakeEnvironment([parent, child]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -1503,6 +1513,7 @@ it("an offline run's banner replaces the environment banner, and its Retry now r
 });
 
 it("the status card stays reachable beside the open inline details card", async () => {
+  using _styles = applyAppStylesheet();
   const driver = threadWithHistory("run-card-driver", 1);
   using _environment = installFakeEnvironment([driver]);
   using live = serveLiveState();

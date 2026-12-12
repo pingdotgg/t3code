@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
