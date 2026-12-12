@@ -28,7 +28,11 @@ export function withWholeMissingGlyphs(
       .reduce<DisplayPrimitive[]>((joined, primitive) => {
         const previous = joined.at(-1);
 
-        if (missing(previous) && missing(primitive) && continues(previous, primitive))
+        if (
+          missing(previous) &&
+          (missing(primitive) || joins(previous, primitive)) &&
+          continues(previous, primitive)
+        )
           joined[joined.length - 1] = {
             ...previous,
             text: previous.text + primitive.text,
@@ -72,13 +76,27 @@ function missing(primitive: DisplayPrimitive | undefined): primitive is GlyphRun
   );
 }
 
+/**
+ * The engine sets zero-width joiners and variation selectors apart from the emoji or conjunct they belong to, and an
+ * emoji half after a joiner too when a bundled face has it, as with ♀ and ♂. They join whatever their face.
+ */
+function joins(previous: GlyphRunPrimitive, next: DisplayPrimitive): next is GlyphRunPrimitive {
+  return (
+    next.kind === "glyphRun" &&
+    !next.rtl &&
+    (/^[\u200D\uFE0E\uFE0F]+$/u.test(next.text) ||
+      (previous.text.endsWith("\u200D") &&
+        /^\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text)))
+  );
+}
+
 /** Neighbours in the document on one baseline whose runs differ only in their text and where it sits. */
 function continues(previous: GlyphRunPrimitive, next: GlyphRunPrimitive) {
   return (
     previous.docEnd !== undefined &&
     previous.docEnd === next.docStart &&
     previous.glyphs[0]?.y === next.glyphs[0]?.y &&
-    style(previous) === style(next)
+    (joins(previous, next) || style(previous) === style(next))
   );
 }
 

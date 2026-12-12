@@ -334,7 +334,7 @@ export function AttachmentFileCard(props: {
           <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
             {attachment.name}
           </Text>
-          <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+          <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
             {detail}
           </Text>
         </View>

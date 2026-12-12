@@ -212,6 +212,7 @@ let toastToken = 0;
 export function showToast(input: {
   readonly message: string;
   readonly actionTitle: string;
+  readonly inSidebar?: boolean;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
 }): () => void {
@@ -220,6 +221,7 @@ export function showToast(input: {
   native.showToast(
     input.message,
     input.actionTitle,
+    input.inSidebar ?? false,
     () => {
       if (toastToken === token) toastToken += 1;
       input.onAction();
@@ -238,6 +240,14 @@ export function hideToast(): void {
   toastToken += 1;
   native ??= new T3UIKit();
   native.hideToast();
+}
+
+/** See T3UIKit.preloadSymbols. */
+export function preloadSymbols(
+  symbols: ReadonlyArray<{ readonly name: string; readonly size: number; readonly color: string }>,
+): void {
+  native ??= new T3UIKit();
+  native.preloadSymbols([...symbols]);
 }
 
 /** See T3UIKit's frame hitch recording: dropped frames and the list binds inside them. */

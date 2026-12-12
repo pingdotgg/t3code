@@ -1,7 +1,7 @@
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -83,10 +83,12 @@ import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -1719,7 +1721,7 @@ const layerConfigSources = Layer.mergeAll(
       ServerConfigModule.layerTest(process.cwd(), { prefix: "t3-config-subscription-test-" }),
     ),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 
 it.live.each([
@@ -2282,6 +2284,111 @@ it.effect(
     ),
 );
 
+it.effect("a scratch folder whose Git check recovers after the snapshot reaches the client", () =>
+  Effect.gen(function* () {
+    const gitAnswers = yield* Deferred.make<void>();
+    const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    const configRpcServices = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveSettledAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+        resolveSettledFileManagerRevealKind: () => Effect.undefined,
+      }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([]),
+        streamChanges: Stream.never,
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+        resolveTargets: () => Effect.succeed([]),
+        resolveSettledTargets: () => Effect.succeed([]),
+      }),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({
+        resolve: () => Effect.succeed([]),
+        resolveAvailable: () => Effect.succeed([]),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        scratchRoot: Effect.succeedNone,
+        settledScratchRoot: Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/t3/scratch"))),
+        namedProjectsRoot: process.cwd(),
+      }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("config-scratch-test"),
+          label: "Config scratch test",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0",
+          capabilities: { repositoryIdentity: false },
+        }),
+      }),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+        getDescriptor: () =>
+          Effect.succeed({
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "config-scratch-test-session",
+          }),
+      }),
+    );
+    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: (response) =>
+        response._tag === "Chunk"
+          ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+              discard: true,
+            })
+          : Effect.void,
+    }).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("config-scratch-test"),
+            subject: "config-scratch-test",
+            method: "browser-session-cookie",
+            scopes: [],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(configRpcServices)),
+      ),
+    );
+    const requestId = RpcMessage.RequestId("config-scratch");
+    yield* server.write(0, {
+      _tag: "Request",
+      id: requestId,
+      tag: WS_METHODS.subscribeServerConfig,
+      payload: {},
+      headers: Headers.empty,
+    });
+
+    const snapshot = yield* Queue.take(responses);
+    if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+    assert.isUndefined(snapshot.config.scratchWorkspaceRoot);
+    yield* server.write(0, { _tag: "Ack", requestId });
+
+    yield* Deferred.succeed(gitAnswers, undefined);
+    const recovered = yield* Queue.take(responses);
+    if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
+    assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
   Effect.gen(function* () {
     const pairingChanges = yield* PubSub.unbounded<PairingGrantStore.BootstrapCredentialChange>();
@@ -2641,10 +2748,13 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     // A client that takes digests and deltas, against a catalog of over 200 KB.
     const heavy: ServerProvider = {
       ...provider,
-      slashCommands: Array.from({ length: 250 }, (_, index) => ({
-        name: `command-${index}`,
-        description: "d".repeat(400),
-      })),
+      slashCommands: [
+        ...Array.from({ length: 250 }, (_, index) => ({
+          name: `command-${index}`,
+          description: "d".repeat(400),
+        })),
+        { name: "compact", description: "Compact the conversation" },
+      ],
       skills: Array.from({ length: 200 }, (_, index) => ({
         name: `skill-${index}`,
         description: "d".repeat(500),
@@ -2672,7 +2782,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     assert.isString(digest);
     assert.deepEqual(
       [light.config.providers[0]?.slashCommands, light.config.providers[0]?.skills],
-      [[], []],
+      [[{ name: "compact" }], []],
     );
     // Budget for the first config a phone decodes: the catalog stays out of it.
     assert.isBelow(JSON.stringify(light.config.providers).length, 1024);
@@ -3172,8 +3282,7 @@ it.effect(
               Effect.sync(() => seen.push(options.projectCommands)).pipe(
                 Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
               ),
-            removeIfTaskFolder: (input) =>
-              Effect.sync(() => seen.push(input.projectCommands)).pipe(Effect.as(true)),
+            removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             refreshStatus: () => Effect.die("unused"),
@@ -5031,6 +5140,11 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
   const sql = yield* SqlClient.SqlClient;
   const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
   const scopes = [AuthOrchestrationReadScope];
+  const projectionError = (cause: unknown) =>
+    new Orchestrator.OrchestratorProjectionError({
+      threadId: ThreadId.make("thread:shell"),
+      cause,
+    });
   const services = Layer.mergeAll(
     layerUnusedConfigRpcServices,
     Layer.fresh(layerConfigSources),
@@ -5044,16 +5158,18 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     Layer.mock(ThreadManagement.ThreadManagementService)({
-      readShellSnapshot: (options) => {
-        const projectionError = (cause: unknown) =>
-          new Orchestrator.OrchestratorProjectionError({
-            threadId: ThreadId.make("thread:shell"),
-            cause,
-          });
-        return projections
+      readShellSnapshot: (options) =>
+        projections
           .readShellSnapshot(options)
-          .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError)));
-      },
+          .pipe(Effect.mapError(projectionError), Effect.map(Effect.mapError(projectionError))),
+    }),
+    Layer.mock(TaskFolders.TaskFolders)({
+      worktreeThreadIds: (worktreePath) =>
+        projections.getThreadWorktreePaths({ includeArchived: true }).pipe(
+          Effect.orDie,
+          Effect.flatMap((bindings) => TaskFolders.findWorktreeThreadIds(bindings, worktreePath)),
+          Effect.provide(NodeServices.layer),
+        ),
     }),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
     Layer.succeed(SqlClient.SqlClient, sql),
@@ -5256,6 +5372,34 @@ it.effect("getWorktreeThreadIds returns both active and archived threads owning 
     );
     assert.deepEqual(archivedOnlyResult.threadIds, [archivedOnlyOwnerId]);
   }).pipe(Effect.provide(Layer.fresh(layerOmittableShellTest)), Effect.scoped),
+);
+
+it.effect("getWorktreeThreadIds finds a thread that stores a symlink alias of the worktree", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const tmp = yield* fileSystem.makeTempDirectoryScoped();
+    const worktree = `${tmp}/feature`;
+    const alias = `${tmp}/feature-alias`;
+    yield* fileSystem.makeDirectory(worktree);
+    yield* fileSystem.symlink(worktree, alias);
+    const aliasOwnerId = ThreadId.make("thread:worktree-alias-owner");
+    yield* seedOmittableShellThread({
+      id: aliasOwnerId,
+      projectId: ProjectId.make("project:worktree-alias"),
+      instanceId: ProviderInstanceId.make("codex-worktree-alias-instance"),
+      worktreePath: alias,
+      archived: true,
+    });
+
+    const call = yield* makeOmittableShellWireCaller();
+    const result = yield* decodeWireWorktreeThreadIds(
+      yield* call(ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds, { worktreePath: worktree }),
+    );
+    assert.deepEqual(result.threadIds, [aliasOwnerId]);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(Layer.fresh(layerOmittableShellTest), NodeServices.layer)),
+    Effect.scoped,
+  ),
 );
 
 const serverConfigEventJsonCodec = Schema.toCodecJson(ServerConfigStreamEvent);

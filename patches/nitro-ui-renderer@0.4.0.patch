@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUIRenderer/Components/HybridLabel.swift b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-index 8611e51..85feb1b 100644
+index 8611e516aa50d44ced89d17766fe27c7658810d7..85feb1baac42a01364dc27e92a42d1bc93c35383 100644
 --- a/Sources/NitroUIRenderer/Components/HybridLabel.swift
 +++ b/Sources/NitroUIRenderer/Components/HybridLabel.swift
 @@ -2,6 +2,116 @@ internal import NitroModules
@@ -428,7 +428,7 @@ index 8611e51..85feb1b 100644
      let size = line?.size(displayScale: view.displayScale) ?? .zero
      guard size != lineSize else { return }
 diff --git a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
-index de9299d..4e8c459 100644
+index de9299dbfaefe4e51cb326026c1962969ec72851..4e8c459a51b134cd64914799e39310c3ec905ff4 100644
 --- a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 @@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
@@ -480,7 +480,7 @@ index de9299d..4e8c459 100644
      do {
        try delegate?.displayTraitsDidChange()
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
-index a9f3627..9a0bb77 100644
+index a9f3627daabc305f491fbbfdeb4e07b44c6068e3..9a0bb77fdb5aab9dde9ab250424f9958ab029106 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 @@ -6,9 +6,23 @@
@@ -645,7 +645,7 @@ index a9f3627..9a0bb77 100644
          guard isCurrent() else { return }
          UIErrorHandler.report(error)
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
-index 3e87cc4..d224c1e 100644
+index 3e87cc4c4ed8ec4d03d31983759a7df5f903cfc1..d224c1e4d7c575cc620e0a5481417f5c477ae2c5 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 @@ -30,14 +30,20 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
@@ -686,7 +686,7 @@ index 3e87cc4..d224c1e 100644
        }
      case nil:
 diff --git a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
-index ac64704..55d4c5f 100644
+index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10e16ec12c 100644
 --- a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 @@ -2,7 +2,7 @@ internal import ImageIO
@@ -699,7 +699,7 @@ index ac64704..55d4c5f 100644
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
-index 7a200d3..6d091ee 100644
+index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -747,7 +747,7 @@ index 7a200d3..6d091ee 100644
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index e892cf6..2d74e34 100644
+index e892cf6d8e4b98fafdd0e05ec71d2e8945362d39..2d74e346b202687241c4a15bcee254306d96f20a 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,88 @@
@@ -1312,7 +1312,7 @@ index e892cf6..2d74e34 100644
    }
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
-index edebe69..a115108 100644
+index edebe69e2cb526c9875b52378b84704e6a03b10b..a11510813279f6bf627152b72914d1d349258564 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/HybridTextInput.swift
 @@ -33,6 +33,7 @@ final class HybridTextInput<InputView: UIView & NativeTextInput>: HybridTextInpu
@@ -1324,7 +1324,7 @@ index edebe69..a115108 100644
  
    var text: String {
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
-index b71f9da..0666947 100644
+index b71f9da1fab742becc9363b053d78a4cc332ef4b..0666947f74dc10c1d57b8d49042d5171137077f9 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/MultilineTextInputView.swift
 @@ -39,6 +39,12 @@ final class MultilineTextInputView: UITextView, NativeTextInput, UITextViewDeleg
@@ -1341,7 +1341,7 @@ index b71f9da..0666947 100644
      let textSize = super.sizeThatFits(size)
      guard hasText == false else { return textSize }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
-index 0dc19b4..279f070 100644
+index 0dc19b43a40da09dffd7dc6904efa67c3af4f75e..279f0704a349760374521dceeb47923c4c51897f 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/NativeTextInput.swift
 @@ -1,4 +1,4 @@
@@ -1387,7 +1387,7 @@ index 0dc19b4..279f070 100644
 +  }
  }
 diff --git a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
-index fd36617..3729208 100644
+index fd36617c9fa4bdc6e3f8da75e3ac8ac0936f8957..37292081b99b5c96a51d90856ec324e17c223ac8 100644
 --- a/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
 +++ b/Sources/NitroUIRenderer/Components/TextInput/SingleLineTextInputView.swift
 @@ -19,6 +19,25 @@ final class SingleLineTextInputView: UITextField, NativeTextInput, UITextFieldDe
@@ -1417,10 +1417,21 @@ index fd36617..3729208 100644
      return onBeforeTextChange?(range, string) ?? true
    }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
-index a33af57..bd7020f 100644
+index a33af5723376a633dfe3ec16b48227fc13ef1091..e8da711d663e3b2165d1f196f206d6da356f99bf 100644
 --- a/Sources/NitroUIRenderer/Components/View.swift
 +++ b/Sources/NitroUIRenderer/Components/View.swift
-@@ -247,9 +247,14 @@ public extension View {
+@@ -32,7 +32,9 @@ public extension View {
+   //MARK: Props
+   
+   private var styledContent: UIView {
+-    if let host = view as? any ShadowContentHost { return host.styledContent }
++    // Class casts for the two hosts: a cast to the protocol makes Swift look the conformance up.
++    if let host = view as? NativeContainerView { return host.styledContent }
++    if let host = view as? CustomImageView { return host.styledContent }
+     return view
+   }
+ 
+@@ -247,9 +249,14 @@ public extension View {
    }
  
    func setFrame(frame: Frame) throws {
@@ -1438,30 +1449,72 @@ index a33af57..bd7020f 100644
    }
  
    func afterUpdate() {}
-diff --git a/Sources/NitroUIRenderer/CustomViewController.swift b/Sources/NitroUIRenderer/CustomViewController.swift
-index d8a4378..1b78780 100644
---- a/Sources/NitroUIRenderer/CustomViewController.swift
-+++ b/Sources/NitroUIRenderer/CustomViewController.swift
-@@ -56,6 +56,17 @@ final class CustomViewController: UIViewController {
-     })
+@@ -324,9 +331,13 @@ public extension View where Self: HybridViewSpec {
+     if AllowedChildrenType.self == Never.self {
+       throw RuntimeError("\(Self.self) does not support children!")
+     }
+-    guard child is AllowedChildrenType else {
+-      let expectedType = String(describing: AllowedChildrenType.self)
+-      throw RuntimeError("Unsupported child View type for \(Self.self). Expected \(expectedType).")
++    // Every hybrid view is a `View`, so only a narrower child type needs the cast, which makes
++    // Swift look a conformance up: a scan of every loaded image the first time per view class.
++    if AllowedChildrenType.self != (any View).self {
++      guard child is AllowedChildrenType else {
++        let expectedType = String(describing: AllowedChildrenType.self)
++        throw RuntimeError("Unsupported child View type for \(Self.self). Expected \(expectedType).")
++      }
+     }
+     return child.view
+   }
+diff --git a/Sources/NitroUIRenderer/LayoutNode.swift b/Sources/NitroUIRenderer/LayoutNode.swift
+index 1c075ed8dc27589bc2a3c042033b4b62fc47e843..312a743a2e3538adf354f573a4b2c7338a2daae3 100644
+--- a/Sources/NitroUIRenderer/LayoutNode.swift
++++ b/Sources/NitroUIRenderer/LayoutNode.swift
+@@ -6,6 +6,7 @@ public struct LayoutNode: ~Copyable {
+ 
+   public let ref: NLNodeRef
+   private let measureContext: MeasureContext?
++  private let frameOwner = FrameOwner()
+ 
+   public init() {
+     ref = NLCreate(1)
+@@ -36,13 +37,15 @@ public struct LayoutNode: ~Copyable {
    }
  
-+  #if canImport(UIKit, _version: 9127.0.85)
-+  // A plain controller keeps the vertical bar decision to itself, unlike UIKit's containers. As
-+  // the window's root that leaves the iPhone Duo's rail and its clock up over a presented sheet
-+  // that asked for horizontal bars.
-+  @available(iOS 27.1, *)
-+  override var childForPreferredVerticalBarBehavior: UIViewController? {
-+    guard let presented = presentedViewController, !presented.isBeingDismissed else { return nil }
-+    return presented
+   func bindFrameOwner(_ owner: any HybridViewSpec) {
+-    // The view owns this node, so its address remains valid for synchronous frame callbacks.
+-    let unmanaged = Unmanaged.passUnretained(owner as AnyObject)
+-    let pointer = unmanaged.toOpaque()
++    // The view owns this node and the node owns the box, so the box's address remains valid for
++    // synchronous frame callbacks. The box keeps the view's type: casting an untyped pointer back
++    // to the protocol makes Swift look the conformance up, which scans every loaded image the
++    // first time each view class is laid out and again after any library loads.
++    frameOwner.view = owner
++    let pointer = Unmanaged.passUnretained(frameOwner).toOpaque()
+     NLSetFrameCallback(ref, pointer) { pointer, x, y, width, height in
+       guard let pointer else { fatalError("Missing layout frame owner") }
+-      let unmanaged = Unmanaged<AnyObject>.fromOpaque(pointer)
+-      let view = unmanaged.takeUnretainedValue() as! any HybridViewSpec
++      guard let view = Unmanaged<FrameOwner>.fromOpaque(pointer).takeUnretainedValue().view else { return }
+       let left = Double(x)
+       let top = Double(y)
+       let frameWidth = Double(width)
+@@ -56,8 +59,12 @@ public struct LayoutNode: ~Copyable {
+     }
+   }
+ 
++  private final class FrameOwner {
++    unowned(unsafe) var view: (any HybridViewSpec)?
 +  }
-+  #endif
 +
-   @objc private func handleKeyCommand(_ command: UIKeyCommand) {
-     guard let listener = onKeyPressedListeners[command] else { return }
-     listener()
+   deinit {
+-    withExtendedLifetime(measureContext) {
++    withExtendedLifetime((measureContext, frameOwner)) {
+       NLDestroy(ref)
+     }
+   }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-index 67be641..cad71d7 100644
+index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 @@ -22,9 +22,8 @@ private constructor(
@@ -1545,7 +1598,7 @@ index 67be641..cad71d7 100644
      load = null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-index 510d7fc..172d911 100644
+index 510d7fce58ac3bd841ef4d2746cc6c5223886d44..172d911dbe5dcb6e3250e325cad320dceb30df5b 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 @@ -12,12 +12,15 @@ private constructor(private val imageView: VisibleImageView, override val native
@@ -1574,7 +1627,7 @@ index 510d7fc..172d911 100644
      else imageView.setColorFilter(ViewState.colorToArgb(color), PorterDuff.Mode.SRC_IN)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
-index 00e7b1a..0f2e551 100644
+index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0f2e55109cc2a72f4e31509c75c1170849d162d7 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 @@ -3,6 +3,7 @@ package com.margelo.nitro.renderer
@@ -1795,7 +1848,7 @@ index 00e7b1a..0f2e551 100644
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 9450810..a439712 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..a4397129f6c517f9bcfcfa14b9c35263f9a2b3f5 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2222,7 +2275,7 @@ index 9450810..a439712 100644
    }
  
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
-index 2fce484..1d26137 100644
+index 2fce484c7c009b127135e2fa33ce62a3fbb423a4..1d261377aee7ab73278fbccfdac331ea4dfd254f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 @@ -1,6 +1,5 @@
@@ -2242,7 +2295,7 @@ index 2fce484..1d26137 100644
        editor.includeFontPadding = false
        editor.minWidth = 0
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
-index 1f9ceeb..c8c2cfc 100644
+index 1f9ceeb09832a67bfcd6a40796f15c5355492e49..c8c2cfc1ec59cc8752810d18f6fa8cac427771cf 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridWindow.kt
 @@ -32,12 +32,14 @@ private constructor(
@@ -2263,7 +2316,7 @@ index 1f9ceeb..c8c2cfc 100644
      if (view is ViewGroup) {
        for (index in 0 until view.childCount) {
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
-index dddd9ca..d8c3819 100644
+index dddd9caf2c9c9981fb8ea73f9e1edef44eea9aa6..d8c38197b2acc30fcdbbdb1052c40fe97846a4f4 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/NativeTextInputView.kt
 @@ -1,6 +1,8 @@
@@ -2363,7 +2416,7 @@ index dddd9ca..d8c3819 100644
  
    val markedRange: TextRange?
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
-index d465380..db95a4d 100644
+index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 @@ -2,34 +2,192 @@ package com.margelo.nitro.renderer
@@ -2577,7 +2630,7 @@ index d465380..db95a4d 100644
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index fb2723d..7e33911 100644
+index fb2723d73e114a375b3bc5e23840d3c600d748ea..7e33911653f4ec25cc3c55de1df91fee7603f752 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 @@ -102,6 +102,7 @@ class ViewState(
@@ -2668,7 +2721,7 @@ index fb2723d..7e33911 100644
        view.isEnabled = value
      }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-index 4f2fbcc..a56379d 100644
+index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..a56379d2120097e447a7135d3c8d3f14cb57a106 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 @@ -8,6 +8,7 @@ import android.view.View
@@ -2786,7 +2839,7 @@ index 4f2fbcc..a56379d 100644
    }
  
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index 9f864a2..8bda028 100644
+index 9f864a2bf30eaece14dff3b2b4406f7addc85f7a..8bda02808bccad8f1cee92a483d3e9a27d199447 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -40,7 +40,8 @@ export function createNitroRenderer(rootView: View) {
@@ -2923,7 +2976,7 @@ index 9f864a2..8bda028 100644
    };
  }
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 24c35c2..4d0066f 100644
+index 24c35c2c516d06864ccc7916395873be2bfc85ba..4d0066f5dbe967f4047d7837962c336b295a88c8 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -3062,7 +3115,7 @@ index 24c35c2..4d0066f 100644
  
    return (
 diff --git a/src/components/Text.tsx b/src/components/Text.tsx
-index 0cbb79d..171b2a3 100644
+index 0cbb79de2816d18c5f2946c55c3330a689b01b14..171b2a3b044c74ca82ef8cd47b0e09811c69d760 100644
 --- a/src/components/Text.tsx
 +++ b/src/components/Text.tsx
 @@ -42,9 +42,65 @@ export type TextProps = Omit<SharedViewProps, "children"> &
@@ -3150,8 +3203,23 @@ index 0cbb79d..171b2a3 100644
      textAlign(view, value) { view.textAlign = value; },
      lineHeight(view, value) { view.lineHeight = value; },
      numberOfLines(view, value) { view.numberOfLines = value ?? 0; },
+diff --git a/src/createTextRendererHint.ts b/src/createTextRendererHint.ts
+index 947a9e2851ee8ccd744b029c1c0cbab0fc5965a5..17386eaed18f5e35a5b87c50124ee0c6f5394ef2 100644
+--- a/src/createTextRendererHint.ts
++++ b/src/createTextRendererHint.ts
+@@ -71,7 +71,9 @@ function getHintKind(props: ReconcilerProps): HintKind | undefined {
+     return "renderer";
+   }
+   if (lines === undefined || lines === 0) {
+-    return "single-line";
++    // T3: no hint for text that merely fits on one line today; most of it wraps at other widths
++    // or in other languages, and the hint fired for hundreds of sites.
++    return undefined;
+   }
+   // The app set a higher line limit, so it expects this text to wrap.
+   return undefined;
 diff --git a/src/index.ts b/src/index.ts
-index 8c03c25..acafb16 100644
+index 8c03c253145b681d71139b56c0038e79f08b8434..acafb165ee1af4387854d9d140969968dc809269 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -30,6 +30,7 @@ export {

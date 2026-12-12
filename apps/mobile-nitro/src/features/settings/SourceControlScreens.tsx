@@ -116,11 +116,23 @@ function IntegrationRow(props: {
           style={{ background: props.ready ? theme.online : theme.iconMuted, cornerRadius: 3.5 }}
         />
         {props.icon}
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.label}
         </Text>
         {props.detail ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1} layout={{ flexShrink: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="core-text"
+            layout={{ flexShrink: 1 }}
+          >
             {props.detail}
           </Text>
         ) : null}
@@ -149,6 +161,9 @@ function IntegrationRow(props: {
       ) : (
         <View layout={{ flex: 1 }}>{summary}</View>
       )}
+      {props.onPress && props.toggle ? (
+        <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+      ) : null}
       {props.toggle ? (
         <Switch
           value={props.toggle.value}
@@ -156,7 +171,7 @@ function IntegrationRow(props: {
           onChange={props.toggle.onChange}
         />
       ) : null}
-      {props.onPress ? (
+      {props.onPress && !props.toggle ? (
         <Pressable
           onPress={props.onPress}
           layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}
@@ -240,7 +255,7 @@ function ActionLine(props: {
 }) {
   const theme = useTheme();
   const tint =
-    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primary;
+    props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.primaryText;
   return (
     <GroupedRow
       icon={props.icon}

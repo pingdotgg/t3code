@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 
 const encodeSubject = Schema.encodeEffect(
@@ -18,7 +19,11 @@ export const resolveThreadTitleLinks = Effect.fn("resolveThreadTitleLinks")(func
   >();
   yield* Effect.gen(function* () {
     for (const match of input.message.matchAll(/https:\/\/[^\s<>"')\]`]+/gi)) {
-      const candidate = match[0].replace(/[.,:;!?*]+$/, "");
+      const end = scriptPunctuationAfterAscii(match[0]);
+      // `new URL` reads a full-width dot in the host as a dot and `\` as `/`, so only cut after the host.
+      const hostEnd = match[0].slice("https://".length).search(/[/\\?#]/);
+      const cut = hostEnd >= 0 && end > hostEnd + "https://".length;
+      const candidate = (cut ? match[0].slice(0, end) : match[0]).replace(/[.,:;!?*]+$/, "");
       if (!URL.canParse(candidate)) continue;
       const url = new URL(candidate);
       url.hash = "";

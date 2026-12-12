@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadShell,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -383,6 +384,51 @@ describe("environment shell synchronization", () => {
     }),
   );
 
+  it.effect("reuses unchanged thread rows in an authoritative reconnect snapshot", () =>
+    Effect.gen(function* () {
+      const h = yield* makePersistenceHarness(() => Effect.void);
+      const renamed = { ...v2ThreadShell, id: ThreadId.make("renamed-thread") };
+      const linked = {
+        ...v2ThreadShell,
+        id: ThreadId.make("linked-thread"),
+        pullRequests: [{ linked: true }] as never,
+      };
+      const previous = yield* h.send(
+        {
+          kind: "snapshot",
+          snapshot: {
+            ...LIVE_SHELL_SNAPSHOT,
+            snapshotSequence: 2,
+            threads: [v2ThreadShell, renamed, linked],
+          },
+        },
+        (snapshot) => snapshot.snapshotSequence === 2,
+      );
+
+      const replacement = yield* h.send(
+        {
+          kind: "snapshot",
+          snapshot: {
+            ...previous,
+            snapshotSequence: 3,
+            threads: [
+              { ...v2ThreadShell, modelSelection: { ...v2ThreadShell.modelSelection } },
+              { ...renamed, title: "Renamed on reconnect" },
+              { ...linked, pullRequests: undefined },
+            ],
+          },
+        },
+        (snapshot) => snapshot.snapshotSequence === 3,
+      );
+
+      expect(replacement.threads[0]).toBe(previous.threads[0]);
+      expect(replacement.threads[1]).not.toBe(previous.threads[1]);
+      expect(replacement.threads[1]?.title).toBe("Renamed on reconnect");
+      // Socket rows carry their links, so an omitted field is not filled from the old row.
+      expect(replacement.threads[2]?.pullRequests).toBeUndefined();
+    }),
+  );
+
   it.effect("publishes only the connection stages that change the shell", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
@@ -622,6 +668,9 @@ describe("environment shell cold start", () => {
       readonly snapshotSequence?: number;
       readonly emptyCache?: boolean;
       readonly cachedSequence?: number;
+      readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+      // Answers HTTP loads with these rows' links deferred to this effect.
+      readonly loadPullRequests?: Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<never>>>;
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -678,6 +727,7 @@ describe("environment shell cold start", () => {
           ? Effect.succeedNone
           : Effect.succeedSome({
               ...v2ShellSnapshot,
+              ...(early?.threads === undefined ? {} : { threads: early.threads }),
               snapshotSequence: cachedSequence,
               ...(origin === undefined ? {} : { origin }),
             }),
@@ -705,6 +755,12 @@ describe("environment shell cold start", () => {
                 ? { resumable: true }
                 : {
                     ...v2ShellSnapshot,
+                    ...(early?.threads === undefined
+                      ? {}
+                      : { threads: early.threads.map(({ pullRequests: _links, ...row }) => row) }),
+                    ...(early?.loadPullRequests === undefined
+                      ? {}
+                      : { loadPullRequests: early.loadPullRequests }),
                     snapshotSequence: (early?.snapshotSequence ?? HTTP_SEQUENCE) + count - 1,
                     projectIdentities: `identities-${count}`,
                   },
@@ -918,6 +974,49 @@ describe("environment shell cold start", () => {
         yield* h.liveAt(subscribes.afterSequence + 1);
         expect(yield* Ref.get(h.httpLoads)).toBe(loads.length);
       }),
+  );
+
+  it.effect("keeps a late HTTP link fill off rows a socket snapshot confirmed", () =>
+    Effect.gen(function* () {
+      const row = { ...v2ThreadShell, pullRequests: [] };
+      const linksReady = yield* Deferred.make<void>();
+      const h = yield* makeColdStart(
+        { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
+        {
+          serverResumes: false,
+          threads: [row],
+          loadPullRequests: Deferred.await(linksReady).pipe(
+            Effect.as(new Map([[row.id, [{ stale: true }] as never]])),
+          ),
+        },
+      );
+      yield* Queue.take(h.loadOptions);
+      yield* TestClock.adjust("1 millis");
+      yield* h.connect(FAMILY_CONFIG);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offerAll(first.events, [
+        {
+          kind: "snapshot",
+          // A decoded copy, as the socket delivers it.
+          snapshot: {
+            ...v2ShellSnapshot,
+            snapshotSequence: HTTP_SEQUENCE + 1,
+            threads: [{ ...row }],
+          },
+        },
+        { kind: "synchronized" },
+      ]);
+      yield* h.liveAt(HTTP_SEQUENCE + 1);
+
+      // The fill still targets the HTTP rows; an equal socket row must not be one of them.
+      // Rows waiting for the fill are never saved, so the first save comes either from a
+      // socket snapshot free of fill targets or after the fill has written its links.
+      yield* Deferred.succeed(linksReady, undefined);
+      yield* TestClock.adjust("500 millis");
+      const { snapshot } = yield* Queue.take(h.saved);
+      expect(snapshot.snapshotSequence).toBe(HTTP_SEQUENCE + 1);
+      expect(snapshot.threads[0]?.pullRequests).toEqual([]);
+    }),
   );
 
   it.effect("resumes held rows as soon as the socket is ready while HTTP is pending", () =>
