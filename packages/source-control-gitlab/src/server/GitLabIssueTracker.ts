@@ -80,6 +80,9 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 /** How many of a scope's templates are read in full; each one is a request of its own. */
 const TEMPLATE_LIMIT = 20;
 
+// A project issues response includes descriptions even when only the summaries are kept.
+const ISSUE_SUMMARIES_MAX_BYTES = 8_000_000;
+
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /** The REST API addresses a project by its URL-encoded full path. */
@@ -203,6 +206,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       new IssueTrackerError({ tracker: KIND, operation, reason: "failed", detail });
 
     const api = (input: {
+      readonly maxOutputBytes?: number;
       readonly cwd: string;
       readonly host: string;
       readonly operation: string;
@@ -227,6 +231,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               : ["--input", "-", "--header", "Content-Type: application/json"]),
           ],
           ...(input.body === undefined ? {} : { stdin: encodeBody(input.body) }),
+          ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
         })
         .pipe(
           Effect.map((result) => result.stdout.trim()),
@@ -234,6 +239,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         );
 
     const read = <A>(input: {
+      readonly maxOutputBytes?: number;
       readonly cwd: string;
       readonly host: string;
       readonly operation: string;
@@ -487,6 +493,25 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
             nextCursor: list.rawCount < perPage ? null : String(page + 1),
           })),
         );
+      }),
+
+      getIssueSummaries: Effect.fn("GitLabIssueTracker.getIssueSummaries")(function* (input) {
+        const iids = new Set(input.keys.filter((key) => Number.isSafeInteger(parseNumber(key))));
+        // Without iids[] this endpoint would list unrelated issues.
+        if (iids.size === 0) return [];
+        const page = yield* read({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "getIssueSummaries",
+          path: `projects/${projectPath(input.scope)}/issues?${query([
+            ["scope", "all"],
+            ["per_page", String(iids.size)],
+            ...Array.from(iids, (iid) => ["iids[]", iid] as const),
+          ])}`,
+          maxOutputBytes: ISSUE_SUMMARIES_MAX_BYTES,
+          decode: decodeIssueListJson,
+        });
+        return page.items.filter((issue) => iids.has(issue.key));
       }),
 
       getIssue: (input) =>
