@@ -252,7 +252,7 @@ export const ColorPicker = Html.component({
         .attr("aria-label", m(msg`${{ label }} saturation and brightness`))
         .attr("data-slot", "color-plane")
         .class(
-          "relative cursor-crosshair touch-none overflow-hidden bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
+          "relative cursor-crosshair touch-none overflow-hidden forced-color-adjust-none bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover",
           h.props.variant === "edge" ? "h-36 rounded-none" : "h-32 rounded-lg",
         )
         .style({ backgroundColor: `hsl(${hsv.h} 100% 50%)` }),
@@ -297,7 +297,7 @@ export const ColorPicker = Html.component({
             h.span
               .attr("aria-hidden", "true")
               .class(
-                "pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible",
+                "pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover forced-color-adjust-auto px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible",
               )
               .children(axisValueText),
           ),
@@ -325,7 +325,7 @@ export const ColorPicker = Html.component({
         .attr("aria-valuenow", String(Math.round(hsv.h)))
         .attr("data-slot", "color-hue")
         .class(
-          "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
+          "relative flex h-6 cursor-pointer touch-none items-center rounded-full outline-none forced-color-adjust-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",
         )
         .on(
           "keydown",
