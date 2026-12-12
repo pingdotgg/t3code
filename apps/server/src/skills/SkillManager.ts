@@ -607,12 +607,15 @@ const make = Effect.gen(function* () {
               return yield* invalid(
                 `Skill text files are limited to ${SkillPackages.MAX_SKILL_TEXT_FILE_BYTES} bytes and cannot contain NUL bytes.`,
               );
-            let decodedText: string;
-            try {
-              decodedText = new TextDecoder("utf-8", { fatal: true }).decode(contents);
-            } catch {
-              return yield* invalid("Skill text files must be valid UTF-8.");
-            }
+            const decodedText = yield* Effect.try({
+              try: () => new TextDecoder("utf-8", { fatal: true }).decode(contents),
+              catch: () =>
+                new SkillManagerError({
+                  operation: "edit",
+                  reason: "invalid-package",
+                  diagnostics: "Skill text files must be valid UTF-8.",
+                }),
+            });
             // `String.replace` would expand `$&`/`$1` in the replacement; split/join is literal.
             const parts = decodedText.split(input.oldText!);
             const matches = parts.length - 1;
