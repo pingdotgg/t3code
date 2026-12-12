@@ -259,7 +259,17 @@ export function pullRequestReviewSummary(
   );
   const reviews = [
     ...[...latest.values()].filter((review) => review.reviewState !== "DISMISSED"),
-    ...[...comments.entries()].filter(([key]) => !latest.has(key)).map(([, review]) => review),
+    ...[...comments.entries()]
+      .filter(([key, review]) => {
+        const verdict = latest.get(key);
+        if (!verdict) return true;
+        return (
+          verdict.reviewState === "DISMISSED" &&
+          Date.parse(review.createdAt) > Date.parse(verdict.createdAt) &&
+          !pr.reviewers.some((reviewer) => reviewer.login === key)
+        );
+      })
+      .map(([, review]) => review),
   ].map((review) => ({
     ...review,
     outdated: review.reviewState === "APPROVED" && Date.parse(review.createdAt) < newestCommit,
