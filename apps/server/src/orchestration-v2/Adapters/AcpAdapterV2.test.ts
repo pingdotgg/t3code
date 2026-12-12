@@ -48,6 +48,7 @@ import * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
@@ -5026,6 +5027,84 @@ describe("AcpAdapterV2", () => {
         });
         assert.strictEqual(runtime.canResumeAfterRestart, canResume);
       }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.live("opens a fresh session for a persisted thread when the agent cannot load or resume", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3code-acp-no-load-reopen-",
+      });
+      const instanceId = ProviderInstanceId.make("acp-test-no-load-reopen");
+      const transcript = yield* decodeAcpReplayTranscript(
+        {
+          provider: ACP_TEST_DRIVER,
+          protocol: "acp.ndjson-jsonrpc",
+          version: "1",
+          scenario: "no-load-reopen-after-restart",
+          entries: [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentCapabilities: { loadSession: false },
+                  authMethods: [],
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/new",
+                result: { sessionId: "fresh-session" },
+              },
+            },
+          ],
+        } as never,
+        ACP_TEST_DRIVER,
+      );
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath: NodePath.join(directory, "status.json"),
+            scriptPath: yield* bundledReplayAgentPath,
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            fileSystem,
+          }),
+        },
+      });
+      const opened = yield* Effect.result(
+        adapter.openSession({
+          threadId: ThreadId.make("thread-acp-no-load-reopen"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-no-load-reopen"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: directory,
+          }),
+          initialNativeThreadId: "persisted-session",
+        }),
+      );
+      assert.isTrue(Result.isSuccess(opened), String(Result.isFailure(opened) && opened.failure));
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.live("applies the thread's model after a late session/load that lands during open", () =>
