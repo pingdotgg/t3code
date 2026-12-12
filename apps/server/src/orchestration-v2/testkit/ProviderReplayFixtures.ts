@@ -132,6 +132,7 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   );
   const materialized = yield* materializeFixtureInput({
     scenario: input.fixtureName,
+    cwd: workspace,
     fixtureInput,
     driver: input.driver.driver,
     modelSelection: input.driver.modelSelection,

@@ -432,7 +432,7 @@ export interface ProjectionCheckpointRollbackContext {
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
   readonly providerSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
   readonly checkpoint: OrchestrationV2Checkpoint | undefined;
-  readonly scope: OrchestrationV2CheckpointScope | undefined;
+  readonly scopes: ReadonlyArray<OrchestrationV2CheckpointScope>;
   readonly targetAttempt: (typeof RollbackTargetAttempts.Type)[number] | undefined;
   readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly rolledBackAttemptIds: ReadonlyArray<RunAttemptId>;
@@ -440,7 +440,7 @@ export interface ProjectionCheckpointRollbackContext {
   readonly rootNodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
   /** Task lists and proposed plans of the runs being rolled back that are not yet superseded. */
   readonly discardedPlans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
-  /** Ready checkpoints of the target scope and of repository scopes that the rollback discards. */
+  /** Checkpoints discarded across all checkouts of the thread. */
   readonly staleCheckpoints: ReadonlyArray<OrchestrationV2Checkpoint>;
   readonly hasActiveRun?: boolean;
 }
@@ -5569,7 +5569,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_checkpoints
             WHERE ${threadColumn(filter?.checkpointIds)} = ${threadId}
               ${filter?.checkpointIds === undefined ? sql`` : sql`AND checkpoint_id IN (SELECT value FROM json_each(${encodeIdList(filter.checkpointIds)}))`}
-            ORDER BY scope_id ASC, ordinal_within_scope ASC
+            ORDER BY app_run_ordinal ASC, scope_id ASC, ordinal_within_scope ASC
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_checkpoints
@@ -5586,7 +5586,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 OR checkpoint_id IN (SELECT value FROM json_each(${cohortCheckpointIds}))
                 OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
                 OR node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
-            ORDER BY scope_id ASC, ordinal_within_scope ASC
+            ORDER BY app_run_ordinal ASC, scope_id ASC, ordinal_within_scope ASC
           `,
           fields !== undefined && !fields.includes("contextHandoffs")
             ? Effect.succeed([])
@@ -7758,7 +7758,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND ${preservedCheckpoint}
               ${
                 options?.preservedCheckpoints === "baselines"
-                  ? sql`AND ordinal_within_scope IN (0, ${run === undefined ? null : Math.max(0, run.ordinal - 1)})`
+                  ? sql`AND ordinal_within_scope = ${run === undefined ? null : Math.max(0, run.ordinal - 1)}
+                    -- The thread has one start, even if its first snapshot is missing.
+                    UNION SELECT 0 FROM orchestration_v2_projection_checkpoints
+                    WHERE +thread_id = ${threadId} AND ordinal_within_scope = 0 AND status != 'stale'
+                      AND scope_id IN (SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
+                        WHERE thread_id = ${threadId} AND kind = 'root_run')`
                   : sql``
               }`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
@@ -7818,7 +7823,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
-            WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
+            WHERE thread_id = ${threadId} AND (scope_id = ${target.scopeId} OR kind = 'root_run')`,
             ]);
             const providerThread =
               providerRows[0] === undefined
@@ -7828,15 +7833,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               checkpointRows[0] === undefined
                 ? undefined
                 : yield* decodeCheckpointPayload(checkpointRows[0].payload_json);
-            const scope =
-              scopeRows[0] === undefined
-                ? undefined
-                : yield* decodeCheckpointScopePayload(scopeRows[0].payload_json);
+            const scopes = yield* decodeRows(decodeCheckpointScopePayload, threadId)(scopeRows);
+            const scope = scopes.find((candidate) => candidate.id === target.scopeId);
             const context: ProjectionCheckpointRollbackContext = {
               thread,
               providerThread,
               checkpoint,
-              scope,
+              scopes,
               discardedInlineHandoffs: [],
               providerSession: undefined,
               targetAttempt: undefined,
@@ -7915,12 +7918,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE run.thread_id = ${threadId} AND run.status = 'rolled_back'
               AND attempt.thread_id = ${threadId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
-            WHERE thread_id = ${threadId} AND status = 'ready'
-              AND ((scope_id = ${scope.id} AND app_run_ordinal > ${targetOrdinal})
-                -- Repository checkpoints carry no app run ordinal; theirs is the run's ordinal.
-                OR (ordinal_within_scope > ${targetOrdinal} AND scope_id IN (
-                  SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
-                  WHERE thread_id = ${threadId} AND kind = 'manual')))
+            WHERE thread_id = ${threadId} AND status != 'stale'
+              AND ordinal_within_scope > ${targetOrdinal}
+              AND scope_id IN (
+                SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
+                WHERE thread_id = ${threadId} AND kind IN ('root_run', 'manual'))
             ORDER BY scope_id = ${scope.id} DESC, scope_id ASC, ordinal_within_scope ASC`,
             ]);
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];

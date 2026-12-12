@@ -35,7 +35,6 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
-const ROOT_CHECKPOINT_SCOPE_NAME = "root";
 // The provider turn waits on the baseline, so a workspace too slow for this starts without one.
 // It bounds a copy and the snapshot each; waiting on the lock lets a capture finish the same ref.
 const BASELINE_CAPTURE_BUDGET = "5 seconds";
@@ -177,7 +176,7 @@ export interface CheckpointServiceV2Shape {
   }) => Effect.Effect<OrchestrationV2CheckpointScope, CheckpointServiceV2Error>;
   /**
    * One scope per tracked Git folder the thread reaches now, under its root scope. Ids depend only
-   * on the thread and the tracked path, so every run names the same scope. Empty when the folders
+   * on the thread, tracked path and checkout. Empty when the folders
    * cannot be read: the thread then runs with its root scope alone.
    */
   readonly repositoryScopes: (input: {
@@ -323,7 +322,8 @@ const makeRootRunScope = Effect.fn("CheckpointService.makeRootRunScope")(functio
 }) {
   const scopeId = yield* input.idAllocator.allocate.checkpointScope({
     threadId: input.threadId,
-    name: ROOT_CHECKPOINT_SCOPE_NAME,
+    name: "root",
+    cwd: input.cwd,
   });
   return {
     id: scopeId,
@@ -1008,6 +1008,7 @@ export const layer: Layer.Layer<
                 .checkpointScope({
                   threadId: input.rootScope.threadId,
                   name: `repository:${folder.repositoryPath ?? folder.path}`,
+                  cwd: folder.path,
                 })
                 .pipe(
                   Effect.map(

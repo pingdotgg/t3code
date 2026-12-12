@@ -402,22 +402,33 @@ export const make = Effect.gen(function* () {
             )
           : undefined;
 
-      const firstScope =
+      // Scope order is unrelated to turn order. A full-thread diff starts at the
+      // original checkout, while a single turn must never borrow another scope's ref.
+      const firstScopeId =
         input.fromTurnCount === 0
-          ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
+          ? (projection.checkpoints.find(
+              (checkpoint) =>
+                checkpoint.ordinalWithinScope === 0 &&
+                checkpoint.status === "ready" &&
+                projection.checkpointScopes.some(
+                  (scope) => scope.id === checkpoint.scopeId && scope.kind === "root_run",
+                ),
+            )?.scopeId ??
+            turnCheckpoints.find((checkpoint) => checkpoint.appRunOrdinal === 1)?.scopeId ??
+            toScope.id)
           : undefined;
       const fromCheckpointRef =
-        input.fromTurnCount === 0
-          ? firstScope === undefined
-            ? undefined
-            : yield* checkpointRefForScopeOrdinal({
-                scopeId: firstScope.id,
-                ordinalWithinScope: 0,
-              }).pipe(Effect.provideService(Digest.Digest, digest))
+        firstScopeId !== undefined
+          ? yield* checkpointRefForScopeOrdinal({
+              scopeId: firstScopeId,
+              ordinalWithinScope: 0,
+            }).pipe(Effect.provideService(Digest.Digest, digest))
           : (
               parentCheckpoint ??
               readyCheckpoints.find(
-                (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
+                (checkpoint) =>
+                  checkpoint.scopeId === toScope.id &&
+                  checkpoint.appRunOrdinal === input.fromTurnCount,
               )
             )?.ref;
       if (fromCheckpointRef === undefined) {
@@ -430,9 +441,27 @@ export const make = Effect.gen(function* () {
       }
 
       const excludePaths = nested?.get(toScope.id);
+      // A removed linked worktree's refs remain readable from another checkout of the repo.
+      let cwd = toScope.cwd;
+      if (
+        projection.checkpointScopes.length > 1 &&
+        !(yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true)))
+      ) {
+        for (const candidate of projection.checkpointScopes) {
+          if (candidate.kind !== "root_run" || candidate.cwd === cwd) continue;
+          if (
+            yield* checkpointStore
+              .hasCheckpointRef({ cwd: candidate.cwd, checkpointRef: toCheckpoint.ref })
+              .pipe(Effect.orElseSucceed(() => false))
+          ) {
+            cwd = candidate.cwd;
+            break;
+          }
+        }
+      }
       const diff = yield* patchBetween(
         {
-          cwd: toScope.cwd,
+          cwd,
           fromCheckpointRef,
           toCheckpointRef: toCheckpoint.ref,
           fallbackFromToHead: false,

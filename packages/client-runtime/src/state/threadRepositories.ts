@@ -441,9 +441,16 @@ export function threadChangedRepositories(
     }
   }
   // `scopes` is by name already, and the sort is stable.
-  return [...scopes].sort(
+  const ordered = [...scopes].sort(
     (left, right) => (lastChange.get(right.scopeId) ?? -1) - (lastChange.get(left.scopeId) ?? -1),
   );
+  // The picker lists a tracked repository once, even after a move to another checkout.
+  const seen = new Set<string>();
+  return ordered.filter(({ repositoryPath }) => {
+    if (seen.has(repositoryPath)) return false;
+    seen.add(repositoryPath);
+    return true;
+  });
 }
 
 /** A repository whose uncommitted and branch changes a thread can show. */
