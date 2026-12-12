@@ -9800,7 +9800,6 @@
   "ff14af278ec777a8": ["Avvisa meddelande från ", ["guestName"]],
   "8f08cbfce09b2162": ["Skicka meddelande från ", ["guestName"]],
   "1b8e5125412bfefb": "Dela med gäst",
-  "356ec2ce33231586": "Gästen ser tråden som du gör, inklusive kommandoutdata och agentens resonemang. Varje meddelande gästen skickar väntar på dig.",
   "abd89e9eefedf11b": "Klar",
   "18d166056c1ab6ff": "Sluta dela",
   "7a2d510eac9e4587": "Gästlänken har gått ut",
@@ -23274,5 +23273,15 @@
   "7800498c2a9d0972": "Bara ägaren kan svara på den här begäran.",
   "8938d69d147dbe3f": "Avböj",
   "f26a0fc98ac9d7e7": "Godkänn",
-  "2ce25cbd97c6d683": "Svara"
+  "2ce25cbd97c6d683": "Svara",
+  "1cd397b6675e63cb": "Vad gästen kan göra",
+  "7cabeda5bdf173f0": "Full åtkomst",
+  "e216f702052633c6": "Kan visa",
+  "776cfc95597953df": "Gästen ser tråden som du gör, inklusive kommandoutdata och agentens resonemang. Bara du kan ändra vem den delas med eller sluta dela.",
+  "db66114e7d349bd3": "Den här datorn kör en äldre version av T3 Code, så varje meddelande som gästen skickar väntar på ditt godkännande.",
+  "b34789468aa8c22c": "Kan visa",
+  "2f7a70fc54b23f1b": "Följer tråden live. Gästen kan inte skicka meddelanden eller göra något i den.",
+  "d73021b221188fbb": "Full åtkomst",
+  "62bd46f4e242899c": "Skickar meddelanden till agenten, stoppar turer och svarar på agentens frågor och godkännanden.",
+  "9893d8e5122260a3": "Gästen kör agenten på trådens dator med trådens behörighetsläge, precis som du. Dela full åtkomst bara med någon du litar på med den datorn."
 }

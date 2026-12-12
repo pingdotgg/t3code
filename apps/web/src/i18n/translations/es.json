@@ -9844,7 +9844,6 @@
   "ff14af278ec777a8": ["Descartar el mensaje de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar el mensaje de ", ["guestName"]],
   "1b8e5125412bfefb": "Compartir con un invitado",
-  "356ec2ce33231586": "El invitado ve el hilo igual que tú, incluida la salida de los comandos y el razonamiento del agente. Cada mensaje que envía espera tu aprobación.",
   "abd89e9eefedf11b": "Listo",
   "18d166056c1ab6ff": "Dejar de compartir",
   "7a2d510eac9e4587": "El enlace de invitado caducó",
@@ -23433,5 +23432,15 @@
   "7800498c2a9d0972": "Solo el propietario puede responder a esta solicitud.",
   "8938d69d147dbe3f": "Rechazar",
   "f26a0fc98ac9d7e7": "Aprobar",
-  "2ce25cbd97c6d683": "Responder"
+  "2ce25cbd97c6d683": "Responder",
+  "1cd397b6675e63cb": "Qué puede hacer el invitado",
+  "7cabeda5bdf173f0": "Acceso completo",
+  "e216f702052633c6": "Puede ver",
+  "776cfc95597953df": "El invitado ve el hilo como tú, incluida la salida de los comandos y el razonamiento del agente. Solo tú puedes cambiar con quién se comparte o dejar de compartirlo.",
+  "db66114e7d349bd3": "Esta máquina usa una versión anterior de T3 Code, así que cada mensaje que envíe el invitado espera tu aprobación.",
+  "b34789468aa8c22c": "Puede ver",
+  "2f7a70fc54b23f1b": "Sigue el hilo en directo. No puede enviar mensajes ni actuar en él.",
+  "d73021b221188fbb": "Acceso completo",
+  "62bd46f4e242899c": "Envía mensajes al agente, detiene turnos y responde a las preguntas y aprobaciones del agente.",
+  "9893d8e5122260a3": "El invitado usa el agente en la máquina del hilo con el modo de permisos del hilo, como harías tú. Comparte el acceso completo solo con alguien a quien confiarías esa máquina."
 }

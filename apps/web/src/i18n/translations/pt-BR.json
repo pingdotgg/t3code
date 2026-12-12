@@ -9884,7 +9884,6 @@
   "ff14af278ec777a8": ["Dispensar a mensagem de ", ["guestName"]],
   "8f08cbfce09b2162": ["Enviar a mensagem de ", ["guestName"]],
   "1b8e5125412bfefb": "Compartilhar com convidado",
-  "356ec2ce33231586": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Cada mensagem enviada por ele aguarda você.",
   "abd89e9eefedf11b": "Concluído",
   "18d166056c1ab6ff": "Parar de compartilhar",
   "7a2d510eac9e4587": "Link de convidado expirado",
@@ -23441,5 +23440,15 @@
   "7800498c2a9d0972": "Só o dono pode responder a esta solicitação.",
   "8938d69d147dbe3f": "Recusar",
   "f26a0fc98ac9d7e7": "Aprovar",
-  "2ce25cbd97c6d683": "Responder"
+  "2ce25cbd97c6d683": "Responder",
+  "1cd397b6675e63cb": "O que o convidado pode fazer",
+  "7cabeda5bdf173f0": "Acesso total",
+  "e216f702052633c6": "Pode ver",
+  "776cfc95597953df": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Só você pode mudar com quem ela é compartilhada ou parar de compartilhar.",
+  "db66114e7d349bd3": "Esta máquina usa uma versão mais antiga do T3 Code, então cada mensagem do convidado aguarda sua aprovação.",
+  "b34789468aa8c22c": "Pode ver",
+  "2f7a70fc54b23f1b": "Acompanha a thread ao vivo. Não pode enviar mensagens nem agir nela.",
+  "d73021b221188fbb": "Acesso total",
+  "62bd46f4e242899c": "Envia mensagens ao agente, para turnos e responde às perguntas e aprovações do agente.",
+  "9893d8e5122260a3": "O convidado usa o agente na máquina da thread com o modo de permissão da thread, como você. Compartilhe acesso total só com alguém a quem você confiaria essa máquina."
 }
