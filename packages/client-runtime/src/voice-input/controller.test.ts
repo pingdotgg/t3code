@@ -238,6 +238,35 @@ describe("resolveTranscriptCommit", () => {
 describe("VoiceInputController", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
+  it("keeps clips away from streaming dictation and cleanup until explicitly transcribed", async () => {
+    const openedStream = vi.fn();
+    const transcribe = vi.fn(async () => "spoken");
+    const postProcess = vi.fn(async () => "cleaned");
+    const { controller, commits, recorder } = createHarness({
+      getTranscriber: () => ({
+        prepare: async (_, batchOnly) => {
+          if (!batchOnly) openedStream();
+          return preparedTranscription(transcribe);
+        },
+      }),
+      postProcess,
+    });
+    const save = vi.fn(async () => true);
+    await controller.start({ kind: "record", save });
+    await controller.stop();
+    expect(save).toHaveBeenCalledWith(recorder.uri, expect.any(AbortSignal));
+    expect(openedStream).not.toHaveBeenCalled();
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(postProcess).not.toHaveBeenCalled();
+    expect(commits).toEqual([]);
+
+    await controller.start({ kind: "transcribe", open: async () => "file:///clip" });
+    expect(recorder.record).toHaveBeenCalledOnce();
+    expect(openedStream).not.toHaveBeenCalled();
+    expect(transcribe).toHaveBeenCalledWith("file:///clip", expect.anything());
+    expect(commits[0]?.text).toBe("hello cleaned");
+  });
+
   it("checks support and permission before recording", async () => {
     const unsupported = createHarness({ getTranscriber: () => null });
     await unsupported.controller.start();

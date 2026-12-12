@@ -1,3 +1,4 @@
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -2383,6 +2384,14 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
   it.effect.each([
     { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1, noAudio: false },
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
+    {
+      name: "microphone clip",
+      bytes: Buffer.alloc(0),
+      wavSize: 46,
+      native: 1,
+      noAudio: true,
+      recording: true,
+    },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
       name: "video.m4a",
@@ -2400,7 +2409,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
     },
   ])(
     "sends $native native audio items for a WAV and $name",
-    ({ name, bytes, wavSize, native, noAudio }) =>
+    ({ name, bytes, wavSize, native, noAudio, recording }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -2408,7 +2417,7 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
           type: "file",
           id: "voice",
           name: "note.WAV",
-          mimeType: "application/octet-stream",
+          mimeType: recording ? "audio/wav" : "application/octet-stream",
           sizeBytes: wavSize,
         } as const;
         const file = { ...wav, id: "other", name, sizeBytes: bytes.length };
@@ -2436,11 +2445,17 @@ describe("CodexAdapterV2 compaction, hooks, audio, effort & thread resume", () =
             },
           ]),
         });
-        yield* thread.turn("", { attachments: [wav, file] });
+        yield* thread.turn(recording ? ATTACHMENT_ONLY_BOOTSTRAP_PROMPT : "", {
+          attachments: recording ? [{ ...wav, nativeAudio: true }] : [wav, file],
+        });
         const turnStart = controller.requests().find((request) => request.method === "turn/start")
           ?.params as {
           readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
         };
+        if (recording) {
+          assert.deepEqual(turnStart?.input, [{ type: "localAudio", path: wavPath }]);
+          return;
+        }
         const audioItems = (turnStart?.input ?? []).filter((item) => item.type === "localAudio");
         assert.deepEqual(
           audioItems.map((item) => item.path),

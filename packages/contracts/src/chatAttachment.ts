@@ -179,9 +179,11 @@ export const AgentChatFileAttachment = Schema.Struct(
   chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
 );
 
-const directFileAttachmentFields = chatFileAttachmentFields(
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-);
+const directFileAttachmentFields = {
+  ...chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
+  /** Only voice clips explicitly recorded as model input, never inferred from an uploaded file's MIME type. */
+  nativeAudio: Schema.optionalKey(Schema.Literal(true)),
+};
 // Older clients and servers refuse a `sizeBytes` past the usual cap and fail the whole thread, so
 // a larger file is written with `sizeBytes` held at that cap and its real size in `fullSizeBytes`.
 export const ChatFileAttachment = Schema.Struct({
@@ -240,6 +242,14 @@ export const ChatAttachment = Schema.Union([
   ChatUnknownAttachment,
 ]);
 export type ChatAttachment = typeof ChatAttachment.Type;
+
+export function isNativeAudioAttachment(
+  attachment: ChatAttachment,
+): attachment is ChatFileAttachment & { readonly nativeAudio: true } {
+  return (
+    attachment.type === "file" && "nativeAudio" in attachment && attachment.nativeAudio === true
+  );
+}
 
 export function getProviderAttachmentLimitError(
   attachments: ReadonlyArray<Pick<ChatAttachment, "type" | "mimeType" | "sizeBytes">>,
