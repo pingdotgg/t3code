@@ -243,7 +243,10 @@ export const ProviderEvents = {
   /** `retainRequests` names runtime requests that outlive the turn, such as a child's question. */
   turnCompleted: (
     threadId: ThreadId,
-    options: { readonly retainRequests?: ReadonlyArray<string> } = {},
+    options: {
+      readonly retainRequests?: ReadonlyArray<string>;
+      readonly childTurnsContinue?: true;
+    } = {},
   ) =>
     builder(threadId, "turn completed", (turn) =>
       Effect.succeed({
@@ -257,6 +260,7 @@ export const ProviderEvents = {
             status: "completed",
             failure: null,
             threadDisposition: "reusable",
+            ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
             ...retained(options.retainRequests),
           },
         ],
@@ -294,13 +298,22 @@ export const ProviderEvents = {
       }),
     ),
 
-  approvalRequest: (threadId: ThreadId, input: { readonly id: string }) =>
+  approvalRequest: (
+    threadId: ThreadId,
+    input: { readonly id: string; readonly supportsFeedback?: boolean },
+  ) =>
     builder(
       threadId,
       `approval (${input.id})`,
       Effect.fn("Story.Provider.approvalRequest")(function* (turn) {
         const requestId = RuntimeRequestId.make(input.id);
-        const capability = { type: "live" as const, providerSessionId: turn.providerSessionId };
+        const capability = {
+          type: "live" as const,
+          providerSessionId: turn.providerSessionId,
+          ...(input.supportsFeedback === undefined
+            ? {}
+            : { supportsFeedback: input.supportsFeedback }),
+        };
         return {
           events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
           ingested: runtimeRequestIs(turn, requestId),
@@ -491,6 +504,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
@@ -516,6 +530,13 @@ export const ProviderEvents = {
                 message: input.message,
                 code: input.code ?? null,
                 retryable: false,
+                ...(input.resetInMs === undefined
+                  ? {}
+                  : {
+                      resetAt: DateTime.formatIso(
+                        DateTime.add(now, { milliseconds: input.resetInMs }),
+                      ),
+                    }),
               },
               ...(input.retry === undefined
                 ? {}
@@ -589,6 +610,7 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         const subagentId = childSubagentId(input.child);
         const settled = input.status !== "running";
+        const childRootNodeId = NodeId.make(`node:native:${input.child}:root`);
         return {
           events: [
             {
@@ -651,6 +673,28 @@ export const ProviderEvents = {
                         })),
                       },
                     }),
+              },
+            },
+            // Like the Claude adapter: the child's runless root turn follows the task.
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                id: childRootNodeId,
+                threadId: input.child,
+                runId: null,
+                parentNodeId: null,
+                rootNodeId: childRootNodeId,
+                kind: "root_turn",
+                status: input.status,
+                countsForRun: false,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: settled ? now : null,
               },
             },
           ],
