@@ -14,6 +14,7 @@ import {
   notificationChildThreadId,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
+  pendingProviderStartup,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -892,6 +893,16 @@ export const ThreadMeta = Schema.Struct({
    * A started thread's provider instance and its session's driver (apps/web deriveLockedProvider
    * reads the catalog when there is no session); null before it starts.
    */
+  /**
+   * apps/web pendingProviderStartup for each instance with a session: the startup a send to it
+   * waits on, or null while its session is live and idle. An instance missing here needs a launch.
+   */
+  providerStartups: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.NullOr(Schema.Struct({ phase: Schema.optional(Schema.String) })),
+    ),
+  ),
   startedProvider: Schema.NullOr(
     Schema.Struct({
       instanceId: ProviderInstanceId,
@@ -3747,6 +3758,15 @@ export function projectThreadSnapshot(
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
           : null,
+      providerStartups: Object.fromEntries(
+        projection.providerSessions.map(({ providerInstanceId }) => {
+          const startup = pendingProviderStartup(projection, providerInstanceId);
+          return [
+            providerInstanceId,
+            startup === null ? null : startup.phase === undefined ? {} : { phase: startup.phase },
+          ];
+        }),
+      ),
       startedProvider: threadHasStarted(projection, runtime)
         ? {
             instanceId: projection.thread.providerInstanceId,

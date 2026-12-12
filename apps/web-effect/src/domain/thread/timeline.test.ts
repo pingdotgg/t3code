@@ -983,6 +983,20 @@ it("names a starting run by its provider instance's name, as apps/web (#53774)",
   );
 });
 
+it("reports each provider session's pending startup, as apps/web pendingProviderStartup (#53774)", () => {
+  const { meta } = projectThreadSnapshot({
+    ...projection,
+    providerSessions: [
+      Projection.providerSession({
+        driver: "codex",
+        providerInstanceId: "devReplay",
+        startupPhase: "mcp",
+      }),
+    ],
+  });
+  assert.deepStrictEqual(meta.providerStartups, { devReplay: { phase: "mcp" } });
+});
+
 it("finds the thread a t3_thread_read call read, and how it went", () => {
   const rows = projectThreadSnapshot({
     ...projection,

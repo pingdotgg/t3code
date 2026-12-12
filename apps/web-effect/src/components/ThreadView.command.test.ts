@@ -10,11 +10,15 @@ import { AppRoute } from "../routes.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
+import { messagesFor } from "../i18n/messages.ts";
+import { snapshotFromDetail } from "../domain/thread/timeline.ts";
 import {
+  dispatchStarting,
   ResolveRelatedThread,
   RestoreThreadBranch,
   ThreadViewMessage,
   unstartedThreadModel,
+  withDispatchStartingRow,
 } from "./ThreadView.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -146,5 +150,63 @@ describe("unstartedThreadModel", () => {
       { providerInstances: { [codex]: { driver: "codex", enabled: false } } },
     );
     assert.deepStrictEqual(unstartedThreadModel(null, thread, disabled), installedClaude);
+  });
+});
+
+describe("dispatchStarting", () => {
+  const work = ProviderInstanceId.make("codex_work");
+  const config = AsyncResult.success(
+    ServerConfigFixtures.serverConfig({
+      providers: [
+        {
+          instanceId: work,
+          driver: "codex",
+          displayName: "Work Codex",
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "authenticated" },
+          version: "1.0.0",
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: [],
+        },
+      ],
+    }),
+  );
+  const base = snapshotFromDetail({
+    threadId,
+    title: "Thread",
+    status: "idle",
+    provider: work,
+    model: "gpt-5.4",
+    interactionMode: "default",
+    runtimeMode: "full-access",
+    branch: null,
+    items: [],
+  });
+  const withStartups = (
+    providerStartups: Record<string, { readonly phase?: string } | null>,
+  ): typeof base => ({ ...base, meta: { ...base.meta, providerStartups } });
+
+  it("a send names the provider instance it starts before the run exists, as apps/web (#53774)", () => {
+    const label = (snapshot: typeof base) => {
+      const starting = dispatchStarting(snapshot, work, config);
+      return starting === null ? null : [messagesFor(undefined)(starting.label), starting.driver];
+    };
+    assert.deepStrictEqual(label(base), ["Starting Work Codex", "codex"]);
+    assert.deepStrictEqual(label(withStartups({ [work]: { phase: "mcp" } })), [
+      "Starting Work Codex MCP servers",
+      "codex",
+    ]);
+    assert.isNull(label(withStartups({ [work]: null })));
+    assert.isNull(dispatchStarting(base, ProviderInstanceId.make("unknown"), config));
+  });
+
+  it("the dispatch's row ends the timeline until the run's own row shows", () => {
+    const starting = { label: "Starting Work Codex", driver: "codex" };
+    const rows = withDispatchStartingRow(base.rows, starting);
+    assert.deepStrictEqual(rows.at(-1)?._tag, "Thinking");
+    assert.strictEqual(withDispatchStartingRow(rows, starting), rows);
+    assert.strictEqual(withDispatchStartingRow(base.rows, null), base.rows);
   });
 });

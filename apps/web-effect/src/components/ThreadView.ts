@@ -79,7 +79,10 @@ import {
   X,
 } from "lucide";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { formatProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  formatProviderSubagentStatus,
+  presentProviderStarting,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -4294,21 +4297,38 @@ const ThreadViewBase = Html.component({
                                           ThreadTimeline(h, {
                                             props: {
                                               ...(hidden ? { onScreen: false } : {}),
-                                              rows: withFeedbackRows(
-                                                withWorktreeSetupRows(
-                                                  withWorkflowOpening(
-                                                    withParentLink(snapshot, model.parentTitle, m),
-                                                    snapshot.meta.workflowOpening,
-                                                    h.props.threadId,
-                                                    Option.getOrNull(
-                                                      AsyncResult.value(h.queries.workflowParent),
+                                              rows: withDispatchStartingRow(
+                                                withFeedbackRows(
+                                                  withWorktreeSetupRows(
+                                                    withWorkflowOpening(
+                                                      withParentLink(
+                                                        snapshot,
+                                                        model.parentTitle,
+                                                        m,
+                                                      ),
+                                                      snapshot.meta.workflowOpening,
+                                                      h.props.threadId,
+                                                      Option.getOrNull(
+                                                        AsyncResult.value(h.queries.workflowParent),
+                                                      ),
+                                                      m,
                                                     ),
-                                                    m,
+                                                    worktreeSetup,
                                                   ),
-                                                  worktreeSetup,
+                                                  h.reads.feedbackSubmissions,
+                                                  m,
                                                 ),
-                                                h.reads.feedbackSubmissions,
-                                                m,
+                                                h.isRunning(SendMessage)
+                                                  ? dispatchStarting(
+                                                      snapshot,
+                                                      heldOrThreadModel(
+                                                        heldModel,
+                                                        snapshot,
+                                                        unstartedModel,
+                                                      ).provider,
+                                                      h.queries.config,
+                                                    )
+                                                  : null,
                                               ),
                                               threadId: h.props.threadId,
                                               theme: h.props.theme,
@@ -6267,6 +6287,38 @@ function renderHeader(
       }),
     );
 }
+
+/**
+ * apps/web ChatView providerStartingRun before the server has the run: a send whose provider
+ * still has to start names that provider instance, not the thinking brain.
+ */
+export const dispatchStarting = (
+  snapshot: ThreadSnapshot,
+  provider: ProviderInstanceId,
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+): { readonly label: string; readonly driver: string } | null => {
+  const startup = snapshot.meta.providerStartups?.[provider];
+  const entry = Option.getOrNull(AsyncResult.value(config))?.providers.find(
+    (candidate) => candidate.instanceId === provider,
+  );
+  if (startup === null || entry === undefined) return null;
+  const label = presentProviderStarting({
+    instanceId: provider,
+    driver: entry.driver,
+    displayName: entry.displayName,
+    phase: startup?.phase,
+  }).providerStartingLabelMsg;
+  return label === undefined ? null : { label: asText(label), driver: entry.driver };
+};
+
+/** The dispatch's starting row ends the timeline until the thread's run takes over. */
+export const withDispatchStartingRow = (
+  rows: ReadonlyArray<ThreadRow>,
+  starting: { readonly label: string; readonly driver: string } | null,
+): ReadonlyArray<ThreadRow> =>
+  starting === null || rows.some((row) => row._tag === "Working" || row._tag === "Thinking")
+    ? rows
+    : [...rows, ThreadRow.Thinking({ id: "thinking:dispatch", starting })];
 
 /** The thread view's part of apps/web's getShortcutContext. */
 const threadShortcutValues = (
