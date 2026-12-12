@@ -1701,6 +1701,185 @@ it.effect("lists only current working tree roots of the requested repository", (
   ),
 );
 
+it.effect("filters worktree validation with matchPath while keeping full checks on matches", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* makeTmpDir());
+      const checkout = path.join(root, "checkout");
+      const metadata = path.join(root, "metadata");
+      const skipped = path.join(root, "skipped");
+      const replaced = path.join(root, "replaced");
+      const adminDir = path.join(metadata, "worktrees", "linked");
+      for (const folder of [checkout, skipped, replaced]) {
+        yield* fs.makeDirectory(folder);
+      }
+      yield* fs.makeDirectory(adminDir, { recursive: true });
+      yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(checkout, ".git")}\n`);
+
+      const validatedCwds: string[] = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return Effect.die("expected a standard Git command");
+        }
+        if (command.args.includes("worktree")) {
+          return Effect.succeed(
+            makeSuccessfulHandle(
+              [
+                `worktree ${metadata}\0HEAD deadbeef`,
+                `worktree ${skipped}\0HEAD deadbeef`,
+                `worktree ${replaced}\0HEAD deadbeef`,
+                `worktree ${checkout}\0detached`,
+              ].join("\0\0") + "\0\0",
+            ),
+          );
+        }
+        if (command.args.includes("--is-inside-work-tree")) {
+          const cwd = command.options.cwd;
+          if (cwd === undefined) {
+            return Effect.die("expected git cwd");
+          }
+          if (cwd === skipped || cwd === metadata) {
+            return Effect.die(`unexpected validation for filtered-out worktree: ${cwd}`);
+          }
+          validatedCwds.push(cwd);
+          return Effect.succeed(
+            makeSuccessfulHandle(`false\ntrue\n${cwd}\n${metadata}\n${adminDir}\n`),
+          );
+        }
+        if (command.args.includes("--git-common-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
+        }
+        return Effect.die("unexpected Git command");
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const matched = yield* driver.listWorktreePaths(checkout, {
+        matchPath: (physical) => physical === checkout || physical === replaced,
+      });
+      assert.deepEqual(matched, [checkout]);
+      assert.deepEqual(validatedCwds.toSorted(), [checkout, replaced].toSorted());
+    }),
+  ).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("marks routine probe spans on readConfigValue and worktree validation only", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* makeTmpDir());
+      const checkout = path.join(root, "checkout");
+      const fallback = path.join(root, "fallback");
+      const metadata = path.join(root, "metadata");
+      const adminDir = path.join(metadata, "worktrees", "fallback");
+      for (const folder of [checkout, fallback]) {
+        yield* fs.makeDirectory(folder);
+      }
+      yield* fs.makeDirectory(adminDir, { recursive: true });
+      yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(fallback, ".git")}\n`);
+
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (!ChildProcess.isStandardCommand(command)) {
+          return Effect.die("expected a standard Git command");
+        }
+        if (command.args.includes("worktree")) {
+          return Effect.succeed(
+            makeSuccessfulHandle(
+              [`worktree ${checkout}\0detached`, `worktree ${fallback}\0detached`].join("\0\0") +
+                "\0\0",
+            ),
+          );
+        }
+        if (command.args.includes("--is-inside-work-tree")) {
+          const cwd = command.options.cwd;
+          if (cwd === checkout) {
+            return Effect.succeed(
+              makeSuccessfulHandle(`false\ntrue\n${checkout}\n${metadata}\n${metadata}\n`),
+            );
+          }
+          return Effect.succeed(makeSuccessfulHandle(`false\ntrue\n${fallback}\n`));
+        }
+        if (command.args.includes("--git-common-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${metadata}\n`));
+        }
+        if (command.args.includes("--absolute-git-dir")) {
+          return Effect.succeed(makeSuccessfulHandle(`${adminDir}\n`));
+        }
+        if (command.args.includes("config")) {
+          return Effect.succeed(makeSuccessfulHandle("Alice\n"));
+        }
+        if (command.args.includes("status")) {
+          return Effect.succeed(makeSuccessfulHandle(""));
+        }
+        return Effect.die(`unexpected Git command: ${command.args.join(" ")}`);
+      });
+
+      const ended: Array<Tracer.NativeSpan> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (endTime, exit) => {
+            end(endTime, exit);
+            ended.push(span);
+          };
+          return span;
+        },
+      });
+
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
+      yield* Effect.gen(function* () {
+        assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout, fallback]);
+        assert.equal(yield* driver.readConfigValue(checkout, "user.name"), "Alice");
+        yield* driver.execute({
+          operation: "GitVcsDriver.testNonRoutine",
+          cwd: checkout,
+          args: ["status"],
+        });
+      }).pipe(Effect.withTracer(tracer));
+
+      const byOperation = (operation: string) =>
+        ended.filter((span) => span.attributes.get("git.operation") === operation);
+
+      const validateSpans = byOperation("GitVcsDriver.validateWorktreePath");
+      assert.equal(validateSpans.length, 3);
+      assert.isTrue(
+        validateSpans.every((span) => span.attributes.get("t3.trace.routine") === true),
+      );
+
+      const validateGitDirSpans = byOperation("GitVcsDriver.validateWorktreePath.gitDir");
+      assert.equal(validateGitDirSpans.length, 1);
+      assert.equal(validateGitDirSpans[0]?.attributes.get("t3.trace.routine"), true);
+
+      const readConfigSpans = byOperation("GitVcsDriver.readConfigValue");
+      assert.equal(readConfigSpans.length, 1);
+      assert.equal(readConfigSpans[0]?.attributes.get("t3.trace.routine"), true);
+
+      const plainSpans = byOperation("GitVcsDriver.testNonRoutine");
+      assert.equal(plainSpans.length, 1);
+      assert.equal(plainSpans[0]?.attributes.get("t3.trace.routine"), undefined);
+    }),
+  ).pipe(
+    Effect.provide(
+      layerServerConfig.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("reads worktrees from git that rejects worktree list -z", () =>
   Effect.scoped(
     Effect.gen(function* () {

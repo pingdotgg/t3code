@@ -6,6 +6,22 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Tracer from "effect/Tracer";
 import * as WechatClient from "./WechatClient.ts";
 
+const makeSpanCollector = () => {
+  const ended: Array<Tracer.NativeSpan> = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      const end = span.end.bind(span);
+      span.end = (endTime, exit) => {
+        end(endTime, exit);
+        ended.push(span);
+      };
+      return span;
+    },
+  });
+  return { ended, tracer };
+};
+
 describe("WechatClient", () => {
   it("accepts only Tencent HTTPS API hosts", () => {
     assert.equal(
@@ -54,18 +70,7 @@ describe("WechatClient", () => {
             return HttpClientResponse.fromWeb(request, Response.json(payload));
           }),
         );
-        const ended: Array<Tracer.NativeSpan> = [];
-        const tracer = Tracer.make({
-          span: (options) => {
-            const span = new Tracer.NativeSpan(options);
-            const end = span.end.bind(span);
-            span.end = (endTime, exit) => {
-              end(endTime, exit);
-              ended.push(span);
-            };
-            return span;
-          },
-        });
+        const { ended, tracer } = makeSpanCollector();
         yield* Effect.gen(function* () {
           const client = yield* WechatClient.WechatClient;
           assert.equal((yield* client.begin).qrcode, "qr");
@@ -101,11 +106,83 @@ describe("WechatClient", () => {
           Effect.provide(WechatClient.layer.pipe(Layer.provide(NodeCrypto.layer))),
           Effect.provideService(HttpClient.HttpClient, http),
         );
-        const requestLongPolls = ended
-          .filter((span) => span.name === "WechatClient.request")
-          .map((span) => span.attributes.get("t3.trace.long_poll"));
-        assert.deepStrictEqual(requestLongPolls, [undefined, undefined, true, undefined]);
+        const requestSpans = ended.filter((span) => span.name === "WechatClient.request");
+        assert.deepStrictEqual(
+          requestSpans.map((span) => span.attributes.get("t3.trace.long_poll")),
+          [undefined, undefined, true, undefined],
+        );
+        assert.deepStrictEqual(
+          requestSpans.map((span) => span.attributes.get("wechat.endpoint")),
+          ["/get_bot_qrcode", "/get_qrcode_status", "/getupdates", "/sendmessage"],
+        );
+        assert.equal(requestSpans[3]?.attributes.get("wechat.ret"), -14);
+        assert.equal(requestSpans[3]?.attributes.get("wechat.errcode"), undefined);
       }),
+  );
+  it.effect("annotates sanitized endpoints and error codes without leaking raw payloads", () =>
+    Effect.gen(function* () {
+      const responses: Array<unknown> = [
+        { ret: 0, errcode: -1 },
+        { ret: "secret-payload" },
+        { status: 123 },
+        { qrcode: 123 },
+      ];
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json(responses.shift()))),
+      );
+      const { ended, tracer } = makeSpanCollector();
+      yield* Effect.gen(function* () {
+        const client = yield* WechatClient.WechatClient;
+        const numericError = yield* client
+          .send(
+            { baseUrl: "https://ilinkai.weixin.qq.com", token: "secret" },
+            { userId: "user", clientId: "id-1", text: "hi" },
+          )
+          .pipe(Effect.flip);
+        assert.equal(numericError.reason, "protocol");
+        const malformedError = yield* client
+          .send(
+            { baseUrl: "https://ilinkai.weixin.qq.com", token: "secret" },
+            { userId: "user", clientId: "id-2", text: "hi" },
+          )
+          .pipe(Effect.flip);
+        assert.equal(malformedError.reason, "protocol");
+        const decodeError = yield* client
+          .login({
+            baseUrl: "https://ilinkai.weixin.qq.com",
+            qrcode: "secret-qr",
+            code: "secret-code",
+          })
+          .pipe(Effect.flip);
+        assert.equal(decodeError.reason, "protocol");
+        const beginDecodeError = yield* client.begin.pipe(Effect.flip);
+        assert.equal(beginDecodeError.reason, "protocol");
+      }).pipe(
+        Effect.withTracer(tracer),
+        Effect.provide(WechatClient.layer.pipe(Layer.provide(NodeCrypto.layer))),
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      const requestSpans = ended.filter((span) => span.name === "WechatClient.request");
+      assert.equal(requestSpans[0]?.attributes.get("wechat.endpoint"), "/sendmessage");
+      assert.equal(requestSpans[0]?.attributes.get("wechat.ret"), 0);
+      assert.equal(requestSpans[0]?.attributes.get("wechat.errcode"), -1);
+      assert.equal(requestSpans[1]?.attributes.get("wechat.endpoint"), "/sendmessage");
+      assert.equal(requestSpans[1]?.attributes.get("wechat.ret"), "string");
+      assert.equal(requestSpans[2]?.attributes.get("wechat.endpoint"), "/get_qrcode_status");
+      const loginSpan = ended.find((span) => span.name === "WechatClient.login");
+      assert.equal(loginSpan?.attributes.get("wechat.decode_failed"), true);
+      assert.equal(loginSpan?.attributes.get("wechat.endpoint"), "/get_qrcode_status");
+      const beginSpan = ended.find((span) => span.name === "WechatClient.begin");
+      assert.equal(beginSpan?.attributes.get("wechat.decode_failed"), true);
+      assert.equal(beginSpan?.attributes.get("wechat.endpoint"), "/get_bot_qrcode");
+      for (const span of ended.filter((span) => span.name.startsWith("WechatClient."))) {
+        for (const value of span.attributes.values()) {
+          assert.notInclude(String(value), "secret-payload");
+          assert.notInclude(String(value), "secret-qr");
+          assert.notInclude(String(value), "secret-code");
+        }
+      }
+    }),
   );
   it.effect.each([
     {

@@ -306,6 +306,7 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+  routine?: boolean | undefined;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -1858,6 +1859,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "git.operation": input.operation,
           "git.cwd": input.cwd,
           "git.args_count": input.args.length,
+          ...(input.routine ? routineSpan : {}),
         },
       }),
       // Outside the process permit: resolving the repository may itself need one.
@@ -1894,6 +1896,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.progress ? { progress: options.progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
+      ...(options.routine ? { routine: true } : {}),
     }).pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
@@ -8126,8 +8129,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   const readConfigValue: GitVcsDriver.GitVcsDriver["Service"]["readConfigValue"] = (cwd, key) =>
-    runGitStdout("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], true).pipe(
-      Effect.map(trimAsciiWhitespace),
+    executeGit("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], {
+      allowNonZeroExit: true,
+      routine: true,
+    }).pipe(
+      Effect.map((result) => trimAsciiWhitespace(result.stdout)),
       Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
     );
 
@@ -10617,7 +10623,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
   const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
     "GitVcsDriver.listWorktreePaths",
-  )(function* (cwd) {
+  )(function* (cwd, options) {
     const { stdout, stdoutTruncated } = yield* executeWorktreeList(
       "GitVcsDriver.listWorktreePaths",
       cwd,
@@ -10650,6 +10656,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata
           // directory as the main worktree. Probe the current directory before granting access.
           const physical = yield* fileSystem.realPath(worktree);
+          if (options?.matchPath !== undefined && !options.matchPath(physical)) {
+            return false;
+          }
           const combined = yield* executeGit(
             "GitVcsDriver.validateWorktreePath",
             physical,
@@ -10661,7 +10670,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--git-common-dir",
               "--absolute-git-dir",
             ],
-            { allowNonZeroExit: true, timeoutMs: 5_000 },
+            { allowNonZeroExit: true, timeoutMs: 5_000, routine: true },
           );
           if (combined.exitCode !== 0 || combined.stdoutTruncated) {
             return false;
@@ -10685,7 +10694,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "GitVcsDriver.validateWorktreePath",
               physical,
               ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", "--show-toplevel"],
-              { allowNonZeroExit: true, timeoutMs: 5_000 },
+              { allowNonZeroExit: true, timeoutMs: 5_000, routine: true },
             );
             const prefix = "false\ntrue\n";
             if (
@@ -10701,7 +10710,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "GitVcsDriver.validateWorktreePath.gitDir",
               physical,
               ["rev-parse", "--absolute-git-dir"],
-              { timeoutMs: 5_000 },
+              { timeoutMs: 5_000, routine: true },
             );
             if (gitDir.stdoutTruncated) return false;
             gitDirPath = gitDir.stdout.replace(/\n$/, "");

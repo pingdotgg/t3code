@@ -527,9 +527,9 @@ const cleanupFixture = (
           fullStatusCalls++;
           return git.statusDetailsLocal(...args);
         },
-        listWorktreePaths: (cwd) => {
+        listWorktreePaths: (cwd, options) => {
           worktreeListCalls.push(cwd);
-          return git.listWorktreePaths(cwd);
+          return git.listWorktreePaths(cwd, options);
         },
       }),
       Effect.provideService(Settings.ServerSettingsService, {
