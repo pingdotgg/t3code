@@ -1684,8 +1684,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
 
-  it.effect("replays only this turn's saved snapshots before recording the checkpoint", () =>
-    withTrackedRepositories("capture-replay", (thread) =>
+  it.effect.each(["none", "root", "lib"])("replays a turn (failed lookup: %s)", (failure) => {
+    const name = `capture-replay-${failure}`;
+    return withTrackedRepositories(name, (thread) =>
       Effect.gen(function* () {
         const { root } = thread;
         const clone = `${root}/lib`;
@@ -1698,8 +1699,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           { name: "other", path: other, isGitRepository: true },
         ]);
         const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const runId = RunId.make("run:capture-replay:1");
-        const scopeId = CheckpointScopeId.make("scope:capture-replay:root");
+        const runId = RunId.make(`run:${name}:1`);
+        const scopeId = CheckpointScopeId.make(`scope:${name}:root`);
         const id = `effect:checkpoint.capture:${runId}`;
         yield* outbox.enqueue([
           {
@@ -1738,12 +1739,41 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         });
         yield* thread.git(other, "update-ref", otherRef, "HEAD");
         yield* thread.write(`${other}/README.md`, "uncaptured\n");
+        if (failure !== "none") {
+          // Git can still read and write refs, but cannot read the capture key with log.
+          yield* thread.git(failure === "root" ? root : clone, "config", "log.date", "invalid");
+        }
         yield* outbox.reconcileAfterProcessLoss;
         yield* outbox.claimNext({ workerId: "after" });
         yield* Ref.set(thread.skipCommit, false);
         yield* thread.capture(1);
+        yield* outbox.succeed({ effectId: id, workerId: "after" });
         assert.deepEqual(yield* Effect.all([refs(root), refs(clone)]), saved);
         assert.equal(yield* thread.git(other, "show", `${otherRef}:README.md`), "uncaptured");
+        if (failure !== "none") {
+          const { checkpoints, runs } = yield* ProjectionStore.ProjectionStoreV2.use((store) =>
+            store.getThreadRecords(thread.threadId, ["runs", "checkpoints"]),
+          );
+          const turn = checkpoints.filter((checkpoint) => checkpoint.runId === runId);
+          const failedScope =
+            failure === "root"
+              ? scopeId
+              : yield* thread.ids.allocate.checkpointScope({
+                  threadId: thread.threadId,
+                  name: `repository:${clone}`,
+                });
+          assert.equal(runs[0]?.status, "completed");
+          assert.equal(runs[0]?.checkpointId, turn.find((entry) => entry.scopeId === scopeId)?.id);
+          assert.deepEqual(
+            turn.filter((entry) => entry.status === "error").map((entry) => entry.scopeId),
+            [failedScope],
+          );
+          assert.lengthOf(
+            turn.filter((entry) => entry.status === "ready"),
+            2,
+          );
+          return;
+        }
         const diff = yield* thread.diffs.getTurnDiff({
           threadId: thread.threadId,
           fromTurnCount: 0,
@@ -1758,8 +1788,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
         assert.equal(yield* thread.git(clone, "status", "--porcelain"), "");
       }).pipe(Effect.provide(EffectOutbox.layer)),
-    ),
-  );
+    );
+  });
 
   it.effect("captures a turn without re-reading the previous checkpoint", () =>
     withTrackedRepositories("capture-git-commands", (thread) =>

@@ -26,6 +26,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
@@ -667,7 +668,8 @@ export const layer: Layer.Layer<
       input: Parameters<CheckpointServiceV2Shape["capture"]>[0] & {
         /** The commit a clean folder matches, which then needs no staging to snapshot. */
         readonly cleanHead?: string;
-        readonly reused?: boolean;
+        /** Tracked repositories check before taking the unchanged-folder shortcut. */
+        readonly replayLookup?: Result.Result<boolean, CheckpointStoreError>;
       },
     ) =>
       withCaptureLock(input.scope.cwd, input.capturesBeforeLock, (capturesBeforeLock) =>
@@ -713,67 +715,65 @@ export const layer: Layer.Layer<
             };
           }
 
-          const reused =
-            input.reused ??
-            (input.captureIdentity?.retry === true &&
-              (yield* checkpointStore.hasCheckpointRef({
-                cwd: input.scope.cwd,
-                checkpointRef,
-                captureKey: input.captureIdentity.key,
-              })));
-          const captureKey =
-            input.captureIdentity === undefined ? {} : { captureKey: input.captureIdentity.key };
-          // Threads sharing a folder queue on its lock. One that waited out another's timeout
-          // would only time out again while its own queued messages wait behind it.
-          const lastCapture = lastCaptures.get(input.scope.cwd);
-          const timedOutWhileWaiting =
-            !reused &&
-            input.cleanHead === undefined &&
-            lastCapture !== undefined &&
-            lastCapture.timedOut &&
-            lastCapture.count > capturesBeforeLock;
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
             readonly range?: CheckpointStore.CheckpointRange | null;
           };
-          const freshSnapshot =
-            input.cleanHead === undefined
-              ? captureWorkspaceCheckpoint({
-                  cwd: input.scope.cwd,
-                  checkpointRef,
-                  ...captureKey,
-                  ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
-                  ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-                }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
-              : checkpointStore
-                  .captureHeadCheckpoint({
+          const snapshot = Effect.gen(function* () {
+            const reused =
+              input.replayLookup !== undefined
+                ? yield* Effect.fromResult(input.replayLookup)
+                : input.captureIdentity?.retry === true &&
+                  (yield* checkpointStore.hasCheckpointRef({
                     cwd: input.scope.cwd,
                     checkpointRef,
-                    head: input.cleanHead,
-                    ...captureKey,
-                  })
-                  .pipe(Effect.as({ status: "ready" as const }));
-          const snapshot: Effect.Effect<Captured, CheckpointStoreError | Cause.TimeoutError> =
-            reused ? Effect.succeed({ status: "ready" as const }) : freshSnapshot;
-          const captured: Captured = timedOutWhileWaiting
-            ? yield* Effect.logWarning(
+                    captureKey: input.captureIdentity.key,
+                  }));
+            if (reused) return { status: "ready" as const };
+            // A thread waiting out another capture's timeout would only time out again.
+            const lastCapture = lastCaptures.get(input.scope.cwd);
+            if (
+              input.cleanHead === undefined &&
+              lastCapture?.timedOut &&
+              lastCapture.count > capturesBeforeLock
+            ) {
+              yield* Effect.logWarning(
                 "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
                 { scopeId: input.scope.id, checkpointRef },
-              ).pipe(Effect.as({ status: "error" as const }))
-            : yield* snapshot.pipe(
-                Effect.catchTags({
-                  VcsUnsupportedOperationError: () =>
-                    Effect.succeed({ status: "missing" as const }),
-                }),
-                Effect.catch((cause) =>
-                  Effect.logWarning("orchestration V2 checkpoint capture failed", {
-                    scopeId: input.scope.id,
-                    checkpointRef,
-                    cause: String(cause),
-                  }).pipe(Effect.as({ status: "error" as const })),
-                ),
               );
+              return { status: "error" as const };
+            }
+            const target = {
+              cwd: input.scope.cwd,
+              checkpointRef,
+              ...(input.captureIdentity === undefined
+                ? {}
+                : { captureKey: input.captureIdentity.key }),
+            };
+            if (input.cleanHead !== undefined) {
+              yield* checkpointStore.captureHeadCheckpoint({ ...target, head: input.cleanHead });
+              return { status: "ready" as const };
+            }
+            const range = yield* captureWorkspaceCheckpoint({
+              ...target,
+              ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+              ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+            });
+            return { status: "ready" as const, range };
+          });
+          const captured: Captured = yield* snapshot.pipe(
+            Effect.catchTags({
+              VcsUnsupportedOperationError: () => Effect.succeed({ status: "missing" as const }),
+            }),
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                scopeId: input.scope.id,
+                checkpointRef,
+                cause: String(cause),
+              }).pipe(Effect.as({ status: "error" as const })),
+            ),
+          );
 
           if (captured.status !== "ready") {
             return {
@@ -1113,15 +1113,18 @@ export const layer: Layer.Layer<
             scopeId: id,
             ordinalWithinScope: input.ordinalWithinScope,
           });
-          if (
-            input.captureIdentity?.retry === true &&
-            (yield* checkpointStore.hasCheckpointRef({
-              cwd,
-              checkpointRef: yield* checkpointRef,
-              captureKey: input.captureIdentity.key,
-            }))
-          ) {
-            return { changed: true as const, cleanHead: null, reused: true };
+          const replayLookup =
+            input.captureIdentity?.retry === true
+              ? yield* Effect.result(
+                  checkpointStore.hasCheckpointRef({
+                    cwd,
+                    checkpointRef: yield* checkpointRef,
+                    captureKey: input.captureIdentity.key,
+                  }),
+                )
+              : Result.succeed(false);
+          if (Result.isFailure(replayLookup) || replayLookup.success) {
+            return { changed: true as const, cleanHead: null, replayLookup };
           }
           const cleanHead = yield* checkpointStore
             .resolveCleanHead(cwd)
@@ -1170,9 +1173,9 @@ export const layer: Layer.Layer<
               return unchanged;
             }
           }
-          return { changed: true as const, cleanHead, reused: false };
+          return { changed: true as const, cleanHead, replayLookup };
         }),
-      ).pipe(Effect.mapError((cause) => new CheckpointCaptureError({ scopeId: id, cause })));
+      );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
       if (!start.changed) {
         yield* noteRepositoryState(id, settled);
@@ -1194,7 +1197,7 @@ export const layer: Layer.Layer<
         appRunOrdinal: null,
         capturedAt: input.capturedAt,
         capturesBeforeLock,
-        reused: start.reused,
+        replayLookup: start.replayLookup,
         ...(input.captureIdentity === undefined ? {} : { captureIdentity: input.captureIdentity }),
         ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
         ...(start.cleanHead === null ? {} : { cleanHead: start.cleanHead }),
