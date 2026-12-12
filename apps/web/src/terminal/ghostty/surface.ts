@@ -2330,7 +2330,7 @@ export class GhosttyTerminalSurface {
       style.color = cssColor(snapshot.foreground);
       style.backgroundColor = cssColor(snapshot.background);
       // Let the field grow with the preedit, shifting left only at the right edge.
-      const gridWidth = this.measuredCols * this.metrics.width;
+      const gridWidth = this.cols * this.metrics.width;
       const remaining = gridWidth - snapshot.cursorX * this.metrics.width;
       style.maxWidth = `${gridWidth}px`;
       style.transform = `translateX(min(0px, calc(${remaining}px - 100%)))`;
