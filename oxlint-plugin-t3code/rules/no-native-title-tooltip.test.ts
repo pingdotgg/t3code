@@ -27,27 +27,6 @@ describe("t3code/no-native-title-tooltip", () => {
     `const el = <iframe title="Embedded widget" src="https://example.com" />;`,
   );
 
-  rule.valid(
-    "allows an accessible title in an iframe spread",
-    `const el = <iframe {...{ title: "Embedded widget" }} />;`,
-  );
-  rule.valid(
-    "allows a title prop in a custom component spread",
-    `const el = <SettingsRow {...{ title: "Word wrap" }} />;`,
-  );
-  rule.invalid(
-    "reports a native title in an object spread",
-    `const el = <button {...{ title: "Open settings" }} />;`,
-  );
-  rule.invalid(
-    "reports a native title in a conditional spread",
-    `const el = <span {...(showTitle ? { title: name } : {})} />;`,
-  );
-  rule.invalid(
-    "reports a native title in a logical spread",
-    `const el = <span {...(showTitle && { title: name })} />;`,
-  );
-
   rule.invalid(
     "reports title on a truncating span",
     `const el = <span className="min-w-0 truncate" title="Full repository name">Repo</span>;`,

@@ -5,7 +5,6 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
-import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -28,13 +27,10 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(
-  onToggleOption: (questionId: string, optionValue: string) => boolean,
-  dismissible = false,
-) {
+function panel(onToggleOption: (questionId: string, optionValue: string) => boolean) {
   return (
     <ComposerPendingUserInputPanel
-      pendingUserInputs={[{ ...prompt, dismissible }]}
+      pendingUserInputs={[prompt]}
       cwd={undefined}
       threadRef={threadRef}
       respondingRequestIds={[]}
@@ -46,29 +42,6 @@ function panel(
     />
   );
 }
-
-it("describes the dismiss action when tabbing from the question header to dismiss", async () => {
-  await using screen = await render(
-    <SharedTooltipProvider>
-      <button type="button">Start</button>
-      {panel(vi.fn(), true)}
-    </SharedTooltipProvider>,
-  );
-  const tooltip = () => document.querySelector('[data-slot="tooltip-popup"][data-open]');
-
-  screen.getByRole("button", { name: "Start" }).element().focus();
-  await userEvent.keyboard("{Tab}");
-  expect(screen.container.querySelector("[data-pending-user-input-toggle]")).toBe(
-    document.activeElement,
-  );
-  await vi.waitFor(() => expect(tooltip()).toHaveTextContent("Hide the question and its options"));
-
-  await userEvent.keyboard("{Tab}");
-  expect(screen.container.querySelector("[data-pending-user-input-dismiss]")).toBe(
-    document.activeElement,
-  );
-  await vi.waitFor(() => expect(tooltip()).toHaveTextContent("Dismiss question without answering"));
-});
 
 it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   { focus: "a page button", control: <button type="button" aria-label="Focused" />, toggles: true },

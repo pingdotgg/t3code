@@ -503,14 +503,23 @@ export function useDelegatedSharedTooltip(
       const anchor = getAnchor(event);
       const previous = anchorRef.current;
       if (anchor === previous) return;
-      if (previous) api.leave(previous, event.target);
+      if (previous) {
+        // Moving between rows never leaves the container that owns the pointer handlers.
+        api.leave(previous, {
+          type: "pointerleave",
+          clientX: event.clientX,
+          clientY: event.clientY,
+          target: previous,
+          relatedTarget: anchor ?? event.target,
+        });
+      }
       anchorRef.current = anchor;
       if (!anchor) return;
       const label = getLabel(anchor);
       if (label) api.hover(anchor, { render: () => label, contentKey: label }, () => {});
     },
     onPointerLeave(event: PointerEvent<HTMLElement>) {
-      if (anchorRef.current) api?.leave(anchorRef.current, event.relatedTarget);
+      if (anchorRef.current) api?.leave(anchorRef.current, event);
       anchorRef.current = undefined;
     },
     onPointerDown() {
