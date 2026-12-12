@@ -1348,6 +1348,57 @@ it.layer(
   );
 
   it.effect.skipIf(windowsHost)(
+    "finds a Homebrew cask release that local Homebrew metadata does not know yet",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-homebrew-stale-metadata");
+        const brewPath = NodePath.join(tempDir, "bin", "brew");
+        writeExecutable(brewPath);
+        const caskBinary = NodePath.join(tempDir, "Caskroom", "package-tool", "1.0.0", "tool");
+        writeExecutable(caskBinary);
+        // Like Homebrew, `brew info` answers from local metadata until `brew update` refreshes it.
+        let metadataRefreshed = false;
+        const brew = stdoutSpawner((_command, args) => {
+          if (args[0] === "--prefix") return `${tempDir}\n`;
+          if (args[0] === "update") {
+            metadataRefreshed = true;
+            return "";
+          }
+          if (args[0] === "info") {
+            return JSON.stringify({ casks: [{ version: metadataRefreshed ? "1.1.0" : "1.0.0" }] });
+          }
+          return "";
+        });
+
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          { binaryPath: caskBinary, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, brew),
+        );
+
+        expect(capabilities.update?.args).toEqual(["upgrade", "--cask", "package-tool"]);
+        // The published cask is newer than the local metadata; `brew upgrade` would install it.
+        expect(yield* capabilities.lookupLatestVersion!).toBe("1.1.0");
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                request.url === "https://formulae.brew.sh/api/cask/package-tool.json"
+                  ? Response.json({ token: "package-tool", version: "1.1.0" })
+                  : new Response(null, { status: 404 }),
+              ),
+            ),
+          ),
+        ),
+      ),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "prefers a brew wrapper on PATH only when it owns the keg's prefix",
     () =>
       Effect.gen(function* () {
