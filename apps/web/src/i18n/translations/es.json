@@ -10884,6 +10884,8 @@
   "b4d65967585aebbc": ["Ir al mensaje: ", ["text"]],
   "2e428efbedf8ca48": "Turno anterior",
   "97997b64983b4f64": "Turno siguiente",
+  "511b17ee15915030": "Ir al principio",
+  "cca151a9d6436b5a": "Ir al final",
   "570979af44ad1b2d": "Mensaje del usuario",
   "f7e17fa98210e03d": "Suelta archivos para adjuntarlos",
   "05d9e1b5134052c8": "Desplazarse al final",

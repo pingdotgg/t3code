@@ -354,6 +354,8 @@ interface MessagesTimelineProps {
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
   contentInsetEndAdjustment: number;
   onIsAtEndChange: (isAtEnd: boolean) => void;
+  /** Scrolls to the very end and re-arms live follow, like the scroll-to-end pill. */
+  onScrollToEnd: (animated: boolean) => void;
   /** Disable while reading history to prevent LegendList re-pinning near the bottom. */
   liveFollowEnabled: boolean;
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
@@ -469,6 +471,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onAnchorSizeChanged,
   contentInsetEndAdjustment: composerInsetEnd,
   onIsAtEndChange,
+  onScrollToEnd,
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
@@ -933,6 +936,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
   const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
+  const [minimapAtStart, setMinimapAtStart] = useState(false);
   const [minimapAtEnd, setMinimapAtEnd] = useState(false);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
@@ -1019,6 +1023,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setMinimapCurrentIndex((current) =>
       current === nextCurrentIndex ? current : nextCurrentIndex,
     );
+    setMinimapAtStart(viewport !== undefined && viewport.scrollTop <= 1);
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
     setMinimapAtEnd(
       viewport !== undefined &&
@@ -1798,6 +1803,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               hasPersistentGutter={minimapHasPersistentGutter}
               hitStrip={minimapHitStrip}
               currentIndex={minimapCurrentIndex}
+              atStart={minimapAtStart}
               atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
@@ -1809,6 +1815,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
                 });
               }}
+              onJumpToStart={() => {
+                navigateTimeline();
+                void listRef.current?.scrollToOffset({
+                  offset: 0,
+                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                });
+              }}
+              onJumpToEnd={() => onScrollToEnd(true)}
             />
           </TooltipScrollDismissArea>
         </TimelineRowActivityCtx>
