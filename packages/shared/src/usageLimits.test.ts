@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { collectLimitNotices } from "./usageLimitsCopy.ts";
 import {
   type LimitAccount,
   collectProviderUsageLimits,
@@ -648,6 +649,69 @@ describe("pools", () => {
       ]),
     );
     expect([...failed.values()]).toEqual(["failed@example.com"]);
+  });
+
+  it("omits empty and bare unsupported readings from limit notices while keeping failures and actionable notices", () => {
+    const notices = collectLimitNotices(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [
+                provider({
+                  instanceId: ProviderInstanceId.make("opencode-go-hub"),
+                  driver: ProviderDriverKind.make("opencode"),
+                  displayName: "OpenCode Go",
+                  usageLimits: { checkedAt, windows: [] },
+                }),
+                provider({
+                  instanceId: ProviderInstanceId.make("opencode-unsupported"),
+                  driver: ProviderDriverKind.make("opencode"),
+                  displayName: "OpenCode",
+                  usageLimits: {
+                    checkedAt,
+                    windows: [],
+                    unavailable: { reason: "unsupported" },
+                  },
+                }),
+                provider({
+                  instanceId: ProviderInstanceId.make("codex-failed"),
+                  displayName: "Codex",
+                  usageLimits: {
+                    checkedAt,
+                    windows: [],
+                    unavailable: { reason: "probeFailed", message: "Codex CLI not signed in." },
+                  },
+                }),
+                provider({
+                  instanceId: ProviderInstanceId.make("opencode-local"),
+                  driver: ProviderDriverKind.make("opencode"),
+                  displayName: "Local OpenCode",
+                  usageLimits: { checkedAt, windows: [], needsUsageAccess: true },
+                }),
+                provider({
+                  instanceId: ProviderInstanceId.make("antigravity-old"),
+                  driver: ProviderDriverKind.make("antigravity"),
+                  displayName: "Antigravity",
+                  usageLimits: {
+                    checkedAt,
+                    windows: [],
+                    unavailable: { reason: "unsupported", message: "Update Antigravity." },
+                  },
+                }),
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(notices).toEqual([
+      "Codex: Codex CLI not signed in.",
+      "Local OpenCode: Allow usage access to show this agent's limits.",
+      "Antigravity: Update Antigravity.",
+    ]);
   });
 
   it("pools Codex windows by kind, whichever slot reported them", () => {

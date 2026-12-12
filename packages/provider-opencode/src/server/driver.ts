@@ -563,14 +563,16 @@ export const OpenCodeDriver: ProviderDriver<
       ),
     );
 
-    // Reads OpenCode's auth.json and credential table for the Go key.
-    const legacyUsageLimits = withUsageAccess(
-      usageAccess,
-      readOpenCodeGoUsageLimits({
-        enabled: effectiveConfig.enabled,
-        serverUrl: effectiveConfig.serverUrl,
-        environment: processEnv,
-      }),
+    const rawLegacyUsageLimits = readOpenCodeGoUsageLimits({
+      enabled: effectiveConfig.enabled,
+      serverUrl: effectiveConfig.serverUrl,
+      environment: processEnv,
+    });
+    // External servers own their credentials, so only local instances read Go keys from disk.
+    const legacyUsageLimits = (
+      effectiveConfig.enabled && effectiveConfig.serverUrl.trim().length === 0
+        ? withUsageAccess(usageAccess, rawLegacyUsageLimits)
+        : rawLegacyUsageLimits
     ).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),

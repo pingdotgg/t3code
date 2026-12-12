@@ -92,14 +92,16 @@ export function collectLimitNotices(
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
-      // A bare unsupported means the account has no limits; an external usage link shows its message.
+      // Bare unsupported and empty successful readings mean no limits; external links show their own copy.
       if (
-        limits?.unavailable?.reason === "unsupported" &&
-        (!limits.unavailable.message || limits.externalUsage)
+        !limits ||
+        (limits.unavailable?.reason === "unsupported" &&
+          (!limits.unavailable.message || limits.externalUsage)) ||
+        (!limits.unavailable && !limits.needsUsageAccess && limits.windows.length === 0)
       ) {
         continue;
       }
-      const notice = limits ? limitsNotice(limits, resolve) : null;
+      const notice = limitsNotice(limits, resolve);
       const name = provider.displayName?.trim() || String(provider.driver);
       if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
     }
