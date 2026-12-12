@@ -105,6 +105,7 @@ function makeRun(input: {
   readonly ordinal: number;
   readonly status: "running" | "waiting" | "cancelled" | "queued" | "completed" | "failed";
   readonly instanceId?: ProviderInstanceId;
+  readonly workStartedAt?: DateTime.Utc;
 }) {
   return {
     id: input.id,
@@ -118,10 +119,12 @@ function makeRun(input: {
     requestedAt: now,
     startedAt: input.status === "cancelled" || input.status === "queued" ? null : now,
     completedAt: input.status === "cancelled" || input.status === "completed" ? now : null,
+    ...(input.workStartedAt === undefined ? {} : { workStartedAt: input.workStartedAt }),
   };
 }
 
-it("readThread preserves caller access errors and matches shell status and latestRunId", async () => {
+it("readThread preserves caller access errors, matches shell status and latestRunId, and reports a continuation's work start", async () => {
+  const workStartedAt = DateTime.makeUnsafe("2026-08-04T11:00:00.000Z");
   let callerUnavailable = false;
   let shellState: Pick<
     OrchestrationV2ThreadShell,
@@ -181,7 +184,7 @@ it("readThread preserves caller access errors and matches shell status and lates
       ],
     },
     runs: [
-      makeRun({ id: activeRunId, ordinal: 1, status: "running" }),
+      makeRun({ id: activeRunId, ordinal: 1, status: "running", workStartedAt }),
       makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
     ],
     visibleTurnItems: [],
@@ -281,6 +284,9 @@ it("readThread preserves caller access errors and matches shell status and lates
       beforePosition: Number.MAX_SAFE_INTEGER,
     });
     expect(newestPage.thread.pullRequests?.map((link) => link.number)).toEqual([2, 8, 7, 6, 5]);
+    const [cancelledRun, activeRun] = result.recentRuns;
+    expect(activeRun?.workStartedAt).toBe("2026-08-04T11:00:00.000Z");
+    expect(cancelledRun).not.toHaveProperty("workStartedAt");
 
     Object.assign(projection, {
       runs: [
