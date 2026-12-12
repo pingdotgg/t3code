@@ -1,7 +1,15 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import type { VoiceInputErrorCode, VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react-native";
-import { memo, useRef, useState } from "react";
-import { Linking, Pressable, View, type LayoutChangeEvent } from "react-native";
+import { memo, useEffect, useRef, useState } from "react";
+import {
+  AccessibilityInfo,
+  Linking,
+  Platform,
+  Pressable,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -17,6 +25,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
+import { voiceInputAtom } from "./VoiceInputProvider";
 
 const WAVEFORM_BAR_HEIGHT = 32;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
@@ -206,31 +215,60 @@ function VoiceActionButton(props: {
   );
 }
 
+/**
+ * What a failed dictation has to say. Silence is not a failure: it is a quiet note that clears
+ * itself. `floating` gives the row its own surface for use above the composer, so it adds no height.
+ */
 export function ComposerDictationError(props: {
   readonly error: string | null;
+  readonly code?: VoiceInputErrorCode | undefined;
+  readonly floating?: boolean;
   readonly onDismiss: () => void;
 }) {
   const gt = useGT();
+  const heardNothing = props.error !== null && props.code === "no-speech";
+  const { session } = useAtomValue(voiceInputAtom);
+  const note = heardNothing ? props.error : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the session and VoiceOver when the note first becomes visible
+  useEffect(() => {
+    if (note === null || !session.showSilenceNote()) return;
+    // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
+    if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(note);
+  }, [note, session]);
   if (!props.error) return null;
   return (
-    <View className="min-w-0 flex-row items-center gap-2 px-4 py-3">
-      <Text accessibilityRole="alert" className="min-w-0 flex-1 text-sm text-danger-foreground">
+    <View
+      className={cn(
+        "min-w-0 flex-row items-center gap-2 px-4 py-3",
+        props.floating && "rounded-3xl border border-border bg-card",
+      )}
+    >
+      <Text
+        accessibilityLiveRegion="polite"
+        accessibilityRole={heardNothing ? undefined : "alert"}
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          heardNothing ? "text-foreground-muted" : "text-danger-foreground",
+        )}
+      >
         {props.error}
       </Text>
-      <Pressable
-        accessibilityLabel={gt`Dismiss voice input error`}
-        accessibilityRole="button"
-        className="size-7 items-center justify-center active:opacity-70"
-        hitSlop={8}
-        onPress={props.onDismiss}
-      >
-        <SymbolView
-          name="xmark"
-          size={12}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
-      </Pressable>
+      {heardNothing ? null : (
+        <Pressable
+          accessibilityLabel={gt`Dismiss voice input error`}
+          accessibilityRole="button"
+          className="size-7 items-center justify-center active:opacity-70"
+          hitSlop={8}
+          onPress={props.onDismiss}
+        >
+          <SymbolView
+            name="xmark"
+            size={12}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </Pressable>
+      )}
     </View>
   );
 }

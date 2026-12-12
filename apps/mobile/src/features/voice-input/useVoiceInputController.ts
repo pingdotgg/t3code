@@ -1,4 +1,5 @@
 import { StackActions, useFocusEffect, useRoute } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useRef } from "react";
 import {
   voiceInputBlocksSubmission,
@@ -10,6 +11,7 @@ import { rootNavigationRef } from "../../lib/rootNavigation";
 import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -104,10 +106,19 @@ export function useVoiceInputController(input: {
     });
   }, [route.key, route.name, route.params, session]);
   const owns = global.ownerKey === input.ownerKey;
-  const state = owns ? global.state : IDLE_STATE;
+  const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
+  const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const isAvailable = global.isAvailable && (!global.isBusy || owns);
+  const micVisible = isAvailable && input.ownerKey !== null && !input.hidden;
+  const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
+  useFocusEffect(
+    useCallback(() => {
+      if (micVisible && prewarmConnection) prewarmVoiceDestination(prewarmConnection);
+    }, [micVisible, prewarmConnection]),
+  );
   return {
-    isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
+    isAvailable,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
