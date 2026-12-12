@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 
 import {
   canOneClickUpdateProviderCandidate,
+  collectProviderUpdateCandidates,
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
@@ -26,6 +27,7 @@ function provider(input: {
   readonly updateCommand?: string | null;
   readonly updateState?: ServerProvider["updateState"];
   readonly advisoryStatus?: NonNullable<ServerProvider["versionAdvisory"]>["status"];
+  readonly auth?: ServerProvider["auth"];
 }): ServerProvider {
   const result: ServerProvider = {
     instanceId: input.instanceId ?? instanceId(String(input.driver)),
@@ -34,7 +36,7 @@ function provider(input: {
     installed: true,
     version: input.version ?? "1.0.0",
     status: "ready",
-    auth: { status: "authenticated" },
+    auth: input.auth ?? { status: "authenticated" },
     checkedAt,
     models: [],
     slashCommands: [],
@@ -62,6 +64,20 @@ function updateCandidate(input: Parameters<typeof provider>[0]): ProviderUpdateC
 }
 
 describe("provider update launch notification logic", () => {
+  it("leaves a provider that was never signed in out of Update all", () => {
+    const unconnectedClaude = provider({
+      driver: driver("claudeAgent"),
+      auth: { status: "unauthenticated" },
+    });
+    const signedInCodex = provider({ driver: driver("codex") });
+
+    expect(
+      collectProviderUpdateCandidates([unconnectedClaude, signedInCodex]).map(
+        (candidate) => candidate.driver,
+      ),
+    ).toEqual([driver("codex")]);
+  });
+
   it("offers one-click updates for a managed runtime that has no update command", () => {
     const candidate = updateCandidate({
       driver: driver("antigravity"),
