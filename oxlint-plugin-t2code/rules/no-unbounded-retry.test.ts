@@ -2,9 +2,9 @@ import { describe } from "@effect/vitest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
-const rule = createOxlintRuleHarness("t3code/no-unbounded-retry");
+const rule = createOxlintRuleHarness("t2code/no-unbounded-retry");
 
-describe("t3code/no-unbounded-retry", () => {
+describe("t2code/no-unbounded-retry", () => {
   rule.invalid(
     "reports a schedule that recurs forever",
     `

@@ -2,9 +2,9 @@ import { describe } from "@effect/vitest";
 
 import { createOxlintRuleHarness } from "../test/utils.ts";
 
-const rule = createOxlintRuleHarness("t3code/require-error-cause");
+const rule = createOxlintRuleHarness("t2code/require-error-cause");
 
-describe("t3code/require-error-cause", () => {
+describe("t2code/require-error-cause", () => {
   rule.invalid(
     "reports a mapError that drops the failure",
     `
