@@ -44,19 +44,31 @@ vi.mock(import("~/state/server"), async (original) => ({
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
+import { RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import type { EnvironmentPresentation } from "~/state/environments";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
-function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | null }) {
-  const [open, setOpen] = useState(prefill !== null);
+function Owner({
+  prefill = null,
+  routeTarget = null,
+  routeHost = null,
+}: {
+  readonly prefill?: AddEnvironmentPrefill | null;
+  readonly routeTarget?: EnvironmentPresentation | null;
+  readonly routeHost?: string | null;
+}) {
+  const [open, setOpen] = useState(prefill !== null || routeTarget !== null);
   const [error, setError] = useState<string | null>(null);
   return (
     <AppAtomRegistryProvider>
       <AddEnvironmentDialog
         open={open}
         prefill={prefill}
-        routeTarget={null}
+        routeTarget={routeTarget}
+        routeHost={routeHost}
         error={error}
         savedEnvironments={[]}
         onOpenChange={setOpen}
@@ -137,5 +149,41 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.connectSshEnvironment).toHaveBeenCalledOnce();
 
     await expectDefaultModeAfterReopen();
+  });
+
+  it("prefills the host address when pairing an existing found route with a code", async () => {
+    using _bridge = setup();
+    const vm = EnvironmentId.make("vm");
+    const routeTarget: EnvironmentPresentation = {
+      environmentId: vm,
+      label: "Linux box",
+      displayUrl: null,
+      relayManaged: true,
+      pinned: false,
+      entry: {
+        target: new RelayConnectionTarget({ environmentId: vm, label: "Linux box" }),
+        profile: Option.none(),
+        enabled: true,
+      },
+      connection: { phase: "error", error: null, traceId: null },
+      serverConfig: null,
+      refusedRouteIds: [],
+    };
+    await using _screen = await render(
+      <Owner routeTarget={routeTarget} routeHost="http://100.64.1.2:3773/" />,
+    );
+
+    await expect
+      .element(page.getByPlaceholder("backend.example.com"))
+      .toHaveValue("http://100.64.1.2:3773/");
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
+    await userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Add route" }));
+
+    await vi.waitFor(() => expect(mocks.connectPairing).toHaveBeenCalledOnce());
+    expect(mocks.connectPairing.mock.calls[0]![0]).toMatchObject({
+      host: "http://100.64.1.2:3773/",
+      pairingCode: "PAIRCODE",
+      expectedEnvironmentId: vm,
+    });
   });
 });

@@ -13997,5 +13997,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
-  "a8edc9a3b31cf829": "Ta bort från kön?"
+  "a8edc9a3b31cf829": "Ta bort från kön?",
+  "6160e62bb521822d": [["route"], " loggar in via T3 Connect och ", ["host"], " är inte länkad"],
+  "bc900b46f317bbbf": [
+    "För att ansluta via ",
+    ["route"],
+    " utan T3 Connect, parkoppla med en parkopplingskod från ",
+    ["host"],
+    "."
+  ]
 }

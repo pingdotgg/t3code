@@ -15232,5 +15232,19 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
-  "a8edc9a3b31cf829": "Usuń z kolejki?"
+  "a8edc9a3b31cf829": "Usuń z kolejki?",
+  "6160e62bb521822d": [
+    "Trasa ",
+    ["route"],
+    " loguje się przez T3 Connect, a ",
+    ["host"],
+    " nie jest połączony"
+  ],
+  "bc900b46f317bbbf": [
+    "Aby połączyć się przez ",
+    ["route"],
+    " bez T3 Connect, sparuj tę trasę kodem parowania z ",
+    ["host"],
+    "."
+  ]
 }

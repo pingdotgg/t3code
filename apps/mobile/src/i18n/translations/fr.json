@@ -14184,5 +14184,18 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
-  "a8edc9a3b31cf829": "Retirer de la file d’attente ?"
+  "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
+  "6160e62bb521822d": [
+    ["route"],
+    " se connecte via T3 Connect, et ",
+    ["host"],
+    " n’est pas associé"
+  ],
+  "bc900b46f317bbbf": [
+    "Pour vous connecter via ",
+    ["route"],
+    " sans T3 Connect, associez cet itinéraire avec un code d’association de ",
+    ["host"],
+    "."
+  ]
 }

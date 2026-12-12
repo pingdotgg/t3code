@@ -8,7 +8,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import {
+  BearerConnectionProfile,
+  type ConnectionCatalogEntry,
+  type ConnectionRoute,
+} from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
   BearerConnectionTarget,
@@ -19,6 +23,7 @@ import {
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import { connectionRouteId, entryWithRoutes, mergeLearnedRoutes } from "./routes.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -61,7 +66,7 @@ describe("ConnectionDriver", () => {
 
       // A refusal does not retry, so the silent route still gets its chance to connect.
       expect(attempted).toHaveLength(2);
-      expect(error).toBe(refused);
+      expect(error).toMatchObject({ ...refused, routeId: "ssh-first" });
     }),
   );
 
@@ -230,13 +235,13 @@ describe("ConnectionDriver", () => {
         name: "keeps the refusal when relay is the only route",
         primary: relay,
         alternates: [],
-        expected: relay.failure,
+        expected: { ...relay.failure, routeId: "relay" },
       },
       {
         name: "allows retries when a direct route cannot reach the host",
         primary: unreachable,
         alternates: [relay],
-        expected: unreachable.failure,
+        expected: { ...unreachable.failure, routeId: "unreachable" },
       },
     ])("$name", ({ primary, alternates, expected }) =>
       Effect.gen(function* () {
@@ -255,7 +260,7 @@ describe("ConnectionDriver", () => {
           (route) => Effect.fail(routes.find(({ target }) => target === route.target)!.failure),
         ).pipe(Effect.scoped, Effect.flip);
 
-        expect(error).toBe(expected);
+        expect(error).toMatchObject(expected);
       }),
     );
 
@@ -419,7 +424,7 @@ describe("ConnectionDriver", () => {
             return yield* driver.connect(entry, () => Effect.void);
           }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
 
-          expect(error).toBe(transportFailure);
+          expect(error).toMatchObject({ ...transportFailure, routeId: "bearer-1" });
           expect(fetchCalls).toEqual(["https://host.example.test/api/auth/websocket-ticket/rpc"]);
         }),
     );
@@ -435,9 +440,167 @@ describe("ConnectionDriver", () => {
           return yield* driver.connect(entry, () => Effect.void);
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.flip);
 
-        expect(error).toBe(transportFailure);
+        expect(error).toMatchObject({ ...transportFailure, routeId: "bearer-1" });
         expect(fetchCalls).toEqual([]);
       }),
+    );
+  });
+
+  describe("unlinked host with T3 Connect-learned routes", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const relayOnly: ConnectionCatalogEntry = {
+      target: new RelayConnectionTarget({ environmentId, label: "Linux box" }),
+      profile: Option.none(),
+      enabled: true,
+    };
+    const learned = mergeLearnedRoutes({
+      entry: relayOnly,
+      activeRoute: { target: relayOnly.target, profile: Option.none() },
+      reported: [
+        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        { kind: "tailnet", httpBaseUrl: "http://100.64.1.2:3773/" },
+      ],
+      allowInsecure: true,
+    })!;
+    const lanRoute = learned[0]!;
+    const tailscaleRoute = learned[1]!;
+    const relayRoute = learned[2]!;
+    const reorderedEntry = entryWithRoutes(relayOnly, [tailscaleRoute, lanRoute, relayRoute]);
+    const notLinked = new ConnectionBlockedError({
+      reason: "permission",
+      hop: "relay",
+      failureCause: "not_linked",
+      detail: "Relay has no active link for this environment.",
+    });
+
+    it.effect("tags a not_linked refusal with the preferred found route that was attempted", () =>
+      Effect.gen(function* () {
+        const error = yield* ConnectionDriver.connectOverRoutes(
+          reorderedEntry,
+          (route) =>
+            Effect.succeed<ConnectionDriver.RouteCheck>(
+              route.target._tag === "RelayConnectionTarget" ? "unchecked" : "answered",
+            ),
+          () => Effect.fail(notLinked),
+        ).pipe(Effect.scoped, Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          hop: "relay",
+          failureCause: "not_linked",
+          routeId: connectionRouteId(tailscaleRoute.target),
+        });
+      }),
+    );
+
+    it.effect(
+      "does not let a silent relay-learned LAN route hide an answered Tailscale not_linked refusal",
+      () =>
+        Effect.gen(function* () {
+          const lanTimeout = new ConnectionTransientError({
+            reason: "network",
+            hop: "server",
+            via: "direct",
+            detail: "LAN unreachable.",
+          });
+          const error = yield* ConnectionDriver.connectOverRoutes(
+            reorderedEntry,
+            (route) => {
+              if (route.target._tag === "RelayConnectionTarget") {
+                return Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
+              }
+              return Effect.succeed<ConnectionDriver.RouteCheck>(
+                route === tailscaleRoute ? "answered" : "silent",
+              );
+            },
+            (route) => (route === lanRoute ? Effect.fail(lanTimeout) : Effect.fail(notLinked)),
+          ).pipe(Effect.scoped, Effect.flip);
+
+          expect(error).toMatchObject({
+            _tag: "ConnectionBlockedError",
+            hop: "relay",
+            failureCause: "not_linked",
+            routeId: connectionRouteId(tailscaleRoute.target),
+          });
+        }),
+    );
+
+    it.effect("keeps retrying a silent found route when only the tunnel refused", () =>
+      Effect.gen(function* () {
+        const tunnelNotEnabled = new ConnectionBlockedError({
+          reason: "permission",
+          hop: "tunnel",
+          failureCause: "tunnel_not_enabled",
+          detail: "The host has no T3 Connect tunnel.",
+        });
+        const lanTimeout = new ConnectionTransientError({
+          reason: "network",
+          hop: "server",
+          via: "direct",
+          detail: "LAN unreachable.",
+        });
+        const error = yield* ConnectionDriver.connectOverRoutes(
+          entryWithRoutes(relayOnly, [relayRoute, lanRoute]),
+          (route) =>
+            Effect.succeed<ConnectionDriver.RouteCheck>(
+              route.target._tag === "RelayConnectionTarget" ? "unchecked" : "silent",
+            ),
+          (route) => Effect.fail(route === lanRoute ? lanTimeout : tunnelNotEnabled),
+        ).pipe(Effect.scoped, Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "network",
+          routeId: connectionRouteId(lanRoute.target),
+        });
+      }),
+    );
+
+    it.effect(
+      "still retries an independent paired route when a relay-learned route fails not_linked",
+      () =>
+        Effect.gen(function* () {
+          const pairedLan: ConnectionRoute = {
+            target: new BearerConnectionTarget({
+              environmentId,
+              label: "Linux box",
+              connectionId: "paired-lan",
+            }),
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId: "paired-lan",
+                environmentId,
+                label: "Linux box",
+                httpBaseUrl: "http://192.168.1.10:3773/",
+                wsBaseUrl: "ws://192.168.1.10:3773/",
+              }),
+            ),
+          };
+          const pairedTimeout = new ConnectionTransientError({
+            reason: "network",
+            hop: "server",
+            via: "direct",
+            detail: "Paired LAN unreachable.",
+          });
+          const error = yield* ConnectionDriver.connectOverRoutes(
+            entryWithRoutes(relayOnly, [tailscaleRoute, pairedLan, relayRoute]),
+            (route) => {
+              if (route.target._tag === "RelayConnectionTarget") {
+                return Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
+              }
+              return Effect.succeed<ConnectionDriver.RouteCheck>(
+                route === tailscaleRoute ? "answered" : "silent",
+              );
+            },
+            (route) => (route === pairedLan ? Effect.fail(pairedTimeout) : Effect.fail(notLinked)),
+          ).pipe(Effect.scoped, Effect.flip);
+
+          expect(error).toMatchObject({
+            _tag: "ConnectionTransientError",
+            reason: "network",
+            routeId: "paired-lan",
+          });
+        }),
     );
   });
 });

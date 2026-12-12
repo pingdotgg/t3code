@@ -16,7 +16,7 @@ import type {
   ConnectionAttemptStage,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionBlockedError, ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -26,6 +26,7 @@ import {
   routeHttpBaseUrl,
   routeKeepsItsHost,
   sendsTokenInClear,
+  signsInThroughConnect,
   usableRoutes,
 } from "./routes.ts";
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
@@ -93,6 +94,16 @@ export class ConnectionDriver extends Context.Service<
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
+function withAttemptedRouteId(
+  error: ConnectionAttemptError,
+  routeId: string,
+): ConnectionAttemptError {
+  if (error.routeId === routeId) return error;
+  return error._tag === "ConnectionBlockedError"
+    ? new ConnectionBlockedError({ ...error, routeId })
+    : new ConnectionTransientError({ ...error, routeId });
+}
+
 export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
@@ -106,33 +117,40 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
   let firstTransient: ConnectionAttemptError | undefined;
+  // A route that signs in through T3 Connect fails the same way once T3 Connect
+  // refuses this device, so its own transient failure is kept apart.
+  let firstConnectTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
-  let relayRefused: ConnectionAttemptError | undefined;
+  let relayRefused: { readonly error: ConnectionAttemptError; readonly index: number } | undefined;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute, index: number) {
+    const routeId = connectionRouteId(route.target);
     const routeScope = yield* Scope.fork(attemptScope);
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
       Effect.onError((cause) => Scope.close(routeScope, Exit.failCause(cause))),
+      Effect.mapError((error) => withAttemptedRouteId(error, routeId)),
       Effect.result,
     );
     if (result._tag === "Failure") {
       if (result.failure._tag === "ConnectionTransientError") {
         transient ??= result.failure;
-        firstTransient ??= result.failure;
+        if (signsInThroughConnect(route)) firstConnectTransient ??= result.failure;
+        else firstTransient ??= result.failure;
       }
       // A T3 Connect refusal cannot explain why a direct route failed.
-      else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
-        relayRefused ??= result.failure;
-      else blocked ??= result.failure;
-      if (isHostCredentialRefusal(result.failure))
-        refusedRouteIds.push(connectionRouteId(route.target));
+      else if (result.failure.hop === "relay" || result.failure.hop === "tunnel") {
+        if (relayRefused === undefined || index < relayRefused.index) {
+          relayRefused = { error: result.failure, index };
+        }
+      } else blocked ??= result.failure;
+      if (isHostCredentialRefusal(result.failure)) refusedRouteIds.push(routeId);
     }
     return result;
   });
   if (routes.length === 1) {
-    const result = yield* attempt(routes[0]!);
+    const result = yield* attempt(routes[0]!, 0);
     if (result._tag === "Failure") return yield* result.failure;
     return { ...result.success, refusedRouteIds };
   }
@@ -152,7 +170,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       (headStart === undefined ? stillSilent : silent).push({ route, index });
       continue;
     }
-    const result = yield* attempt(route);
+    const result = yield* attempt(route, index);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
@@ -170,17 +188,17 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       stillSilent.push(candidate);
       continue;
     }
-    const result = yield* attempt(candidate.route);
+    const result = yield* attempt(candidate.route, candidate.index);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
   stillSilent.sort((left, right) => left.index - right.index);
-  for (const { route } of stillSilent) {
+  for (const { route, index } of stillSilent) {
     // A route still silent after its whole check can hold the attempt open far
     // longer than the check did. Once another route failed in a way that
     // retries, the retry reaches it sooner than waiting here would.
     if (transient !== undefined) break;
-    const result = yield* attempt(route);
+    const result = yield* attempt(route, index);
     if (result._tag === "Success") return { ...result.success, refusedRouteIds };
     if (result.failure.reason === "unsupported") return yield* result.failure;
     // A route that never answered cannot explain why a host that answered refused.
@@ -190,7 +208,11 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     transient ??
     blocked ??
     firstTransient ??
-    relayRefused ??
+    // Only a refusal by T3 Connect itself also stops the routes that sign in through
+    // it; a tunnel refusal leaves a found LAN or Tailscale route worth retrying.
+    (relayRefused?.error.hop === "relay" ? relayRefused.error : undefined) ??
+    firstConnectTransient ??
+    relayRefused?.error ??
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
       ...translatableDetail(

@@ -13916,5 +13916,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remove from queue",
-  "a8edc9a3b31cf829": "Remove from queue?"
+  "a8edc9a3b31cf829": "Remove from queue?",
+  "6160e62bb521822d": [["route"], " signs in through T3 Connect, and ", ["host"], " is not linked"],
+  "bc900b46f317bbbf": [
+    "To connect over ",
+    ["route"],
+    " without T3 Connect, pair it with a pairing code from ",
+    ["host"],
+    "."
+  ]
 }

@@ -373,6 +373,7 @@ function ConnectionsSettingsContent({
   const [isRevokingOtherDesktopClients, setIsRevokingOtherDesktopClients] = useState(false);
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
+  const [routeHost, setRouteHost] = useState<string | null>(null);
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
   // Set by a read-only linked thread whose machine this client is about to pair with.
   const [addPrefill, setAddPrefill] = useAtom(addEnvironmentPrefillAtom);
@@ -380,19 +381,23 @@ function ConnectionsSettingsContent({
     setAddBackendDialogOpen(open);
     if (open) {
       setRouteTarget(null);
+      setRouteHost(null);
     } else {
+      setRouteHost(null);
       setSavedBackendError(null);
       setAddPrefill(null);
     }
   };
-  const openAddRoute = (target: EnvironmentPresentation) => {
+  const openAddRoute = (target: EnvironmentPresentation, host?: string | null) => {
     setRouteTarget(target);
+    setRouteHost(host ?? null);
     setSavedBackendError(null);
     setAddBackendDialogOpen(true);
   };
   // A machine the map knows only through a link is paired as that machine, at its address.
   const openAddEnvironment = (target: AddEnvironmentPrefill) => {
     setRouteTarget(null);
+    setRouteHost(null);
     setSavedBackendError(null);
     setAddPrefill(target);
   };
@@ -1886,6 +1891,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               open={addBackendDialogOpen || addPrefill !== null}
               prefill={addPrefill}
               routeTarget={routeTarget}
+              routeHost={routeHost}
               error={savedBackendError}
               savedEnvironments={savedEnvironments}
               onOpenChange={handleAddBackendDialogOpenChange}

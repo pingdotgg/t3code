@@ -14177,5 +14177,18 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
-  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?"
+  "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
+  "6160e62bb521822d": [
+    ["route"],
+    " meldet sich über T3 Connect an, und ",
+    ["host"],
+    " ist nicht verknüpft"
+  ],
+  "bc900b46f317bbbf": [
+    "Um dich ohne T3 Connect über ",
+    ["route"],
+    " zu verbinden, kopple diese Route mit einem Kopplungscode von ",
+    ["host"],
+    "."
+  ]
 }

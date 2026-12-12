@@ -19,8 +19,11 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import {
+  connectionRouteAddress,
+  connectionRouteId,
   connectionRoutes,
   hasSavedBearerRoute,
+  isRelayLearnedRoute,
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
@@ -88,7 +91,7 @@ type SavedBackendListRowProps = {
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
-  onAddRoute: (environment: EnvironmentPresentation) => void;
+  onAddRoute: (environment: EnvironmentPresentation, host?: string | null) => void;
   /** The map's details open on a machine's routes; the list keeps them folded. */
   initialRoutesOpen?: boolean;
 };
@@ -231,9 +234,21 @@ export function SavedBackendListRow({
   const {
     diagnosis: currentDiagnosis,
     state: connectionState,
-    relayOnly,
+    allRoutesSignInThroughConnect,
   } = useConnectionDiagnosis(environment);
   const diagnosis = resumingServerUpdate ? null : currentDiagnosis;
+  const connectNotLinked = connectionState.lastFailure?.failureCause === "not_linked";
+  const routes = connectionRoutes(environment.entry);
+  const failedRelayLearnedRoute =
+    connectNotLinked && connectionState.lastFailure?.routeId !== undefined
+      ? routes.find(
+          (route) =>
+            connectionRouteId(route.target) === connectionState.lastFailure?.routeId &&
+            isRelayLearnedRoute(route),
+        )
+      : undefined;
+  const failedRelayLearnedAddress =
+    failedRelayLearnedRoute !== undefined ? connectionRouteAddress(failedRelayLearnedRoute) : null;
   const prepared = usePreparedConnection(environmentId);
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
@@ -245,7 +260,7 @@ export function SavedBackendListRow({
     environment.serverConfig ??
       (lastDescriptor === undefined ? null : { environment: lastDescriptor }),
   );
-  const routeCount = connectionRoutes(environment.entry).length;
+  const routeCount = routes.length;
   const subtitleText = [
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
@@ -377,7 +392,11 @@ export function SavedBackendListRow({
               hostLabel={environment.label}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
-              onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
+              onAddRoute={
+                allRoutesSignInThroughConnect
+                  ? () => onAddRoute(environment, failedRelayLearnedAddress)
+                  : null
+              }
             />
           ) : null}
           {routesOpen && (

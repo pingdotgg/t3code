@@ -14123,5 +14123,18 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Remover da fila",
-  "a8edc9a3b31cf829": "Remover da fila?"
+  "a8edc9a3b31cf829": "Remover da fila?",
+  "6160e62bb521822d": [
+    ["route"],
+    " faz login pelo T3 Connect, e ",
+    ["host"],
+    " não está vinculado"
+  ],
+  "bc900b46f317bbbf": [
+    "Para conectar por ",
+    ["route"],
+    " sem o T3 Connect, pareie com um código de pareamento de ",
+    ["host"],
+    "."
+  ]
 }

@@ -80,6 +80,7 @@ export function AddEnvironmentDialog({
   open,
   prefill = null,
   routeTarget,
+  routeHost = null,
   error,
   savedEnvironments,
   onOpenChange,
@@ -89,6 +90,8 @@ export function AddEnvironmentDialog({
   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
   readonly prefill?: AddEnvironmentPrefill | null;
   readonly routeTarget: EnvironmentPresentation | null;
+  /** Prefilled address when re-pairing an existing route with a code. */
+  readonly routeHost?: string | null;
   readonly error: string | null;
   readonly savedEnvironments: ReadonlyArray<EnvironmentPresentation>;
   readonly onOpenChange: (open: boolean) => void;
@@ -122,8 +125,14 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
+  const initialHost = routeHost ?? prefill?.host ?? "";
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
-  const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
+  const [lastInitialHost, setLastInitialHost] = useState(initialHost);
+  const [savedBackendHost, setSavedBackendHost] = useState(initialHost);
+  if (initialHost !== lastInitialHost) {
+    setLastInitialHost(initialHost);
+    setSavedBackendHost(initialHost);
+  }
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
@@ -165,7 +174,7 @@ export function AddEnvironmentDialog({
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
       setSavedBackendMode("remote");
-      setSavedBackendHost(prefill?.host ?? "");
+      setSavedBackendHost(initialHost);
       setSavedBackendPairingCode("");
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
@@ -690,7 +699,9 @@ export function AddEnvironmentDialog({
           </DialogTitle>
           <DialogDescription>
             {routeTarget
-              ? gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
+              ? routeHost
+                ? gt`Create a pairing code on ${{ environment: routeTarget.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                : gt`Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine.`
               : prefill
                 ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                 : gt`Pair another environment to this client.`}

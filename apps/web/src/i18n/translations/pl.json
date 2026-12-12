@@ -17295,7 +17295,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25067,5 +25072,19 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "6160e62bb521822d": [
+    "Trasa ",
+    ["route"],
+    " loguje się przez T3 Connect, a ",
+    ["host"],
+    " nie jest połączony"
+  ],
+  "bc900b46f317bbbf": [
+    "Aby połączyć się przez ",
+    ["route"],
+    " bez T3 Connect, sparuj tę trasę kodem parowania z ",
+    ["host"],
+    "."
+  ]
 }

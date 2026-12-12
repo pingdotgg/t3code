@@ -14143,5 +14143,18 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
-  "a8edc9a3b31cf829": "¿Quitar de la cola?"
+  "a8edc9a3b31cf829": "¿Quitar de la cola?",
+  "6160e62bb521822d": [
+    ["route"],
+    " inicia sesión a través de T3 Connect y ",
+    ["host"],
+    " no está vinculado"
+  ],
+  "bc900b46f317bbbf": [
+    "Para conectarte por ",
+    ["route"],
+    " sin T3 Connect, emparéjala con un código de emparejamiento de ",
+    ["host"],
+    "."
+  ]
 }

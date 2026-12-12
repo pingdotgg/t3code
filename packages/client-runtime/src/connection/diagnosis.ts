@@ -5,12 +5,14 @@ import {
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 
+import type { ConnectionRoute } from "./catalog.ts";
 import type {
   ConnectionAttemptError,
   ConnectionFailureCause,
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import { connectionRouteId, connectionRouteLabelText, isRelayLearnedRoute } from "./routes.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -37,6 +39,8 @@ export interface ConnectionDiagnosisInput {
   readonly state: SupervisorConnectionState;
   /** The environment's usual route, used when the failure does not name one. */
   readonly via: "relay" | "direct";
+  /** Saved routes for this environment, used to name the route that failed. */
+  readonly routes?: ReadonlyArray<ConnectionRoute>;
   /** The relay's last health check, which can name a cause before any connect attempt. */
   readonly relayStatus?: Pick<
     RelayEnvironmentStatusResponse,
@@ -101,6 +105,7 @@ function headline(
   host: string,
   located: Located,
   failure: ConnectionAttemptError | null,
+  relayLearnedRouteLabel: string | null,
   resolve: M,
 ): string {
   switch (located.cause) {
@@ -125,7 +130,11 @@ function headline(
         ? resolve(msg("T3 Connect rejected this device's sign-in proof"))
         : resolve(msg`T3 Code on ${{ host }} rejected this device's sign-in proof`);
     case "not_linked":
-      return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
+      return relayLearnedRouteLabel !== null
+        ? resolve(
+            msg`${{ route: relayLearnedRouteLabel }} signs in through T3 Connect, and ${{ host }} is not linked`,
+          )
+        : resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
       return resolve(msg("T3 Connect returned an error"));
     case "tunnel_pending":
@@ -180,6 +189,7 @@ function steps(
   located: Located,
   failure: ConnectionAttemptError | null,
   relayPath: boolean,
+  relayLearnedRouteLabel: string | null,
   resolve: M,
 ): string[] {
   const checkHost = resolve(
@@ -255,6 +265,13 @@ function steps(
       ];
     case "not_linked":
       return [
+        ...(relayLearnedRouteLabel !== null
+          ? [
+              resolve(
+                msg`To connect over ${{ route: relayLearnedRouteLabel }} without T3 Connect, pair it with a pairing code from ${{ host }}.`,
+              ),
+            ]
+          : []),
         resolve(
           msg("Check that this device is signed in to the same T3 Connect account as the host."),
         ),
@@ -406,6 +423,7 @@ const T3_CONNECT_NAME = "T3 Connect";
 
 const HOP_ORDER = {
   relay: ["device", "relay", "tunnel", "server"],
+  relayDirectSignIn: ["device", "relay", "server"],
   direct: ["device", "server"],
 } as const;
 
@@ -434,12 +452,23 @@ export function presentConnectionDiagnosis(
   if (located === null) return null;
   const host = input.hostLabel;
   const failure = input.state.lastFailure;
+  const attemptedRoute =
+    located.cause !== "offline" && failure?.routeId !== undefined
+      ? input.routes?.find((route) => connectionRouteId(route.target) === failure.routeId)
+      : undefined;
+  const attemptedRelayLearned = attemptedRoute !== undefined && isRelayLearnedRoute(attemptedRoute);
+  const attemptedRouteLabel =
+    attemptedRoute !== undefined ? connectionRouteLabelText(attemptedRoute, resolve) : null;
+  const relayLearnedRouteLabel = attemptedRelayLearned ? attemptedRouteLabel : null;
   const relayPath =
     located.hop === "relay" ||
     located.hop === "tunnel" ||
     (failure === null && input.relayStatus?.status === "offline") ||
     (failure?.via ?? input.via) === "relay";
-  const order: ReadonlyArray<ConnectionHop> = HOP_ORDER[relayPath ? "relay" : "direct"];
+  const order: ReadonlyArray<ConnectionHop> =
+    attemptedRelayLearned && located.hop === "relay"
+      ? HOP_ORDER.relayDirectSignIn
+      : HOP_ORDER[relayPath ? "relay" : "direct"];
   const failedIndex = order.indexOf(located.hop);
   const hops = order.map((hop, index): ConnectionDiagnosisHop => ({
     hop,
@@ -475,7 +504,8 @@ export function presentConnectionDiagnosis(
   );
   add(
     resolve(msg({ context: "diagnostics field label" })`Route`),
-    relayPath ? "T3 Connect" : resolve(msg({ context: "connection route" })`Direct`),
+    attemptedRouteLabel ??
+      (relayPath ? "T3 Connect" : resolve(msg({ context: "connection route" })`Direct`)),
   );
   add(resolve(msg("App version")), input.clientVersion);
   add(resolve(msg("Host version")), input.serverVersion);
@@ -483,9 +513,9 @@ export function presentConnectionDiagnosis(
   add(resolve(msg("Trace ID")), failure?.traceId);
 
   return {
-    headline: headline(host, located, failure, resolve),
+    headline: headline(host, located, failure, relayLearnedRouteLabel, resolve),
     hops,
-    steps: steps(host, located, failure, relayPath, resolve),
+    steps: steps(host, located, failure, relayPath, relayLearnedRouteLabel, resolve),
     facts,
     moreInfoUrl:
       relayPath || located.cause === "session_pending"
