@@ -135,8 +135,11 @@ export function renameThreadGroup(group: ThreadGroup) {
     confirmText: m(msg({ context: "verb, confirms renaming a thread group" })`Rename`),
     onConfirm: (value) => {
       const name = threadGroupName(value);
-      if (name === null || name === group.name) return;
-      const targets = threadGroupEditTargets(liveThreads(), group.id);
+      if (name === null) return;
+      const targets = threadGroupEditTargets(liveThreads(), group.id).filter(
+        (thread) => thread.group?.name !== name,
+      );
+      if (targets.length === 0) return;
       void setThreadGroups(targets.map((thread) => ({ thread, group: { id: group.id, name } })));
     },
   });
