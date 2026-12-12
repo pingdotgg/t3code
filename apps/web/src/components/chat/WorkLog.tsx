@@ -44,6 +44,60 @@ export function WorkLogList({ children }: { children: ReactNode }) {
   );
 }
 
+/*
+ * The tree rail. Its colour is translucent, so no two pieces may overlap: a pixel painted twice
+ * shows lighter. The rail is the 1px column at x 13–14, under the centre of the header's icon
+ * (2px row padding + half the 24px icon column), on whole pixels so it stays crisp at 1x. A
+ * branch leaves it on the row's first line at y 11–12 and stops 2px short of the row's icon.
+ */
+const railPiece = "pointer-events-none absolute";
+const railColor = "bg-muted-foreground/30";
+const railCurveColor = "border-muted-foreground/30";
+
+/**
+ * Hangs a row off the rail that drops from the icon of the group header above it, so an
+ * expanded group reads as the children of that header. Each row draws its own piece of the
+ * rail, so the tree survives virtualization: a ├ that carries the rail on, or a ╰ that ends it.
+ */
+export function WorkLogBranch({ last, children }: { last: boolean; children: ReactNode }) {
+  return (
+    <div className="relative min-w-0 pl-5">
+      {last ? (
+        <span
+          aria-hidden
+          className={cn(
+            railPiece,
+            railCurveColor,
+            "top-0 left-[13px] h-3 w-[11px] rounded-bl-md border-b border-l",
+          )}
+        />
+      ) : (
+        <>
+          <span aria-hidden className={cn(railPiece, railColor, "inset-y-0 left-[13px] w-px")} />
+          <span
+            aria-hidden
+            className={cn(railPiece, railColor, "top-[11px] left-[14px] h-px w-2.5")}
+          />
+        </>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The top of the rail, drawn by an expanded group's header from just under its icon to its
+ * bottom edge so the rail reads as one line into the first row. The header must be `relative`.
+ */
+export function WorkLogBranchStem() {
+  return (
+    <span
+      aria-hidden
+      className={cn(railPiece, railColor, "top-[22px] bottom-0 left-[13px] w-px")}
+    />
+  );
+}
+
 type RowContent = {
   icon?: ReactNode;
   label: ReactNode;
