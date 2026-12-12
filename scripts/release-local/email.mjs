@@ -50,7 +50,7 @@ if (dryRun) {
 }
 
 // One message per person keeps addresses private; Cloudflare rejects a whole send on one bad address.
-let failed = 0;
+const counts = { delivered: 0, queued: 0, failed: 0 };
 for (const to of recipients) {
   try {
     const { result } = await request(
@@ -58,11 +58,16 @@ for (const to of recipients) {
       process.env.CLOUDFLARE_EMAIL_TOKEN,
       { method: "POST", body: JSON.stringify({ from: FROM, to, subject, text }) },
     );
-    if (result.permanent_bounces.length || result.suppressed_recipients.length) failed++;
+    if (result.delivered.length) counts.delivered++;
+    else if (result.queued.length) counts.queued++;
+    else counts.failed++;
   } catch (error) {
-    failed++;
+    counts.failed++;
     console.error(String(error.message).replaceAll(to, "<recipient>"));
   }
 }
-console.log(`Sent to ${recipients.size - failed} of ${recipients.size}.`);
-if (failed) process.exit(1);
+// Queued means the receiving server deferred it; Cloudflare keeps retrying.
+console.log(
+  `Of ${recipients.size}: ${counts.delivered} delivered, ${counts.queued} queued, ${counts.failed} failed.`,
+);
+if (counts.failed) process.exit(1);
