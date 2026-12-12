@@ -913,8 +913,6 @@ export const make = Effect.gen(function* () {
     sourceControlProvider(cwd).pipe(
       Effect.map((provider) => provider.submitCommitForReview !== undefined),
     );
-  const isReviewPushProvider = (cwd: string) =>
-    resolveIsReviewPushProvider(cwd).pipe(Effect.orElseSucceed(() => false));
   // A pull request URL on a forge's own public host (a TanStack Source PR in a checkout whose
   // origin is GitHub) is read by that forge, not the one the checkout's remotes name.
   const changeRequestProvider = Effect.fn("GitManager.changeRequestProvider")(function* (
@@ -1776,7 +1774,8 @@ export const make = Effect.gen(function* () {
       readonly remoteName?: string;
     },
   ) {
-    const reviewPush = (details.localBranchExists ?? true) && (yield* isReviewPushProvider(cwd));
+    const reviewPush =
+      (details.localBranchExists ?? true) && (yield* resolveIsReviewPushProvider(cwd));
     if (reviewPush) {
       return {
         reviewPush,
@@ -1817,7 +1816,7 @@ export const make = Effect.gen(function* () {
             details,
           );
           if (!lookup) {
-            return { latest: null, headContext };
+            return { latest: null, headContext, reviewPush };
           }
           if (
             details.localBranchExists &&
@@ -1825,7 +1824,7 @@ export const make = Effect.gen(function* () {
             !reviewPush &&
             (yield* isUnpublishedBranch(cwd, headContext))
           ) {
-            return { latest: null, headContext };
+            return { latest: null, headContext, reviewPush };
           }
           const shared = yield* prLookupGitReads;
           if (isActivePrLookupGitReads(shared, cwd)) {
@@ -1833,7 +1832,7 @@ export const make = Effect.gen(function* () {
           }
           const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
           if (latest !== null) yield* noteLookupState(latest);
-          return { latest, headContext };
+          return { latest, headContext, reviewPush };
         }),
       );
     },
@@ -1858,6 +1857,7 @@ export const make = Effect.gen(function* () {
     readonly headBranch: string;
     readonly remoteName: string | null;
     readonly headRemoteUrlKey: string | null;
+    readonly reviewPush: boolean;
   }
   const lastKnownPrByBranchKey = new Map<string, LastKnownPr>();
   const rememberLastKnownPr = (branchKey: string, entry: LastKnownPr) => {
@@ -1919,15 +1919,20 @@ export const make = Effect.gen(function* () {
       }
     }
     return yield* getPrLookup(cacheKey).pipe(
-      Effect.map(({ latest, headContext }) => {
-        if (!latest) return { pr: null, headSha: null, headContext };
+      Effect.map(({ latest, headContext, reviewPush }) => {
+        if (!latest) return { pr: null, headSha: null, headContext, reviewPush };
         // Merged/closed matches are usually reverse-merge history, not the thread's PR context.
         if (details.isDefaultBranch && latest.state !== "open") {
-          return { pr: null, headSha: null, headContext };
+          return { pr: null, headSha: null, headContext, reviewPush };
         }
-        return { pr: toStatusPr(latest), headSha: latest.headSha ?? null, headContext };
+        return {
+          pr: toStatusPr(latest),
+          headSha: latest.headSha ?? null,
+          headContext,
+          reviewPush,
+        };
       }),
-      Effect.tap(({ pr, headSha, headContext }) =>
+      Effect.tap(({ pr, headSha, headContext, reviewPush }) =>
         Effect.sync(() =>
           rememberLastKnownPr(branchKey, {
             pr,
@@ -1936,14 +1941,24 @@ export const make = Effect.gen(function* () {
             headBranch: headContext.headBranch,
             remoteName: headContext.remoteName,
             headRemoteUrlKey: headContext.headRemoteUrlKey,
+            reviewPush,
           }),
         ),
       ),
       Effect.map(({ pr, headSha }) => ({ pr, headSha })),
       Effect.catch((error) => {
-        const fallback = lastKnownPrByBranchKey.get(branchKey)?.pr
-          ? resolvePrLookupHeadContext(cwd, details).pipe(
-              Effect.map(({ headContext }) =>
+        const previous = lastKnownPrByBranchKey.get(branchKey);
+        const fallback = previous?.pr
+          ? (previous.reviewPush
+              ? resolveBranchHeadContext(cwd, {
+                  branch: details.branch,
+                  upstreamRef: null,
+                })
+              : resolveLookupHeadContext(cwd, details).pipe(
+                  Effect.map(({ headContext }) => headContext),
+                )
+            ).pipe(
+              Effect.map((headContext) =>
                 resolveLastKnownPr(branchKey, {
                   upstreamRef: details.upstreamRef,
                   headBranch: headContext.headBranch,

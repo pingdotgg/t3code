@@ -79,32 +79,70 @@ function resolvePatternDefaultRepositoryHost(
   );
 }
 
-function mergeGlobalPluginData(
-  existing: SourceControlClientDefinition,
+function mergeGlobalPluginEntry(
+  existing: {
+    readonly data: SourceControlClientDefinition;
+    readonly publicHosts: ReadonlyArray<string>;
+  },
   incoming: SourceControlClientDefinition,
-): SourceControlClientDefinition {
-  if (sameData(existing, incoming)) return existing;
+): {
+  readonly data: SourceControlClientDefinition;
+  readonly publicHosts: ReadonlyArray<string>;
+} {
+  const incomingHost = incoming.publicHost?.trim().toLowerCase() || null;
+  const publicHosts =
+    incomingHost !== null && !existing.publicHosts.includes(incomingHost)
+      ? [...existing.publicHosts, incomingHost]
+      : existing.publicHosts;
+  if (sameData(existing.data, incoming)) {
+    return { data: existing.data, publicHosts };
+  }
   const patterns = [
-    ...resolvePatternDefaultRepositoryHost(existing),
+    ...resolvePatternDefaultRepositoryHost(existing.data),
     ...resolvePatternDefaultRepositoryHost(incoming),
   ];
   const uniquePatterns = patterns.filter(
     (pattern, index) => patterns.findIndex((other) => sameData(other, pattern)) === index,
   );
   const sharedPublicHost =
-    existing.publicHost?.trim().toLowerCase() === incoming.publicHost?.trim().toLowerCase()
-      ? existing.publicHost
+    existing.data.publicHost?.trim().toLowerCase() === incomingHost
+      ? existing.data.publicHost
       : null;
   return {
-    ...existing,
-    publicHost: sharedPublicHost,
-    ...(uniquePatterns.length > 0 ? { changeRequestUrlPatterns: uniquePatterns } : {}),
+    data: {
+      ...existing.data,
+      publicHost: sharedPublicHost,
+      ...(uniquePatterns.length > 0 ? { changeRequestUrlPatterns: uniquePatterns } : {}),
+    },
+    publicHosts,
+  };
+}
+
+function hydrateMergedPluginDefinition(entry: {
+  readonly data: SourceControlClientDefinition;
+  readonly publicHosts: ReadonlyArray<string>;
+}): SourceControlDefinition {
+  const definition = fromClientSourceControlDefinition(entry.data);
+  if (entry.publicHosts.length <= 1) return definition;
+  return {
+    ...definition,
+    recognizeRemote: (remote) => {
+      for (const host of entry.publicHosts) {
+        if (remote.hostname === host || remote.host === host) {
+          return { kind: definition.kind, name: definition.label, baseUrl: `https://${host}` };
+        }
+      }
+      return null;
+    },
   };
 }
 
 function rebuildClientRegistry() {
   environmentRegistries.clear();
-  const mergedByKind = new Map<string, SourceControlClientDefinition>();
+  const mergedByKind = new Map<
+    string,
+    { readonly data: SourceControlClientDefinition; readonly publicHosts: ReadonlyArray<string> }
+  >();
   for (const [environmentId, definitions] of pluginsByEnvironment.entries()) {
     const envInstalled: Array<SourceControlDefinition> = [];
     const envSeen = new Set<string>();
@@ -114,16 +152,18 @@ function rebuildClientRegistry() {
         envInstalled.push(fromClientSourceControlDefinition(data));
       }
       const existing = mergedByKind.get(data.kind);
-      mergedByKind.set(
-        data.kind,
-        existing === undefined ? data : mergeGlobalPluginData(existing, data),
-      );
+      if (existing === undefined) {
+        const host = data.publicHost?.trim().toLowerCase() || null;
+        mergedByKind.set(data.kind, { data, publicHosts: host === null ? [] : [host] });
+      } else {
+        mergedByKind.set(data.kind, mergeGlobalPluginEntry(existing, data));
+      }
     }
     if (envInstalled.length > 0) {
       environmentRegistries.set(environmentId, makeRegistryWithInstalled(envInstalled));
     }
   }
-  const installed = [...mergedByKind.values()].map(fromClientSourceControlDefinition);
+  const installed = [...mergedByKind.values()].map(hydrateMergedPluginDefinition);
   clientRegistry = makeRegistryWithInstalled(installed);
   clientRevision += 1;
   for (const listener of listeners) {
