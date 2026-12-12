@@ -1122,6 +1122,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun setHardwareKeyboardCommands(
     enabledCommands: Array<String>,
+    commandTitles: Map<String, String>,
     onCommand: Callback<(command: String) -> Unit>?,
   ) {
     enabledHardwareCommands = enabledCommands.toSet()

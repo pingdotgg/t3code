@@ -10,16 +10,21 @@ public final class T3HardwareKeyboardManager {
   public static let commandSelector = Selector(("handleT3HardwareKeyboardCommand:"))
 
   private var enabledCommands = Set<String>()
+  private var commandTitles: [String: String] = [:]
   private var listener: (any Callback<(String), Void>)?
   private var cachedCommands: [UIKeyCommand]?
 
   private init() {}
 
-  func configure(enabledCommands: [String], onCommand: (any Callback<(String), Void>)?) {
+  func configure(
+    enabledCommands: [String], commandTitles: [String: String],
+    onCommand: (any Callback<(String), Void>)?
+  ) {
     let next = Set(enabledCommands)
     self.listener = onCommand
-    if next != self.enabledCommands {
+    if next != self.enabledCommands || commandTitles != self.commandTitles {
       self.enabledCommands = next
+      self.commandTitles = commandTitles
       self.cachedCommands = nil
     }
   }
@@ -28,8 +33,9 @@ public final class T3HardwareKeyboardManager {
     guard listener != nil, !enabledCommands.isEmpty else { return nil }
     if let cachedCommands { return cachedCommands }
     var commands: [UIKeyCommand] = []
-    let add = { (id: String, input: String, modifiers: UIKeyModifierFlags, title: String) in
+    let add = { (id: String, input: String, modifiers: UIKeyModifierFlags) in
       guard self.enabledCommands.contains(id) else { return }
+      let title = self.commandTitles[id] ?? ""
       let command = UIKeyCommand(
         title: title,
         image: nil,
@@ -42,23 +48,23 @@ public final class T3HardwareKeyboardManager {
       commands.append(command)
     }
 
-    add("commandPalette", "k", .command, "Command Palette")
-    add("newTask", "n", .command, "New Thread")
-    add("focusSearch", "f", .command, "Find")
-    add("paletteNext", UIKeyCommand.inputDownArrow, [], "Next Result")
-    add("palettePrevious", UIKeyCommand.inputUpArrow, [], "Previous Result")
-    add("paletteSubmit", "\r", [], "Select Result")
-    add("paletteDismiss", UIKeyCommand.inputEscape, [], "Close Command Palette")
-    add("back", "[", .command, "Back")
-    add("files", "f", [.command, .shift], "Open Files")
-    add("terminal", "t", [.command, .shift], "Open Terminal")
-    add("review", "r", [.command, .shift], "Open Review")
-    add("copyThreadReference", "c", [.command, .shift], "Copy PR Link or Thread")
-    add("toggleSidebar", "\\", .command, "Toggle Sidebar")
-    add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
-    add("cycleHost", "h", [.command, .shift], "Next Machine")
+    add("commandPalette", "k", .command)
+    add("newTask", "n", .command)
+    add("focusSearch", "f", .command)
+    add("paletteNext", UIKeyCommand.inputDownArrow, [])
+    add("palettePrevious", UIKeyCommand.inputUpArrow, [])
+    add("paletteSubmit", "\r", [])
+    add("paletteDismiss", UIKeyCommand.inputEscape, [])
+    add("back", "[", .command)
+    add("files", "f", [.command, .shift])
+    add("terminal", "t", [.command, .shift])
+    add("review", "r", [.command, .shift])
+    add("copyThreadReference", "c", [.command, .shift])
+    add("toggleSidebar", "\\", .command)
+    add("toggleInspector", "i", [.command, .alternate])
+    add("cycleHost", "h", [.command, .shift])
     for index in 1...9 {
-      add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")
+      add("thread.jump.\(index)", String(index), .command)
     }
 
     cachedCommands = commands
