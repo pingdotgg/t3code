@@ -340,8 +340,6 @@ function makeMockRuntime(input: {
     | Readonly<Record<string, string>>
     | ((runtimeOrdinal: number) => Readonly<Record<string, string>>);
   readonly protocolEvents?: Queue.Queue<EffectAcpProtocol.AcpProtocolLogEvent>;
-  readonly authenticateEagerly?: boolean;
-  readonly requestLogger?: AcpSessionRuntime.AcpSessionRuntimeOptions["requestLogger"];
   readonly cancelBehavior?: AcpSessionRuntime.AcpSessionRuntimeOptions["cancelBehavior"];
   // Also opts into replay-idle readiness, which runtimes leave off by default.
   readonly sessionLoadReplayIdleGap?: Duration.Input;
@@ -352,6 +350,8 @@ function makeMockRuntime(input: {
   readonly linuxCgroupController?: AcpSessionRuntime.AcpSessionRuntimeOptions["linuxCgroupController"];
   readonly posixProcessTreeController?: AcpSessionRuntime.AcpSessionRuntimeOptions["posixProcessTreeController"];
   readonly windowsProcessTreeTerminator?: AcpSessionRuntime.AcpSessionRuntimeOptions["windowsProcessTreeTerminator"];
+  readonly authenticateEagerly?: boolean;
+  readonly requestLogger?: AcpSessionRuntime.AcpSessionRuntimeOptions["requestLogger"];
   readonly wrapCancel?: (
     cancel: AcpSessionRuntime.AcpSessionRuntime["Service"]["cancel"],
   ) => AcpSessionRuntime.AcpSessionRuntime["Service"]["cancel"];
@@ -6678,6 +6678,120 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live.each([false, true])(
+    "rewinds a released Antigravity session and continues without restoring it (retry: %s)",
+    (retry) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const threadId = ThreadId.make("thread-antigravity-cold-rollback");
+        const providerSessionId = ProviderSessionId.make(
+          "provider-session-antigravity-cold-rollback",
+        );
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const requests: string[] = [];
+        let coldStarts = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ProviderDriverKind.make("antigravity"),
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              authenticateEagerly: true,
+              wrapRuntime: (runtime, ordinal) => ({
+                ...runtime,
+                start: () => {
+                  if (ordinal === 1) return runtime.start();
+                  coldStarts += 1;
+                  if (retry && coldStarts === 1) {
+                    return Effect.fail(
+                      new EffectAcpErrors.AcpRequestError({
+                        code: -32603,
+                        errorMessage: "transient session/new failure",
+                        method: "session/new",
+                      }),
+                    );
+                  }
+                  return runtime.start();
+                },
+              }),
+              requestLogger: (event) =>
+                Effect.sync(() => {
+                  if (event.status === "started") requests.push(event.method);
+                }),
+            }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+        });
+        const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const previousSessionId = "prior-antigravity-session";
+        const providerThread = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* adapter.openSession({
+              ...open,
+              initialNativeThreadId: previousSessionId,
+            });
+            return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+          }),
+        );
+        requests.length = 0;
+
+        const rollback: ProviderAdapter.ProviderAdapterV2RollbackThreadInput = {
+          providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-antigravity-cold-rollback"),
+            appRunOrdinal: 0,
+          },
+        };
+        const runtime = yield* adapter.openSession({
+          ...open,
+          initialNativeThreadId: previousSessionId,
+          initialRollbackCheckpointId: rollback.target.checkpointId,
+        });
+        const rolledBack = yield* runtime.rollbackThread(rollback);
+        assert.equal(coldStarts, retry ? 2 : 1);
+        assert.equal(rolledBack.providerThread.id, providerThread.id);
+        assert.notEqual(rolledBack.providerThread.nativeThreadRef?.nativeId, previousSessionId);
+        assert.deepEqual(rolledBack.providerThread.nativeMetadata, { itemIdentityVersion: 2 });
+
+        const terminal = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: rolledBack.providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        assert.equal(Option.getOrThrow(yield* Fiber.join(terminal)).status, "completed");
+        assert.deepEqual(
+          requests.filter((method) =>
+            [
+              "initialize",
+              "authenticate",
+              "session/load",
+              "session/resume",
+              "session/new",
+            ].includes(method),
+          ),
+          ["initialize", "authenticate", "session/new"],
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces the ACP session and clears conversation state on rollback", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -6854,177 +6968,6 @@ describe("AcpAdapterV2", () => {
       assert.lengthOf(prompts, 2);
       // The mock agent reuses its session id, so only the rollback reset resends these notes.
       assert.include(prompts[1]?.at(-1)?.text ?? "", "<runtime_info>");
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.live("rewinds a released Antigravity session with one startup and continues on it", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("antigravity");
-      const threadId = ThreadId.make("thread-antigravity-cold-rollback");
-      const providerSessionId = ProviderSessionId.make(
-        "provider-session-antigravity-cold-rollback",
-      );
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      const requests: string[] = [];
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ProviderDriverKind.make("antigravity"),
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: makeMockRuntime({
-            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-            mockAgentPath: yield* bundledMockAgentPath,
-            authenticateEagerly: true,
-            requestLogger: (event) =>
-              Effect.sync(() => {
-                if (event.status === "started") requests.push(event.method);
-              }),
-          }),
-        },
-        selfInvocation: yield* resolveSelfInvocation(),
-      });
-      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
-      const previousSessionId = "prior-antigravity-session";
-      const providerThread = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const runtime = yield* adapter.openSession({
-            ...open,
-            initialNativeThreadId: previousSessionId,
-          });
-          return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-        }),
-      );
-      requests.length = 0;
-
-      const rollback: ProviderAdapter.ProviderAdapterV2RollbackThreadInput = {
-        providerThread,
-        providerThreadTurns: [],
-        target: {
-          type: "thread_start",
-          checkpointId: CheckpointId.make("checkpoint-antigravity-cold-rollback"),
-          appRunOrdinal: 0,
-        },
-      };
-      const runtime = yield* adapter.openSession({
-        ...open,
-        initialNativeThreadId: previousSessionId,
-        initialRollbackCheckpointId: rollback.target.checkpointId,
-      });
-      const rolledBack = yield* runtime.rollbackThread(rollback);
-      assert.equal(rolledBack.providerThread.id, providerThread.id);
-      assert.notEqual(rolledBack.providerThread.nativeThreadRef?.nativeId, previousSessionId);
-      assert.deepEqual(rolledBack.providerThread.nativeMetadata, { itemIdentityVersion: 2 });
-
-      const terminal = yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-        Effect.forkScoped,
-      );
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread: rolledBack.providerThread,
-          instanceId,
-          runtimePolicy,
-          now: yield* DateTime.now,
-        }),
-      );
-      assert.equal(Option.getOrThrow(yield* Fiber.join(terminal)).status, "completed");
-      assert.deepEqual(
-        requests.filter((method) =>
-          ["initialize", "authenticate", "session/load", "session/resume", "session/new"].includes(
-            method,
-          ),
-        ),
-        ["initialize", "authenticate", "session/new"],
-      );
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.live("retries a transient cold rollback startup failure once without a third startup", () =>
-    Effect.gen(function* () {
-      const instanceId = ProviderInstanceId.make("antigravity");
-      const threadId = ThreadId.make("thread-antigravity-cold-rollback-retry");
-      const providerSessionId = ProviderSessionId.make(
-        "provider-session-antigravity-cold-rollback-retry",
-      );
-      const modelSelection = { instanceId, model: "default" } as const;
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        cwd: process.cwd(),
-      });
-      let failNextColdStart = false;
-      let coldStartAttempts = 0;
-      const baseMakeRuntime = makeMockRuntime({
-        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-        mockAgentPath: yield* bundledMockAgentPath,
-        authenticateEagerly: true,
-      });
-      const adapter = yield* makeAcpAdapterV2({
-        instanceId,
-        flavor: {
-          driver: ProviderDriverKind.make("antigravity"),
-          capabilities: AcpProviderCapabilitiesV2,
-          makeRuntime: (runtimeInput) =>
-            baseMakeRuntime(runtimeInput).pipe(
-              Effect.map((base) => ({
-                ...base,
-                start: () => {
-                  if (failNextColdStart) {
-                    coldStartAttempts += 1;
-                    if (coldStartAttempts === 1) {
-                      return Effect.fail(
-                        new EffectAcpErrors.AcpRequestError({
-                          code: -32603,
-                          errorMessage: "transient session/new failure",
-                          method: "session/new",
-                        }),
-                      );
-                    }
-                  }
-                  return base.start();
-                },
-              })),
-            ),
-        },
-        selfInvocation: yield* resolveSelfInvocation(),
-      });
-      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
-      const previousSessionId = "prior-antigravity-session-retry";
-      const providerThread = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const runtime = yield* adapter.openSession({
-            ...open,
-            initialNativeThreadId: previousSessionId,
-          });
-          return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
-        }),
-      );
-
-      failNextColdStart = true;
-      const rollback: ProviderAdapter.ProviderAdapterV2RollbackThreadInput = {
-        providerThread,
-        providerThreadTurns: [],
-        target: {
-          type: "thread_start",
-          checkpointId: CheckpointId.make("checkpoint-antigravity-cold-rollback-retry"),
-          appRunOrdinal: 0,
-        },
-      };
-      const runtime = yield* adapter.openSession({
-        ...open,
-        initialNativeThreadId: previousSessionId,
-        initialRollbackCheckpointId: rollback.target.checkpointId,
-      });
-      const rolledBack = yield* runtime.rollbackThread(rollback);
-      assert.equal(coldStartAttempts, 2);
-      assert.notEqual(rolledBack.providerThread.nativeThreadRef?.nativeId, previousSessionId);
     }).pipe(Effect.provide(layerTest)),
   );
 
