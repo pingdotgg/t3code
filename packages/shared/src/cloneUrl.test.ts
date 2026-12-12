@@ -68,14 +68,14 @@ describe("repositoryCloneUrls", () => {
 });
 
 describe("repositoryCloneUrlForProtocol", () => {
-  it("keeps the configured URL's HTTPS form when the resolved one has a custom SSH port", () => {
-    const urls = {
-      remoteUrl: "git@forge:team/repo.git",
-      resolvedRemoteUrl: "ssh://git@ssh.example.org:2222/team/repo.git",
-    };
-    expect(repositoryCloneUrlForProtocol(urls, "ssh")).toBe(urls.resolvedRemoteUrl);
-    expect(repositoryCloneUrlForProtocol(urls, "https")).toBe("https://forge/team/repo.git");
-  });
+  it.each(["git@ssh.example.org:team/repo.git", "ssh://git@ssh.example.org:2222/team/repo.git"])(
+    "clones over SSH from the resolved %s and over HTTPS from the configured host",
+    (resolvedRemoteUrl) => {
+      const urls = { remoteUrl: "git@forge:team/repo.git", resolvedRemoteUrl };
+      expect(repositoryCloneUrlForProtocol(urls, "ssh")).toBe(resolvedRemoteUrl);
+      expect(repositoryCloneUrlForProtocol(urls, "https")).toBe("https://forge/team/repo.git");
+    },
+  );
 });
 
 describe("cloneUrlForProtocol", () => {

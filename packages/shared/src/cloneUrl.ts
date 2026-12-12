@@ -75,17 +75,17 @@ export function repositoryCloneUrls(identity: RepositoryIdentity | null | undefi
 }
 
 /**
- * The resolved URL in `protocol`, else the configured one: an alias's custom SSH port has no HTTPS
- * form, while the alias's own name may be a host the target reaches over HTTPS.
+ * SSH goes to the host the alias resolves to. HTTPS keeps the configured host: ssh config says
+ * nothing about HTTPS, and the alias's `HostName` may be an SSH-only server.
  */
 export function repositoryCloneUrlForProtocol(
   urls: ReturnType<typeof repositoryCloneUrls>,
   protocol: CloneProtocol,
 ): string | null {
-  return (
-    cloneUrlForProtocol(urls.resolvedRemoteUrl ?? urls.remoteUrl, protocol) ??
-    cloneUrlForProtocol(urls.remoteUrl, protocol)
-  );
+  const resolvedUrl = urls.resolvedRemoteUrl ?? urls.remoteUrl;
+  const [first, second] =
+    protocol === "https" ? [urls.remoteUrl, resolvedUrl] : [resolvedUrl, urls.remoteUrl];
+  return cloneUrlForProtocol(first, protocol) ?? cloneUrlForProtocol(second, protocol);
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {
