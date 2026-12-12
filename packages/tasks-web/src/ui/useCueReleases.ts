@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { ReleaseJob, ReleaseJobKind } from "@t3tools/tasks-contracts/v1";
+import type { ReleaseJob, ReleaseJobKind, ReleaseTrigger } from "@t3tools/tasks-contracts/v1";
 
 import {
   readTasksWebAccess,
@@ -122,8 +122,13 @@ export async function startThreadRelease(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   kind: ReleaseJobKind,
+  trigger: ReleaseTrigger = "manual",
 ): Promise<ReleaseJob> {
-  const job = await readTasksWebClient(environmentId).bots.startRelease({ kind, threadId });
+  const job = await readTasksWebClient(environmentId).bots.startRelease({
+    kind,
+    threadId,
+    trigger,
+  });
   upsertLocalReleaseJob(environmentId, job);
   return job;
 }

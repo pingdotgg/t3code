@@ -120,9 +120,7 @@ describe("sidebarWidgets", () => {
   });
 });
 
-function makeReleaseJob(
-  overrides: Omit<Partial<ReleaseJob>, "status"> & { readonly status?: string },
-): ReleaseJob {
+function makeReleaseJob(overrides: Partial<ReleaseJob>): ReleaseJob {
   return {
     id: TrimmedNonEmptyString.make("rel-1"),
     kind: "deploy",
@@ -141,7 +139,7 @@ function makeReleaseJob(
     startedAt: IsoDateTime.make("2026-12-03T00:00:00.000Z"),
     finishedAt: null,
     ...overrides,
-  } as ReleaseJob;
+  };
 }
 
 const ENV_ID = EnvironmentId.make("env-1");
@@ -178,7 +176,8 @@ describe("summarizeDeployQueue", () => {
     });
     const queued = makeReleaseJob({
       id: TrimmedNonEmptyString.make("rel-q"),
-      status: "queued",
+      status: "running",
+      queuePosition: 1,
       projectId: ProjectId.make("proj-2"),
       projectTitle: TrimmedNonEmptyString.make("Docs"),
     });

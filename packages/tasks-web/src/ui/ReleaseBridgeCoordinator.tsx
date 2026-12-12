@@ -177,7 +177,7 @@ function ReleaseStatusSync(props: {
 
         if (deployStatus.autoDeploy) {
           inFlightAutoDeploysRef.current.add(deployScopeKey);
-          void startThreadRelease(threadEnvironmentId, threadId, "deploy")
+          void startThreadRelease(threadEnvironmentId, threadId, "deploy", "auto")
             .catch((error) => {
               toastManager.add(
                 stackedThreadToast({

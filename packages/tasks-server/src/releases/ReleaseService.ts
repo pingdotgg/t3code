@@ -18,8 +18,10 @@ import {
   type ProjectReleasePrefsInput,
   type ProjectReleasePrefsResult,
   type ReleaseJob,
+  type ReleaseOutcome,
   type ReleaseRestartResult,
   type ReleaseStartInput,
+  type ReleaseTrigger,
   TaskError,
 } from "@t3tools/tasks-contracts/v1";
 import * as Cause from "effect/Cause";
@@ -434,6 +436,20 @@ async function listDirtyTrackedFiles(cwd: string): Promise<ReadonlyArray<string>
     .split("\n")
     .map((line) => line.replace(/^\s*[MADRCU?!]{1,2}\s+/, "").trim())
     .filter(Boolean);
+}
+
+/** A deploy that waited in the queue ships its thread's newer commits when they build on the queued head. */
+async function resolveQueuedHead(cwd: string, queuedSha: string): Promise<string> {
+  const head = await runCommand("git", ["rev-parse", "HEAD"], cwd, 10_000);
+  if (!head.ok || !head.stdout || head.stdout === queuedSha) return queuedSha;
+  if ((await listDirtyTrackedFiles(cwd)).length > 0) return queuedSha;
+  const descends = await runCommand(
+    "git",
+    ["merge-base", "--is-ancestor", queuedSha, head.stdout],
+    cwd,
+    10_000,
+  );
+  return descends.ok ? head.stdout : queuedSha;
 }
 
 async function removeReleaseWorktree(tmpDir: string, repoCwd: string): Promise<void> {
@@ -1180,6 +1196,50 @@ async function countCommitsSince(cwd: string, baseSha: string): Promise<number> 
   return Number.isNaN(parsed) ? 1 : parsed;
 }
 
+export type DeployedTreeCheck = "covered" | "changes" | "unknown";
+
+/**
+ * Whether deploying `headSha` over the deployed `deployedSha` would change any file. A commit
+ * followed by its revert, or work already merged into the deployed build, is "covered".
+ * "unknown" (missing objects, unrelated histories) never hides commits.
+ */
+export async function checkDeployedTreeCovers(
+  cwd: string,
+  deployedSha: string,
+  headSha: string,
+): Promise<DeployedTreeCheck> {
+  if (deployedSha === headSha) return "covered";
+  const deployedTree = await runCommand(
+    "git",
+    ["rev-parse", "--verify", "--quiet", `${deployedSha}^{tree}`],
+    cwd,
+    5_000,
+  );
+  if (!deployedTree.ok || !deployedTree.stdout) return "unknown";
+  const merged = await runCommand(
+    "git",
+    ["merge-tree", "--write-tree", "--no-messages", deployedSha, headSha],
+    cwd,
+    15_000,
+  );
+  // Exit 1 means conflicts: real changes the deploy will have to merge.
+  if (merged.code === 1 && merged.stdout) return "changes";
+  if (!merged.ok) return "unknown";
+  const tree = merged.stdout.split("\n")[0]?.trim();
+  return tree === deployedTree.stdout ? "covered" : "changes";
+}
+
+async function countUndeployedSince(
+  cwd: string,
+  deployedSha: string,
+  headSha: string,
+): Promise<number> {
+  if (deployedSha === headSha) return 0;
+  const count = await countCommitsSince(cwd, deployedSha);
+  if (count === 0) return 0;
+  return (await checkDeployedTreeCovers(cwd, deployedSha, headSha)) === "covered" ? 0 : count;
+}
+
 const EXTERNAL_INSTALL_MTIME_GRACE_MS = 5_000;
 
 async function countCommitsAfterTimestamp(
@@ -1226,10 +1286,7 @@ export async function resolveUndeployedCommits(input: {
       : findInstalledAppForBaseline(projectTitle, isSelfApp, applicationsDir);
 
   if (record?.lastDeployedSha) {
-    if (record.lastDeployedSha === headSha) {
-      return { lastDeployedSha: record.lastDeployedSha, undeployedCommits: 0 };
-    }
-    const commitsSinceRecord = await countCommitsSince(cwd, record.lastDeployedSha);
+    const commitsSinceRecord = await countUndeployedSince(cwd, record.lastDeployedSha, headSha);
     if (commitsSinceRecord === 0) {
       return { lastDeployedSha: record.lastDeployedSha, undeployedCommits: 0 };
     }
@@ -1249,7 +1306,7 @@ export async function resolveUndeployedCommits(input: {
         if (plistSha) {
           return {
             lastDeployedSha: plistSha,
-            undeployedCommits: plistSha === headSha ? 0 : await countCommitsSince(cwd, plistSha),
+            undeployedCommits: await countUndeployedSince(cwd, plistSha, headSha),
           };
         }
         const undeployedCommits = await countCommitsAfterTimestamp(
@@ -1277,7 +1334,7 @@ export async function resolveUndeployedCommits(input: {
     if (plistSha) {
       return {
         lastDeployedSha: plistSha,
-        undeployedCommits: plistSha === headSha ? 0 : await countCommitsSince(cwd, plistSha),
+        undeployedCommits: await countUndeployedSince(cwd, plistSha, headSha),
       };
     }
     const bundleMtimeMs = getBundleMtimeMs(installedApp);
@@ -1339,7 +1396,12 @@ export const ReleaseServiceLive = Layer.effect(
     const updateJob = Effect.fn("ReleaseService.updateJob")(function* (
       id: string,
       patch: Partial<ReleaseJob>,
-      meta?: { readonly isSelfApp?: boolean; readonly mergedSha?: string | null },
+      meta?: {
+        readonly isSelfApp?: boolean;
+        readonly mergedSha?: string | null;
+        /** null clears the job's queue position once it leaves the queue. */
+        readonly queuePosition?: number | null;
+      },
     ) {
       const snapshot = yield* Ref.modify(state, (current) => {
         const existing = current.get(id);
@@ -1349,8 +1411,15 @@ export const ReleaseServiceLive = Layer.effect(
           return [null, current] as const;
         }
         const next = new Map(current);
+        const patched: ReleaseJob = { ...existing.job, ...patch };
+        const { queuePosition: _previousPosition, ...unqueued } = patched;
         next.set(id, {
-          job: { ...existing.job, ...patch },
+          job:
+            meta?.queuePosition === undefined
+              ? patched
+              : meta.queuePosition === null
+                ? unqueued
+                : { ...patched, queuePosition: meta.queuePosition },
           isSelfApp: meta?.isSelfApp ?? existing.isSelfApp,
           mergedSha: meta?.mergedSha !== undefined ? meta.mergedSha : existing.mergedSha,
         });
@@ -1364,6 +1433,35 @@ export const ReleaseServiceLive = Layer.effect(
         yield* PubSub.publish(hub, snapshot);
       }
     });
+
+    // Jobs waiting on each project lock, oldest first, so clients can show queue positions.
+    const queues = new Map<string, Array<string>>();
+    const publishQueuePositions = (key: string) =>
+      Effect.forEach(
+        queues.get(key) ?? [],
+        (id, index) => updateJob(id, {}, { queuePosition: index + 1 }),
+        { discard: true },
+      );
+    const enqueue = (key: string, id: string) =>
+      Effect.suspend(() => {
+        const queue = queues.get(key) ?? [];
+        queue.push(id);
+        queues.set(key, queue);
+        return updateJob(id, {
+          step: TrimmedNonEmptyString.make("Waiting for another deploy to finish…"),
+        }).pipe(Effect.andThen(publishQueuePositions(key)));
+      });
+    const dequeue = (key: string, id: string) =>
+      Effect.suspend(() => {
+        const queue = queues.get(key);
+        const index = queue?.indexOf(id) ?? -1;
+        if (!queue || index === -1) return Effect.void;
+        queue.splice(index, 1);
+        if (queue.length === 0) queues.delete(key);
+        return updateJob(id, {}, { queuePosition: null }).pipe(
+          Effect.andThen(publishQueuePositions(key)),
+        );
+      });
 
     const notifyThread = Effect.fn("ReleaseService.notifyThread")(function* (
       jobId: string,
@@ -1630,11 +1728,15 @@ export const ReleaseServiceLive = Layer.effect(
       readonly projectId: ProjectId | null;
       readonly branch: string;
       readonly startedAtMs: number;
+      /** Same clock as deploy records, to tell which deploys finished while this one waited. */
+      readonly queuedAt: string;
       readonly cwd: string;
       readonly projectTitle: string;
-      readonly headSha: string | null;
+      readonly queuedHeadSha: string | null;
       readonly command: string;
       readonly isAppInstall: boolean;
+      readonly trigger: ReleaseTrigger;
+      readonly waited: boolean;
     }) {
       const {
         jobId,
@@ -1644,10 +1746,19 @@ export const ReleaseServiceLive = Layer.effect(
         startedAtMs,
         cwd,
         projectTitle,
-        headSha,
         command,
         isAppInstall,
+        trigger,
+        waited,
       } = input;
+      const queuedHeadSha = input.queuedHeadSha;
+      const headSha =
+        waited && queuedHeadSha
+          ? yield* Effect.promise(() => resolveQueuedHead(cwd, queuedHeadSha))
+          : queuedHeadSha;
+      if (headSha !== queuedHeadSha) {
+        yield* updateJob(jobId, { headSha });
+      }
       const shortSha = headSha ? headSha.slice(0, 8) : "working";
       const shortThread = threadId.slice(0, 8);
       const shippedRef = `refs/cue/shipped/${shortThread}`;
@@ -1657,6 +1768,9 @@ export const ReleaseServiceLive = Layer.effect(
         `deploy-${slug}-${shortSha}-p${process.pid}-${Date.now()}`,
       );
       let createdWorktree = false;
+      // What really happened so far, so a failure after the build never hides a live deploy.
+      let outcome: ReleaseOutcome = { build: "skipped", push: "skipped", app: "not_applicable" };
+      let appInstalled = false;
 
       const cleanup = () =>
         Effect.promise(async () => {
@@ -1758,6 +1872,45 @@ export const ReleaseServiceLive = Layer.effect(
             runCwd = tmpDir;
           }
 
+          // Automatic deploys, and deploys that waited while another deploy shipped, skip a
+          // build that would not change the deployed files. A fresh manual deploy always builds.
+          if (projectId && mergedSha && (trigger === "auto" || waited)) {
+            const stored = yield* releaseStateLock.withPermits(1)(
+              Effect.sync(() => readReleaseState()),
+            );
+            const record = selectLatestDeployRecord(stored.deployments, projectId, branch);
+            const deployedWhileQueued =
+              record !== null && Date.parse(record.lastDeployedAt) >= Date.parse(input.queuedAt);
+            const candidateSha = mergedSha;
+            if (record && (trigger === "auto" || deployedWhileQueued)) {
+              const check = yield* Effect.promise(() =>
+                checkDeployedTreeCovers(cwd, record.lastDeployedSha, candidateSha),
+              );
+              if (check === "covered") {
+                const summary = "Nothing new to deploy.";
+                const finishedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+                if (trigger === "manual") {
+                  yield* notifyThread(
+                    jobId,
+                    threadId,
+                    "completed",
+                    summary,
+                    "A deploy that finished while this one waited already shipped these changes.",
+                  );
+                }
+                yield* updateJob(jobId, {
+                  status: "succeeded",
+                  step: TrimmedNonEmptyString.make("Already deployed"),
+                  summary,
+                  canRestart: false,
+                  outcome,
+                  finishedAt,
+                });
+                return;
+              }
+            }
+          }
+
           // Carry over gitignored env files from the main checkout (or thread cwd) so deploys
           // keep local build config such as Cue Connect keys.
           const envSourceDirs = [cwd];
@@ -1837,46 +1990,96 @@ export const ReleaseServiceLive = Layer.effect(
           }),
         );
         if (!built.ok) {
+          outcome = { ...outcome, build: "failed" };
           return yield* Effect.fail(conciseError(built, "Deploy command failed."));
         }
+        outcome = { ...outcome, build: "succeeded" };
+
+        const isMac = (yield* HostProcess.Platform) === "darwin";
+        const isSelf = isSelfCueApp({ command, projectTitle });
+        const detected =
+          isMac && isAppInstall && !isSelf
+            ? detectInstalledMacApp({
+                stdout: built.stdout,
+                stderr: built.stderr,
+                projectTitle,
+                command,
+                startedAtMs,
+              })
+            : null;
+        appInstalled = isMac && isAppInstall && (isSelf || detected !== null);
+        if (appInstalled) outcome = { ...outcome, app: "needs_restart" };
+        const builtLabel = appInstalled
+          ? `Built and installed ${detected?.appName ?? projectTitle}`
+          : isAppInstall
+            ? "Built"
+            : "Deployed";
 
         let merged: MergeOutcome | null = null;
         if (headSha && baseBranch !== null && mergedSha !== null) {
-          if (!alreadyMerged) {
-            yield* updateJob(jobId, {
-              step: TrimmedNonEmptyString.make(`Pushing to ${baseBranch}…`),
-            });
-            const pushed = yield* Effect.promise(() =>
-              runCommand("git", ["push", "origin", `HEAD:refs/heads/${baseBranch}`], tmpDir),
+          const base = baseBranch;
+          const landedSha = mergedSha;
+          let landedElsewhere = false;
+          if (alreadyMerged) {
+            outcome = { ...outcome, push: "not_needed" };
+          } else {
+            // Re-check the current base right before pushing: another deploy, merge or person
+            // may have landed this work while it built.
+            yield* updateJob(jobId, { step: TrimmedNonEmptyString.make(`Checking ${base}…`) });
+            const refetched = yield* Effect.promise(() =>
+              runCommand("git", ["fetch", "origin"], cwd),
             );
-            if (!pushed.ok) {
-              if (isBranchProtectionOrAuthError(pushed)) {
-                return yield* Effect.fail(
-                  `Build succeeded, but direct push to ${baseBranch} was rejected (protected branch or PR required). Open a pull request from ${branch} to land these commits.`,
-                );
-              }
-              if (isNonFastForwardError(pushed)) {
-                return yield* Effect.fail(
-                  `Build succeeded, but newer commits landed on ${baseBranch} while building. Deploy again to merge and rebuild with them.`,
-                );
-              }
-              return yield* Effect.fail(
-                conciseError(pushed, `Build succeeded, but pushing to ${baseBranch} failed.`),
+            const landed = refetched.ok
+              ? yield* Effect.promise(() =>
+                  runCommand(
+                    "git",
+                    ["merge-base", "--is-ancestor", headSha, `origin/${base}`],
+                    cwd,
+                  ),
+                )
+              : null;
+            if (landed?.ok) {
+              landedElsewhere = true;
+              alreadyMerged = true;
+              outcome = { ...outcome, push: "not_needed" };
+            } else {
+              yield* updateJob(jobId, { step: TrimmedNonEmptyString.make(`Pushing to ${base}…`) });
+              const pushed = yield* Effect.promise(() =>
+                runCommand("git", ["push", "origin", `HEAD:refs/heads/${base}`], tmpDir),
               );
+              if (!pushed.ok) {
+                outcome = { ...outcome, push: "failed" };
+                if (isBranchProtectionOrAuthError(pushed)) {
+                  return yield* Effect.fail(
+                    `${builtLabel}, but not pushed to ${base}: the remote rejected a direct push (protected branch or PR required). Open a pull request from ${branch} to land these commits.`,
+                  );
+                }
+                if (isNonFastForwardError(pushed)) {
+                  return yield* Effect.fail(
+                    `${builtLabel}, but not pushed to ${base}: newer commits landed there during the build. Deploy again to include them.`,
+                  );
+                }
+                return yield* Effect.fail(
+                  `${builtLabel}, but not pushed to ${base}: ${conciseError(pushed, "push failed.")}`,
+                );
+              }
+              outcome = { ...outcome, push: "succeeded" };
+              yield* Effect.promise(() =>
+                runCommand("git", ["update-ref", shippedRef, headSha], cwd, 15_000),
+              );
+              yield* Effect.promise(() => fastForwardLocalBranch(cwd, base, landedSha));
             }
-            yield* Effect.promise(() =>
-              runCommand("git", ["update-ref", shippedRef, headSha], cwd, 15_000),
-            );
-            yield* Effect.promise(() => fastForwardLocalBranch(cwd, baseBranch!, mergedSha!));
           }
 
           // Push any local beta server-release tags stamped on HEAD during the build (e.g.
           // v0.2.0-beta.N from update-cue.sh) now that HEAD is safely on origin/<baseBranch>,
           // triggering remote Linux server archive builds on GitHub Actions.
-          const headBetaTags = yield* Effect.promise(() =>
-            runCommand("git", ["tag", "--points-at", "HEAD", "v*-beta.*"], tmpDir, 15_000),
-          );
-          if (headBetaTags.ok && headBetaTags.stdout) {
+          const headBetaTags = landedElsewhere
+            ? null
+            : yield* Effect.promise(() =>
+                runCommand("git", ["tag", "--points-at", "HEAD", "v*-beta.*"], tmpDir, 15_000),
+              );
+          if (headBetaTags?.ok && headBetaTags.stdout) {
             for (const tag of headBetaTags.stdout
               .split("\n")
               .map((line) => line.trim())
@@ -1909,36 +2112,27 @@ export const ReleaseServiceLive = Layer.effect(
             }
           }
 
-          const refreshed = yield* Effect.promise(() =>
-            refreshThreadBranch({
-              cwd,
-              baseBranch: baseBranch!,
-              headSha,
-              mergedSha: mergedSha!,
-              shippedRef,
-            }),
-          );
+          // The built merge commit exists only locally when the work landed elsewhere meanwhile,
+          // so the thread is not moved onto it.
+          const refreshed = landedElsewhere
+            ? false
+            : yield* Effect.promise(() =>
+                refreshThreadBranch({
+                  cwd,
+                  baseBranch: base,
+                  headSha,
+                  mergedSha: landedSha,
+                  shippedRef,
+                }),
+              );
           merged = {
-            baseBranch,
+            baseBranch: base,
             prUrl: null,
             alreadyMerged,
-            mergedSha,
+            mergedSha: landedSha,
             refreshed,
           };
         }
-
-        const isMac = (yield* HostProcess.Platform) === "darwin";
-        const isSelf = isSelfCueApp({ command, projectTitle });
-        const detected =
-          isMac && isAppInstall && !isSelf
-            ? detectInstalledMacApp({
-                stdout: built.stdout,
-                stderr: built.stderr,
-                projectTitle,
-                command,
-                startedAtMs,
-              })
-            : null;
 
         const deployedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
         const storedState = yield* releaseStateLock.withPermits(1)(
@@ -1985,21 +2179,21 @@ export const ReleaseServiceLive = Layer.effect(
               summary = `Deployed and restarted ${detected.appName}.`;
               step = `Deployed · restarted ${detected.appName}`;
             } else {
+              outcome = { ...outcome, app: "restart_failed" };
               summary = `Deployed. Please restart ${detected.appName}.`;
               step = `Deployed · restart ${detected.appName}`;
               detail = `Ran: ${command}\nRestart note: ${restarted.detail}`;
             }
           }
         }
+        if (autoRestarted) outcome = { ...outcome, app: "restarted" };
 
         if (merged && !merged.alreadyMerged) {
           summary = `Merged to ${merged.baseBranch}. ${summary}`;
           if (merged.prUrl) detail = `${detail}\nMerged: ${merged.prUrl}`;
         }
 
-        const canRestart = Boolean(
-          isMac && isAppInstall && !autoRestarted && (isSelf || detected !== null),
-        );
+        const canRestart = appInstalled && !autoRestarted;
         const finishedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
         yield* notifyThread(jobId, threadId, "completed", summary, detail);
         yield* updateJob(
@@ -2009,6 +2203,7 @@ export const ReleaseServiceLive = Layer.effect(
             step: TrimmedNonEmptyString.make(step),
             summary,
             canRestart,
+            outcome,
             ...(merged?.prUrl ? { prUrl: merged.prUrl } : {}),
             finishedAt,
           },
@@ -2027,11 +2222,20 @@ export const ReleaseServiceLive = Layer.effect(
                 : squashed instanceof Error
                   ? squashed.message
                   : String(squashed);
-            yield* notifyThread(jobId, threadId, "failed", "Deploy failed", reason);
+            const partial = outcome.build === "succeeded";
+            yield* notifyThread(
+              jobId,
+              threadId,
+              "failed",
+              partial ? "Deploy only partly finished" : "Deploy failed",
+              reason,
+            );
             yield* updateJob(jobId, {
               status: "failed",
-              step: TrimmedNonEmptyString.make("Deploy failed"),
+              step: TrimmedNonEmptyString.make(partial ? "Not pushed" : "Deploy failed"),
               error: reason,
+              canRestart: appInstalled,
+              outcome,
               finishedAt,
             });
           }),
@@ -2149,6 +2353,7 @@ export const ReleaseServiceLive = Layer.effect(
           }
           if (
             existing.job.status === "succeeded" &&
+            existing.job.outcome?.build !== "skipped" &&
             (sameThread || sameProjectCommit) &&
             existing.job.finishedAt !== null &&
             startedAtMs - Date.parse(existing.job.finishedAt) < 15_000
@@ -2169,19 +2374,22 @@ export const ReleaseServiceLive = Layer.effect(
       }
       yield* PubSub.publish(hub, insertion.snapshot);
 
-      const lock = projectLock(job.projectId ?? cwd);
-      const inTurn = Effect.fn("ReleaseService.inTurn")(function* (effect: Effect.Effect<void>) {
-        const ran = yield* lock.withPermitsIfAvailable(1)(effect);
+      const lockKey = job.projectId ?? cwd;
+      const lock = projectLock(lockKey);
+      const inTurn = Effect.fn("ReleaseService.inTurn")(function* (
+        effect: (waited: boolean) => Effect.Effect<void>,
+      ) {
+        const ran = yield* lock.withPermitsIfAvailable(1)(effect(false));
         if (Option.isSome(ran)) return;
-        yield* updateJob(jobId, {
-          step: TrimmedNonEmptyString.make("Waiting for another deploy to finish…"),
-        });
-        yield* lock.withPermits(1)(effect);
+        yield* enqueue(lockKey, jobId);
+        yield* lock
+          .withPermits(1)(Effect.andThen(dequeue(lockKey, jobId), effect(true)))
+          .pipe(Effect.onInterrupt(() => dequeue(lockKey, jobId)));
       });
 
       if (input.kind === "merge" && headSha) {
         yield* Effect.forkDetach(
-          inTurn(
+          inTurn(() =>
             executeMerge({
               jobId,
               threadId: input.threadId,
@@ -2193,18 +2401,21 @@ export const ReleaseServiceLive = Layer.effect(
         );
       } else if (input.kind === "deploy" && resolvedDeploy) {
         yield* Effect.forkDetach(
-          inTurn(
+          inTurn((waited) =>
             executeDeploy({
               jobId,
               threadId: input.threadId,
               projectId: job.projectId,
               branch: job.branch,
               startedAtMs,
+              queuedAt: job.startedAt,
               cwd,
               projectTitle: job.projectTitle,
-              headSha,
+              queuedHeadSha: headSha,
               command: resolvedDeploy.command,
               isAppInstall: resolvedDeploy.isAppInstall,
+              trigger: input.trigger ?? "manual",
+              waited,
             }),
           ),
         );
@@ -2386,11 +2597,23 @@ export const ReleaseServiceLive = Layer.effect(
       if (!result.restarted) {
         return yield* new TaskError({ message: result.detail });
       }
-      yield* updateJob(key, {
-        canRestart: false,
-        step: TrimmedNonEmptyString.make(`Deployed · restarted ${job.projectTitle}`),
-        summary: `Deployed and restarted ${job.projectTitle}.`,
-      });
+      const restartedOutcome = job.outcome ? { ...job.outcome, app: "restarted" as const } : null;
+      yield* updateJob(
+        key,
+        job.status === "succeeded"
+          ? {
+              status: job.status,
+              canRestart: false,
+              step: TrimmedNonEmptyString.make(`Deployed · restarted ${job.projectTitle}`),
+              summary: `Deployed and restarted ${job.projectTitle}.`,
+              ...(restartedOutcome ? { outcome: restartedOutcome } : {}),
+            }
+          : {
+              status: job.status,
+              canRestart: false,
+              ...(restartedOutcome ? { outcome: restartedOutcome } : {}),
+            },
+      );
       return result;
     });
 

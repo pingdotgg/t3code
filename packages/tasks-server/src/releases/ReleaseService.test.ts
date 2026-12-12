@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import type { ReleaseJob } from "@t3tools/tasks-contracts/v1";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,6 +20,7 @@ import {
   ReleaseServiceLive,
   buildReleaseChildEnv,
   buildSelfRestartScript,
+  checkDeployedTreeCovers,
   detectInstalledMacApp,
   isSelfCueApp,
   parseRunningMacAppProcesses,
@@ -1673,4 +1675,392 @@ describe("sweepStaleReleaseDirs", () => {
       NodeFS.rmSync(repo, { recursive: true, force: true });
     }
   });
+});
+
+describe("checkDeployedTreeCovers", () => {
+  it("treats reverts and already-deployed work as covered, but never hides real or unknown changes", async () => {
+    const repo = createTempGitRepo("cue-tree-check-");
+    const git = (...args: string[]) =>
+      NodeChildProcess.execFileSync("git", args, { cwd: repo }).toString().trim();
+    const commit = (file: string, body: string) => {
+      NodeFS.writeFileSync(NodePath.join(repo, file), body);
+      git("add", ".");
+      git("commit", "-m", file);
+      return git("rev-parse", "HEAD");
+    };
+    try {
+      git("branch", "-M", "main");
+      const deployed = git("rev-parse", "HEAD");
+      commit("x.txt", "x\n");
+      git("revert", "--no-edit", "HEAD");
+      const reverted = git("rev-parse", "HEAD");
+      expect(await checkDeployedTreeCovers(repo, deployed, reverted)).toBe("covered");
+      expect(
+        await resolveUndeployedCommits({
+          cwd: repo,
+          headSha: reverted,
+          projectTitle: "Tree Check Sample",
+          isSelfApp: false,
+          record: { lastDeployedSha: deployed, lastDeployedAt: "2026-12-01T00:00:00.000Z" },
+          applicationsDir: repo,
+        }),
+      ).toEqual({ lastDeployedSha: deployed, undeployedCommits: 0 });
+
+      // A thread branch whose work is already inside the deployed build.
+      git("checkout", "-q", "-b", "thread", deployed);
+      const threadHead = commit("feature.txt", "feature\n");
+      git("checkout", "-q", "main");
+      git("merge", "--no-ff", "--no-edit", threadHead);
+      const deployedWithThread = commit("other.txt", "other\n");
+      expect(await checkDeployedTreeCovers(repo, deployedWithThread, threadHead)).toBe("covered");
+
+      const realChange = commit("real.txt", "real\n");
+      expect(await checkDeployedTreeCovers(repo, deployedWithThread, realChange)).toBe("changes");
+
+      git("checkout", "-q", "-b", "conflict", deployed);
+      const conflicting = commit("other.txt", "conflicting\n");
+      expect(await checkDeployedTreeCovers(repo, deployedWithThread, conflicting)).toBe("changes");
+
+      const missing = "0123456789abcdef0123456789abcdef01234567";
+      expect(await checkDeployedTreeCovers(repo, missing, conflicting)).toBe("unknown");
+      const unknownBaseline = await resolveUndeployedCommits({
+        cwd: repo,
+        headSha: conflicting,
+        projectTitle: "Tree Check Sample",
+        isSelfApp: false,
+        record: { lastDeployedSha: missing, lastDeployedAt: "2026-12-01T00:00:00.000Z" },
+        applicationsDir: repo,
+      });
+      expect(unknownBaseline.undeployedCommits).toBeGreaterThan(0);
+    } finally {
+      NodeFS.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
+interface ReleaseFixture {
+  readonly root: string;
+  readonly origin: string;
+  readonly git: (cwd: string, ...args: string[]) => string;
+  readonly commit: (cwd: string, file: string, body: string) => string;
+  readonly addThreadWorktree: (branch: string, from: string) => string;
+  readonly cleanup: () => void;
+}
+
+function createReleaseFixture(prefix: string): ReleaseFixture {
+  const root = createTempGitRepo(`${prefix}-root-`);
+  const origin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `${prefix}-origin-`));
+  const worktrees: string[] = [];
+  const { restore } = withTempCueHome(`${prefix}-home-`);
+  const git = (cwd: string, ...args: string[]) =>
+    NodeChildProcess.execFileSync("git", args, { cwd }).toString().trim();
+  const commit = (cwd: string, file: string, body: string) => {
+    NodeFS.writeFileSync(NodePath.join(cwd, file), body);
+    git(cwd, "add", ".");
+    git(cwd, "commit", "-m", file);
+    return git(cwd, "rev-parse", "HEAD");
+  };
+  git(origin, "init", "--bare");
+  git(root, "branch", "-M", "main");
+  git(root, "remote", "add", "origin", origin);
+  git(root, "push", "-u", "origin", "main");
+  return {
+    root,
+    origin,
+    git,
+    commit,
+    addThreadWorktree: (branch, from) => {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `${prefix}-${branch}-`));
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+      git(root, "worktree", "add", "-b", branch, dir, from);
+      worktrees.push(dir);
+      return dir;
+    },
+    cleanup: () => {
+      restore();
+      for (const dir of [...worktrees, root, origin]) {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+function releaseFixtureLayer(input: {
+  readonly fixture: ReleaseFixture;
+  readonly projectId: ProjectId;
+  readonly threads: Record<
+    string,
+    { readonly branch: string; readonly worktreePath: string | null }
+  >;
+}) {
+  return ReleaseServiceLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService)({
+          getThreadShell: (threadId: ThreadId) =>
+            Effect.succeed({
+              id: threadId,
+              projectId: input.projectId,
+              title: `Thread ${threadId}`,
+              ...input.threads[threadId],
+            } as never),
+          dispatch: () => Effect.succeed({} as never),
+        }),
+        Layer.mock(ProjectStoreV2)({
+          get: () =>
+            Effect.succeedSome({
+              projectId: input.projectId,
+              title: TrimmedNonEmptyString.make("Fixture App"),
+              workspaceRoot: TrimmedNonEmptyString.make(input.fixture.root),
+              scripts: [
+                {
+                  id: TrimmedNonEmptyString.make("deploy"),
+                  name: TrimmedNonEmptyString.make("Deploy"),
+                  command: TrimmedNonEmptyString.make("true"),
+                  icon: "build",
+                  runOnWorktreeCreate: false,
+                },
+              ],
+            } as never),
+        }),
+      ),
+    ),
+  );
+}
+
+const awaitJob = (
+  releases: ReleaseService["Service"],
+  id: string,
+  done: (job: ReleaseJob) => boolean = (job) => job.status !== "running",
+) =>
+  releases.stream.pipe(
+    Stream.filter((jobs) => jobs.some((job) => job.id === id && done(job))),
+    Stream.take(1),
+    Stream.runHead,
+    Effect.map((jobs) => Option.getOrUndefined(jobs)?.find((job) => job.id === id)),
+  );
+
+it.effect(
+  "auto deploy skips a build that changes nothing, while a manual deploy still builds",
+  () => {
+    const fixture = createReleaseFixture("cue-release-auto-skip");
+    const marker = NodePath.join(
+      fixture.origin,
+      "..",
+      `built-${NodePath.basename(fixture.origin)}`,
+    );
+    const threadId = ThreadId.make("thread-auto-skip");
+    const projectId = ProjectId.make("project-auto-skip");
+    const layer = releaseFixtureLayer({
+      fixture,
+      projectId,
+      threads: { [threadId]: { branch: "main", worktreePath: null } },
+    });
+
+    return Effect.gen(function* () {
+      const releases = yield* ReleaseService;
+      const first = yield* releases.start({ kind: "deploy", threadId, command: "true" });
+      expect((yield* awaitJob(releases, first.id))?.status).toBe("succeeded");
+      const deployedMain = fixture.git(fixture.origin, "rev-parse", "main");
+
+      fixture.commit(fixture.root, "x.txt", "x\n");
+      fixture.git(fixture.root, "revert", "--no-edit", "HEAD");
+      expect((yield* releases.getDeployStatus({ threadId })).undeployedCommits).toBe(0);
+
+      const auto = yield* releases.start({
+        kind: "deploy",
+        threadId,
+        command: `touch ${marker}`,
+        trigger: "auto",
+      });
+      const skipped = yield* awaitJob(releases, auto.id);
+      expect(skipped?.status).toBe("succeeded");
+      expect(skipped?.step).toBe("Already deployed");
+      expect(skipped?.outcome).toEqual({
+        build: "skipped",
+        push: "skipped",
+        app: "not_applicable",
+      });
+      expect(NodeFS.existsSync(marker)).toBe(false);
+      expect(fixture.git(fixture.origin, "rev-parse", "main")).toBe(deployedMain);
+
+      const manual = yield* releases.start({
+        kind: "deploy",
+        threadId,
+        command: `touch ${marker}`,
+      });
+      expect(manual.id).not.toBe(auto.id);
+      const built = yield* awaitJob(releases, manual.id);
+      expect(built?.status).toBe("succeeded");
+      expect(built?.outcome).toEqual({
+        build: "succeeded",
+        push: "succeeded",
+        app: "not_applicable",
+      });
+      expect(NodeFS.existsSync(marker)).toBe(true);
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          NodeFS.rmSync(marker, { force: true });
+          fixture.cleanup();
+        }),
+      ),
+      Effect.provide(layer),
+    );
+  },
+);
+
+it.effect("reports a deploy that ran but could not push as not pushed and keeps it ready", () => {
+  const fixture = createReleaseFixture("cue-release-not-pushed");
+  const hook = NodePath.join(fixture.origin, "hooks", "pre-receive");
+  NodeFS.writeFileSync(hook, "#!/bin/sh\necho 'pre-receive hook declined' >&2\nexit 1\n");
+  NodeFS.chmodSync(hook, 0o755);
+  const worktree = fixture.addThreadWorktree("thread-np", "main");
+  fixture.commit(worktree, "feature.txt", "feature\n");
+  const mainThread = ThreadId.make("thread-not-pushed-main");
+  const threadId = ThreadId.make("thread-not-pushed");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("project-not-pushed"),
+    threads: {
+      [mainThread]: { branch: "main", worktreePath: null },
+      [threadId]: { branch: "thread-np", worktreePath: worktree },
+    },
+  });
+
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    // Main is already on origin, so this baseline deploy needs no push.
+    const baseline = yield* releases.start({
+      kind: "deploy",
+      threadId: mainThread,
+      command: "true",
+    });
+    expect((yield* awaitJob(releases, baseline.id))?.status).toBe("succeeded");
+    const started = yield* releases.start({ kind: "deploy", threadId, command: "true" });
+    const done = yield* awaitJob(releases, started.id);
+    expect(done?.status).toBe("failed");
+    expect(done?.step).toBe("Not pushed");
+    expect(done?.error).toMatch(/^Deployed, but not pushed to main: the remote rejected/);
+    expect(done?.outcome).toEqual({ build: "succeeded", push: "failed", app: "not_applicable" });
+    expect((yield* releases.getDeployStatus({ threadId })).undeployedCommits).toBe(1);
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+});
+
+it.effect("does not push again when the work landed on main while it built", () => {
+  const fixture = createReleaseFixture("cue-release-landed");
+  const worktree = fixture.addThreadWorktree("thread-landed", "main");
+  const headSha = fixture.commit(worktree, "feature.txt", "feature\n");
+  const threadId = ThreadId.make("thread-landed");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("project-landed"),
+    threads: { [threadId]: { branch: "thread-landed", worktreePath: worktree } },
+  });
+
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    const started = yield* releases.start({
+      kind: "deploy",
+      threadId,
+      command: `git push origin ${headSha}:refs/heads/main`,
+    });
+    const done = yield* awaitJob(releases, started.id);
+    expect(done?.status).toBe("succeeded");
+    expect(done?.summary).toBe("Deployed cleanly.");
+    expect(done?.outcome?.push).toBe("not_needed");
+    expect(fixture.git(fixture.origin, "rev-parse", "main")).toBe(headSha);
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+});
+
+// Live clock: the queue compares when deploys finished against when jobs were queued.
+it.live("a queued deploy shows its position and ships its thread's newer commits", () => {
+  const fixture = createReleaseFixture("cue-release-queue");
+  const gate = NodePath.join(fixture.root, ".git", "release-gate");
+  const first = fixture.addThreadWorktree("thread-a", "main");
+  const second = fixture.addThreadWorktree("thread-b", "main");
+  fixture.commit(first, "a.txt", "a\n");
+  fixture.commit(second, "b1.txt", "b1\n");
+  const firstThread = ThreadId.make("thread-queue-a");
+  const secondThread = ThreadId.make("thread-queue-b");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("project-queue"),
+    threads: {
+      [firstThread]: { branch: "thread-a", worktreePath: first },
+      [secondThread]: { branch: "thread-b", worktreePath: second },
+    },
+  });
+
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    const running = yield* releases.start({
+      kind: "deploy",
+      threadId: firstThread,
+      command: `while [ ! -f ${gate} ]; do sleep 0.05; done`,
+    });
+    yield* awaitJob(releases, running.id, (job) => job.step === "Running deploy build…");
+    const queued = yield* releases.start({
+      kind: "deploy",
+      threadId: secondThread,
+      command: "test -f a.txt && test -f b2.txt",
+    });
+    expect((yield* awaitJob(releases, queued.id, (job) => job.queuePosition === 1))?.step).toBe(
+      "Waiting for another deploy to finish…",
+    );
+
+    const newerHead = fixture.commit(second, "b2.txt", "b2\n");
+    NodeFS.writeFileSync(gate, "go\n");
+
+    const done = yield* awaitJob(releases, queued.id);
+    expect(done?.status).toBe("succeeded");
+    expect(done?.headSha).toBe(newerHead);
+    expect(done?.queuePosition).toBeUndefined();
+    const originMain = fixture.git(fixture.origin, "rev-parse", "main");
+    expect(fixture.git(fixture.origin, "show", `${originMain}:b2.txt`)).toBe("b2");
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
+});
+
+// Live clock: the queue compares when deploys finished against when jobs were queued.
+it.live("a queued deploy already shipped by the deploy ahead of it skips its build", () => {
+  const fixture = createReleaseFixture("cue-release-covered");
+  const gate = NodePath.join(fixture.root, ".git", "release-gate");
+  const marker = NodePath.join(fixture.root, ".git", "dependent-built");
+  const base = fixture.addThreadWorktree("thread-base", "main");
+  const baseHead = fixture.commit(base, "a1.txt", "a1\n");
+  const tip = fixture.addThreadWorktree("thread-tip", baseHead);
+  fixture.commit(tip, "a2.txt", "a2\n");
+  const baseThread = ThreadId.make("thread-covered-base");
+  const tipThread = ThreadId.make("thread-covered-tip");
+  const layer = releaseFixtureLayer({
+    fixture,
+    projectId: ProjectId.make("project-covered"),
+    threads: {
+      [baseThread]: { branch: "thread-base", worktreePath: base },
+      [tipThread]: { branch: "thread-tip", worktreePath: tip },
+    },
+  });
+
+  return Effect.gen(function* () {
+    const releases = yield* ReleaseService;
+    const running = yield* releases.start({
+      kind: "deploy",
+      threadId: tipThread,
+      command: `while [ ! -f ${gate} ]; do sleep 0.05; done`,
+    });
+    yield* awaitJob(releases, running.id, (job) => job.step === "Running deploy build…");
+    const dependent = yield* releases.start({
+      kind: "deploy",
+      threadId: baseThread,
+      command: `touch ${marker}`,
+    });
+    yield* awaitJob(releases, dependent.id, (job) => job.queuePosition === 1);
+    NodeFS.writeFileSync(gate, "go\n");
+
+    const done = yield* awaitJob(releases, dependent.id);
+    expect(done?.status).toBe("succeeded");
+    expect(done?.step).toBe("Already deployed");
+    expect(NodeFS.existsSync(marker)).toBe(false);
+    expect((yield* awaitJob(releases, running.id))?.status).toBe("succeeded");
+  }).pipe(Effect.ensuring(Effect.sync(fixture.cleanup)), Effect.provide(layer));
 });

@@ -80,19 +80,8 @@ export function ElapsedLabel(props: { readonly startedAt: string | null | undefi
 type NormalizedReleaseStatus = "running" | "queued" | "succeeded" | "failed";
 
 function readReleaseStatus(job: ReleaseJob): NormalizedReleaseStatus {
-  const status: string = job.status;
-  if (status === "queued") return "queued";
-  if (status === "running") return "running";
-  if (status === "failed") return "failed";
-  return "succeeded";
-}
-
-function readReleaseQueuePosition(job: ReleaseJob, fallbackPosition: number): number {
-  const candidate = Reflect.get(job, "queuePosition");
-  if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
-    return Math.floor(candidate);
-  }
-  return fallbackPosition;
+  if (job.status === "running") return job.queuePosition ? "queued" : "running";
+  return job.status;
 }
 
 function isRestartReadyJob(job: ReleaseJob): boolean {
@@ -337,7 +326,8 @@ export function SidebarDeployQueueSection(props: SidebarDeployQueueSectionProps)
       const res = await readTasksWebClient(props.environmentId).bots.restartReleaseApp({
         id: job.id,
       });
-      void props.onDismissRelease(job.id);
+      // A not-pushed deploy stays listed: restarting does not land its commits.
+      if (job.status === "succeeded") void props.onDismissRelease(job.id);
       toastManager.add(
         stackedThreadToast({
           type: "success",
@@ -742,7 +732,7 @@ export function SidebarDeployQueueSection(props: SidebarDeployQueueSectionProps)
 
           {/* Queued jobs */}
           {summary.queuedJobs.map((job, index) => {
-            const position = readReleaseQueuePosition(job, index + 1);
+            const position = job.queuePosition ?? index + 1;
             return (
               <button
                 key={`queued:${job.id}`}
@@ -848,6 +838,16 @@ export function SidebarDeployQueueSection(props: SidebarDeployQueueSectionProps)
                         className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
                       >
                         {gt`Resolve in thread`}
+                      </button>
+                    ) : null}
+                    {job.canRestart ? (
+                      <button
+                        type="button"
+                        disabled={restartingJobId === job.id}
+                        onClick={() => void handleRestart(job)}
+                        className="rounded-md border border-error/30 bg-card/85 px-2 py-0.5 text-[11px] font-medium text-error-foreground transition-colors hover:bg-card disabled:opacity-50"
+                      >
+                        {restartingJobId === job.id ? gt`Restarting…` : gt`Restart`}
                       </button>
                     ) : null}
                     <button

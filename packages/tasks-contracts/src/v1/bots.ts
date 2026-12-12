@@ -363,6 +363,18 @@ export type ReleaseJobKind = typeof ReleaseJobKind.Type;
 export const ReleaseJobStatus = Schema.Literals(["running", "succeeded", "failed"]);
 export type ReleaseJobStatus = typeof ReleaseJobStatus.Type;
 
+/** What a deploy really did, so a failed or skipped job never hides a build, push or install. */
+export const ReleaseOutcome = Schema.Struct({
+  build: Schema.Literals(["skipped", "succeeded", "failed"]),
+  push: Schema.Literals(["skipped", "not_needed", "succeeded", "failed"]),
+  app: Schema.Literals(["not_applicable", "needs_restart", "restarted", "restart_failed"]),
+});
+export type ReleaseOutcome = typeof ReleaseOutcome.Type;
+
+/** Who asked for a release; an automatic deploy skips builds that would not change anything. */
+export const ReleaseTrigger = Schema.Literals(["manual", "auto"]);
+export type ReleaseTrigger = typeof ReleaseTrigger.Type;
+
 /** Independent background Merge or Deploy job running outside the coding thread. */
 export const ReleaseJob = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
@@ -379,6 +391,9 @@ export const ReleaseJob = Schema.Struct({
   error: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1200))),
   prUrl: Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))),
   canRestart: Schema.optional(Schema.Boolean),
+  /** 1-based place in the project's deploy queue while the job waits; absent once it runs. */
+  queuePosition: Schema.optional(Schema.Number),
+  outcome: Schema.optional(ReleaseOutcome),
   startedAt: IsoDateTime,
   finishedAt: Schema.NullOr(IsoDateTime),
 });
@@ -388,6 +403,7 @@ export const ReleaseStartInput = Schema.Struct({
   kind: ReleaseJobKind,
   threadId: ThreadId,
   command: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(500)))),
+  trigger: Schema.optional(ReleaseTrigger),
 });
 export type ReleaseStartInput = typeof ReleaseStartInput.Type;
 
