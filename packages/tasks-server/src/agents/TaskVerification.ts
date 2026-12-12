@@ -43,6 +43,7 @@ export const recordTaskVerification = Effect.fn("TaskVerification.record")(funct
   readonly input: TaskVerifyInput;
   readonly actor: TaskActor;
   readonly callerRun: TaskAgentRun | null;
+  readonly expectedWorkFingerprint?: string | undefined;
   readonly dryRun: boolean;
 }): Effect.fn.Return<RecordTaskVerificationResult, TaskRepositoryError> {
   const { repository, eventId, createdAt, input, actor, callerRun, dryRun } = params;
@@ -51,6 +52,16 @@ export const recordTaskVerification = Effect.fn("TaskVerification.record")(funct
     return { ok: false, error: `Task '${input.taskId}' was not found.` };
   }
   const task = taskOption.value;
+  const fingerprint = taskWorkFingerprint(task);
+  if (
+    params.expectedWorkFingerprint !== undefined &&
+    params.expectedWorkFingerprint !== fingerprint
+  ) {
+    return {
+      ok: false,
+      error: "The task changed during review. Reopen it and review the latest work.",
+    };
+  }
 
   if (input.mode === "human-decision" && actor.type !== "person") {
     return {
@@ -119,7 +130,7 @@ export const recordTaskVerification = Effect.fn("TaskVerification.record")(funct
     actor,
     ...(callerAgentId !== null ? { agentId: callerAgentId } : {}),
     ...(subjectRunId !== undefined ? { subjectRunId } : {}),
-    workFingerprint: taskWorkFingerprint(task),
+    workFingerprint: fingerprint,
     taskTriggerChangedAt: task.triggerChangedAt,
   };
 

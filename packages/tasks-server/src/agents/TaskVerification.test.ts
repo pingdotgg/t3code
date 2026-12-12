@@ -13,6 +13,7 @@ import {
   TaskId,
   TasksRpcGroup,
   evaluateTaskVerification,
+  taskWorkFingerprint,
   type TaskAgent,
   type TaskAgentRun,
 } from "@t3tools/tasks-contracts/v1";
@@ -352,16 +353,21 @@ it.effect(
         const rpcClient = yield* RpcTest.makeClient(TasksRpcGroup).pipe(
           Effect.provide(TASKS_RPC_CONTRIBUTION.handlers({ currentSessionId: "test" as never })),
         );
-        const humanEvent = yield* rpcClient["cue.tasks.v1.appendEvent"]({
-          taskId: task.id,
-          kind: TASK_VERIFICATION_RECORDED_EVENT,
-          payload: {
-            mode: "human-decision",
-            outcome: "passed",
-            target: { kind: "git-commit", ref: "abc1234" },
-            summary: "Checked updated scope and approved.",
-          },
-        });
+        const approve = (expectedWorkFingerprint: string) =>
+          rpcClient["cue.tasks.v1.appendEvent"]({
+            taskId: task.id,
+            kind: TASK_VERIFICATION_RECORDED_EVENT,
+            payload: {
+              expectedWorkFingerprint,
+              mode: "human-decision",
+              outcome: "passed",
+              target: { kind: "git-commit", ref: "abc1234" },
+              summary: "Checked updated scope and approved.",
+            },
+          });
+        const outdated = yield* Effect.flip(approve(taskWorkFingerprint(task)));
+        assert.match(String(outdated.message), /changed during review/);
+        const humanEvent = yield* approve(taskWorkFingerprint(edited));
         assert.equal(humanEvent.kind, TASK_VERIFICATION_RECORDED_EVENT);
         const doneTask = yield* rpcClient["cue.tasks.v1.update"]({
           id: task.id,

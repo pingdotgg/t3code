@@ -400,6 +400,9 @@ function checkStaleness(input: {
     };
   }
 
+  // Requesting changes returns the task to To Do as part of the decision.
+  if (record.effectiveMode === "human-decision" && record.outcome === "failed") return null;
+
   const reopened = statusChanges.find((change) => {
     const changeMs = Date.parse(change.at);
     return (
@@ -564,7 +567,7 @@ export function evaluateTaskVerification(
       ? "Inspect the worker output and approve & mark Done here, send it back to To Do, or deliberately update the legacy reviewer trigger for future tasks."
       : sameTaskStatus(task.status, "Done")
         ? "Completed without structured verification; record a human verification note if you want an audit trail."
-        : "Inspect the worker output and either Approve & mark Done or Request changes.";
+        : "Review the work before approving it or requesting changes.";
 
     return {
       state: "missing-evidence",
@@ -645,9 +648,14 @@ export function evaluateTaskVerification(
       hasWorkerRuns,
       distinctWorkerAgentCount,
       hasUnstructuredOutputOnly: false,
-      reason: `Verification failed on ${targetText}${failedSuffix}: ${latest.summary}`,
+      reason:
+        latest.effectiveMode === "human-decision"
+          ? latest.summary
+          : `Verification failed on ${targetText}${failedSuffix}: ${latest.summary}`,
       nextAction:
-        "Fix the failed check(s), return the task to To Do or message the worker, then re-verify.",
+        latest.effectiveMode === "human-decision"
+          ? "Update the work and submit it for review again."
+          : "Fix the failed check(s), return the task to To Do or message the worker, then re-verify.",
     };
   }
 
@@ -683,7 +691,7 @@ export function evaluateTaskVerification(
       hasWorkerRuns,
       distinctWorkerAgentCount,
       hasUnstructuredOutputOnly: false,
-      reason: `Approved by a person on ${targetText}: ${latest.summary}`,
+      reason: latest.summary,
       nextAction: sameTaskStatus(task.status, "Done")
         ? "Verified and complete."
         : "Ready to mark Done.",

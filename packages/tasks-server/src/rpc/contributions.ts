@@ -354,6 +354,10 @@ export const TASKS_RPC_CONTRIBUTION = defineNamespacedRpcContribution({
                     input.id ?? TaskEventId.make(`task-verification-${yield* crypto.uuidV4()}`),
                   createdAt: yield* now,
                   input: parsed.success,
+                  expectedWorkFingerprint:
+                    typeof payload.expectedWorkFingerprint === "string"
+                      ? payload.expectedWorkFingerprint
+                      : undefined,
                   actor: { type: "person" },
                   callerRun: null,
                   dryRun: false,

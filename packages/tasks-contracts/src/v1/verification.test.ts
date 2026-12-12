@@ -452,6 +452,31 @@ test("human-only decision stays pending until a person records human-decision ap
   assert.equal(waiting.state, "needs-human");
   assert.match(waiting.reason, /Human decision required on PR #77/);
 
+  const changes = evaluateTaskVerification({
+    task: { ...task, status: "To Do", updatedAt: t2 },
+    events: [
+      verificationEvent("ev-changes", t1, {
+        mode: "human-decision",
+        outcome: "failed",
+        target: { kind: "task-output", ref: fp },
+        summary: "Requested changes in Tasks.",
+        actor: { type: "person" },
+        workFingerprint: fp,
+      }),
+      {
+        id: TaskEventId.make("ev-return"),
+        taskId: task.id,
+        kind: TASK_STATUS_CHANGED_EVENT,
+        payload: { from: "To Verify", to: "To Do", actor: { type: "person" } },
+        createdAt: t2,
+      },
+    ],
+    runs: [run],
+    agents: [worker],
+  });
+  assert.equal(changes.state, "failed");
+  assert.isFalse(changes.stale);
+
   const approved = evaluateTaskVerification({
     task: { ...task, status: "Done", updatedAt: t2 },
     events: [

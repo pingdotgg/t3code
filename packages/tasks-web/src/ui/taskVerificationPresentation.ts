@@ -1,5 +1,6 @@
 import {
   formatVerificationTarget,
+  taskWorkFingerprint,
   sameTaskStatus,
   type Task,
   type TaskVerificationState,
@@ -40,10 +41,10 @@ export function verificationBadgePresentation(
 /**
  * Target to bind a human review decision to: reuses the latest checked revision/artifact when
  * present and fresh (or explicitly checked), otherwise ties the decision to the exact current
- * task output/updatedAt revision.
+ * task content revision.
  */
 export function humanVerificationTarget(
-  task: Pick<Task, "updatedAt">,
+  task: Pick<Task, "title" | "description" | "output">,
   summary: TaskVerificationSummary,
 ): TaskVerificationTarget {
   if (summary.latest !== null && !summary.stale) {
@@ -51,14 +52,15 @@ export function humanVerificationTarget(
   }
   return {
     kind: "task-output",
-    ref: `updated:${task.updatedAt}`,
-    label: "Current task output",
+    ref: taskWorkFingerprint(task),
   };
 }
 
 export function verificationEvidenceLine(summary: TaskVerificationSummary): string | null {
   const { latest } = summary;
   if (latest === null) return null;
+  if (latest.effectiveMode === "human-decision" && latest.target.kind === "task-output")
+    return null;
   const parts: string[] = [formatVerificationTarget(latest.target)];
   if (latest.checkCounts.total > 0) {
     parts.push(
@@ -91,7 +93,6 @@ export function showHumanReviewControls(input: {
   return (
     input.summary.isReviewStatus ||
     input.summary.state === "needs-human" ||
-    input.summary.state === "failed" ||
-    input.summary.state === "stale"
+    (input.summary.state === "failed" && input.summary.latest?.effectiveMode !== "human-decision")
   );
 }

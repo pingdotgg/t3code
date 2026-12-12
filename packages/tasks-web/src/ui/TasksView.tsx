@@ -23,6 +23,7 @@ import {
   sameTaskStatus,
   TASK_HISTORY_EVENT_KINDS,
   TASK_VERIFICATION_RECORDED_EVENT,
+  taskWorkFingerprint,
   taskStatusesFor,
   taskWorkflowVersionOf,
   TaskId,
@@ -1188,7 +1189,7 @@ export function TasksView(props: TasksViewProps) {
   }, [detailRuns, history, props.agents, selectedTask, selectedTaskText, workflowVersion]);
 
   const recordHumanDecision = useCallback(
-    async (task: ScopedTaskRow, summary: TaskVerificationSummary, outcome: "passed" | "failed") => {
+    async (task: ScopedTask, summary: TaskVerificationSummary, outcome: "passed" | "failed") => {
       const client = props.getClient(task.environmentId);
       if (!client) return;
       setUpdatingField("verification");
@@ -1198,6 +1199,7 @@ export function TasksView(props: TasksViewProps) {
           taskId: task.id,
           kind: TASK_VERIFICATION_RECORDED_EVENT,
           payload: {
+            expectedWorkFingerprint: taskWorkFingerprint(task),
             mode: "human-decision",
             outcome,
             target,
@@ -1688,13 +1690,15 @@ export function TasksView(props: TasksViewProps) {
                   running={latestRun?.status === "running"}
                   canMutate={props.canMutateEnvironment(selectedTask.environmentId)}
                   busy={updatingField === "verification" || updatingField === "status"}
-                  historyReady={historyReadyForSelected}
+                  historyReady={historyReadyForSelected && selectedTaskText !== null}
                   verification={selectedVerification}
                   onApprove={() =>
-                    void recordHumanDecision(selectedTask, selectedVerification, "passed")
+                    selectedTaskText &&
+                    void recordHumanDecision(selectedTaskText, selectedVerification, "passed")
                   }
                   onRequestChanges={() =>
-                    void recordHumanDecision(selectedTask, selectedVerification, "failed")
+                    selectedTaskText &&
+                    void recordHumanDecision(selectedTaskText, selectedVerification, "failed")
                   }
                   {...(latestRun
                     ? {

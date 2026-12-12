@@ -93,8 +93,7 @@ test("verification presentation binds human decisions to fresh targets and falls
   NodeAssert.equal(verificationEvidenceLine(missing), null);
   NodeAssert.deepEqual(humanVerificationTarget(currentTask, missing), {
     kind: "task-output",
-    ref: `updated:${at}`,
-    label: "Current task output",
+    ref: taskWorkFingerprint(currentTask),
   });
   NodeAssert.equal(
     showHumanReviewControls({
