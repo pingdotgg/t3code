@@ -7,7 +7,7 @@ export function codexFullAccessMcpToolExplicitPromptInput(): OrchestratorFixture
       {
         type: "answer_next_user_input_request",
         answers: {
-          "mcp_tool_call_approval_exec-c7a1c0d3-3b5a-4d52-85cb-2ea00dee01d6": "Cancel",
+          "mcp_tool_call_approval_exec-0d48b589-6639-4c41-8bb3-4e93f737c9d0": "Cancel",
         },
       },
     ],

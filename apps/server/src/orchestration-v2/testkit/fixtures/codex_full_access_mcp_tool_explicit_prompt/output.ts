@@ -20,14 +20,14 @@ export function assertCodexFullAccessMcpToolExplicitPromptOutput(
 
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
-  // The user set this tool to approval_mode "prompt", so Full access leaves the ask to them, and
-  // their Cancel reaches Codex: the replay only continues once the adapter sends that answer.
+  // The user set this tool to approval_mode "prompt", so Codex still asks under the server's
+  // approve default, and their Cancel reaches Codex: the replay only continues on that answer.
   assertRuntimeRequestCounts(projection, { total: 1, resolved: 1 });
   assertRuntimeRequestKinds(projection, ["user_input"]);
   assertAllRuntimeRequestsResolved(projection);
   assert.deepEqual(
     projection.runtimeRequests.map((request) => request.answers),
-    [{ "mcp_tool_call_approval_exec-c7a1c0d3-3b5a-4d52-85cb-2ea00dee01d6": "Cancel" }],
+    [{ "mcp_tool_call_approval_exec-0d48b589-6639-4c41-8bb3-4e93f737c9d0": "Cancel" }],
   );
   assertAssistantTextIncludes(projection, "user cancelled MCP tool call");
 }

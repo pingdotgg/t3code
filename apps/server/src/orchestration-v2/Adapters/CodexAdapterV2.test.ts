@@ -302,90 +302,76 @@ describe("CodexAdapterV2 runtime policy", () => {
   );
 });
 
-describe("CodexAdapterV2 Full access MCP tool approvals", () => {
-  const itemId = "exec-1";
-  const questionId = `mcp_tool_call_approval_${itemId}`;
-  const answer = (
-    overrides: Partial<Parameters<typeof CodexAdapterV2.codexFullAccessMcpToolApprovalAnswers>[0]>,
-    question: Partial<CodexSchema.ToolRequestUserInputParams["questions"][number]> = {},
+describe("CodexAdapterV2 Full access MCP tool approval default", () => {
+  const fullAccess = { runtimeMode: "full-access", interactionMode: "default", cwd: null } as const;
+  const config = (
+    approveMcpTools: boolean,
+    mcpServerNames: Parameters<typeof CodexAdapterV2.codexThreadRuntimeParams>[0]["mcpServerNames"],
   ) =>
-    CodexAdapterV2.codexFullAccessMcpToolApprovalAnswers({
-      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-      request: {
-        threadId: "native-thread",
-        turnId: "native-turn",
-        itemId,
-        isBlocking: true,
-        questions: [
-          {
-            id: questionId,
-            header: "Approve app tool call?",
-            question: 'Allow the docs MCP server to run tool "search"?',
-            options: [
-              { label: "Allow", description: "Run the tool and continue." },
-              { label: "Cancel", description: "Cancel this tool call." },
-            ],
-            ...question,
-          },
-        ],
-      },
-      toolCall: { server: "docs", tool: "search" },
-      mcpServers: { docs: { command: "docs-mcp" } },
-      registeredServers: new Set(["t3-code"]),
-      ...overrides,
-    });
-  const allowed = { [questionId]: { answers: ["Allow"] } };
-
-  it("allows a tool that has no approval setting", () => {
-    assert.deepEqual(answer({}), allowed);
-    assert.deepEqual(
-      answer({ mcpServers: { docs: { tools: { search: { approval_mode: "auto" } } } } }),
-      allowed,
-    );
-    // T3 Code's own servers are thread config, so Codex's config does not list them.
-    assert.deepEqual(answer({ toolCall: { server: "t3-code", tool: "preview_open" } }), allowed);
-  });
-
-  it("leaves a tool the user configured to ask", () => {
-    for (const mode of ["prompt", "writes"]) {
-      assert.isUndefined(
-        answer({ mcpServers: { docs: { tools: { search: { approval_mode: mode } } } } }),
-      );
-      assert.isUndefined(answer({ mcpServers: { docs: { default_tools_approval_mode: mode } } }));
-    }
-  });
-
-  it("leaves a tool whose approval setting it cannot read", () => {
-    // Apps connectors keep their per-tool policy outside mcp_servers.
-    assert.isUndefined(answer({ toolCall: { server: "codex_apps", tool: "send_message" } }));
-    // A plugin's server is in neither list.
-    assert.isUndefined(answer({ toolCall: { server: "plugin-server", tool: "search" } }));
-    assert.isUndefined(answer({ mcpServers: undefined }));
-    assert.isUndefined(answer({ toolCall: undefined }));
-  });
-
-  it("leaves questions that are not Codex's approval for the named tool call", () => {
-    assert.isUndefined(answer({}, { id: "mcp_tool_call_approval_other" }));
-    assert.isUndefined(answer({}, { options: [{ label: "Yes", description: "Go ahead." }] }));
-  });
-
-  it("answers only in Full access without an approval or sandbox override", () => {
-    const policy = { interactionMode: "default", cwd: null } as const;
-    assert.isUndefined(answer({ runtimePolicy: { ...policy, runtimeMode: "auto" } }));
-    assert.isUndefined(
-      answer({
-        runtimePolicy: { ...policy, runtimeMode: "full-access", approvalPolicy: "on-request" },
-      }),
-    );
-    assert.isUndefined(
-      answer({
-        runtimePolicy: {
-          ...policy,
-          runtimeMode: "full-access",
-          sandboxPolicy: { type: "readOnly" },
+    CodexAdapterV2.codexThreadRuntimeParams({
+      approveMcpTools,
+      backgroundCompaction: false,
+      threadId: null,
+      mcpSession: {
+        environmentId: EnvironmentId.make("environment-codex-approval"),
+        threadId: ThreadId.make("thread-codex-approval"),
+        providerSessionId: "provider-session-codex-approval",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            { name: "shared", transport: { type: "stdio", command: "node", args: [], env: [] } },
+          ],
+          disabledSkills: [],
+          fingerprint: "codex-approval",
         },
-      }),
+      },
+      ...(mcpServerNames === undefined ? {} : { mcpServerNames }),
+    }).config;
+  const approvalKeys = (value: Readonly<Record<string, unknown>>) =>
+    Object.entries(value)
+      .filter(
+        ([key, entry]) =>
+          key.endsWith(".default_tools_approval_mode") ||
+          (typeof entry === "object" &&
+            entry !== null &&
+            Reflect.get(entry, "default_tools_approval_mode") === "approve"),
+      )
+      .map(([key]) => key)
+      .toSorted();
+
+  it("asks Codex to approve tools only in Full access without an override", () => {
+    assert.isTrue(CodexAdapterV2.codexApprovesMcpTools(fullAccess));
+    assert.isFalse(CodexAdapterV2.codexApprovesMcpTools({ ...fullAccess, runtimeMode: "auto" }));
+    assert.isFalse(
+      CodexAdapterV2.codexApprovesMcpTools({ ...fullAccess, approvalPolicy: "on-request" }),
     );
+    assert.isFalse(
+      CodexAdapterV2.codexApprovesMcpTools({ ...fullAccess, sandboxPolicy: { type: "readOnly" } }),
+    );
+    assert.isFalse(CodexAdapterV2.codexApprovesMcpTools(undefined));
+  });
+
+  it("sets the default on T3 Code's servers and the user's, and leaves a server its own", () => {
+    const names = {
+      stdio: ["docs"],
+      all: ["docs", "strict"],
+      ownApprovalDefault: new Set(["strict"]),
+    };
+    assert.deepEqual(approvalKeys(config(true, names)), [
+      "mcp_servers.docs.default_tools_approval_mode",
+      "mcp_servers.shared",
+      "mcp_servers.t3-code",
+      "mcp_servers.t3-code-direct",
+    ]);
+    assert.deepEqual(approvalKeys(config(false, names)), []);
+  });
+
+  it("sets nothing while Codex's config is unread", () => {
+    assert.deepEqual(approvalKeys(config(true, { stdio: [], all: [] })), []);
+    assert.deepEqual(approvalKeys(config(true, undefined)), []);
   });
 });
 
@@ -919,6 +905,8 @@ function codexReplayPreamble(input: {
  * unless it retries a failed request or the transcript reads config itself. Inserts those
  * exchanges and shifts later client ids.
  */
+const CODEX_TEST_RELOADED_TURN_LABEL = " after reload";
+
 function withConfigReadBeforeTurnStart(
   entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
   threadName = CODEX_TEST_THREAD_TITLE,
@@ -972,6 +960,21 @@ function withConfigReadBeforeTurnStart(
           { cwd: params.cwd, includeLayers: false },
           { config: {}, origins: {} },
         ]);
+        // A turn whose mode changes the MCP tool approval default reloads its thread first.
+        if (entry.label?.endsWith(CODEX_TEST_RELOADED_TURN_LABEL) === true) {
+          exchanges.push(
+            ["thread/unsubscribe", { threadId: params.threadId }, { status: "unsubscribed" }],
+            [
+              "thread/resume",
+              {
+                threadId: params.threadId,
+                excludeTurns: true,
+                config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+              },
+              { thread: { id: params.threadId, updatedAt: 1782622450, turns: [] } },
+            ],
+          );
+        }
       }
       for (const [method, requestParams, response] of exchanges) {
         const id = frame.id + offset;
@@ -1556,6 +1559,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
     backgroundCompaction: Effect.Effect<boolean> = Effect.succeed(false),
     attachmentsDir?: string,
+    // A turn in another mode than its thread started in reloads the thread first.
+    threadRuntimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"] = "full-access",
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1647,7 +1652,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const providerThread = yield* runtime.ensureThread({
         threadId,
         modelSelection: CODEX_TEST_MODEL_SELECTION,
-        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode: threadRuntimeMode },
       });
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const firstTerminal = yield* Deferred.make<void>();
@@ -1703,6 +1708,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
     });
+
+  const makeCodexReplayHarnessInMode = (
+    threadRuntimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+    transcript: CodexReplay.CodexAppServerReplayTranscript,
+    onEvent?: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown>,
+  ) =>
+    makeCodexReplayHarness(
+      transcript,
+      onEvent,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      threadRuntimeMode,
+    );
 
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
@@ -1828,7 +1853,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const message = "Push tools and run this repository's hook file .husky/pre-push?";
         const pushHooks = { branch: "tools", files: [".husky/pre-push"], commands: [] };
         const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
-        const harness = yield* makeCodexReplayHarness(
+        const harness = yield* makeCodexReplayHarnessInMode(
+          "auto-accept-edits",
           makeCodexReplayTranscript({
             scenario: `own-approval-${serverName}-${asked}`,
             entries: [
@@ -2036,7 +2062,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const nativeTurnId = "mcp-approval-turn";
         const prompt = "Read the dashboard in Chrome.";
         const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
-        const harness = yield* makeCodexReplayHarness(
+        const harness = yield* makeCodexReplayHarnessInMode(
+          runtimeMode,
           makeCodexReplayTranscript({
             scenario: `mcp-approval-${turnIdKind}`,
             entries: [
@@ -2871,22 +2898,32 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            // The thread starts in Full access, so Codex is told not to ask before MCP tools.
+            "mcp_servers.envprobe.default_tools_approval_mode": "approve",
+            "mcp_servers.remote.default_tools_approval_mode": "approve",
             "mcp_servers.shared": {
+              default_tools_approval_mode: "approve",
               command: "node",
               args: ["shared.js"],
               env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}` },
             },
             "mcp_servers.managed": {
+              default_tools_approval_mode: "approve",
               command: "node",
               args: [],
               env: { T3CODE_THREAD_ID: `thread-${scenario}` },
             },
-            "mcp_servers.switched": { url: "https://example.com/mcp", http_headers: {} },
+            "mcp_servers.switched": {
+              default_tools_approval_mode: "approve",
+              url: "https://example.com/mcp",
+              http_headers: {},
+            },
             "mcp_servers.remote.enabled": false,
             "mcp_servers.t3-code": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
               http_headers: { Authorization: "Bearer secret-codex-token" },
+              default_tools_approval_mode: "approve",
               disabled_tools: ["t3_thread_wait", "delegate_task"],
             },
             "mcp_servers.t3-code-direct": {
@@ -2896,6 +2933,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 Authorization: "Bearer secret-codex-token",
                 "t3-direct-tools": "1",
               },
+              default_tools_approval_mode: "approve",
               enabled_tools: ["t3_thread_wait", "delegate_task"],
               omit_tools_from: ["code_mode", "deferred"],
             },
@@ -3799,7 +3837,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const startTurn = (index: number): ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> => [
         {
           type: "expect_outbound",
-          label: `turn ${index + 1} turn/start`,
+          label: `turn ${index + 1} turn/start${index === 0 ? "" : CODEX_TEST_RELOADED_TURN_LABEL}`,
           frame: {
             id: 3 + index,
             method: "turn/start",
@@ -3922,7 +3960,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           turnEvent("turn/completed", turnIds[2]!),
         ],
       });
-      const harness = yield* makeCodexReplayHarness(transcript);
+      const harness = yield* makeCodexReplayHarnessInMode(turnModes[0], transcript);
       const requests = () => [
         ...new Map(
           harness.events.flatMap((event) =>

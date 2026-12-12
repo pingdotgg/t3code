@@ -825,75 +825,6 @@ function answerValueToStrings(value: unknown): ReadonlyArray<string> {
   return [JSON.stringify(value)];
 }
 
-const CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX = "mcp_tool_call_approval_";
-const CODEX_MCP_TOOL_APPROVAL_ALLOW = "Allow";
-// Codex's own Apps server. Its per-tool policy lives outside `mcp_servers`, so it is not readable here.
-const CODEX_APPS_MCP_SERVER = "codex_apps";
-
-function recordField(value: unknown, key: string): unknown {
-  return value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined;
-}
-
-/**
- * Whether Codex asks before this MCP tool only by its default: no `approval_mode` on the tool and
- * no `default_tools_approval_mode` on its server. Codex words that ask and one the user configured
- * the same way, so a tool this cannot place counts as configured.
- */
-function codexMcpToolAsksByDefault(input: {
-  /** `mcp_servers` from the turn's `config/read`; undefined when the read failed. */
-  readonly mcpServers: unknown;
-  /** Servers T3 Code registered on the thread itself, which carry no approval settings. */
-  readonly registeredServers: ReadonlySet<string>;
-  readonly server: string;
-  readonly tool: string;
-}): boolean {
-  if (input.server === CODEX_APPS_MCP_SERVER || input.mcpServers === undefined) return false;
-  const server = recordField(input.mcpServers, input.server);
-  if (server === undefined) return input.registeredServers.has(input.server);
-  const mode =
-    recordField(recordField(recordField(server, "tools"), input.tool), "approval_mode") ??
-    recordField(server, "default_tools_approval_mode") ??
-    "auto";
-  return mode === "auto";
-}
-
-/**
- * The answer Full access gives Codex's own approval question for an MCP tool call, or undefined
- * when a person has to answer. Codex's `never` policy skips these asks itself; T3's Full access is
- * granular so browser and app prompts still arrive, and under it Codex sends them to the client.
- */
-export function codexFullAccessMcpToolApprovalAnswers(input: {
-  readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  readonly request: CodexSchema.ToolRequestUserInputParams;
-  /** The running tool call the request names, when it is an MCP tool call. */
-  readonly toolCall: { readonly server: string; readonly tool: string } | undefined;
-  readonly mcpServers: unknown;
-  readonly registeredServers: ReadonlySet<string>;
-}): CodexSchema.ToolRequestUserInputResponse["answers"] | undefined {
-  const [question, ...others] = input.request.questions;
-  if (
-    input.runtimePolicy.runtimeMode !== "full-access" ||
-    input.runtimePolicy.approvalPolicy !== undefined ||
-    input.runtimePolicy.sandboxPolicy !== undefined ||
-    input.toolCall === undefined ||
-    question === undefined ||
-    others.length > 0 ||
-    // The model's own request_user_input questions carry ids it chose, on its own item.
-    question.id !== `${CODEX_MCP_TOOL_APPROVAL_QUESTION_PREFIX}${input.request.itemId}` ||
-    question.options?.some((option) => option.label === CODEX_MCP_TOOL_APPROVAL_ALLOW) !== true ||
-    !codexMcpToolAsksByDefault({
-      mcpServers: input.mcpServers,
-      registeredServers: input.registeredServers,
-      server: input.toolCall.server,
-      tool: input.toolCall.tool,
-    })
-  ) {
-    return undefined;
-  }
-  // "Allow" covers this call only, so leaving Full access makes Codex ask again.
-  return { [question.id]: { answers: [CODEX_MCP_TOOL_APPROVAL_ALLOW] } };
-}
-
 function toCodexUserInputAnswers(
   answers: ProviderUserInputAnswers,
   nativeQuestionIds: ReadonlyMap<string, string>,
@@ -1926,9 +1857,25 @@ interface CodexMcpServerNames {
   readonly stdio: ReadonlyArray<string>;
   /** Every server, the ones a per-name override can reach. */
   readonly all: ReadonlyArray<string>;
+  /** Servers the user gave a `default_tools_approval_mode`; undefined when the config is unread. */
+  readonly ownApprovalDefault?: ReadonlySet<string>;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = { stdio: [], all: [] };
+
+/**
+ * Whether a run's Codex thread config tells Codex not to ask before MCP tools. T3's Full access
+ * policy is granular, under which Codex still asks before a tool it cannot tell is read-only.
+ */
+export function codexApprovesMcpTools(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+): boolean {
+  return (
+    runtimePolicy?.runtimeMode === "full-access" &&
+    runtimePolicy.approvalPolicy === undefined &&
+    runtimePolicy.sandboxPolicy === undefined
+  );
+}
 
 /** Names of the MCP servers in a `config/read` config. */
 function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
@@ -1942,10 +1889,15 @@ function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
     all: entries.map(([name]) => name),
+    ownApprovalDefault: new Set(
+      entries
+        .filter(([, server]) => Reflect.get(server, "default_tools_approval_mode") != null)
+        .map(([name]) => name),
+    ),
   };
 }
 
-function codexThreadRuntimeParams(input: {
+export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly mcpServerNames?: CodexMcpServerNames;
@@ -1953,12 +1905,21 @@ function codexThreadRuntimeParams(input: {
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
+  /** See codexApprovesMcpTools. */
+  readonly approveMcpTools: boolean;
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  // Codex's own setting, so Codex still asks for a tool the user set to `prompt` or `writes`.
+  // A server the user gave a default keeps it; with the config unread, none is known to have one.
+  const ownApprovalDefault = input.mcpServerNames?.ownApprovalDefault;
+  const approves = (name: string) =>
+    input.approveMcpTools && ownApprovalDefault !== undefined && !ownApprovalDefault.has(name);
+  const toolApproval = (name: string) =>
+    approves(name) ? { default_tools_approval_mode: "approve" } : {};
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1974,15 +1935,17 @@ function codexThreadRuntimeParams(input: {
       : {
           // Override only T3's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
-          ...codexUserMcpServers(tools.servers, input.threadId),
+          ...codexUserMcpServers(tools.servers, input.threadId, toolApproval),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
+            ...toolApproval(CODEX_T3_MCP_SERVER),
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
           },
           // Code Mode runs a blocking wait or delegate wait as a nested call, and the model
           // keeps polling it. A second, direct-only registration makes it a plain tool call.
           [`mcp_servers.${CODEX_T3_DIRECT_MCP_SERVER}`]: {
             ...t3Server,
+            ...toolApproval(CODEX_T3_DIRECT_MCP_SERVER),
             http_headers: {
               ...t3Server.http_headers,
               [McpProviderSession.MCP_DIRECT_TOOLS_HEADER]: "1",
@@ -2017,6 +1980,13 @@ function codexThreadRuntimeParams(input: {
             ),
           }),
       ...mcpServerConfig,
+      ...Object.fromEntries(
+        (input.mcpServerNames?.all ?? [])
+          .filter(
+            (name) => approves(name) && !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`),
+          )
+          .map((name) => [`mcp_servers.${name}.default_tools_approval_mode`, "approve"]),
+      ),
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
       ...Object.fromEntries(
@@ -2045,12 +2015,14 @@ function codexThreadRuntimeParams(input: {
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
   threadId: ThreadId | null,
+  toolApproval: (name: string) => Record<string, Schema.Json>,
 ): Record<string, Schema.Json> {
   return Object.fromEntries(
     servers.map((server) => [
       `mcp_servers.${server.name}`,
       server.transport.type === "stdio"
         ? {
+            ...toolApproval(server.name),
             command: server.transport.command,
             args: [...server.transport.args],
             env: {
@@ -2059,6 +2031,7 @@ function codexUserMcpServers(
             },
           }
         : {
+            ...toolApproval(server.name),
             url: server.transport.url,
             http_headers: mcpServerVariableRecord(server.transport.headers),
             ...(server.transport.oauth === undefined
@@ -2773,23 +2746,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean }
+          { servers: ReadonlySet<string>; backgroundCompaction: boolean; approvesMcpTools: boolean }
         >();
+        // What the thread's last turn or load asked for, for a later load that has no policy.
+        const approveMcpToolsByThread = new Map<string, boolean>();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
+          approveMcpTools: boolean,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
-            // An in-place resume cannot change async compaction.
+            // An in-place resume cannot change async compaction or the tool approval default.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
+            approvesMcpTools: previous?.approvesMcpTools ?? approveMcpTools,
           });
         };
-        // `mcp_servers` as the latest turn's config/read gave it, by native thread; absent when
-        // that read failed.
-        const turnMcpServers = new Map<string, unknown>();
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
           string,
@@ -6439,7 +6413,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
-            turnMcpServers.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -7506,26 +7479,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 `No active Codex turn context for user input request turn ${payload.turnId}.`,
                 payload,
               );
-            }
-            const toolCall = (yield* Ref.get(runningDynamicToolsByTurn))
-              .get(payload.turnId)
-              ?.get(payload.itemId);
-            const fullAccessAnswers = codexFullAccessMcpToolApprovalAnswers({
-              runtimePolicy: context.input.runtimePolicy,
-              request: payload,
-              toolCall: toolCall?.type === "mcpToolCall" ? toolCall : undefined,
-              mcpServers: turnMcpServers.get(payload.threadId),
-              registeredServers: new Set([
-                ...CODEX_T3_MCP_SERVERS,
-                ...((yield* mcpSessions.read(context.input.threadId))?.tools?.servers ?? []).map(
-                  (server) => server.name,
-                ),
-              ]),
-            });
-            if (fullAccessAnswers !== undefined) {
-              return {
-                answers: fullAccessAnswers,
-              } satisfies CodexSchema.ToolRequestUserInputResponse;
             }
 
             const artifacts = yield* buildUserInputRequestArtifacts({
@@ -8816,6 +8769,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
           mcpServerNames: CodexMcpServerNames,
+          approveMcpTools: boolean,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
           const resume = client.raw.request("thread/resume", { threadId, ...params });
@@ -8844,6 +8798,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
+                  approveMcpTools,
                 ),
               ),
             ),
@@ -8930,24 +8885,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames =
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
-            if (config === undefined) turnMcpServers.delete(threadId);
-            else turnMcpServers.set(threadId, config.mcp_servers ?? {});
             const pinned = loadedConfig.get(threadId);
+            const approveMcpTools = codexApprovesMcpTools(turnInput.runtimePolicy);
+            approveMcpToolsByThread.set(threadId, approveMcpTools);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
+                pinned.approvesMcpTools !== approveMcpTools ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Only a fresh load drops the removed server's override, changes async compaction or
+              // changes the tool approval default.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
-              yield* resumeNativeThread(threadId, mcpServerNames, {
+              yield* resumeNativeThread(threadId, mcpServerNames, approveMcpTools, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  approveMcpTools,
                   backgroundCompaction: asyncCompaction,
                   threadId: turnInput.threadId,
                   mcpSession,
@@ -9388,15 +9346,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 backgroundCompactionEnabled,
               ]).pipe(
                 Effect.flatMap(([mcpSession, mcpServerNames, backgroundCompaction]) =>
-                  resumeNativeThread(threadId, mcpServerNames, {
-                    excludeTurns: true,
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      threadId: providerThread.appThreadId,
-                      mcpSession,
-                      mcpServerNames,
-                    }),
-                  }),
+                  resumeNativeThread(
+                    threadId,
+                    mcpServerNames,
+                    approveMcpToolsByThread.get(threadId) ?? false,
+                    {
+                      excludeTurns: true,
+                      ...codexThreadRuntimeParams({
+                        approveMcpTools: approveMcpToolsByThread.get(threadId) ?? false,
+                        backgroundCompaction,
+                        threadId: providerThread.appThreadId,
+                        mcpSession,
+                        mcpServerNames,
+                      }),
+                    },
+                  ),
                 ),
                 Effect.andThen(request),
               ),
@@ -9576,6 +9540,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 client
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
+                      approveMcpTools: codexApprovesMcpTools(threadInput.runtimePolicy),
                       backgroundCompaction,
                       threadId: threadInput.threadId,
                       mcpSession,
@@ -9591,7 +9556,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   .pipe(
                     Effect.tap((response) =>
                       Effect.sync(() => {
-                        recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+                        const approveMcpTools = codexApprovesMcpTools(threadInput.runtimePolicy);
+                        approveMcpToolsByThread.set(response.thread.id, approveMcpTools);
+                        recordLoad(
+                          response.thread.id,
+                          mcpServerNames,
+                          backgroundCompaction,
+                          approveMcpTools,
+                        );
                       }),
                     ),
                   ),
@@ -9628,9 +9600,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const asyncCompaction = yield* backgroundCompactionEnabled;
-              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
+              const approveMcpTools =
+                threadInput.runtimePolicy === undefined
+                  ? (approveMcpToolsByThread.get(nativeThreadId) ?? false)
+                  : codexApprovesMcpTools(threadInput.runtimePolicy);
+              approveMcpToolsByThread.set(nativeThreadId, approveMcpTools);
+              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, approveMcpTools, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
+                  approveMcpTools,
                   backgroundCompaction: asyncCompaction,
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
@@ -10868,9 +10846,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (!loaded) {
                 const mcpServerNames = yield* readMcpServerNames(cwd);
                 const asyncCompaction = yield* backgroundCompactionEnabled;
-                yield* resumeNativeThread(threadId, mcpServerNames, {
+                const approveMcpTools = approveMcpToolsByThread.get(threadId) ?? false;
+                yield* resumeNativeThread(threadId, mcpServerNames, approveMcpTools, {
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
+                    approveMcpTools,
                     backgroundCompaction: asyncCompaction,
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
@@ -10921,11 +10901,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const forkBackgroundCompaction = yield* backgroundCompactionEnabled;
+              const forkApprovesMcpTools = codexApprovesMcpTools(threadInput.runtimePolicy);
               const fork = client.request("thread/fork", {
                 threadId,
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
+                  approveMcpTools: forkApprovesMcpTools,
                   backgroundCompaction: forkBackgroundCompaction,
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
@@ -10966,7 +10948,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-              recordLoad(response.thread.id, mcpServerNames, forkBackgroundCompaction);
+              approveMcpToolsByThread.set(response.thread.id, forkApprovesMcpTools);
+              recordLoad(
+                response.thread.id,
+                mcpServerNames,
+                forkBackgroundCompaction,
+                forkApprovesMcpTools,
+              );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

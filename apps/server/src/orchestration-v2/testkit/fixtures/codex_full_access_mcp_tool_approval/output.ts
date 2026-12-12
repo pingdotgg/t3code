@@ -17,7 +17,7 @@ export function assertCodexFullAccessMcpToolApprovalOutput(
 
   const projection = projectionFor(result, transcript.scenario);
   assertSemanticProjectionIntegrity(projection);
-  // The tool has no approval setting, so Full access answers Codex's ask and nothing waits.
+  // Codex runs the tool under the server's approve default without asking, so nothing waits.
   assert.deepEqual(projection.runtimeRequests, []);
   assertAssistantTextIncludes(projection, "fixture value 42");
 }
