@@ -92,6 +92,8 @@ export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
   | ApnsDeliveryJobClaimInFlight
+  | ApnsDeliveryTransportError
+  | ApnsDeliveryTransientError
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
@@ -124,6 +126,21 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
 ) {
   override get message(): string {
     return `APNs ${this.kind} delivery failed for device ${this.deviceId}.`;
+  }
+}
+
+export class ApnsDeliveryTransientError extends Schema.TaggedError<ApnsDeliveryTransientError>()(
+  "ApnsDeliveryTransientError",
+  {
+    deviceId: Schema.String,
+    kind: RelayDeliveryKindSchema,
+    sourceJobId: Schema.String,
+    apnsStatus: Schema.Number,
+    apnsReason: Schema.NullOr(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `APNs answered ${this.apnsStatus} to a ${this.kind} delivery for device ${this.deviceId}; the job will be retried.`;
   }
 }
 
@@ -317,6 +334,10 @@ function isPermanentApnsTokenFailure(result: Apns.ApnsDeliveryResult): boolean {
   );
 }
 
+function isRetryableApnsStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
 function duplicateJobResult(input: {
   readonly deviceId: string;
   readonly kind: RelayDeliveryKind;
@@ -354,6 +375,8 @@ function deliveryAttemptOutcome(result: Apns.ApnsDeliveryResult) {
   };
 }
 
+// A request APNs never answered, or answered with a retryable status, fails so the queue
+// redelivers the job. Anything else is recorded as a finished attempt.
 const recoverApnsDeliveryTransportError = (
   input: {
     readonly deviceId: string;
@@ -361,7 +384,7 @@ const recoverApnsDeliveryTransportError = (
     readonly sourceJobId: string | null;
   },
   cause: Apns.ApnsError,
-): Effect.Effect<Apns.ApnsDeliveryResult> => {
+): Effect.Effect<Apns.ApnsDeliveryResult, ApnsDeliveryTransportError> => {
   const error = new ApnsDeliveryTransportError({
     deviceId: input.deviceId,
     kind: input.kind,
@@ -381,12 +404,17 @@ const recoverApnsDeliveryTransportError = (
       "relay.delivery.kind": error.kind,
       ...(error.sourceJobId === null ? {} : { "relay.delivery.job_id": error.sourceJobId }),
     }),
-    Effect.as({
-      ok: false,
-      status: 0,
-      reason: cause.message,
-      apnsId: null,
-    }),
+    Effect.andThen(
+      cause._tag === "ApnsHttpRequestError" &&
+        (cause.status === null || isRetryableApnsStatus(cause.status))
+        ? Effect.fail(error)
+        : Effect.succeed({
+            ok: false,
+            status: 0,
+            reason: cause.message,
+            apnsId: null,
+          }),
+    ),
   );
 };
 
@@ -426,6 +454,29 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
+  /** When the job was queued. A card never goes back to a snapshot queued before the one it shows. */
+  readonly queuedAt: string;
+}
+
+interface CardSnapshot {
+  readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly queuedAt: string | null;
+}
+
+/**
+ * What APNs last accepted for one device's card while a batch is processed. Later jobs for the
+ * device read it, so they decide against what the card shows even when saving that failed.
+ */
+interface BatchCard {
+  accepted: (CardSnapshot & { readonly queuedAt: string }) | null;
+}
+
+function shownSnapshot(target: LiveActivities.TargetRow, card: BatchCard): CardSnapshot {
+  const storedQueuedAt = target.last_aggregate_queued_at;
+  return card.accepted !== null &&
+    (storedQueuedAt === null || storedQueuedAt <= card.accepted.queuedAt)
+    ? card.accepted
+    : { aggregate: parseAggregate(target.last_aggregate_json), queuedAt: storedQueuedAt };
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -494,7 +545,7 @@ export class ApnsDeliveries extends Context.Service<
       body: unknown,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
     readonly processBatch: (
-      stream: Stream.Stream<{ readonly body: unknown }>,
+      stream: Stream.Stream<{ readonly body: unknown; readonly ack?: () => void }>,
     ) => Effect.Effect<void, Arr.NonEmptyArray<ApnsDeliveryError>>;
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
@@ -628,9 +679,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sendLiveActivity: ApnsDeliveries["Service"]["sendLiveActivity"] = Effect.fn(
-    "relay.apns_deliveries.send_live_activity",
-  )(function* (input) {
+  const deliverLiveActivity = Effect.fn("relay.apns_deliveries.send_live_activity")(function* (
+    input: SendLiveActivityDeliveryInput,
+    card: BatchCard,
+  ): Effect.fn.Return<RelayDeliveryResult, ApnsDeliveryError> {
     if (!config.apns) {
       return {
         deviceId: input.target.device_id,
@@ -688,9 +740,18 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const shown = shownSnapshot(currentTarget, card);
+    // A redelivered job can arrive after a newer one for the same card went out.
+    if (shown.queuedAt !== null && shown.queuedAt > input.queuedAt) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Superseded APNs delivery job skipped.",
+      });
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+      const previousAggregate = shown.aggregate;
       alert =
         !preferences?.notificationsEnabled || !aggregate
           ? null
@@ -752,26 +813,44 @@ const make = Effect.gen(function* () {
           ApnsHttpRequestError: recoverTransportError,
         }),
       );
+    if (isRetryableApnsStatus(result.status)) {
+      return yield* new ApnsDeliveryTransientError({
+        deviceId: input.target.device_id,
+        kind: input.kind,
+        sourceJobId: input.sourceJobId,
+        apnsStatus: result.status,
+        apnsReason: result.reason ?? null,
+      });
+    }
+    const completeJob = attempts.completeSourceJob({
+      sourceJobId: input.sourceJobId,
+      ...deliveryAttemptOutcome(result),
+    });
     if (result.ok) {
+      card.accepted = { aggregate, queuedAt: input.queuedAt };
+      // The card changed. Record the attempt first, so a failed save cannot send the job again,
+      // and save even when that record fails, so later alerts compare against what the card shows.
+      const completed = yield* Effect.exit(completeJob);
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
         aggregate,
         deliveredAt: iso,
+        queuedAt: input.queuedAt,
       });
-    } else if (isPermanentApnsTokenFailure(result)) {
-      yield* liveActivities.invalidateDeliveryToken({
-        userId: input.target.user_id,
-        deviceId: input.target.device_id,
-        kind: input.kind,
-        invalidatedAt: iso,
-      });
+      yield* completed;
+    } else {
+      if (isPermanentApnsTokenFailure(result)) {
+        yield* liveActivities.invalidateDeliveryToken({
+          userId: input.target.user_id,
+          deviceId: input.target.device_id,
+          kind: input.kind,
+          invalidatedAt: iso,
+        });
+      }
+      yield* completeJob;
     }
-    yield* attempts.completeSourceJob({
-      sourceJobId: input.sourceJobId,
-      ...deliveryAttemptOutcome(result),
-    });
     return {
       deviceId: input.target.device_id,
       kind: input.kind,
@@ -781,6 +860,9 @@ const make = Effect.gen(function* () {
       apnsId: result.apnsId,
     };
   });
+
+  const sendLiveActivity: ApnsDeliveries["Service"]["sendLiveActivity"] = (input) =>
+    deliverLiveActivity(input, { accepted: null });
 
   const sendPushNotification: ApnsDeliveries["Service"]["sendPushNotification"] = Effect.fn(
     "relay.apns_deliveries.send_push_notification",
@@ -901,6 +983,15 @@ const make = Effect.gen(function* () {
           ApnsHttpRequestError: recoverTransportError,
         }),
       );
+    if (isRetryableApnsStatus(result.status)) {
+      return yield* new ApnsDeliveryTransientError({
+        deviceId: input.target.device_id,
+        kind: "push_notification",
+        sourceJobId: input.sourceJobId,
+        apnsStatus: result.status,
+        apnsReason: result.reason ?? null,
+      });
+    }
     if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
@@ -923,9 +1014,10 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const processSignedJob: ApnsDeliveries["Service"]["processSignedJob"] = Effect.fn(
-    "relay.apns_deliveries.process_signed_job",
-  )(function* (body) {
+  const deliverSignedJob = Effect.fn("relay.apns_deliveries.process_signed_job")(function* (
+    body: unknown,
+    card: BatchCard,
+  ): Effect.fn.Return<RelayDeliveryResult, ApnsDeliveryError> {
     const signedJob = yield* decodeSignedApnsDeliveryJob(body).pipe(
       Effect.mapError(
         (cause) =>
@@ -959,33 +1051,41 @@ const make = Effect.gen(function* () {
               }),
             );
           }
-          return sendLiveActivity({
-            target: {
-              user_id: payload.target.userId,
-              device_id: payload.target.deviceId,
-              bundle_id: payload.target.bundleId ?? null,
-              aps_environment: payload.target.apsEnvironment ?? null,
+          return deliverLiveActivity(
+            {
+              target: {
+                user_id: payload.target.userId,
+                device_id: payload.target.deviceId,
+                bundle_id: payload.target.bundleId ?? null,
+                aps_environment: payload.target.apsEnvironment ?? null,
+              },
+              token: payload.target.token,
+              sourceJobId: payload.jobId,
+              queuedAt: payload.createdAt,
+              kind: payload.kind,
+              aggregate: payload.aggregate,
+              alert: payload.alert ?? null,
             },
-            token: payload.target.token,
-            sourceJobId: payload.jobId,
-            kind: payload.kind,
-            aggregate: payload.aggregate,
-            alert: payload.alert ?? null,
-          });
+            card,
+          );
         case "live_activity_end":
-          return sendLiveActivity({
-            target: {
-              user_id: payload.target.userId,
-              device_id: payload.target.deviceId,
-              bundle_id: payload.target.bundleId ?? null,
-              aps_environment: payload.target.apsEnvironment ?? null,
+          return deliverLiveActivity(
+            {
+              target: {
+                user_id: payload.target.userId,
+                device_id: payload.target.deviceId,
+                bundle_id: payload.target.bundleId ?? null,
+                aps_environment: payload.target.apsEnvironment ?? null,
+              },
+              token: payload.target.token,
+              sourceJobId: payload.jobId,
+              queuedAt: payload.createdAt,
+              kind: payload.kind,
+              aggregate: payload.aggregate,
+              alert: payload.alert ?? null,
             },
-            token: payload.target.token,
-            sourceJobId: payload.jobId,
-            kind: payload.kind,
-            aggregate: payload.aggregate,
-            alert: payload.alert ?? null,
-          });
+            card,
+          );
         case "push_notification":
           if (payload.notification === null) {
             return Effect.fail(
@@ -1021,21 +1121,28 @@ const make = Effect.gen(function* () {
         ? JSON.stringify([job.value.payload.target.userId, job.value.payload.target.deviceId])
         : "";
     });
-    // Finish other devices before surfacing failures so their in-flight sends aren't cancelled.
+    // A device's jobs run in queue order. One failing neither cancels nor skips any other job.
     yield* Effect.validate(
       Object.values(groups),
-      (group) =>
-        Effect.forEach(
+      (group) => {
+        const card: BatchCard = { accepted: null };
+        return Effect.validate(
           group,
           (message) =>
-            processSignedJob(message.body).pipe(
+            deliverSignedJob(message.body, card).pipe(
+              // A failure retries the whole batch, except messages acknowledged before it.
+              Effect.tap(() => Effect.sync(() => message.ack?.())),
               Effect.withSpan("relay.apn_delivery_queue.process_message"),
             ),
           { discard: true },
-        ),
+        );
+      },
       { concurrency: 10, discard: true },
-    );
+    ).pipe(Effect.mapError(Arr.flatten));
   });
+
+  const processSignedJob: ApnsDeliveries["Service"]["processSignedJob"] = (body) =>
+    deliverSignedJob(body, { accepted: null });
 
   return ApnsDeliveries.of({
     sendLiveActivity,
