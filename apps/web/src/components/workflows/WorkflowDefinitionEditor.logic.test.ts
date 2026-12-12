@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diskChange, isSaveChord } from "./WorkflowDefinitionEditor.logic";
+import { cancelsNaming, diskChange, isSaveChord } from "./WorkflowDefinitionEditor.logic";
 
 describe("diskChange", () => {
   it.each([
@@ -35,5 +35,17 @@ describe("isSaveChord", () => {
     ["Cmd+Ctrl+S", { ...plain, metaKey: true, ctrlKey: true }, true, false],
   ])("%s", (_name, event, mac, expected) => {
     expect(isSaveChord(event, mac)).toBe(expected);
+  });
+});
+
+describe("cancelsNaming", () => {
+  it("leaves an Escape that cancels IME composition to the IME", () => {
+    expect(cancelsNaming({ key: "Escape", isComposing: true, keyCode: 27 })).toBe(false);
+    expect(cancelsNaming({ key: "Escape", isComposing: false, keyCode: 229 })).toBe(false);
+  });
+
+  it("drops the name on a plain Escape", () => {
+    expect(cancelsNaming({ key: "Escape", isComposing: false, keyCode: 27 })).toBe(true);
+    expect(cancelsNaming({ key: "r", isComposing: false, keyCode: 82 })).toBe(false);
   });
 });
