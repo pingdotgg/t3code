@@ -24,8 +24,9 @@ export type AttachmentUploadState =
       readonly reason: string;
       /** `reason` as a `msg()`, so the composer shows it in the current language. */
       readonly reasonMessage?: string | Msg;
-      /** Retry/release deletes this id; never use a persisted draft attachment id. */
+      /** Retry/release deletes this id; only use a persisted draft id for a confirmed damaged upload. */
       readonly attachmentId?: string;
+      readonly retryMode?: "replace" | "reattach";
       readonly previous?: ReadyAttachmentUpload;
     };
 

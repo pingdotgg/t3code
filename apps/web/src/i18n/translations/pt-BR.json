@@ -8974,6 +8974,7 @@
   "351268d8c7a203d7": "Esta conexão não pode enviar anexos.",
   "23a019c5631983d3": "O arquivo enviado expirou.",
   "c34f8115de17cf4b": "O arquivo enviado expirou. Remova-o e anexe-o novamente.",
+  "64d29d3dc33a8c03": "O anexo enviado está corrompido. Remova-o e anexe-o novamente.",
   "50d83de7f5d5a352": "Não foi possível verificar o arquivo enviado. Tente novamente quando o servidor se reconectar.",
   "a00152beb1dfb9b0": "Tipo de imagem não compatível",
   "945fc37af717d8d2": "O arquivo original não está mais disponível",

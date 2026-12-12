@@ -51,6 +51,7 @@ export const AssetResource = Schema.Union([
     /** Defaults to download; viewers may request inline after checking the type is safe. */
     disposition: Schema.optionalKey(Schema.Literals(["inline", "attachment"])),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+    includeSize: Schema.optionalKey(Schema.Literal(true)),
     mcpAppDocumentId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   }),
   Schema.TaggedStruct("tool-output-image", {
@@ -103,6 +104,7 @@ export const AssetCreateUrlResult = Schema.Struct({
     TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
   ),
   imageDimensions: Schema.optional(AssetImageDimensions),
+  sizeBytes: Schema.optional(NonNegativeInt),
   /** Changes only when the file's contents or identity change, unlike `relativeUrl`, which is re-signed on every mint. */
   fileRevision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   mcpAppDocumentProof: Schema.optionalKey(TrimmedNonEmptyString),

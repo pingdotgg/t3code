@@ -8791,6 +8791,7 @@
   "351268d8c7a203d7": "This connection cannot upload attachments.",
   "23a019c5631983d3": "Uploaded file expired.",
   "c34f8115de17cf4b": "Uploaded file expired. Remove it and attach it again.",
+  "64d29d3dc33a8c03": "Uploaded attachment is damaged. Remove it and attach it again.",
   "50d83de7f5d5a352": "Uploaded file could not be verified. Retry when the server reconnects.",
   "a00152beb1dfb9b0": "Unsupported image type",
   "945fc37af717d8d2": "Original file is no longer available",
