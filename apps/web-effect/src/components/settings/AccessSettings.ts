@@ -425,7 +425,7 @@ const ScopeSummary = (
         .attr("type", "button")
         .attr("aria-label", m(msg`${{ label }}: show ${{ scopes: count }}`))
         .class(
-          "cursor-help underline decoration-border underline-offset-2 outline-hidden hover:text-foreground focus-visible:text-foreground",
+          "cursor-help underline decoration-border underline-offset-2 focus-visible:outline-hidden hover:text-foreground focus-visible:text-foreground",
         )
         .children(count),
   });
