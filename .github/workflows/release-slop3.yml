@@ -179,6 +179,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -225,6 +227,13 @@ jobs:
           spctl -a -vv -t exec "$app_dir"/*.app
           xcrun stapler validate "$app_dir"/*.app
 
+      - name: Write S3 changelog
+        run: |
+          set -euo pipefail
+          previous="$(curl -fsS "$FEED_URL/latest-mac.yml" | sed -n 's/^releaseCommit: //p' || true)"
+          node scripts/release-local/changelog.ts --release "$VERSION" --previous "$previous" --output "$RUNNER_TEMP/release" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/release/notes.yml" >> "$RUNNER_TEMP/release/latest-mac.yml"
+
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -235,6 +244,8 @@ jobs:
             ${{ runner.temp }}/release/*-arm64.dmg
             ${{ runner.temp }}/release/*-arm64.dmg.blockmap
             ${{ runner.temp }}/release/latest-mac.yml
+            ${{ runner.temp }}/release/notes.yml
+            ${{ runner.temp }}/release/changelog.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -274,7 +285,7 @@ jobs:
 
       # Server archives and installers first, every latest*.yml last, so no client
       # or server ever reads a feed that names a version whose files are missing.
-      # latest-mac.yml is the desktop updater's manifest; the Linux files only name
+      # latest-mac.yml is the desktop updater's manifest; the Linux files name
       # the version, for `install.sh` and `t3 update` on Linux servers.
       - name: Publish
         run: |
@@ -287,9 +298,12 @@ jobs:
             put "$f" "$(basename "$f")"
           done
           put desktop/*-arm64.dmg slop3-latest-arm64.dmg
+          put desktop/changelog.txt "v$VERSION/changelog.txt" --content-type 'text/plain; charset=utf-8'
+          put desktop/changelog.txt changelog.txt --cache-control no-cache --content-type 'text/plain; charset=utf-8'
           released="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
           for feed in latest-linux.yml latest-linux-arm64.yml; do
             printf "version: %s\nfiles: []\nreleaseDate: '%s'\n" "$VERSION" "$released" > "$feed"
+            cat desktop/notes.yml >> "$feed"
             put "$feed" "$feed" --cache-control no-cache --content-type text/yaml
           done
           put desktop/latest-mac.yml latest-mac.yml --cache-control no-cache --content-type text/yaml
@@ -297,6 +311,7 @@ jobs:
       - name: Check the published feed
         run: |
           set -euo pipefail
+          curl -fsS "$FEED_URL/v$VERSION/changelog.txt" | grep -Fx "S3 Code $VERSION"
           for feed in latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
             curl -fsS "$FEED_URL/$feed" | grep -qx "version: $VERSION"
           done
@@ -321,6 +336,7 @@ jobs:
           git push origin "$TAG"
           {
             echo "Published $VERSION to $FEED_URL"
+            echo "- Changelog: $FEED_URL/v$VERSION/changelog.txt"
             echo "- Desktop: $FEED_URL/slop3-latest-arm64.dmg"
             echo "- Server: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | sh\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -334,3 +350,4 @@ jobs:
     secrets: inherit
     with:
       submit: ${{ inputs.submit }}
+      release: ${{ needs.version.outputs.version }}

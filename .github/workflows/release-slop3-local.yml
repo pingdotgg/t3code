@@ -264,9 +264,11 @@ jobs:
           # R2 has no object tagging: the CLI's default copy reads the source's tags and fails.
           aws s3 cp "$R2_BUCKET_PREFIX/$dmg_name" "$R2_BUCKET_PREFIX/slop3-latest-arm64.dmg" \
             --endpoint-url "$R2_ENDPOINT" --only-show-errors --copy-props metadata-directive
+          put meta/changelog.txt changelog.txt --cache-control no-cache --content-type 'text/plain; charset=utf-8'
           released="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
           for feed in latest-linux.yml latest-linux-arm64.yml; do
             printf "version: %s\nfiles: []\nreleaseDate: '%s'\n" "$VERSION" "$released" > "$feed"
+            cat meta/notes.yml >> "$feed"
             put "$feed" "$feed" --cache-control no-cache --content-type text/yaml
           done
           put meta/latest-mac.yml latest-mac.yml --cache-control no-cache --content-type text/yaml
@@ -274,6 +276,7 @@ jobs:
       - name: Check the published feed
         run: |
           set -euo pipefail
+          curl -fsS "$FEED_URL/v$VERSION/changelog.txt" | grep -Fx "S3 Code $VERSION"
           for feed in latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
             curl -fsS "$FEED_URL/$feed" | grep -qx "version: $VERSION"
           done
@@ -302,6 +305,7 @@ jobs:
           git push origin "$TAG"
           {
             echo "Published $VERSION to $FEED_URL"
+            echo "- Changelog: $FEED_URL/v$VERSION/changelog.txt"
             echo "- Desktop: $FEED_URL/slop3-latest-arm64.dmg"
             echo "- Server: \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/scripts/install.sh | sh\`"
           } >> "$GITHUB_STEP_SUMMARY"

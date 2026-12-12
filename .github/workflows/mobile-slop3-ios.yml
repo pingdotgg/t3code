@@ -2,7 +2,7 @@ name: Mobile slop3 iOS
 
 # This fork's own iOS build: the `slop3` profile in apps/mobile/eas.json, built on
 # EAS and uploaded to TestFlight. EAS holds the signing credentials; this job
-# only starts the build, so it needs no macOS runner.
+# waits for submitted builds so notes are in place before tester notifications.
 # Also run by release-slop3.yml as part of a full release.
 on:
   workflow_dispatch:
@@ -13,6 +13,9 @@ on:
         default: true
   workflow_call:
     inputs:
+      release:
+        description: S3 release version for the TestFlight notes
+        type: string
       submit:
         description: Upload the finished build to TestFlight
         type: boolean
@@ -25,7 +28,7 @@ jobs:
   build:
     name: slop3 iOS
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     concurrency:
       group: mobile-slop3-ios
       cancel-in-progress: false
@@ -48,7 +51,7 @@ jobs:
 
       # EAS loads app.config.ts, whose plugins must resolve.
       - name: Install mobile dependencies
-        run: pnpm install --frozen-lockfile --filter=@t3tools/mobile...
+        run: pnpm install --frozen-lockfile --filter=@t3tools/mobile... --filter=@t3tools/scripts...
 
       - name: Setup EAS
         uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8.2.1
@@ -66,9 +69,12 @@ jobs:
           ASC_KEY_ID: ${{ secrets.SLOP3_ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.SLOP3_ASC_API_ISSUER_ID }}
         run: |
-          printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/asc-api-key.p8"
-          jq --arg path "$RUNNER_TEMP/asc-api-key.p8" --arg id "$ASC_KEY_ID" --arg issuer "$ASC_ISSUER_ID" \
-            '.submit.slop3.ios += {ascApiKeyPath: $path, ascApiKeyId: $id, ascApiKeyIssuerId: $issuer}' \
+          umask 077
+          key="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY" > "$key"
+          printf '%s\n' "$ASC_ISSUER_ID" > "$RUNNER_TEMP/asc-issuer-id"
+          jq --arg path "$key" --arg id "$ASC_KEY_ID" --arg issuer "$ASC_ISSUER_ID" \
+            '.build.slop3.env.T3CODE_MOBILE_DEFER_TESTFLIGHT = "1" | .submit.slop3.ios += {ascApiKeyPath: $path, ascApiKeyId: $id, ascApiKeyIssuerId: $issuer}' \
             eas.json > "$RUNNER_TEMP/eas.json"
           mv "$RUNNER_TEMP/eas.json" eas.json
 
@@ -88,6 +94,20 @@ jobs:
           T3CODE_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsuYnBhZnJlZXJlY2VpcHRzLmNvbSQ
           T3CODE_CLERK_JWT_TEMPLATE: t3-relay
         run: |
-          submit=()
-          if [ "$SUBMIT" = "true" ]; then submit=(--auto-submit); fi
-          eas build --platform ios --profile slop3 --non-interactive --no-wait "${submit[@]}"
+          if [ "$SUBMIT" = "true" ]; then
+            eas build --platform ios --profile slop3 --non-interactive --auto-submit --wait --json > "$RUNNER_TEMP/build.json"
+          else
+            eas build --platform ios --profile slop3 --non-interactive --no-wait
+          fi
+
+      - name: Save What to Test before automatic distribution
+        if: inputs.submit
+        env:
+          SLOP3_RELEASE_SECRETS: ${{ runner.temp }}
+          ASC_KEY_ID: ${{ secrets.SLOP3_ASC_API_KEY_ID }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.[0].appVersion' "$RUNNER_TEMP/build.json")"
+          build="$(jq -er '.[0].appBuildVersion' "$RUNNER_TEMP/build.json")"
+          node scripts/release-local/testflight.ts --app-version "$version" --build "$build" --release "$RELEASE" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"

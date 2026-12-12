@@ -1,4 +1,4 @@
-// Minimal App Store Connect API client: node asc.mjs <METHOD> <path> [json-body]
+// Minimal App Store Connect API client: node asc.mjs <METHOD> <path> [json-body or - for stdin]
 // Reads AuthKey_<id>.p8 and asc-issuer-id from $SLOP3_RELEASE_SECRETS (default ~/.config/slop3-release).
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -24,7 +24,7 @@ const [method = "GET", path, body] = process.argv.slice(2);
 const res = await fetch("https://api.appstoreconnect.apple.com" + path, {
   method,
   headers: { authorization: "Bearer " + jwt, "content-type": "application/json" },
-  body,
+  body: body === "-" ? NodeFS.readFileSync(0, "utf8") : body,
 });
 const text = await res.text();
 process.stdout.write(text + "\n");

@@ -2,6 +2,7 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { usesNonExemptEncryption } from "./ios-export-compliance.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -298,7 +299,10 @@ const config: ExpoConfig = {
         "Allow S3 Code to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
-      ITSAppUsesNonExemptEncryption: false,
+      // S3 submissions send this declaration via App Store Connect after saving TestFlight notes.
+      ...(repoEnv.T3CODE_MOBILE_DEFER_TESTFLIGHT === "1"
+        ? {}
+        : { ITSAppUsesNonExemptEncryption: usesNonExemptEncryption }),
       // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
       ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
         ? {
