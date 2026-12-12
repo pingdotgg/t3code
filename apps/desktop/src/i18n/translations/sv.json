@@ -1,6 +1,22 @@
 {
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
+  "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
+  "0ce4afa127b42905": [
+    "Vid bytet stängs ",
+    ["runningApp"],
+    ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."
+  ],
+  "ca6445ddae9080f7": ["Byt till ", ["requestedApp"]],
+  "a1f25b9eb19f653d": ["Det går inte att byta till ", ["requestedApp"]],
+  "e596d72661bcd5cc": "Kontrollera att appen fortfarande är installerad och att du har behörighet att öppna den.",
+  "bc6141a0927f0417": [
+    "Efter det här meddelandet stängs ",
+    ["runningApp"],
+    ". Öppna ",
+    ["requestedApp"],
+    " själv för att fortsätta."
+  ],
   "64e0499bb84f2dbc": "Ange rotadressen till en aktiv T3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
