@@ -39,6 +39,7 @@ import {
   readAntigravityChildrenAtWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
+  readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
@@ -320,6 +321,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // A finished background command or timer wakes the agent with no prompt open: it streams a
     // reply and asks for permissions, and no prompt response ever ends that reply.
     enablePostSettleContinuation: true,
+    backgroundTasksEndWithProcess: true,
     deferFinalizeForBackgroundWork: true,
     wakeOnDetachedRequest: true,
     replyEndsWithUsageUpdate: true,
@@ -421,6 +423,12 @@ export function makeAntigravityAcpAdapterFlavor(
               finalize,
             }),
           watchPendingReply: () => createAntigravityPendingReplyWatch(profileDirectory),
+          readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
+            readAntigravityPromptBackgroundActivity({
+              profileDirectory,
+              rootSessionId: sessionId,
+              agentStartedAt,
+            }),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),
         }),

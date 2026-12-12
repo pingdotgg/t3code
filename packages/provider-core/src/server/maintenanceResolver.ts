@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synchronous hashing keeps env values out of cache keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous hashing keeps env values out of cache keys.
 import * as NodeCrypto from "node:crypto";
 export type {
   ProviderMaintenanceCapabilities,
@@ -18,6 +18,7 @@ import { compareSemverVersions, satisfiesSemverRange } from "@t3tools/shared/sem
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as Arr from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
@@ -250,7 +251,7 @@ function isVitePlusGlobalCommandPath(commandPath: string): boolean {
 }
 
 function isBunGlobalCommandPath(commandPath: string): boolean {
-  return normalizeCommandPath(commandPath).includes("/.bun/bin/");
+  return /\/\.bun\/bin\/[^/]+$/.test(normalizeCommandPath(commandPath));
 }
 
 function isYarnGlobalCommandPath(commandPath: string): boolean {
@@ -364,6 +365,7 @@ export function npmGlobalPrefixFromCommandPath(
 }
 
 const HOMEBREW_KEG_PATTERN = /^(.*)\/(cellar|caskroom)\/([^/]+)\/[^/]+\//i;
+export const HOMEBREW_UPDATE_LOCK_KEY = "homebrew";
 
 export interface HomebrewOwnership {
   readonly kind: "formula" | "cask";
@@ -465,11 +467,16 @@ const runProbe = Effect.fn("runProbe")(function* (
   );
 });
 
+const OutdatedEntry = Schema.Struct({ latest: Schema.optional(Schema.String) });
+// npm lists a package as an array when a nested copy is outdated too. Every row has the same latest.
 const decodeOutdated = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Record(Schema.String, Schema.Struct({ latest: Schema.optional(Schema.String) })),
+    Schema.Record(Schema.String, Schema.Union([Schema.Array(OutdatedEntry), OutdatedEntry])),
   ),
 );
+const outdatedLatest = (
+  entry: typeof OutdatedEntry.Type | ReadonlyArray<typeof OutdatedEntry.Type> = [],
+) => nonEmptyString(Arr.ensure(entry)[0]?.latest);
 const GlobalPackageList = Schema.Struct({
   dependencies: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ version: Schema.optional(Schema.String) })),
@@ -500,7 +507,7 @@ const resolvePnpmGlobalLatestVersion = Effect.fn("resolvePnpmGlobalLatestVersion
   );
   const outdatedEntries = outdated ? Option.getOrUndefined(decodeOutdated(outdated)) : undefined;
   if (!outdatedEntries) return null;
-  const latest = nonEmptyString(outdatedEntries[packageName]?.latest);
+  const latest = outdatedLatest(outdatedEntries[packageName]);
   if (latest) return latest;
   // An empty result means the installed version is still the eligible release.
   const listed = yield* runProbe(
@@ -555,7 +562,7 @@ const runNpmGlobalLatestVersions = Effect.fn("runNpmGlobalLatestVersions")(funct
   // npm prints failures such as an unreachable registry as `{"error": ...}`, also exiting 1.
   if (!outdatedEntries || "error" in outdatedEntries) return versions;
   for (const name of packageNames) {
-    versions.set(name, nonEmptyString(outdatedEntries[name]?.latest));
+    versions.set(name, outdatedLatest(outdatedEntries[name]));
   }
   // An empty result means the installed version is still the eligible release.
   const current = packageNames.filter((name) => versions.get(name) === null);
@@ -861,6 +868,30 @@ const followVitePlusSystemFirstShim = Effect.fn("followVitePlusSystemFirstShim")
   if (Option.getOrUndefined(decodeVitePlusConfig(config))?.shimMode !== "system_first") {
     return context;
   }
+  return yield* resolveNextOnPath(context);
+});
+
+/** Omarchy's per-account dispatcher is a plain script that drops its folder from PATH and execs the next same-named command. */
+const followOmarchyAccountDispatcher = Effect.fn("followOmarchyAccountDispatcher")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  if (
+    !normalizeCommandPath(context.resolvedCommandPath).includes(
+      "/.local/share/omarchy/agent-accounts/bin/",
+    )
+  ) {
+    return context;
+  }
+  return yield* resolveNextOnPath(context);
+});
+
+/** Re-resolves the command with the resolved command's folder removed from PATH. */
+const resolveNextOnPath = Effect.fn("resolveNextOnPath")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const shimDir = path.dirname(context.resolvedCommandPath);
   const delimiter = context.platform === "win32" ? ";" : ":";
   const dirKey = (dir: string) => normalizeCommandPath(dir).replace(/\/+$/, "");
   const shimDirKey = dirKey(shimDir);
@@ -896,7 +927,9 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       packageName: definition.npmPackageName,
     });
   }
-  const context = yield* followVitePlusSystemFirstShim(configuredContext);
+  const context = yield* followVitePlusSystemFirstShim(
+    yield* followOmarchyAccountDispatcher(configuredContext),
+  );
   const manual = makeManualOnlyProviderMaintenanceCapabilities({
     provider: definition.provider,
     packageName: definition.npmPackageName,
@@ -1013,7 +1046,11 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       ].join("\0"),
     };
   }
-  if (commandPaths.some(isBunGlobalCommandPath)) {
+  const bunCommand = commandPaths.find(isBunGlobalCommandPath);
+  if (bunCommand) {
+    const path = yield* Path.Path;
+    // Without BUN_INSTALL, a service with XDG_CACHE_HOME can update a different global install.
+    const env = { ...context.env, BUN_INSTALL: path.dirname(path.dirname(bunCommand)) };
     const services = yield* Effect.context<ProviderMaintenanceResolverServices>();
     return makeProviderMaintenanceCapabilities({
       provider: definition.provider,
@@ -1021,8 +1058,8 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       updateExecutable: "bun",
       updateArgs: ["i", "-g", `${packageName}@latest`],
       updateLockKey: "bun-global",
-      env: context.env,
-      lookupLatestVersion: resolveBunGlobalLatestVersion(packageName, context.env).pipe(
+      env,
+      lookupLatestVersion: resolveBunGlobalLatestVersion(packageName, env).pipe(
         Effect.provideContext(services),
       ),
     });
@@ -1160,7 +1197,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
       packageName: input.packageName,
       updateExecutable: brewPath,
       updateArgs: args,
-      updateLockKey: "homebrew",
+      updateLockKey: HOMEBREW_UPDATE_LOCK_KEY,
       updateCommand: ["brew", ...args].join(" "),
       // Brew's release can lag npm; only its own channel can say what upgrade installs.
       latestVersion: null,
@@ -1177,7 +1214,7 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
 );
 
 /** The command's text when it is small enough to be a wrapper script, else "". */
-const readWrapperScript = Effect.fn("readWrapperScript")(function* (commandPath: string) {
+export const readWrapperScript = Effect.fn("readWrapperScript")(function* (commandPath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const size = yield* fileSystem.stat(commandPath).pipe(
     Effect.map((info) => Number(info.size)),
