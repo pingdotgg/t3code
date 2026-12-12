@@ -1843,17 +1843,24 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
 /**
  * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
  * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
- * Fails closed when records are missing, linked, or unreadable.
+ * When `includePendingUserInput` is set (a prompt-steer is awaiting a reply), a trailing
+ * `USER_INPUT` step also counts as pending. Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly includePendingUserInput?: boolean;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)) return true;
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
+      if (lastStep === undefined) return false;
+      if (input.includePendingUserInput === true && lastStep.type === "USER_INPUT") return true;
+      if (lastStep.type !== "SYSTEM_MESSAGE") return false;
       return (
         lastStep.content === undefined ||
         lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||

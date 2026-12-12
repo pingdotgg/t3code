@@ -865,6 +865,25 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         );
         expect(yield* pending()).toBe(false);
 
+        // A trailing USER_INPUT holds the turn open only when asked to check pending user steers.
+        yield* write(
+          ["logs", "transcript.jsonl"],
+          `${JSON.stringify({
+            step_index: 4,
+            type: "USER_INPUT",
+            status: "DONE",
+            content: "<USER_REQUEST>\nFollow-up steer\n</USER_REQUEST>",
+          })}\n`,
+        );
+        expect(yield* pending()).toBe(false);
+        expect(
+          yield* readAntigravityPendingReply({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            includePendingUserInput: true,
+          }),
+        ).toBe(true);
+
         // Corrupt read.json fails closed rather than treating messages as unread.
         yield* write(["messages", "read.json"], "{not json");
         expect(yield* pending()).toBe(false);
