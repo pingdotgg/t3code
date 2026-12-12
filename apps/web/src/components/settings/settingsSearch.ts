@@ -419,6 +419,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width inline page render chart dashboard artifact centered")],
   },
   {
+    id: "thread-minimap",
+    title: msg("Thread minimap"),
+    to: "/settings/appearance",
+    searchTerms: [msg("timeline navigation ticks marks rail strip gutter hide jump messages")],
+  },
+  {
     id: "thread-details-items",
     title: msg("Thread details"),
     to: "/settings/appearance",
