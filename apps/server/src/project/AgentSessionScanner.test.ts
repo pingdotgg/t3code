@@ -1646,6 +1646,44 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("leaves a Claude session that only ran /clear out of the skipped count", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-clear-only-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-clear-only-codex-");
+        const workspace = yield* makeTempDir("t3code-clear-only-workspace-");
+        const sessionId = "00000000-0000-4000-8000-00000000c1ea";
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "p", `${sessionId}.jsonl`),
+          contents: [
+            {
+              type: "user",
+              cwd: workspace,
+              sessionId,
+              timestamp: "2026-08-24T11:00:00.000Z",
+              message: {
+                role: "user",
+                content:
+                  "<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>",
+              },
+            },
+          ]
+            .map((record) => encodeTranscriptRecord(record))
+            .join("\n"),
+          mtimeMs: nowMs - 60_000,
+        });
+
+        const outcomes = yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          return yield* scanner.recentThreads(workspace, []).pipe(Stream.runCollect);
+        }).pipe(Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })));
+
+        expect(Array.from(outcomes).map((outcome) => outcome._tag)).toEqual([]);
+      }),
+    );
+
     it.effect("checks file identity and provider before skipping completed history", () =>
       Effect.gen(function* () {
         const fixture = yield* makeFileIdentityFixture(42n, 43n);

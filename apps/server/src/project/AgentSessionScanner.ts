@@ -832,8 +832,6 @@ function parseAgentSessionRecords(
     ({ codexResponseUser: _codexResponseUser, ...message }) => message,
   );
   if (
-    providerSessionId.trim().length === 0 ||
-    firstUserMessage === undefined ||
     // A Claude session of bare commands such as `/clear` that no reply followed did nothing.
     (input.source === "claudeAgent" && derivedTitle === undefined && !hasAssistantMessage) ||
     // Nor did one whose only replies are Claude Code's own errors.
@@ -842,6 +840,9 @@ function parseAgentSessionRecords(
       hasClaudeSyntheticReply &&
       !hasClaudeModelReply)
   ) {
+    return "empty";
+  }
+  if (providerSessionId.trim().length === 0 || firstUserMessage === undefined) {
     return null;
   }
   const firstUserMessageRetained = messages.includes(firstUserMessage);
