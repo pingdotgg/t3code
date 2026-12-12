@@ -2216,6 +2216,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    parallelWorkLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:parallel-work:live",
+      tag: WS_METHODS.parallelWorkSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.

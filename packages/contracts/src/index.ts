@@ -73,6 +73,7 @@ export * from "./usage.ts";
 export * from "./userSurvey.ts";
 export * from "./scheduledTask.ts";
 export * from "./milestones.ts";
+export * from "./parallelWork.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceTelemetry.ts";
