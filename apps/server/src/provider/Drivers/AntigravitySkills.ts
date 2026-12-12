@@ -25,7 +25,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Link private GEMINI_HOME skills to ~/.gemini; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** Global ~/.gemini skill directories; ~/.agents/skills is ignored because .agents/skills is project-only. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -289,6 +289,9 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     remainingEntries: MAX_SCAN_ENTRIES,
   };
   const skillsByName = new Map<string, ServerProviderSkill>();
+  // The profile's skills.json references the global roots again; names are first-wins, so rescanning
+  // a directory already scanned unfiltered adds nothing and only spends the budget.
+  const scannedDirectories = new Set<string>();
 
   const addSkillFile = Effect.fn("addAntigravitySkillFile")(function* (
     skillPath: string,
@@ -332,6 +335,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       return;
     }
     if (info?.type !== "Directory") return;
+    if (pluginName === undefined && (mode === "directory" || mode === "manifest")) {
+      const resolvedDirectory = path.resolve(directory);
+      if (scannedDirectories.has(resolvedDirectory)) return;
+      if (filter.includeGroups.length === 0 && filter.excludeNames.length === 0) {
+        scannedDirectories.add(resolvedDirectory);
+      }
+    }
     const entries = yield* readIfPresent(fileSystem.readDirectory(directory), directory);
     if (entries === undefined) return;
     if (entries.length > budget.remainingEntries) {
@@ -436,7 +446,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       baseDir: input.cwd,
       scope: "project",
     },
-    // agy loads this one (GEMINI_HOME); ~/.gemini's is linked or copied in only at launch.
+    // agy loads this one (GEMINI_HOME); at launch it references ~/.gemini's skill roots and skills.json.
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),
       baseDir: path.join(input.profileDirectory, "config"),
