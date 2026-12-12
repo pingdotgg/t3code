@@ -12,6 +12,7 @@ import {
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
+  type PaceForecast,
   providersWithLimits,
   type ResetCreditChoice,
   resetCountdown,
@@ -141,6 +142,31 @@ export function formatDuration(ms: number, resolve: M = mFallback): string {
   if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
   // Time still left under a minute counts as a minute, so a countdown never reads "0m" early.
   return resolve(msg`${{ minutes: remaining > 0 ? Math.max(1, minutes) : 0 }}m`);
+}
+
+/**
+ * "2% in deficit · Runs out in 4d 12h", "33% in reserve · Lasts until reset", or "On pace".
+ * @public
+ */
+export function formatPaceForecast(forecast: PaceForecast, resolve: M = mFallback): string {
+  const delta = Math.round(Math.abs(forecast.deltaPercent));
+  const pace =
+    forecast.pace === "on"
+      ? resolve(msg("On pace"))
+      : forecast.pace === "ahead"
+        ? resolve(msg({ context: "usage spent ahead of even pace" })`${{ delta }}% in deficit`)
+        : resolve(msg({ context: "usage left beyond even pace" })`${{ delta }}% in reserve`);
+  const { runsOutInMs } = forecast;
+  // Rounds up to a minute so quota still left never reads as spent.
+  const duration = runsOutInMs ? formatDuration(Math.max(runsOutInMs, MINUTE), resolve) : "";
+  const outlook = forecast.lastsUntilReset
+    ? resolve(msg("Lasts until reset"))
+    : runsOutInMs === null
+      ? null
+      : runsOutInMs === 0
+        ? resolve(msg("Runs out now"))
+        : resolve(msg`Runs out in ${{ duration }}`);
+  return outlook === null ? pace : `${pace} · ${outlook}`;
 }
 
 /** @public */

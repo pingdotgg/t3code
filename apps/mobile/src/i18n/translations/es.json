@@ -3522,9 +3522,6 @@
   "1dababaacd5f2de7": "Las pull requests no están disponibles para este proyecto.",
   "0da821c9ea7d44c7": "No hay pull requests coincidentes.",
   "134dda79db45a126": "Copiar ID",
-  "3511278d5dd9baa7": "por encima del ritmo",
-  "0917c826a5fdee5a": "al ritmo",
-  "6cd96f5df77bdddd": "por debajo del ritmo",
   "0d005f86cce397b6": "Este proveedor no informa de límites actualmente.",
   "809a44f7d19a7a67": "Gestionar uso",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
@@ -4061,9 +4058,7 @@
   "fb2fe827fc0ce688": "Sesión iniciada",
   "689e6589f69aad05": "Origen",
   "70fa821e7d835c51": "Créditos de restablecimiento",
-  "b00acc791a8e0a29": "Por encima del ritmo",
   "552e139c0166cffe": "Al ritmo",
-  "e9a32d3bc6c4b17d": "Por debajo del ritmo",
   "b6ce3d3b43671157": "Cuenta",
   "748868c96e771b99": "Selecciona un entorno para ver los límites.",
   "51aa0219340d940c": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
@@ -14125,5 +14120,10 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "0d7edd431553e81d": [["delta"], " % en déficit"],
+  "c024eb9eaf496624": [["delta"], " % en reserva"],
+  "987c62307fc92009": "Alcanza hasta el restablecimiento",
+  "34da534cf56fe042": "Se agota ahora",
+  "1a05b6499ea22f41": ["Se agota en ", ["duration"]]
 }

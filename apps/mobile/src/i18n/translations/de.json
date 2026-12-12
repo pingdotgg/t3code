@@ -3497,9 +3497,6 @@
   "1dababaacd5f2de7": "Pull Requests sind für dieses Projekt nicht verfügbar.",
   "0da821c9ea7d44c7": "Keine passenden Pull Requests.",
   "134dda79db45a126": "ID kopieren",
-  "3511278d5dd9baa7": "über dem Tempo",
-  "0917c826a5fdee5a": "im Tempo",
-  "6cd96f5df77bdddd": "unter dem Tempo",
   "0d005f86cce397b6": "Dieser Anbieter meldet derzeit keine Limits.",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
@@ -4038,9 +4035,7 @@
   "fb2fe827fc0ce688": "Angemeldet",
   "689e6589f69aad05": "Quelle",
   "70fa821e7d835c51": "Reset-Guthaben",
-  "b00acc791a8e0a29": "Über dem Tempo",
   "552e139c0166cffe": "Im Tempo",
-  "e9a32d3bc6c4b17d": "Unter dem Tempo",
   "b6ce3d3b43671157": "Konto",
   "748868c96e771b99": "Wähle eine Umgebung, um Limits zu sehen.",
   "51aa0219340d940c": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
@@ -14162,5 +14157,10 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "0d7edd431553e81d": [["delta"], " % im Defizit"],
+  "c024eb9eaf496624": [["delta"], " % in Reserve"],
+  "987c62307fc92009": "Reicht bis zum Zurücksetzen",
+  "34da534cf56fe042": "Jetzt aufgebraucht",
+  "1a05b6499ea22f41": ["Aufgebraucht in ", ["duration"]]
 }

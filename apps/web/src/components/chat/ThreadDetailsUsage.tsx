@@ -8,16 +8,15 @@ import {
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
-  type LimitPace,
   type LimitPoolWindow,
-  paceOf,
+  paceForecast,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, formatPaceForecast, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -39,12 +38,6 @@ import {
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
-
-const PACE_LABEL: Record<LimitPace, string> = {
-  ahead: msg("Ahead of pace"),
-  on: msg("On pace"),
-  under: msg("Under pace"),
-};
 
 export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
@@ -269,15 +262,13 @@ function LimitRow({
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = remainingPercent(window);
+  const forecast = paceForecast(window, now);
   const displayed = usageLimitDisplayPercent(left, showUsed);
-  const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   const details = [
     accountLabel || null,
-    pace && timeLeft !== null
-      ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
-      : null,
+    forecast ? formatPaceForecast(forecast, m) : null,
     window.resetsAt && resetsAt > now
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
       : null,
@@ -330,7 +321,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
         }
       : null;
   const details = [
-    window.pace ? m(PACE_LABEL[window.pace]) : null,
+    window.forecast ? formatPaceForecast(window.forecast, m) : null,
     next && reset
       ? accounts > 1
         ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`

@@ -3539,9 +3539,6 @@
   "1dababaacd5f2de7": "Les pull requests ne sont pas disponibles pour ce projet.",
   "0da821c9ea7d44c7": "Aucune pull request correspondante.",
   "134dda79db45a126": "Copier l’ID",
-  "3511278d5dd9baa7": "en avance",
-  "0917c826a5fdee5a": "au rythme",
-  "6cd96f5df77bdddd": "en dessous du rythme",
   "0d005f86cce397b6": "Ce fournisseur ne signale pas de limites actuellement.",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
@@ -4079,9 +4076,7 @@
   "fb2fe827fc0ce688": "Connecté",
   "689e6589f69aad05": "Source",
   "70fa821e7d835c51": "Crédits de réinitialisation",
-  "b00acc791a8e0a29": "En avance sur le rythme",
   "552e139c0166cffe": "Dans le rythme",
-  "e9a32d3bc6c4b17d": "En dessous du rythme",
   "b6ce3d3b43671157": "Compte",
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
   "51aa0219340d940c": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
@@ -14166,5 +14161,10 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "0d7edd431553e81d": [["delta"], " % en déficit"],
+  "c024eb9eaf496624": [["delta"], " % en réserve"],
+  "987c62307fc92009": "Tient jusqu’à la réinitialisation",
+  "34da534cf56fe042": "Épuisé maintenant",
+  "1a05b6499ea22f41": ["Épuisé dans ", ["duration"]]
 }

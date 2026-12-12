@@ -13,7 +13,8 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
-  paceOf,
+  type PaceForecast,
+  paceForecast,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -41,20 +42,18 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatPaceForecast,
+  formatResetsIn,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
-  ahead: {
-    label: msg("Ahead of pace: spending faster than the window elapses"),
-    icon: TrendingUpIcon,
-  },
-  on: { label: msg("On pace with the window"), icon: GaugeIcon },
-  under: {
-    label: msg("Under pace: headroom left for the rest of the window"),
-    icon: TrendingDownIcon,
-  },
+const PACE_ICON: Record<LimitPace, typeof GaugeIcon> = {
+  ahead: TrendingUpIcon,
+  on: GaugeIcon,
+  under: TrendingDownIcon,
 };
 
 export function barColor(driver: ServerProvider["driver"]): string {
@@ -64,19 +63,14 @@ export function barColor(driver: ServerProvider["driver"]): string {
   return presentation?.color ?? "var(--foreground)";
 }
 
-export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
-  const Icon = PACE[pace].icon;
+export function PaceIcon({ forecast }: { readonly forecast: PaceForecast }) {
+  const Icon = PACE_ICON[forecast.pace];
   const m = useMessages();
+  const label = formatPaceForecast(forecast, m);
   return (
     <SharedTooltipTrigger
-      render={
-        <span
-          role="img"
-          aria-label={m(PACE[pace].label)}
-          className="inline-flex text-muted-foreground"
-        />
-      }
-      label={m(PACE[pace].label)}
+      render={<span role="img" aria-label={label} className="inline-flex text-muted-foreground" />}
+      label={label}
     >
       <Icon className="size-3.5" aria-hidden />
     </SharedTooltipTrigger>
@@ -247,7 +241,7 @@ export function LimitWindows({
       }
     >
       {windows.map((window) => {
-        const pace = paceOf(window, now);
+        const forecast = paceForecast(window, now);
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>
@@ -261,7 +255,7 @@ export function LimitWindows({
             </span>
             <WindowBar color={color} window={window} now={now} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {pace ? <PaceIcon pace={pace} /> : null}
+              {forecast ? <PaceIcon forecast={forecast} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
             </span>
           </Fragment>

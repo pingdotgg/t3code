@@ -537,7 +537,8 @@ export interface LimitPoolWindow {
   >;
   readonly remainingPercent: number;
   readonly usedPercent: number;
-  readonly pace: LimitPace | null;
+  /** Pools of several accounts carry no run-out time: their members reset at different times. */
+  readonly forecast: PaceForecast | null;
   readonly paceRemainingPercent: number | null;
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
@@ -797,18 +798,17 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       compensatedSum(
         members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
       ) / totalWeight;
-    // Judge pace only for windows with reset clocks; others add spend without elapsed time.
-    const timed = members.flatMap((m) => {
-      const share = elapsedShare(m.window, now);
-      return share === null
+    // Judge pace only for windows in a current period; others add spend without elapsed time.
+    const live = members.flatMap((m) => {
+      const clock = windowClock(m.window, now);
+      return clock === null
         ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
+        : [{ used: m.window.usedPercent, ...clock, weight: weightOf.get(m)! }];
     });
-    const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
-    const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
-    const meanElapsed =
-      timed.length > 0
-        ? timed.reduce((sum, t) => sum + t.elapsed * t.weight, 0) / timedWeight
+    const liveWeight = live.reduce((sum, t) => sum + t.weight, 0);
+    const meanElapsedPercent =
+      live.length > 0
+        ? live.reduce((sum, t) => sum + t.elapsedPercent * t.weight, 0) / liveWeight
         : null;
     const resets = members
       .flatMap((member) => {
@@ -837,8 +837,17 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       ),
       usedPercent: Math.round(clampedUsed),
       remainingPercent: Math.round(100 - clampedUsed),
-      pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
-      paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      forecast:
+        members.length === 1
+          ? paceForecast(first, now)
+          : meanElapsedPercent === null
+            ? null
+            : forecastOfPercents(
+                live.reduce((sum, t) => sum + t.used * t.weight, 0) / liveWeight,
+                meanElapsedPercent,
+              ),
+      paceRemainingPercent:
+        meanElapsedPercent === null ? null : Math.round(100 - meanElapsedPercent),
       resets,
     };
   });
@@ -889,16 +898,51 @@ export function paceRemainingPercent(
 
 export type LimitPace = "ahead" | "on" | "under";
 
-export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
-  const elapsed = elapsedShare(window, now);
-  return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
+export interface PaceForecast {
+  readonly pace: LimitPace;
+  /** Used percent minus elapsed percent: positive spends ahead of the clock. */
+  readonly deltaPercent: number;
+  /** At the window's average rate so far; 0 once it is spent. */
+  readonly runsOutInMs: number | null;
+  readonly lastsUntilReset: boolean;
 }
 
-function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
-  const gap = usedPercent - elapsed * 100;
-  if (gap > 5) return "ahead";
-  if (gap < -5) return "under";
-  return "on";
+// Linear pace from CodexBar's UsagePace.weekly (steipete/CodexBar, MIT): rate = used / elapsed.
+export function paceForecast(window: ServerProviderUsageWindow, now: number): PaceForecast | null {
+  const clock = windowClock(window, now);
+  if (clock === null) return null;
+  const used = Math.max(0, Math.min(100, window.usedPercent));
+  const base = forecastOfPercents(used, clock.elapsedPercent);
+  if (base === null) return null;
+  if (used >= 100) return { ...base, runsOutInMs: 0 };
+  // Spending no faster than the clock is the same as running out at or after the reset.
+  if (used <= clock.elapsedPercent) return { ...base, lastsUntilReset: true };
+  return { ...base, runsOutInMs: ((100 - used) * clock.elapsed) / used };
+}
+
+// Null outside the current window: a passed reset means stale usage, a farther one a wrong length.
+function windowClock(window: ServerProviderUsageWindow, now: number) {
+  const resetsAt = resetMillis(window);
+  if (resetsAt === null || window.windowDurationMins === undefined) return null;
+  const length = window.windowDurationMins * MINUTE;
+  const untilReset = resetsAt - now;
+  if (length <= 0 || untilReset <= 0 || untilReset > length) return null;
+  const elapsed = length - untilReset;
+  return { elapsed, elapsedPercent: (elapsed * 100) / length };
+}
+
+// Hidden until 3% of the window has passed: one early burst would swing it to extremes.
+function forecastOfPercents(usedPercent: number, expected: number): PaceForecast | null {
+  const used = Math.max(0, Math.min(100, usedPercent));
+  if ((expected === 0 && used > 0) || (expected < 3 && used < 100)) return null;
+  const deltaPercent = used - expected;
+  return {
+    // The epsilon keeps float noise from fractional percents (5.4 − 3.4) off the edge of the band.
+    pace: Math.abs(deltaPercent) <= 2 + 1e-9 ? "on" : deltaPercent > 0 ? "ahead" : "under",
+    deltaPercent,
+    runsOutInMs: null,
+    lastsUntilReset: false,
+  };
 }
 
 /** One redeemable reset as clients offer it; `input` already names the chosen credit. */

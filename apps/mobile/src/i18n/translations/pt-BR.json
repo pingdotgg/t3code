@@ -3520,9 +3520,6 @@
   "1dababaacd5f2de7": "Os pull requests não estão disponíveis para este projeto.",
   "0da821c9ea7d44c7": "Nenhum pull request correspondente.",
   "134dda79db45a126": "Copiar ID",
-  "3511278d5dd9baa7": "acima do ritmo",
-  "0917c826a5fdee5a": "no ritmo",
-  "6cd96f5df77bdddd": "abaixo do ritmo",
   "0d005f86cce397b6": "Este provedor não informa limites no momento.",
   "809a44f7d19a7a67": "Gerenciar uso",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
@@ -4055,9 +4052,7 @@
   "fb2fe827fc0ce688": "Conectado",
   "689e6589f69aad05": "Origem",
   "70fa821e7d835c51": "Créditos de redefinição",
-  "b00acc791a8e0a29": "Acima do ritmo",
   "552e139c0166cffe": "No ritmo",
-  "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "b6ce3d3b43671157": "Conta",
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
   "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
@@ -14105,5 +14100,10 @@
   ],
   "c868b348e6b2f4b0": "Remover da fila",
   "a8edc9a3b31cf829": "Remover da fila?",
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "0d7edd431553e81d": [["delta"], "% em déficit"],
+  "c024eb9eaf496624": [["delta"], "% em reserva"],
+  "987c62307fc92009": "Dura até a renovação",
+  "34da534cf56fe042": "Acaba agora",
+  "1a05b6499ea22f41": ["Acaba em ", ["duration"]]
 }

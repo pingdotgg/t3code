@@ -3643,9 +3643,6 @@
   "1dababaacd5f2de7": "Pull requesty są niedostępne dla tego projektu.",
   "0da821c9ea7d44c7": "Brak pasujących pull requestów.",
   "134dda79db45a126": "Kopiuj ID",
-  "3511278d5dd9baa7": "powyżej tempa",
-  "0917c826a5fdee5a": "w tempie",
-  "6cd96f5df77bdddd": "poniżej tempa",
   "0d005f86cce397b6": "Ten dostawca obecnie nie zgłasza limitów.",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
@@ -4183,9 +4180,7 @@
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
   "70fa821e7d835c51": "Kredyty resetu",
-  "b00acc791a8e0a29": "Powyżej tempa",
   "552e139c0166cffe": "W tempie",
-  "e9a32d3bc6c4b17d": "Poniżej tempa",
   "b6ce3d3b43671157": "Konto",
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
   "51aa0219340d940c": "Żaden dostawca w wybranych środowiskach nie zgłasza limitów subskrypcji.",
@@ -15214,5 +15209,10 @@
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "0d7edd431553e81d": [["delta"], "% deficytu"],
+  "c024eb9eaf496624": [["delta"], "% zapasu"],
+  "987c62307fc92009": "Wystarczy do resetu",
+  "34da534cf56fe042": "Kończy się teraz",
+  "1a05b6499ea22f41": ["Skończy się za ", ["duration"]]
 }

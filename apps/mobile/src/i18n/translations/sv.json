@@ -3492,9 +3492,6 @@
   "1dababaacd5f2de7": "Pull requests är inte tillgängliga för det här projektet.",
   "0da821c9ea7d44c7": "Inga matchande pull requests.",
   "134dda79db45a126": "Kopiera ID",
-  "3511278d5dd9baa7": "före takten",
-  "0917c826a5fdee5a": "i takt",
-  "6cd96f5df77bdddd": "under takten",
   "0d005f86cce397b6": "Leverantören rapporterar för närvarande inga gränser.",
   "809a44f7d19a7a67": "Hantera användning",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
@@ -4022,9 +4019,7 @@
   "fb2fe827fc0ce688": "Inloggad",
   "689e6589f69aad05": "Källa",
   "70fa821e7d835c51": "Återställningskrediter",
-  "b00acc791a8e0a29": "Före takten",
   "552e139c0166cffe": "I takt",
-  "e9a32d3bc6c4b17d": "Under takten",
   "b6ce3d3b43671157": "Konto",
   "748868c96e771b99": "Välj en miljö för att se gränser.",
   "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
@@ -13982,5 +13977,10 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "0d7edd431553e81d": [["delta"], " % i underskott"],
+  "c024eb9eaf496624": [["delta"], " % i reserv"],
+  "987c62307fc92009": "Räcker till återställningen",
+  "34da534cf56fe042": "Tar slut nu",
+  "1a05b6499ea22f41": ["Tar slut om ", ["duration"]]
 }

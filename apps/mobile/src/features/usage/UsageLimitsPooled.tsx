@@ -19,6 +19,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatPaceForecast,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
 import { type ReactNode, use, useId, useState } from "react";
@@ -39,12 +40,6 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
-
-const PACE_LABEL = {
-  ahead: msg("Ahead of pace"),
-  on: msg("On pace"),
-  under: msg("Under pace"),
-} as const;
 
 function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
@@ -265,13 +260,15 @@ function PoolWindowRow({
           </PaceGap>
         </View>
       ) : null}
-      {reset || pool.pace ? (
+      {reset || pool.forecast ? (
         <View className="flex-row flex-wrap items-center justify-between gap-x-2 gap-y-1">
           {reset ? (
             <Text className="text-sm tabular-nums text-foreground-muted">{reset}</Text>
           ) : null}
-          {pool.pace ? (
-            <Text className="text-sm text-foreground-muted">{m(PACE_LABEL[pool.pace])}</Text>
+          {pool.forecast ? (
+            <Text className="text-sm text-foreground-muted">
+              {formatPaceForecast(pool.forecast, m)}
+            </Text>
           ) : null}
         </View>
       ) : null}
@@ -288,7 +285,7 @@ function PoolWindowRow({
           quotaLabel,
           timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
           reset,
-          pool.pace && m(PACE_LABEL[pool.pace]),
+          pool.forecast && formatPaceForecast(pool.forecast, m),
         ]
           .filter(Boolean)
           .join(", ")}

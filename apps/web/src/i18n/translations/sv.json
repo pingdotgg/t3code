@@ -10643,9 +10643,7 @@
   "4cfac1a091aae90a": "Allt klart",
   "89ff0ce41685e2e8": ["Fäll ihop uppgifter, ", ["done"], " av ", ["total"], " slutförda"],
   "fded5ecafb4a8e2c": ["Fäll ut uppgifter, ", ["done"], " av ", ["total"], " slutförda"],
-  "b00acc791a8e0a29": "Före takten",
   "552e139c0166cffe": "I takt",
-  "e9a32d3bc6c4b17d": "Under takten",
   "0424f7ef1bbd30f8": "Gränser",
   "4dd4656ecbf1e048": "Konfigurera",
   "f70dcd91536eb023": "Kontextfönster",
@@ -21902,9 +21900,6 @@
   "642b2fc0473884a4": "Läser konversationshistoriken och inloggningen för att fråga Google om dina gränser.",
   "c28218a21b0c1bc4": "Frågar Grok Build om kontots användning med API-nyckeln du gav T3 Code.",
   "dd05e52097323d6a": "Läser sessionshistoriken.",
-  "7c9ec5cf59c9dbda": "Före takten: förbrukar snabbare än fönstret löper",
-  "5c8b7faca2aff2b3": "I takt med fönstret",
-  "3ea87db0d6b77043": "Under takten: utrymme kvar för resten av fönstret",
   "00820760aab71c06": "Återställningen tillämpades. Dina fönster har nollställts.",
   "4a026afae5f2ff86": "Inget att återställa just nu.",
   "31f9b9adac633168": "Ingen återställningskredit kvar.",
@@ -23277,5 +23272,10 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "0d7edd431553e81d": [["delta"], " % i underskott"],
+  "c024eb9eaf496624": [["delta"], " % i reserv"],
+  "987c62307fc92009": "Räcker till återställningen",
+  "34da534cf56fe042": "Tar slut nu",
+  "1a05b6499ea22f41": ["Tar slut om ", ["duration"]]
 }

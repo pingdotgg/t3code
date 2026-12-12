@@ -3467,9 +3467,6 @@
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
   "0da821c9ea7d44c7": "No matching pull requests.",
   "134dda79db45a126": "Copy ID",
-  "3511278d5dd9baa7": "ahead of pace",
-  "0917c826a5fdee5a": "on pace",
-  "6cd96f5df77bdddd": "under pace",
   "0d005f86cce397b6": "This provider does not currently report limits.",
   "809a44f7d19a7a67": "Manage usage",
   "6742616f8bdf1698": [["title"], " fork"],
@@ -4000,9 +3997,7 @@
   "fb2fe827fc0ce688": "Signed in",
   "689e6589f69aad05": "Source",
   "70fa821e7d835c51": "Reset credits",
-  "b00acc791a8e0a29": "Ahead of pace",
   "552e139c0166cffe": "On pace",
-  "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
   "748868c96e771b99": "Select an environment to see limits.",
   "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
@@ -13898,5 +13893,10 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "0d7edd431553e81d": [["delta"], "% in deficit"],
+  "c024eb9eaf496624": [["delta"], "% in reserve"],
+  "987c62307fc92009": "Lasts until reset",
+  "34da534cf56fe042": "Runs out now",
+  "1a05b6499ea22f41": ["Runs out in ", ["duration"]]
 }

@@ -9,12 +9,12 @@ import type {
 } from "@t3tools/contracts";
 import {
   collectProviderUsageLimits,
-  paceOf,
+  paceForecast,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
-import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatPaceForecast, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -31,12 +31,6 @@ import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
 import { usageProviderKind } from "../usage/usageProviders.ts";
-
-const PACE_LABEL = {
-  ahead: msg("ahead of pace"),
-  on: msg("on pace"),
-  under: msg("under pace"),
-} as const;
 
 type Account = UsageLimitsReport["accounts"][number];
 
@@ -230,7 +224,7 @@ function WindowRow(props: {
   const tick = paceTickFraction(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
-  const pace = paceOf(window, now);
+  const forecast = paceForecast(window, now);
   const resetsIn = resetLabels(window, now, m)?.full;
   // apps/mobile's fixed bg-red-500 / bg-amber-500, the same in light and dark.
   const fill = remaining <= 10 ? "#fb2c36" : remaining <= 30 ? "#fe9a00" : props.color;
@@ -270,10 +264,10 @@ function WindowRow(props: {
           </View>
         )}
       </View>
-      {pace || resetsIn ? (
+      {forecast || resetsIn ? (
         <View layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-          <Text fontSize={12} color={theme.tertiary}>
-            {pace ? m(PACE_LABEL[pace]) : ""}
+          <Text fontSize={12} color={theme.tertiary} layout={{ flexShrink: 1 }}>
+            {forecast ? formatPaceForecast(forecast, m) : ""}
           </Text>
           <Text fontSize={12} color={theme.tertiary}>
             {resetsIn ?? ""}
