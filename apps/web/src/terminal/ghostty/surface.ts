@@ -1,4 +1,8 @@
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import {
+  countThreadSearchOccurrences,
+  findThreadSearchOccurrences,
+} from "@t3tools/shared/threadSearch";
 import { isMacPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {
@@ -535,6 +539,12 @@ export function advanceTerminalSelectionClickSequence(
     x: event.clientX,
     y: event.clientY,
   };
+}
+
+/** A find match: the `index`th one on screen row `row`, scrollback included. */
+export interface TerminalFindMatch {
+  readonly row: number;
+  readonly index: number;
 }
 
 export interface GhosttySelectionPosition {
@@ -1100,6 +1110,66 @@ export class GhosttyTerminalSurface {
     this.setSelectionAutoscroll(0);
     this.options.onSelectionChange();
     // Selection highlights span rows Ghostty may not mark dirty for this change.
+    this.forceFullRender = true;
+    this.requestRender();
+  }
+
+  /** Matches in the scrollback and screen, top to bottom. A match does not span a soft wrap. */
+  findMatches(query: string): TerminalFindMatch[] {
+    if (query.length === 0) return [];
+    const previous = this.core.selectionRange();
+    const all = this.core.selectAll();
+    const text = all ? this.core.selectionText({ unwrap: false }) : "";
+    if (previous) {
+      this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+    } else {
+      this.core.clearSelection();
+    }
+    if (!all) return [];
+    const matches: TerminalFindMatch[] = [];
+    text.split(/\r?\n/).forEach((line, offset) => {
+      // Ghostty's select-all starts after the first row's leading blanks; reveal reads the whole row.
+      const row = offset === 0 ? " ".repeat(all.start.x) + line : line;
+      const count = countThreadSearchOccurrences(row, query);
+      for (let index = 0; index < count; index += 1) {
+        matches.push({ row: all.start.y + offset, index });
+      }
+    });
+    return matches;
+  }
+
+  /** Scrolls a match into view and selects it, which paints it in the selection color. */
+  revealMatch(match: TerminalFindMatch, query: string): void {
+    const state = this.readScrollbarState();
+    if (state !== null && (match.row < state.offset || match.row >= state.offset + state.len)) {
+      this.scrollViewport(match.row - state.offset - Math.floor(state.len / 2));
+    }
+    const point = this.core.screenPointToViewport(0, match.row);
+    if (point === null) return;
+    // Columns come from the cells, as wide characters take two columns for one character.
+    // Read them directly: a render can defer during synchronized output and leave the snapshot stale.
+    // The full render requested below repaints every row this read marked clean.
+    this.snapshot = this.core.snapshot();
+    const row = this.snapshot.rowData[point.y];
+    if (!row) return;
+    const lengths: number[] = [];
+    const offsets = findThreadSearchOccurrences(terminalRowText(row, false), query, lengths);
+    const index = Math.min(match.index, offsets.length - 1);
+    if (index < 0) return;
+    const start = terminalColumnAtOffset(row, offsets[index]!);
+    const lastColumn = terminalColumnAtOffset(row, offsets[index]! + lengths[index]! - 1);
+    const end =
+      row.cells[lastColumn + 1]?.wide === GHOSTTY_CELL_WIDE.spacerTail
+        ? lastColumn + 1
+        : lastColumn;
+    this.linkActivationRequestId += 1;
+    this.clearPrimedCopy();
+    this.core.setSelection({ x: start, y: point.y }, { x: end, y: point.y });
+    this.selectionAnchorScreen = { x: start, y: match.row };
+    this.selectionEnd = { x: end, y: point.y };
+    this.selectionMode = "cell";
+    this.selectionBase = null;
+    this.options.onSelectionChange();
     this.forceFullRender = true;
     this.requestRender();
   }
