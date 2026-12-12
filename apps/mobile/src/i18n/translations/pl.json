@@ -12059,11 +12059,16 @@
   "303f9e0e53a6ce33": ["Akcje dla ", ["environment"]],
   "380ac33a4ff9f22e": "Wczytywanie środowisk",
   "5db99c0d6e154509": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
-  "b5875c7ea9458719": [
+  "02e7e6ce51dd40e1": [
     [
       "count",
       "plural",
       {
+        "one": [
+          "Nie udało się zachować lokalnych szkiców dla ",
+          ["count"],
+          " środowiska chmurowego przed wylogowaniem."
+        ],
         "other": [
           "Nie udało się zachować lokalnych szkiców dla ",
           ["count"],
