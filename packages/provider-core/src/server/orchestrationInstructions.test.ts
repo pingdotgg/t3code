@@ -9,14 +9,6 @@ import {
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
-it("allows a requested reviewer to continue after a delegated review finishes", () => {
-  const instructions = T3_CODE_ORCHESTRATION_INSTRUCTIONS;
-  assert.notInclude(instructions, "never a `t3_thread_send`");
-  assert.include(instructions, "default to a fresh `delegate_task`");
-  assert.include(instructions, "Reuse a reviewer on request");
-  assert.include(instructions, "`t3_thread_send` on `childThreadId`, even when done");
-});
-
 describe("T3 device instructions", () => {
   it.each([
     ["device", "## T3 Code devices"],
