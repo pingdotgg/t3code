@@ -44,11 +44,13 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -1900,7 +1902,16 @@ it.effect("does not run a message in the project root after an empty worktree la
   }).pipe(Effect.provide(harness.layer));
 });
 
-it.effect("replays a server-allocated launch", () =>
+const pruneLaunchEvents = Effect.gen(function* () {
+  const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const sql = yield* SqlClient.SqlClient;
+  yield* maintenance.pruneEventStore();
+  yield* TestClock.adjust("25 hours");
+  yield* maintenance.pruneEventStore();
+  assert.isEmpty(yield* sql`SELECT 1 FROM orchestration_events WHERE event_type = 'run.created'`);
+}).pipe(Effect.provide(ProjectionMaintenance.layer));
+
+it.effect("replays a server-allocated launch before and after event pruning", () =>
   Effect.gen(function* () {
     const setupEntered = yield* Deferred.make<void>();
     const allowSetup = yield* Deferred.make<void>();
@@ -1958,7 +1969,10 @@ it.effect("replays a server-allocated launch", () =>
         ),
         Stream.runHead,
       );
+      yield* pruneLaunchEvents;
       const settled = yield* launches.launch(rest);
+      assert.equal(settled.sequence, first.sequence);
+      assert.lengthOf(settled.projection.runs, 1);
       assert.equal(settled.threadId, first.threadId);
       assert.isTrue(settled.resumed);
       assert.equal(settled.projection.messages[0]?.id, first.projection.messages[0]?.id);
@@ -2002,6 +2016,41 @@ it.effect("replays an accepted launch after the project disables the instance", 
     if (fresh._tag !== "ThreadManagementProviderInstanceDisabledError") {
       assert.fail(`expected ThreadManagementProviderInstanceDisabledError, got ${fresh._tag}`);
     }
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("rejects a delayed first prompt when another message reaches the draft first", () => {
+  const harness = makeHarness({
+    dispatch: (command, dispatch) =>
+      command.type !== "message.dispatch"
+        ? dispatch(command)
+        : dispatch({
+            type: "message.dispatch",
+            threadId: command.threadId,
+            commandId: CommandId.make("other:send"),
+            messageId: MessageId.make("other:message"),
+            text: "Sent while the launch was in flight",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          }).pipe(Effect.andThen(dispatch(command))),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const claim = launchInput({ command: "launch:empty", thread: "thread:empty" });
+    yield* launches.launch(claim);
+    const refused = yield* launches
+      .launch({ ...claim, initialMessage: { text: "Late prompt", attachments: [] } })
+      .pipe(Effect.flip);
+    assert.deepInclude(refused, { _tag: "ThreadLaunchRefusedError", reason: "invalid-draft" });
+    const projection = yield* threads.getThreadProjection(claim.threadId);
+    assert.lengthOf(projection.runs, 1);
+    assert.deepEqual(
+      projection.messages.map((message) => message.id),
+      ["other:message"],
+    );
   }).pipe(Effect.provide(harness.layer));
 });
 
@@ -2157,6 +2206,7 @@ it.effect(
         });
         const preparing = yield* threads.getThreadProjection(input.threadId);
         assert.equal(preparing.runs[0]?.status, "preparing");
+        yield* pruneLaunchEvents;
 
         const [first, second] = yield* Effect.all(
           [launches.launch(input), launches.launch(input)],
@@ -2359,6 +2409,16 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       files.filter((name) => !name.startsWith("pending-")),
     );
     assert.equal((yield* claimedFiles).length, 1);
+
+    // An older server recorded no outcome. After cleanup a retry must leave
+    // the first message and its files alone and discard its own upload copy.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_command_receipts SET launch_run_id = NULL WHERE command_id = ${input.commandId}`;
+    yield* pruneLaunchEvents;
+    const unknown = yield* ThreadMessageIntake.launchThread(input).pipe(Effect.flip);
+    assert.deepInclude(unknown, { _tag: "ThreadLaunchRefusedError", reason: "unknown-result" });
+    assert.lengthOf((yield* threads.getThreadProjection(input.threadId)).runs, 1);
+    assert.lengthOf(yield* claimedFiles, 1);
 
     const duplicate = yield* ThreadMessageIntake.launchThread({
       ...input,
