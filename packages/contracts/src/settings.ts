@@ -1,4 +1,8 @@
-import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
+import {
+  DEFAULT_READ_ALOUD_SETTINGS,
+  ReadAloudPreference,
+  ReadAloudSettings,
+} from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -654,7 +658,103 @@ export const ClientSettingsSchema = Schema.Struct({
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
-export const DEFAULT_CLIENT_SETTINGS: ClientSettings = Schema.decodeSync(ClientSettingsSchema)({});
+// Spelled out rather than decoded so importing contracts never compiles the schema; a test keeps
+// it equal to `Schema.decodeSync(ClientSettingsSchema)({})`.
+export const DEFAULT_CLIENT_SETTINGS: ClientSettings = {
+  notificationMode: "off",
+  inAppNotificationsEnabled: false,
+  diffColorScheme: "red-green",
+  chatWidth: "comfortable",
+  htmlPreviewWidth: "chat",
+  usageLimitsShowUsed: false,
+  effortDisplay: "label",
+  loadBalancingEnabled: false,
+  loadBalancingWeights: {},
+  appearanceContrast: DEFAULT_APPEARANCE_CONTRAST,
+  panelAnimationDurationMs: DEFAULT_PANEL_ANIMATION_DURATION_MS,
+  browserDefaultViewport: DEFAULT_BROWSER_VIEWPORT,
+  browserDefaultZoomFactor: DEFAULT_PREVIEW_ZOOM_FACTOR,
+  browserDefaultAppearance: DEFAULT_PREVIEW_APPEARANCE,
+  browserRecordingFrameRate: DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  browserRecordingShowKeyPresses: false,
+  browserRecordingShowMousePresses: false,
+  browserLinkTarget: DEFAULT_BROWSER_LINK_TARGET,
+  browserSearchEngine: DEFAULT_BROWSER_SEARCH_ENGINE,
+  browserCustomSearchUrl: "",
+  browserAutoShowFloatingPreview: DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+  browserProfiles: [],
+  browserDefaultProfileId: DEFAULT_BROWSER_PROFILE_ID,
+  confirmQuit: DEFAULT_QUIT_CONFIRMATION_MODE,
+  confirmThreadArchive: false,
+  confirmTerminalClose: true,
+  confirmThreadDelete: true,
+  confirmThreadUnpin: false,
+  diffFilesCollapsed: true,
+  diffIgnoreWhitespace: true,
+  diffLayout: DEFAULT_DIFF_LAYOUT,
+  environmentIdentificationMode: DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
+  glassOpacity: DEFAULT_GLASS_OPACITY,
+  fontSizeInterface: DEFAULT_INTERFACE_FONT_SIZE,
+  fontSizePrompt: DEFAULT_PROMPT_FONT_SIZE,
+  fontSizeCode: DEFAULT_CODE_FONT_SIZE,
+  fontSizeTerminal: DEFAULT_TERMINAL_FONT_SIZE,
+  fontFamilyCode: "",
+  fontFamilyComposer: "",
+  fontFamilySans: "",
+  fontFamilyTerminal: "",
+  fontSmoothing: true,
+  onboardingCompletedAt: null,
+  githubStarPromptDismissed: false,
+  persistComposerContextStrip: false,
+  favorites: [],
+  providerModelPreferences: {},
+  pullRequestMergeMethodOverrides: {},
+  pullRequestLinksOpenInApp: true,
+  composerRichTextEnabled: true,
+  sendShortcut: "enter",
+  followUpBehavior: "steer",
+  sideThreadOpenTarget: DEFAULT_SIDE_THREAD_OPEN_TARGET,
+  proactivePanelsEnabled: false,
+  showSkillsInSlashMenu: true,
+  boringSidebarEnabled: false,
+  boringSidebarMultilineRows: false,
+  threadPopoutWindowsEnabled: false,
+  toolCallVisibility: "showAll",
+  screenReaderAnnouncements: "status",
+  screenReaderWindowTitle: false,
+  threadDetailsUsageEnabled: false,
+  threadDetailsItems: {},
+  threadDetailsOrder: [],
+  sidebarRowLayout: {},
+  sidebarWorkingShelfEnabled: true,
+  sidebarProjectGroupingMode: DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE,
+  sidebarProjectGroupingOverrides: {},
+  sidebarProjectSortOrder: DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
+  sidebarThreadSortOrder: DEFAULT_SIDEBAR_THREAD_SORT_ORDER,
+  timestampFormat: DEFAULT_TIMESTAMP_FORMAT,
+  voiceMicrophone: "",
+  voiceMicrophones: [],
+  voiceShortcutMode: "auto",
+  readAloud: DEFAULT_READ_ALOUD_SETTINGS,
+  speechLanguage: "auto",
+  speechTranslateToEnglish: false,
+  speechCustomWords: [],
+  speechSilenceFiltering: true,
+  speechStreaming: true,
+  speechRemoveFillerWords: true,
+  speechPostProcessingPrompt: { mode: "default", customInstructions: "" },
+  speechCorrectionWord: "",
+  language: "en",
+  snapShotEnabled: false,
+  snapShotIncludeAccessibility: true,
+  snapShotShortcut: DEFAULT_SNAP_SHOT_SHORTCUT,
+  snapShotPlaySound: true,
+  snapShotSound: DEFAULT_SNAP_SHOT_SOUND,
+  snapShotFlash: true,
+  snapShotAnimations: true,
+  wordWrap: true,
+  mathRenderingEnabled: false,
+};
 
 const UsageModelTokenPrice = Schema.Number.check(
   Schema.isFinite(),
@@ -1429,6 +1529,16 @@ export const StorageCleanupSettings = Schema.Struct({
   logsAfterDays: StorageRetentionDays.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 });
 export type StorageCleanupSettings = typeof StorageCleanupSettings.Type;
+const DEFAULT_STORAGE_CLEANUP_SETTINGS: StorageCleanupSettings = {
+  worktreeKeepWhen: "uncommitted-changes",
+  worktreeAfterDays: null,
+  worktreeSettledAfterDays: null,
+  worktreeOnMerge: false,
+  worktreeOnDelete: false,
+  worktreeUnchanged: false,
+  browserArtifactsAfterDays: null,
+  logsAfterDays: null,
+};
 
 export const DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT = 500;
 export const MAX_WORKFLOW_SKIPPED_RUNS_KEPT = 10_000;
@@ -1451,6 +1561,12 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+const DEFAULT_SERVER_TEXT_GENERATION_MODEL_SELECTION: ModelSelection = {
+  instanceId: ProviderInstanceId.make("codex"),
+  model: DEFAULT_TEXT_GENERATION_MODEL,
+  options: [{ id: "reasoningEffort", value: DEFAULT_TEXT_GENERATION_REASONING_EFFORT }],
+};
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1459,7 +1575,7 @@ export const ServerSettings = Schema.Struct({
   ),
   worktreeCleanup: WorktreeCleanup.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   storageCleanup: StorageCleanupSettings.pipe(
-    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_STORAGE_CLEANUP_SETTINGS)),
   ),
 
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -1652,18 +1768,7 @@ export const ServerSettings = Schema.Struct({
   /** Clones default to `<addProjectBaseDirectory>/<host>/<owner>/<repo>`, like ghq. */
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   textGenerationModelSelection: ModelSelection.pipe(
-    Schema.withDecodingDefault(
-      Effect.succeed({
-        instanceId: ProviderInstanceId.make("codex"),
-        model: DEFAULT_TEXT_GENERATION_MODEL,
-        options: [
-          {
-            id: "reasoningEffort",
-            value: DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-          },
-        ],
-      }),
-    ),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SERVER_TEXT_GENERATION_MODEL_SELECTION)),
   ),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(
@@ -1732,7 +1837,115 @@ export const ServerSettings = Schema.Struct({
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
-export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
+// Spelled out rather than decoded so importing contracts never compiles the schema; a test keeps
+// it equal to `Schema.decodeSync(ServerSettings)({})`.
+export const DEFAULT_SERVER_SETTINGS: ServerSettings = {
+  favorites: null,
+  providerModelPreferences: null,
+  worktreeCleanup: null,
+  storageCleanup: DEFAULT_STORAGE_CLEANUP_SETTINGS,
+  worktreesDirectory: "",
+  fastWorktreeCheckout: false,
+  previousWorktreesDirectories: [],
+  responseStreamingMode: "paragraph",
+  agentFeedback: { mode: "off" },
+  enableProviderUpdateChecks: true,
+  continueThreadsAfterServerUpdate: true,
+  keepAwakeWhileAgentsWork: true,
+  requireConnectDeviceApproval: false,
+  enableAgentBrowserAccess: true,
+  enablePreviewTunnel: true,
+  cloudSpeechCredentials: { openai: "", xai: "", openrouter: "", elevenlabs: "" },
+  speechModelId: "handy-computer/parakeet-unified-en-0.6b-gguf",
+  speechAcceleration: "auto",
+  speechModelUnloadTimeout: "min_15",
+  speechProjectCustomWords: [],
+  speechPostProcessingModelSelection: null,
+  projectAgentBrowserAccessOverrides: {},
+  defaultAutoPull: false,
+  defaultProjectScripts: [],
+  projectScriptOverrides: {},
+  projectAutoPullOverrides: {},
+  defaultModelSelection: null,
+  fallbackModelSelection: null,
+  defaultRuntimeMode: DEFAULT_RUNTIME_MODE,
+  projectSettingsOverrides: {},
+  projectSettingsFolded: false,
+  providerDisplayNamesMigrated: false,
+  enableAgentDeviceAccess: false,
+  enableDeviceSupport: false,
+  deviceOnboardingCompleted: false,
+  githubStarPromptDismissed: false,
+  deviceHosts: [],
+  easDeviceHosts: [],
+  simlockDeviceHosts: [],
+  simlockDeviceHostsEnabled: false,
+  sidebarAutoSettleAfterDays: DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  compactIdleThreads: false,
+  snoozeLimitedThreads: false,
+  autoResumeLimitedThreads: false,
+  snoozePresets: DEFAULT_SNOOZE_PRESETS,
+  hiddenThreadTags: [],
+  hideTaggedThreads: false,
+  guestSharingEnabled: false,
+  threadGroupsEnabled: false,
+  workflowsEnabled: false,
+  workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
+  promptSuggestionsEnabled: true,
+  backgroundCompactionEnabled: false,
+  mcpGatewayEnabled: false,
+  dismissedMcpSignIns: [],
+  disabledAgentMcpServers: [],
+  sidebarAutoSettleKeepPullRequests: false,
+  sidebarAutoSettleOnMerge: true,
+  backgroundActivity: {
+    schemaVersion: 1,
+    profile: DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
+    overrides: {},
+  },
+  automaticGitFetchInterval: DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
+  providerHealthRefreshInterval: DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+  backgroundActivityProfile: DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
+  defaultTheme: "",
+  defaultThemeSetAt: "",
+  defaultAppearance: "",
+  defaultAppearanceSetAt: "",
+  environmentIcon: null,
+  environmentName: "",
+  defaultThreadEnvMode: null,
+  newWorktreesStartFromOrigin: true,
+  worktreeSubmodules: null,
+  addProjectBaseDirectory: "",
+  ghqCloneLayout: false,
+  textGenerationModelSelection: DEFAULT_SERVER_TEXT_GENERATION_MODEL_SELECTION,
+  threadTitleInstructions: "",
+  branchNamingMode: "static",
+  branchNamePrefix: "t3",
+  branchNameInstructions: "",
+  removeAgentCreditsOnMerge: false,
+  sourceControlWritingStyle: {
+    mode: "repo_conventions",
+    customInstructions: "",
+    followChangeRequestTemplates: true,
+  },
+  sourceControlWriterModelSelection: null,
+  reviewGuidesEnabled: false,
+  reviewGuideModelSelection: null,
+  reviewGuideInstructions: "",
+  pullRequestMergeMethod: null,
+  providerInstances: {},
+  observability: { otlpTracesUrl: "", otlpMetricsUrl: "", otlpLogsUrl: "" },
+  sourceControlHosts: {},
+  offeredSourceControlProviders: {},
+  usageLimitSources: {},
+  textGenerators: {},
+  secretProviders: {},
+  usageHistoryRetentionDays: 92,
+  usagePriceOverrides: {},
+  usageModelAliases: {},
+  mcpServers: {},
+  disabledSkills: [],
+};
 
 /**
  * Full settings as a server sends them. Servers older than prompt suggestions omit that key and
@@ -1752,12 +1965,22 @@ export const ServerSettingsWirePatch = Schema.Struct({
 });
 export type ServerSettingsWirePatch = typeof ServerSettingsWirePatch.Type;
 
-const ServerSettingsJsonCodec = Schema.toCodecJson(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeSync(ServerSettingsJsonCodec);
-const decodeServerSettingsJson = Schema.decodeUnknownSync(ServerSettingsJsonCodec);
-const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
-  DEFAULT_SERVER_SETTINGS,
-) as Readonly<Record<string, unknown>>;
+const lazy = <A extends {}>(make: () => A): (() => A) => {
+  let value: A | undefined;
+  return () => (value ??= make());
+};
+
+// Built on first use: deriving the JSON codec walks every ServerSettings field, which clients
+// should not pay for at import time.
+const serverSettingsJson = lazy(() => {
+  const codec = Schema.toCodecJson(ServerSettings);
+  const encode = Schema.encodeSync(codec);
+  return {
+    encode: (settings: ServerSettings) => encode(settings) as Readonly<Record<string, unknown>>,
+    decode: Schema.decodeUnknownSync(codec),
+    encodedDefaults: encode(DEFAULT_SERVER_SETTINGS) as Readonly<Record<string, unknown>>,
+  };
+});
 
 const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "storageCleanup",
@@ -1774,11 +1997,13 @@ const LEGACY_PROJECT_OVERRIDE_KEYS = [
 ] as const;
 
 /** Compiled defaults digest gating sparse wire settings; mismatches fall back to full settings. */
-export const SERVER_SETTINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
-  defaults: ENCODED_DEFAULT_SERVER_SETTINGS,
-  nested: [...SPARSE_NESTED_SETTINGS_KEYS].sort(),
-  legacy: [...LEGACY_PROJECT_OVERRIDE_KEYS],
-});
+export const serverSettingsDefaultsDigest = lazy(() =>
+  canonicalJsonDigest({
+    defaults: serverSettingsJson().encodedDefaults,
+    nested: [...SPARSE_NESTED_SETTINGS_KEYS].sort(),
+    legacy: [...LEGACY_PROJECT_OVERRIDE_KEYS],
+  }),
+);
 
 function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1848,6 +2073,7 @@ function stripDefaultEncodedServerSettings(
   encoded: Readonly<Record<string, unknown>>,
 ): SparseServerSettings {
   const derivedLegacy = deriveLegacyProjectOverridesEncoded(encoded.projectSettingsOverrides);
+  const { encodedDefaults } = serverSettingsJson();
   const sparse: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(encoded)) {
     if (value === undefined) continue;
@@ -1861,7 +2087,7 @@ function stripDefaultEncodedServerSettings(
       }
       continue;
     }
-    const defaultValue = ENCODED_DEFAULT_SERVER_SETTINGS[key];
+    const defaultValue = encodedDefaults[key];
     if (
       SPARSE_NESTED_SETTINGS_KEYS.has(key) &&
       isPlainJsonRecord(value) &&
@@ -1901,13 +2127,11 @@ function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Recor
 }
 
 export function encodeSparseServerSettings(settings: ServerSettings): SparseServerSettings {
-  return stripDefaultEncodedServerSettings(
-    encodeServerSettingsJson(settings) as Readonly<Record<string, unknown>>,
-  );
+  return stripDefaultEncodedServerSettings(serverSettingsJson().encode(settings));
 }
 
 export function decodeSparseServerSettings(sparse: SparseServerSettings): ServerSettings {
-  return decodeServerSettingsJson(hydrateSparseEncodedServerSettings(sparse));
+  return serverSettingsJson().decode(hydrateSparseEncodedServerSettings(sparse));
 }
 
 export function diffServerSettingsWire(
@@ -1952,38 +2176,45 @@ const ParsedJsonSettings = Schema.declare((_: unknown): _ is unknown => true, {
   toCodecJson: () => undefined,
 });
 
-const ServerSettingsWireSchema = ServerSettingsFullWire.mapFields((fields) => ({
-  ...fields,
-  sparseWire: Schema.optionalKey(Schema.Literal(true)),
-}));
-const ServerSettingsWireJsonCodec = Schema.toCodecJson(ServerSettingsWireSchema);
-type EncodedServerSettingsWire = typeof ServerSettingsWireJsonCodec.Encoded;
+const makeServerSettingsUpdateResult = () => {
+  const ServerSettingsWireJsonCodec = Schema.toCodecJson(
+    ServerSettingsFullWire.mapFields((fields) => ({
+      ...fields,
+      sparseWire: Schema.optionalKey(Schema.Literal(true)),
+    })),
+  );
+  type EncodedServerSettingsWire = typeof ServerSettingsWireJsonCodec.Encoded;
+  return ParsedJsonSettings.pipe(
+    Schema.decodeTo(ServerSettingsWireJsonCodec, {
+      decode: SchemaGetter.transform((raw: unknown): EncodedServerSettingsWire => {
+        if (
+          isPlainJsonRecord(raw) &&
+          raw._tag === "SparseServerSettings" &&
+          isPlainJsonRecord(raw.settings)
+        ) {
+          return hydrateSparseEncodedServerSettings(raw.settings) as EncodedServerSettingsWire;
+        }
+        return raw as EncodedServerSettingsWire;
+      }),
+      encode: SchemaGetter.transform((encoded: EncodedServerSettingsWire): unknown => {
+        if (isPlainJsonRecord(encoded) && encoded.sparseWire === true) {
+          const { sparseWire: _sparseWire, ...rest } = encoded;
+          return {
+            _tag: "SparseServerSettings" as const,
+            settings: stripDefaultEncodedServerSettings(rest),
+          };
+        }
+        return encoded;
+      }),
+    }),
+  );
+};
 
-/** Opt-in sparse wire envelope for `server.updateSettings`; decodes transparently to `ServerSettings`. */
-export const ServerSettingsUpdateResult = ParsedJsonSettings.pipe(
-  Schema.decodeTo(ServerSettingsWireJsonCodec, {
-    decode: SchemaGetter.transform((raw: unknown): EncodedServerSettingsWire => {
-      if (
-        isPlainJsonRecord(raw) &&
-        raw._tag === "SparseServerSettings" &&
-        isPlainJsonRecord(raw.settings)
-      ) {
-        return hydrateSparseEncodedServerSettings(raw.settings) as EncodedServerSettingsWire;
-      }
-      return raw as EncodedServerSettingsWire;
-    }),
-    encode: SchemaGetter.transform((encoded: EncodedServerSettingsWire): unknown => {
-      if (isPlainJsonRecord(encoded) && encoded.sparseWire === true) {
-        const { sparseWire: _sparseWire, ...rest } = encoded;
-        return {
-          _tag: "SparseServerSettings" as const,
-          settings: stripDefaultEncodedServerSettings(rest),
-        };
-      }
-      return encoded;
-    }),
-  }),
-);
+/**
+ * Opt-in sparse wire envelope for `server.updateSettings`; decodes transparently to `ServerSettings`.
+ * Suspended so the RPC group does not derive this JSON codec until a settings update is decoded.
+ */
+export const ServerSettingsUpdateResult = Schema.suspend(makeServerSettingsUpdateResult);
 
 export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | undefined => {
   if (config === null || typeof config !== "object" || Array.isArray(config)) {

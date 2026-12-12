@@ -25,7 +25,7 @@ import {
 } from "./server.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   ServerSettings,
   ServerSettingsUpdateResult,
   applyServerSettingsWirePatch,
@@ -623,9 +623,9 @@ describe("model capability profiles", () => {
   });
 });
 
-describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
+describe("serverSettingsDefaultsDigest()", () => {
   it("computes a key-order-independent hex digest that changes when defaults change", () => {
-    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
+    expect(serverSettingsDefaultsDigest()).toMatch(/^[0-9a-f]{16}$/);
     expect(canonicalJsonDigest({ a: 1, b: { y: true, x: "hi" } })).toBe(
       canonicalJsonDigest({ b: { x: "hi", y: true }, a: 1 }),
     );
@@ -648,7 +648,7 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
         "projectScriptOverrides",
       ],
     };
-    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toBe(canonicalJsonDigest(digestInput));
+    expect(serverSettingsDefaultsDigest()).toBe(canonicalJsonDigest(digestInput));
     expect(
       canonicalJsonDigest({
         ...digestInput,
@@ -657,7 +657,7 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
           defaultAutoPull: true,
         },
       }),
-    ).not.toBe(SERVER_SETTINGS_DEFAULTS_DIGEST);
+    ).not.toBe(serverSettingsDefaultsDigest());
   });
 });
 

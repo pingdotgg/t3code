@@ -4,7 +4,7 @@ import {
   applyServerProviderCheckStamps,
   applyServerProviderDeltas,
   applyUsageLimitSourceCheckStamps,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
@@ -348,7 +348,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ? { keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST }
       : {}),
     ...(input.sparseSettings === true && input.settingsDefaultsDigest === undefined
-      ? { settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST }
+      ? { settingsDefaultsDigest: serverSettingsDefaultsDigest() }
       : {}),
   });
   const normalizedSubscriptionInput = (input: ServerConfigSubscriptionInput) =>

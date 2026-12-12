@@ -10,7 +10,7 @@ import {
   type DesktopUpdateChannel,
   type EnvironmentId,
   type ProviderInstanceId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerFeatureFlags,
@@ -877,7 +877,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.sparseSettings === true
         ? {
             sparseSettings: true,
-            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+            settingsDefaultsDigest: serverSettingsDefaultsDigest(),
           }
         : {}),
       ...(environmentThemes ? { environmentThemes: true } : {}),
@@ -1973,7 +1973,7 @@ export function createServerEnvironmentAtoms<R, E>(
               ...input,
               sparseResult: true,
               settingsDefaultsDigest:
-                input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
+                input.settingsDefaultsDigest ?? serverSettingsDefaultsDigest(),
             }
           : input,
       );
