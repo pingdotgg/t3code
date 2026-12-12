@@ -380,6 +380,44 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeGetSelectionText(JNIEnv* env, j
   return result;
 }
 
+// Returns scrollback plus the active screen as UTF-8 bytes without touching the
+// user's selection, or null when the terminal has no content.
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_expo_modules_t3terminal_GhosttyBridge_nativeScreenText(JNIEnv* env, jclass,
+                                                             jlong handle) {
+  auto* session = FromHandle(handle);
+  if (session == nullptr) return nullptr;
+  std::lock_guard<std::mutex> lock(session->mutex);
+  GhosttySelection everything{};
+  if (ghostty_terminal_select_all(session->terminal, &everything) != GHOSTTY_SUCCESS) {
+    return nullptr;
+  }
+  GhosttyFormatter formatter = nullptr;
+  if (ghostty_formatter_terminal_new(nullptr, &formatter, session->terminal) !=
+      GHOSTTY_SUCCESS) {
+    return nullptr;
+  }
+  const bool unwrap = true;
+  uint8_t* bytes = nullptr;
+  size_t len = 0;
+  const auto result_code =
+      ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &everything) ==
+                  GHOSTTY_SUCCESS &&
+              ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) ==
+                  GHOSTTY_SUCCESS
+          ? ghostty_formatter_format_alloc(formatter, nullptr, &bytes, &len)
+          : GHOSTTY_INVALID_VALUE;
+  ghostty_formatter_free(formatter);
+  if (result_code != GHOSTTY_SUCCESS || bytes == nullptr) return nullptr;
+  auto result = env->NewByteArray(static_cast<jsize>(len));
+  if (result != nullptr && len > 0) {
+    env->SetByteArrayRegion(result, 0, static_cast<jsize>(len),
+                            reinterpret_cast<const jbyte*>(bytes));
+  }
+  ghostty_free(nullptr, bytes, len);
+  return result;
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_expo_modules_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, jclass,
                                                            jlong handle) {

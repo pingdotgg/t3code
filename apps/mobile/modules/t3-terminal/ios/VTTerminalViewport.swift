@@ -299,6 +299,29 @@ final class VTTerminalViewport: UIView {
     return rows.joined(separator: "\n")
   }
 
+  /// Scrollback plus the active screen as plain text, with soft wraps joined and trailing
+  /// whitespace trimmed, without touching the user's selection.
+  func screenText() -> String? {
+    guard let terminal else { return nil }
+    var everything = GhosttySelection()
+    guard ghostty_terminal_select_all(terminal, &everything) == GHOSTTY_SUCCESS else { return nil }
+    var created: GhosttyFormatter?
+    guard ghostty_formatter_terminal_new(nil, &created, terminal) == GHOSTTY_SUCCESS, let formatter = created else {
+      return nil
+    }
+    defer { ghostty_formatter_free(formatter) }
+    var unwrap = true
+    var allocated: UnsafeMutablePointer<UInt8>?
+    var length = 0
+    guard ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &everything) == GHOSTTY_SUCCESS,
+      ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap) == GHOSTTY_SUCCESS,
+      ghostty_formatter_format_alloc(formatter, nil, &allocated, &length) == GHOSTTY_SUCCESS,
+      let bytes = allocated
+    else { return nil }
+    defer { ghostty_free(nil, bytes, length) }
+    return String(bytes: UnsafeBufferPointer(start: bytes, count: length), encoding: .utf8)
+  }
+
   private struct Glyph {
     var text: String
     var rect: CGRect

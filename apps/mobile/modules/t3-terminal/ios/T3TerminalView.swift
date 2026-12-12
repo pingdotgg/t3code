@@ -199,13 +199,16 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   let onResize = EventDispatcher()
   let onCapture = EventDispatcher()
   let onPaste = EventDispatcher()
+  // Bounds the capture event and the picker sheet; matches Android's MAX_CAPTURED_LINES.
+  private static let maxCapturedLines = 5_000
   var captureRequest: Double = 0 {
     didSet {
       guard captureRequest > 0, captureRequest != oldValue else { return }
-      let text = readViewportText() ?? ""
-      // Android joins snapshot rows with "\n" and trims each row's trailing whitespace, so do
+      let text = readScreenText() ?? ""
+      // Android trims each line's trailing whitespace and keeps the same newest lines, so do
       // the same here: identical terminal content must capture identically on both platforms.
       let normalized = text.split(separator: "\n", omittingEmptySubsequences: false)
+        .suffix(Self.maxCapturedLines)
         .map { row -> String in
           var line = String(row)
           // Kotlin's trimEnd only strips ASCII whitespace; match it exactly.
@@ -448,6 +451,11 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
 
   private func readViewportText() -> String? {
     return terminalViewport.viewportText()
+  }
+
+  // Scrollback plus the active screen, so output scrolled out of view can still be attached.
+  private func readScreenText() -> String? {
+    return terminalViewport.screenText()
   }
 
   @objc
