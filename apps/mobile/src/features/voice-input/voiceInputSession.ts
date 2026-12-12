@@ -12,12 +12,15 @@ import { normalizeVoiceInputDecibels, VOICE_WAVEFORM_SAMPLE_COUNT } from "./voic
 import { resolvePendingDictationSend } from "./voiceInputPresentation";
 
 const VOICE_METERING_INTERVAL_MS = 80;
+const NO_SPEECH_NOTE_MS = 2_500;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
 export type VoiceInputTarget = {
   readonly ownerKey: string;
   readonly label?: string;
+  /** Brings the draft being dictated into back on screen. */
+  readonly open?: () => void;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
 };
@@ -94,6 +97,7 @@ export class VoiceInputSession {
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
+  private silenceTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
@@ -121,6 +125,10 @@ export class VoiceInputSession {
     return this.target?.label ?? null;
   }
 
+  openDraft(): void {
+    this.target?.open?.();
+  }
+
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -145,6 +153,17 @@ export class VoiceInputSession {
 
   cancel(ownerKey: string | null): void {
     if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
+  }
+
+  // The first visible note starts the deadline. Moving between the composer and pill
+  // must not restart it or announce the same result twice.
+  showSilenceNote(): boolean {
+    const { state } = this.snapshot;
+    if (state.errorCode !== "no-speech" || this.silenceTimer !== undefined) return false;
+    this.silenceTimer = setTimeout(() => {
+      if (this.snapshot.state === state) this.controller.cancel();
+    }, NO_SPEECH_NOTE_MS);
+    return true;
   }
 
   retry(): Promise<void> {
@@ -177,6 +196,7 @@ export class VoiceInputSession {
   }
 
   dispose(): void {
+    clearTimeout(this.silenceTimer);
     this.pendingSend = null;
     this.controller.dispose();
     this.stopRecordingActivity();
@@ -184,6 +204,10 @@ export class VoiceInputSession {
   }
 
   private handleStateChange(state: VoiceInputState): void {
+    if (this.silenceTimer !== undefined && this.snapshot.state !== state) {
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = undefined;
+    }
     const previousPhase = this.snapshot.state.phase;
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     if (state.phase !== previousPhase) {
