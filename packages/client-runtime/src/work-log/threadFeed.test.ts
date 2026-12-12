@@ -1,6 +1,7 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -1422,7 +1423,7 @@ describe("buildThreadFeed", () => {
       updatedAt: string,
       ordinal: number,
       status: OrchestrationV2TurnItem["status"],
-    ): OrchestrationV2TurnItem => ({
+    ): Extract<OrchestrationV2TurnItem, { type: "subagent" }> => ({
       ...base(id, updatedAt, ordinal),
       providerTurnId: ProviderTurnId.make("provider-turn-1"),
       status,
@@ -1481,6 +1482,44 @@ describe("buildThreadFeed", () => {
 
     const finished = present([subagent("item-done", "2026-06-20T00:00:03.000Z", 2, "completed")]);
     expect(finished.map((entry) => entry.type)).toEqual(["message", "run-fold", "message"]);
+
+    const here = EnvironmentId.make("here");
+    const there = EnvironmentId.make("there");
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(subagent("local", "2026-06-20T00:00:03.000Z", 1, "running"), 1),
+      projected(
+        {
+          ...subagent("remote", "2026-06-20T00:00:04.000Z", 2, "running"),
+          childThreadId: null,
+          remoteChild: { environmentId: there, threadId: sourceThreadId, label: "Remote" },
+        },
+        2,
+      ),
+      projected(assistantMessage("2026-06-20T00:00:05.000Z"), 3),
+    ]);
+    for (const [environmentId, expected] of [
+      [here, "local"],
+      [there, "remote"],
+    ] as const) {
+      const collapsed = deriveThreadFeedPresentation(
+        feed,
+        latestRun,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        {
+          hasSubagents: true,
+          environmentId: here,
+          childThreadInputs: [{ environmentId, id: sourceThreadId }],
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+        },
+      );
+      expect(visibleSubagentIds(collapsed)).toEqual([expected]);
+    }
   });
 
   it("folds each run of a provider-native subagent thread like a normal turn", () => {
