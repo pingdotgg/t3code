@@ -613,6 +613,29 @@ export const make = Effect.gen(function* () {
             restartHoldOfRunId = candidate.id;
         }
       }
+      // A restart between two deliveries must not pause an already released queue.
+      // The recovery projection can omit the last completion when a later send is queued.
+      const draining = (run: OrchestrationV2ThreadProjection["runs"][number]) =>
+        run.queueHeld === false && run.queueHoldOwner?.reason === "restart";
+      const keepDraining =
+        restartHoldOfRunId === undefined &&
+        retryableRuns.length === 0 &&
+        queuedRuns.some(draining) &&
+        (yield* projections
+          .getThreadRecords(projection.thread.id, ["runs"], {
+            runStatuses: [],
+            includeLatestExecutedRun: true,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          )).runs[0]?.status === "completed";
       const heldRuns = [
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
@@ -623,6 +646,7 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        if (keepDraining && draining(run)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -634,14 +658,11 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
-            // A prompt awaiting manual review goes first, even if its old queue was draining.
             queueHoldOwner: run.queueHeld
               ? run.queueHoldOwner
-              : retryableRuns.length > 0
-                ? undefined
-                : restartHoldOfRunId !== undefined
-                  ? { reason: "restart", runId: restartHoldOfRunId }
-                  : run.queueHoldOwner,
+              : restartHoldOfRunId !== undefined && retryableRuns.length === 0
+                ? { reason: "restart", runId: restartHoldOfRunId }
+                : undefined,
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
