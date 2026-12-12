@@ -9501,7 +9501,11 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "idle"
         ? $.model.voiceBusyElsewhere
           ? $.model
-          : startVoice($).evolve({ voiceTarget: "comment", voiceQuestion: null })
+          : startVoice($).evolve({
+              voiceTarget: "comment",
+              voiceQuestion: null,
+              voiceDraftHadText: ($.model.citationComment?.draft.trim().length ?? 0) > 0,
+            })
         : toggleVoice($),
     PressedFinishVoice: ($) => toggleVoice($),
     CancelledVoice: ($) => cancelVoice($),
@@ -11111,6 +11115,7 @@ export const ComposerNoDeps = ComposerDef.make({
                               dictatingHere: model.voiceTarget === "comment",
                               noDestination: model.voiceNoDestination,
                               busyElsewhere: model.voiceBusyElsewhere,
+                              draftHadText: model.voiceDraftHadText,
                               finishShortcut: DICTATION_SHORTCUT,
                             },
                           ),

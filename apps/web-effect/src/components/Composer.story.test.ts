@@ -2269,6 +2269,8 @@ it("dictating in a quote's comment editor fills the comment, not the prompt", ()
   const prompt = s.current.model.draft;
   s.send(ComposerMessage.PressedCommentVoice());
   settle();
+  // apps/web's TextFieldDictationCover: the empty comment, not the prompt, decides the level's place.
+  assert.isFalse(s.current.model.voiceDraftHadText);
   s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedCommentVoice());
   settle();
   s.send(ComposerMessage.SucceededStopVoice({ text: "Why here?", cleanUp: false }));

@@ -16,7 +16,7 @@ import { localeOf } from "../../i18n/messages.ts";
 import { Button, Popover, Tooltip } from "../../ui/index.ts";
 import { currentPlatform } from "../../lib/keybindings.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { SpeechControls } from "./ComposerVoice.ts";
+import { SpeechControls, VoiceLevelBars } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
 import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection.ts";
 import type { ComposerModel, VoiceError, VoiceState } from "./composerState.ts";
@@ -45,6 +45,8 @@ export interface CommentVoice {
   readonly noDestination: boolean;
   /** Another draft's dictation holds the microphone. */
   readonly busyElsewhere: boolean;
+  /** The comment had text when this dictation began, so its level sits beside Stop instead. */
+  readonly draftHadText: boolean;
 }
 
 const SAVE_SHORTCUT = "↵";
@@ -60,6 +62,15 @@ const commentEditor = (
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   const failed = speech.dictatingHere && speech.voice === "failed" ? speech.error : null;
   const recording = speech.dictatingHere && speech.voice !== "idle" && failed === null;
+  // apps/web's TextFieldDictationCover: level bars stand in for an empty comment until the
+  // transcript lands; a comment that had text stays readable, its level next to Stop.
+  const live = speech.voice === "recording";
+  const covers =
+    speech.dictatingHere &&
+    !speech.draftHadText &&
+    (live || speech.voice === "transcribing" || speech.voice === "cleaning");
+  const levelBesideStop =
+    speech.dictatingHere && speech.draftHadText && (live || speech.voice === "transcribing");
   // Handled in the editor, so the popover's own Escape, which would drop the comment, stays out.
   const escape = (press: Html.KeyPayload) =>
     press.key !== "Escape" || press.composing
@@ -68,36 +79,50 @@ const commentEditor = (
         ? ComposerMessage.CancelledVoice()
         : ComposerMessage.CancelledCitationComment();
   return h.div.attr("data-citation-comment-editor", "true").children(
-    h.textarea
-      .attr("aria-label", m(msg("Comment on selected text")))
-      .attr(
-        "aria-description",
-        m(
-          msg(
-            "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
-          ),
-        ),
-      )
-      .attr("aria-invalid", tooLong ? "true" : undefined)
-      .attr("placeholder", m(msg("Add an optional comment...")))
-      .attr("rows", "2")
-      .attr("dir", "auto")
+    h.div
       .class(
-        "field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm",
+        "relative",
+        covers
+          ? "[&_textarea]:text-transparent [&_textarea]:caret-transparent [&_textarea]:placeholder:text-transparent"
+          : "",
       )
-      .ref(CitationCommentRef)
-      .attr("readonly", recording ? "" : undefined)
-      .value(draft)
-      .on("input", ({ value }) => ComposerMessage.ChangedCitationComment({ draft: value }))
-      .on("pointerdown", () => ComposerMessage.PressedCitationCommentField())
-      .on("focus", () => ComposerMessage.FocusedCitationCommentField())
-      .on(
-        "keydown",
-        (press) =>
-          press.key === "Enter" && !press.shift && !press.alt && !press.composing
-            ? ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
-            : escape(press),
-        { preventDefault: true },
+      .children(
+        h.textarea
+          .attr("aria-label", m(msg("Comment on selected text")))
+          .attr(
+            "aria-description",
+            m(
+              msg(
+                "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
+              ),
+            ),
+          )
+          .attr("aria-invalid", tooLong ? "true" : undefined)
+          .attr("placeholder", m(msg("Add an optional comment...")))
+          .attr("rows", "2")
+          .attr("dir", "auto")
+          .class(
+            "field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm",
+          )
+          .ref(CitationCommentRef)
+          .attr("readonly", recording ? "" : undefined)
+          .value(draft)
+          .on("input", ({ value }) => ComposerMessage.ChangedCitationComment({ draft: value }))
+          .on("pointerdown", () => ComposerMessage.PressedCitationCommentField())
+          .on("focus", () => ComposerMessage.FocusedCitationCommentField())
+          .on(
+            "keydown",
+            (press) =>
+              press.key === "Enter" && !press.shift && !press.alt && !press.composing
+                ? ComposerMessage.SubmittedCitationComment({ send: press.meta || press.ctrl })
+                : escape(press),
+            { preventDefault: true },
+          ),
+        covers &&
+          h.div
+            .attr("data-citation-comment-dictation-level", "true")
+            .class("pointer-events-none absolute inset-0 flex items-center px-1")
+            .children(VoiceLevelBars(h, "h-8 w-full", live)),
       ),
     tooLong &&
       h.p
@@ -109,6 +134,7 @@ const commentEditor = (
           ),
         ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
+      levelBesideStop && VoiceLevelBars(h, "h-5 min-w-6 flex-1", live),
       // apps/web's compact ComposerSpeechControls, sized to the row's `xs` buttons: the mic
       // becomes Stop, and another draft's dictation dims it in place.
       !speech.noDestination &&
@@ -177,7 +203,7 @@ const commentEditor = (
                         m(msg({ context: "verb, saves the comment" })`Save`),
                         h.span
                           .attr("aria-hidden", "true")
-                          .class("text-primary-foreground/70")
+                          .class("hidden text-primary-foreground/70 sm:inline")
                           .children(SAVE_SHORTCUT),
                       ),
                   ),
@@ -202,7 +228,7 @@ const commentEditor = (
                       ),
                       h.span
                         .attr("aria-hidden", "true")
-                        .class("text-muted-foreground")
+                        .class("hidden text-muted-foreground sm:inline")
                         .children(sendShortcut()),
                     ),
                 ),

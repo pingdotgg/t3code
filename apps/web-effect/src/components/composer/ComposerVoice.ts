@@ -117,6 +117,10 @@ const MountVoiceLevel = Mount.makeStream(
     ),
 );
 
+/** apps/web's ComposerDictationLevel bars, sized by `className`; dimmed once recording stops. */
+export const VoiceLevelBars = <Msg>(h: Html.H<Msg>, className: string, live: boolean) =>
+  h.div.class("text-foreground", className, live ? "" : "opacity-50").onMount(MountVoiceLevel({}));
+
 /** The level of the dictation under way, wherever its draft is, for the off-screen indicator. */
 export const MountOwnerVoiceLevel = Mount.makeStream(
   "t3/VoiceOwnerLevel",

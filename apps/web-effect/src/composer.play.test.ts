@@ -1769,6 +1769,26 @@ it.effect("a citation comment hides its mic until a voice destination is chosen,
   }),
 );
 
+it.effect(
+  "dictating into an empty citation comment draws its level bars in the field, as apps/web (#53102)",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const inbox = yield* PreviewComposerInbox;
+      yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+      yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+      const level = Locator.attr("data-citation-comment-dictation-level", "true");
+      yield* play.expect(level).toBeAbsent();
+      yield* play.click(commentMic);
+      yield* play.expect(level).toExist();
+      // The prompt keeps its text: the comment, not the prompt, is dictated.
+      yield* play.expect(Locator.attr("data-chat-composer-dictation-level", "true")).toBeAbsent();
+      yield* play.keydown(HtmlLocator.label("Comment on selected text"), "Escape");
+      yield* play.expect(level).toBeAbsent();
+    }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("the mics follow a voice choice made while the composer is open, as apps/web", () =>
   Effect.gen(function* () {
     const core = yield* SettingsCoreApi.SettingsCoreApi;
