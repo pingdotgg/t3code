@@ -1,13 +1,13 @@
+import { yieldToHostTimer } from "@t3tools/client-runtime/platform/host-yield";
+import { ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t3tools/client-runtime/platform/orchestration-cache";
+import * as Persistence from "@t3tools/client-runtime/platform/persistence";
+import { makeStoredShellSnapshotEncoder } from "@t3tools/client-runtime/platform/shell-cache-encoding";
 import {
-  ORCHESTRATION_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredThreadSnapshot,
-  Persistence,
-  makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
-  yieldToHostTimer,
-} from "@t3tools/client-runtime/platform";
+} from "@t3tools/client-runtime/platform/thread-cache-encoding";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import {
   type EnvironmentId,
@@ -32,58 +32,65 @@ const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollId
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
-const StoredServerConfig = Schema.Struct({
-  schemaVersion: Schema.Literal(SERVER_CONFIG_CACHE_SCHEMA_VERSION),
-  environmentId: Schema.String,
-  config: ServerConfig,
-});
-const StoredVcsRefs = Schema.Struct({
-  schemaVersion: Schema.Literal(VCS_REFS_CACHE_SCHEMA_VERSION),
-  environmentId: Schema.String,
-  cwd: Schema.String,
-  refs: VcsListRefsResult,
-});
+// Cold start only reads the shell cache, so the other cache codecs are built on first use.
+const lazy = <A extends {}>(make: () => A): (() => A) => {
+  let value: A | undefined;
+  return () => (value ??= make());
+};
 
-const decodeStoredServerConfig = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfig),
-);
-const encodeProvider = Schema.encodeEffect(ServerProviders);
-type EncodedProviders = typeof ServerProviders.Encoded;
-const encodeServerConfigEnvelope = Schema.encodeEffect(
-  Schema.fromJsonString(
-    StoredServerConfig.mapFields((fields) => ({
-      ...fields,
-      config: fields.config.mapFields((config) => ({
-        ...config,
-        providers: Schema.Array(Schema.Unknown),
-      })),
-    })),
-  ),
-);
-const decodeStoredVcsRefs = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredVcsRefs));
-const encodeStoredVcsRefs = Schema.encodeEffect(Schema.fromJsonString(StoredVcsRefs));
-
-function makeStoredServerConfigEncoder() {
-  const encodedProviders = new WeakMap<ServerProviders[number], EncodedProviders>();
-  return Effect.fnUntraced(function* (stored: typeof StoredServerConfig.Type) {
-    const providers: Array<EncodedProviders[number]> = [];
-    // Config projections preserve unchanged provider references; yield between misses while scrolling.
-    for (const provider of stored.config.providers) {
-      let encoded = encodedProviders.get(provider);
-      if (encoded === undefined) {
-        yield* yieldToScrollIdle;
-        encoded = yield* encodeProvider([provider]);
-        encodedProviders.set(provider, encoded);
-      }
-      providers.push(...encoded);
-    }
-    yield* yieldToScrollIdle;
-    return yield* encodeServerConfigEnvelope({
-      ...stored,
-      config: { ...stored.config, providers },
-    });
+const makeServerConfigCodec = () => {
+  const StoredServerConfig = Schema.Struct({
+    schemaVersion: Schema.Literal(SERVER_CONFIG_CACHE_SCHEMA_VERSION),
+    environmentId: Schema.String,
+    config: ServerConfig,
   });
-}
+  const encodeEnvelope = Schema.encodeEffect(
+    Schema.fromJsonString(
+      StoredServerConfig.mapFields((fields) => ({
+        ...fields,
+        config: fields.config.mapFields((config) => ({
+          ...config,
+          providers: Schema.Array(Schema.Unknown),
+        })),
+      })),
+    ),
+  );
+  const encodeProvider = Schema.encodeEffect(ServerProviders);
+  const encodedProviders = new WeakMap<ServerProviders[number], typeof ServerProviders.Encoded>();
+  return {
+    decode: Schema.decodeUnknownEffect(Schema.fromJsonString(StoredServerConfig)),
+    encode: Effect.fnUntraced(function* (stored: typeof StoredServerConfig.Type) {
+      const providers: Array<(typeof ServerProviders.Encoded)[number]> = [];
+      // Config projections preserve unchanged provider references; yield between misses while scrolling.
+      for (const provider of stored.config.providers) {
+        let encoded = encodedProviders.get(provider);
+        if (encoded === undefined) {
+          yield* yieldToScrollIdle;
+          encoded = yield* encodeProvider([provider]);
+          encodedProviders.set(provider, encoded);
+        }
+        providers.push(...encoded);
+      }
+      yield* yieldToScrollIdle;
+      return yield* encodeEnvelope({ ...stored, config: { ...stored.config, providers } });
+    }),
+  };
+};
+
+const makeVcsRefsCodec = () => {
+  const StoredVcsRefs = Schema.fromJsonString(
+    Schema.Struct({
+      schemaVersion: Schema.Literal(VCS_REFS_CACHE_SCHEMA_VERSION),
+      environmentId: Schema.String,
+      cwd: Schema.String,
+      refs: VcsListRefsResult,
+    }),
+  );
+  return {
+    decode: Schema.decodeUnknownEffect(StoredVcsRefs),
+    encode: Schema.encodeEffect(StoredVcsRefs),
+  };
+};
 
 type CacheOperation = Persistence.ConnectionPersistenceError["operation"];
 
@@ -142,12 +149,12 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToScrollIdle,
   });
-  const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
-    format: "compact",
-    yieldToHost: yieldToScrollIdle,
-  });
-  const threadWriteOrder = makeThreadCacheWriteOrder();
+  const serverConfigCodec = lazy(makeServerConfigCodec);
+  const vcsRefsCodec = lazy(makeVcsRefsCodec);
+  const encodeStoredThreadSnapshot = lazy(() =>
+    makeStoredThreadSnapshotEncoder({ format: "compact", yieldToHost: yieldToScrollIdle }),
+  );
+  const threadWriteOrder = lazy(makeThreadCacheWriteOrder);
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -210,10 +217,10 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
+      const isLatest = threadWriteOrder().beginSave(environmentId, threadId);
       yield* waitUntilScrollIdle;
       if (!isLatest()) return;
-      const payload = yield* encodeStoredThreadSnapshot({
+      const payload = yield* encodeStoredThreadSnapshot()({
         environmentId,
         threadId,
         snapshot,
@@ -235,7 +242,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
     }),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
-      threadWriteOrder.removeThread(environmentId, threadId);
+      threadWriteOrder().removeThread(environmentId, threadId);
       return database
         .removeCache(environmentId, "thread", threadId)
         .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
@@ -247,7 +254,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         kind: "server-config",
         cacheKey: "config",
         operation: "load-server-config",
-        decode: decodeStoredServerConfig,
+        decode: (raw) => serverConfigCodec().decode(raw),
         select: (stored) =>
           stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
       }),
@@ -255,11 +262,13 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
       function* (environmentId, config) {
         yield* waitUntilScrollIdle;
-        const payload = yield* encodeStoredServerConfig({
-          schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION,
-          environmentId,
-          config,
-        }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
+        const payload = yield* serverConfigCodec()
+          .encode({
+            schemaVersion: SERVER_CONFIG_CACHE_SCHEMA_VERSION,
+            environmentId,
+            config,
+          })
+          .pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
         yield* waitUntilScrollIdle;
         yield* database
           .saveCache(
@@ -279,7 +288,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         kind: "vcs-refs",
         cacheKey: cwd,
         operation: "load-vcs-refs",
-        decode: decodeStoredVcsRefs,
+        decode: (raw) => vcsRefsCodec().decode(raw),
         select: (stored) =>
           stored.environmentId === environmentId && stored.cwd === cwd
             ? Option.some(stored.refs)
@@ -289,12 +298,14 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     saveVcsRefs: Effect.fn("MobileEnvironmentCache.saveVcsRefs")(
       function* (environmentId, cwd, refs) {
         yield* waitUntilScrollIdle;
-        const payload = yield* encodeStoredVcsRefs({
-          schemaVersion: VCS_REFS_CACHE_SCHEMA_VERSION,
-          environmentId,
-          cwd,
-          refs,
-        }).pipe(Effect.mapError((cause) => persistenceError("save-vcs-refs", cause)));
+        const payload = yield* vcsRefsCodec()
+          .encode({
+            schemaVersion: VCS_REFS_CACHE_SCHEMA_VERSION,
+            environmentId,
+            cwd,
+            refs,
+          })
+          .pipe(Effect.mapError((cause) => persistenceError("save-vcs-refs", cause)));
         yield* waitUntilScrollIdle;
         yield* database
           .saveCache(environmentId, "vcs-refs", cwd, VCS_REFS_CACHE_SCHEMA_VERSION, payload)
@@ -312,7 +323,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         .pipe(Effect.mapError(mapDatabaseError("clear-vcs-refs"))),
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
-      threadWriteOrder.clearEnvironment(environmentId);
+      threadWriteOrder().clearEnvironment(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),

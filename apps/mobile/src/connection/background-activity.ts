@@ -1,4 +1,4 @@
-import { BackgroundActivity } from "@t3tools/client-runtime/rpc";
+import * as BackgroundActivity from "@t3tools/client-runtime/rpc/background-activity";
 import * as Effect from "effect/Effect";
 import { AppState } from "react-native";
 
