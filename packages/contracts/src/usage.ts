@@ -100,6 +100,9 @@ export type UsageSourceStatus = typeof UsageSourceStatus.Type;
 export const UsageSource = Schema.Struct({
   fingerprint: UsageSourceFingerprint,
   cursorCoverage: Schema.optionalKey(Schema.Literals(["account", "recordedRuns"])),
+  /** Bounds before model filtering, so another environment can detect overlapping feeds. */
+  cursorAccountThroughMs: Schema.optionalKey(NonNegativeInt),
+  cursorRecordedFromMs: Schema.optionalKey(NonNegativeInt),
   status: UsageSourceStatus,
   scannedFiles: NonNegativeInt,
   skippedFiles: NonNegativeInt,

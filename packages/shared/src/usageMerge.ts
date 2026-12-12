@@ -352,34 +352,48 @@ export function mergeUsage(
     }
   }
 
-  const hasCursorAccountUsage = current.some(({ summary }) => {
-    if (summary.sources.some((source) => source.cursorCoverage === "account")) return true;
-    const recordedPaths = new Set(
-      summary.sources.flatMap((source) =>
-        source.cursorCoverage === "recordedRuns" ? [source.fingerprint.resolvedHomePath] : [],
-      ),
-    );
-    return summary.buckets.some(
-      (bucket) => bucket.provider === "cursor" && !recordedPaths.has(bucket.sourcePath ?? ""),
-    );
-  });
-  // Account events and recorded runs lack a common ID. Choose one feed across the selected environments.
-  if (hasCursorAccountUsage) {
+  // The server has already trimmed individual turns. Across environments we
+  // only have aggregates, so count recorded sources proven to start after
+  // account coverage. Older servers lack bounds and keep account precedence.
+  let accountThroughMs = -1;
+  for (const { summary } of current) {
+    const recordedPaths = new Set<string>();
+    let hasAccount = false;
+    for (const source of summary.sources) {
+      if (source.cursorCoverage === "recordedRuns") {
+        recordedPaths.add(source.fingerprint.resolvedHomePath);
+      } else if (source.cursorCoverage === "account") {
+        hasAccount = true;
+        accountThroughMs = Math.max(accountThroughMs, source.cursorAccountThroughMs ?? Infinity);
+      }
+    }
+    if (
+      !hasAccount &&
+      summary.buckets.some(
+        (bucket) => bucket.provider === "cursor" && !recordedPaths.has(bucket.sourcePath ?? ""),
+      )
+    ) {
+      accountThroughMs = Infinity;
+    }
+  }
+  if (accountThroughMs >= 0) {
     current = current.map((environment) => {
       const { summary } = environment;
-      const recordedPaths = new Set(
-        summary.sources.flatMap((source) =>
-          source.cursorCoverage === "recordedRuns" ? [source.fingerprint.resolvedHomePath] : [],
-        ),
+      const overlaps = (source: UsageSource) =>
+        source.cursorCoverage === "recordedRuns" &&
+        (source.cursorRecordedFromMs ?? 0) <= accountThroughMs;
+      const overlappingPaths = new Set(
+        summary.sources.filter(overlaps).map((source) => source.fingerprint.resolvedHomePath),
       );
-      if (recordedPaths.size === 0) return environment;
+      if (overlappingPaths.size === 0) return environment;
       return {
         ...environment,
         summary: {
           ...summary,
-          sources: summary.sources.filter((source) => source.cursorCoverage !== "recordedRuns"),
+          sources: summary.sources.filter((source) => !overlaps(source)),
           buckets: summary.buckets.filter(
-            (bucket) => bucket.provider !== "cursor" || !recordedPaths.has(bucket.sourcePath ?? ""),
+            (bucket) =>
+              bucket.provider !== "cursor" || !overlappingPaths.has(bucket.sourcePath ?? ""),
           ),
         },
       };
@@ -459,9 +473,15 @@ export function mergeUsage(
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
     if (
-      !hasCursorAccountUsage &&
-      buckets.some((bucket) => bucket.provider === "cursor") &&
-      environment.summary.sources.some((source) => source.cursorCoverage === "recordedRuns")
+      environment.summary.sources.some(
+        (source) =>
+          source.cursorCoverage === "recordedRuns" &&
+          buckets.some(
+            (bucket) =>
+              bucket.provider === "cursor" &&
+              bucket.sourcePath === source.fingerprint.resolvedHomePath,
+          ),
+      )
     ) {
       recordedCursorRuns = true;
     }

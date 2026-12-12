@@ -31,7 +31,23 @@ export const readCursorRunUsage = Effect.fn("readCursorRunUsage")(function* (inp
     SELECT turn.provider_thread_id, turn.completed_at,
       json_extract(turn.payload_json, '$.turnTokenUsage') AS usage_json,
       json_extract(turn.payload_json, '$.model') AS executed_model,
-      json_extract(run.payload_json, '$.modelSelection.model') AS requested_model
+      -- Cleanup removes run projections but preserves the attempt's first running event.
+      coalesce(
+        json_extract(run.payload_json, '$.modelSelection.model'),
+        (
+          SELECT json_extract(event.payload_json, '$.modelSelection.model')
+          FROM orchestration_events AS event
+          WHERE event.aggregate_kind = 'thread'
+            AND event.application_event_version = 2
+            AND event.stream_id = attempt.thread_id
+            AND event.event_type = 'run.updated'
+            AND json_extract(event.payload_json, '$.id') = attempt.run_id
+            AND json_extract(event.payload_json, '$.activeAttemptId') = attempt.attempt_id
+            AND json_extract(event.payload_json, '$.status') = 'running'
+          ORDER BY event.sequence
+          LIMIT 1
+        )
+      ) AS requested_model
     FROM orchestration_v2_projection_provider_threads AS thread
     JOIN orchestration_v2_projection_provider_turns AS turn
       ON turn.provider_thread_id = thread.provider_thread_id

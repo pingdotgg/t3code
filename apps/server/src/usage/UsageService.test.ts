@@ -1262,7 +1262,7 @@ describe("UsageService", () => {
   );
 
   it.effect(
-    "falls back to recorded Cursor turns only for allowed instances and empty account history",
+    "fills only the gap after Cursor account usage with allowed recorded turns, even after cleanup",
     () =>
       Effect.gen(function* () {
         const { settings, home } = yield* setup;
@@ -1272,13 +1272,52 @@ describe("UsageService", () => {
         const input = { ...WINDOW, includeCursorRunFallback: true, awaitRefresh: true };
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          const turnMs = CURSOR_NOW - HOUR_MS / 2;
           for (const [instanceId, outputTokens] of [
             ["cursor-work", 37],
             ["cursor-denied", 999],
           ] as const) {
             const threadId = `thread-${instanceId}`;
             const providerThreadId = `provider-${instanceId}`;
-            const timestamp = "2026-08-02T10:00:00.000Z";
+            const timestamp = DateTime.formatIso(DateTime.makeUnsafe(turnMs));
+            const attemptId = `attempt-${instanceId}`;
+            const runId = `run-${instanceId}`;
+            // Deleted threads retain attempts and running events, but lose the run projection.
+            yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+              attempt_id: attemptId,
+              thread_id: threadId,
+              run_id: runId,
+              attempt_ordinal: 1,
+              root_node_id: `node-${instanceId}`,
+              provider: instanceId,
+              provider_thread_id: providerThreadId,
+              provider_turn_id: `turn-${instanceId}`,
+              status: "completed",
+              payload_json: encodeUnknownJsonString({ providerInstanceId: instanceId }),
+            })}`;
+            for (const [index, model] of [
+              "earlier-attempt",
+              "grok-4.7",
+              "later-selection",
+            ].entries()) {
+              yield* sql`INSERT INTO orchestration_events ${sql.insert({
+                event_id: `event-${instanceId}-${index}`,
+                aggregate_kind: "thread",
+                stream_id: threadId,
+                stream_version: index + 1,
+                event_type: "run.updated",
+                occurred_at: timestamp,
+                actor_kind: "system",
+                metadata_json: "{}",
+                application_event_version: 2,
+                payload_json: encodeUnknownJsonString({
+                  id: runId,
+                  activeAttemptId: index === 0 ? "other" : attemptId,
+                  status: "running",
+                  modelSelection: { instanceId, model },
+                }),
+              })}`;
+            }
             yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
               provider_thread_id: providerThreadId,
               thread_id: threadId,
@@ -1293,12 +1332,12 @@ describe("UsageService", () => {
               provider_turn_id: `turn-${instanceId}`,
               thread_id: threadId,
               provider_thread_id: providerThreadId,
+              run_attempt_id: attemptId,
               node_id: `node-${instanceId}`,
               ordinal: 1,
               status: "completed",
               completed_at: timestamp,
               payload_json: encodeUnknownJsonString({
-                model: "grok-4.7",
                 turnTokenUsage: {
                   usageScope: "main_agent",
                   usageStatus: "complete",
@@ -1333,7 +1372,24 @@ describe("UsageService", () => {
             1,
           );
 
-          cursor.state.events = [{ timestampMs: CURSOR_NOW - HOUR_MS, outputTokens: 50 }];
+          cursor.state.events = [{ timestampMs: turnMs - 1, outputTokens: 20 }];
+          yield* TestClock.adjust(Duration.minutes(2));
+          const mixed = yield* service.readSummary(input);
+          assert.strictEqual(
+            totalOutputTokens({
+              buckets: mixed.buckets.filter((bucket) => bucket.provider === "cursor"),
+            }),
+            57,
+          );
+          assert.strictEqual(cursorSource(mixed)?.cursorAccountThroughMs, turnMs - 1);
+          assert.strictEqual(
+            mixed.sources.find((source) => source.cursorCoverage === "recordedRuns")
+              ?.cursorRecordedFromMs,
+            turnMs,
+          );
+
+          // The account wins at the exact boundary, even in the same time bucket.
+          cursor.state.events.push({ timestampMs: turnMs, outputTokens: 30 });
           yield* TestClock.adjust(Duration.minutes(2));
           const refreshed = yield* service.readSummary(input);
           const accountBuckets = refreshed.buckets.filter((bucket) => bucket.provider === "cursor");

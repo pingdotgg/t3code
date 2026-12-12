@@ -1366,6 +1366,8 @@ export const make = Effect.gen(function* () {
     readonly status?: UsageSource["status"];
     readonly message?: string;
     readonly cursorCoverage?: UsageSource["cursorCoverage"];
+    readonly cursorAccountThroughMs?: number;
+    readonly cursorRecordedFromMs?: number;
     readonly files: readonly ScannedFile[] | null;
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
@@ -1786,21 +1788,33 @@ export const make = Effect.gen(function* () {
     const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
     const scannedDirs = [...collectedDirs];
     if (input.includeCursorRunFallback === true) {
-      let hasCursorAccountUsage = false;
+      // Cursor can stop reporting token events after a plan change. Only fill the
+      // gap after the newest token event, before applying any model filter.
+      let recordedSinceMs = retainedSinceMs;
       for (const [index, source] of scannedDirs.entries()) {
-        if (
-          source.provider === "cursor" &&
-          source.files?.some((file) =>
-            file.records.some(
-              (record) => record.timestampMs >= retainedSinceMs && inWindow(record.timestampMs),
-            ),
-          )
-        ) {
-          hasCursorAccountUsage = true;
-          scannedDirs[index] = { ...source, cursorCoverage: "account" };
+        if (source.provider !== "cursor") continue;
+        let throughMs = -1;
+        for (const file of source.files ?? []) {
+          for (const { timestampMs } of file.records) {
+            if (
+              timestampMs > throughMs &&
+              timestampMs >= retainedSinceMs &&
+              inWindow(timestampMs)
+            ) {
+              throughMs = timestampMs;
+            }
+          }
+        }
+        if (throughMs >= 0) {
+          recordedSinceMs = Math.max(recordedSinceMs, throughMs + 1);
+          scannedDirs[index] = {
+            ...source,
+            cursorCoverage: "account",
+            cursorAccountThroughMs: throughMs,
+          };
         }
       }
-      if (!hasCursorAccountUsage) {
+      if (recordedSinceMs <= windowEndMs) {
         const instanceIds = Object.entries(settings.providerInstances).flatMap(([id, instance]) =>
           instance.driver === "cursor" &&
           instance.usageAccess === "allowed" &&
@@ -1808,10 +1822,10 @@ export const make = Effect.gen(function* () {
             ? [id]
             : [],
         );
-        if (instanceIds.length > 0 && retainedSinceMs <= windowEndMs) {
+        if (instanceIds.length > 0) {
           const records = yield* readCursorRunUsage({
             instanceIds,
-            sinceMs: retainedSinceMs,
+            sinceMs: recordedSinceMs,
             untilMs: windowEndMs,
           }).pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
@@ -1831,6 +1845,10 @@ export const make = Effect.gen(function* () {
               volumeId,
               ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
               cursorCoverage: "recordedRuns",
+              cursorRecordedFromMs: kept.reduce(
+                (first, record) => Math.min(first, record.timestampMs),
+                Infinity,
+              ),
               files: [{ path: config.dbPath, records: kept, malformedRecords: [] }],
             });
           }
@@ -2149,6 +2167,8 @@ export const make = Effect.gen(function* () {
         status,
         message,
         cursorCoverage,
+        cursorAccountThroughMs,
+        cursorRecordedFromMs,
         refreshing,
         hostId: sourceHostId,
       },
@@ -2257,6 +2277,8 @@ export const make = Effect.gen(function* () {
           ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
         },
         ...(cursorCoverage === undefined ? {} : { cursorCoverage }),
+        ...(cursorAccountThroughMs === undefined ? {} : { cursorAccountThroughMs }),
+        ...(cursorRecordedFromMs === undefined ? {} : { cursorRecordedFromMs }),
         status:
           files === null && scannedFiles === 0
             ? "missing"
