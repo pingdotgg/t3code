@@ -211,12 +211,21 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
                   sensitive: true,
                 })),
               );
+  // The tool can't set where a client signs in, so a save keeps the saved client's endpoints.
+  const savedOAuth =
+    transport?.type === "http" && transport.oauth?.clientId === server.oauth?.clientId
+      ? transport.oauth
+      : undefined;
   const oauth =
     server.oauth === undefined
       ? {}
       : {
           oauth: {
             clientId: server.oauth.clientId,
+            ...(savedOAuth?.issuer === undefined ? {} : { issuer: savedOAuth.issuer }),
+            ...(savedOAuth?.tokenEndpoint === undefined
+              ? {}
+              : { tokenEndpoint: savedOAuth.tokenEndpoint }),
             ...(clientSecret === undefined ? {} : { clientSecret }),
           },
         };
