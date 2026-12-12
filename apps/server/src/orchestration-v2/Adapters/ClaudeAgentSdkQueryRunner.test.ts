@@ -651,17 +651,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   );
 
   // The CLI keeps running its turn after its pipes close, so a server that
-  // crashed would leave it working next to the session it resumes.
+  // crashed would leave it working next to the session it resumes. One that ignores
+  // TERM needs the KILL, which a `sleep` on a hung PATH entry used to hold off forever.
   it.effect("stops the CLI when the server that started it goes away", () =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(['dir=$(dirname "$0")', 'sleep 600 > "$dir/alive"'].join("\n"));
+      const cli = fakeClaudeCli(
+        ["trap '' TERM", 'exec /bin/sleep 600 > "$(dirname "$0")/alive"'].join("\n"),
+      );
       const dir = NodePath.dirname(cli);
+      const shadowSleep = NodePath.join(dir, "bin", "sleep");
+      NodeFS.mkdirSync(NodePath.dirname(shadowSleep));
+      NodeFS.writeFileSync(shadowSleep, `#!/bin/sh\n: > '${dir}/shadow-slept'\n`, { mode: 0o755 });
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
       const child = spawnClaudeProcessGroup({
         command: cli,
         args: [],
         cwd: dir,
-        env: process.env,
+        env: { ...process.env, PATH: `${NodePath.dirname(shadowSleep)}:/usr/bin:/bin` },
         // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- This crash fixture closes pipes itself; aborting on test teardown raises an unrelated process error.
         signal: new AbortController().signal,
       }) as NodeChildProcess.ChildProcess;
@@ -682,6 +688,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       // A dying server's descriptors close; the kernel would do this for it.
       for (const pipe of child.stdio) pipe?.destroy();
       yield* Effect.promise(() => turnStopped);
+      assert.isFalse(NodeFS.existsSync(NodePath.join(dir, "shadow-slept")));
     }),
   );
 
