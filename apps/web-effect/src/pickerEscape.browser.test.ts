@@ -181,7 +181,7 @@ it.live.each(PICKERS)("Escape closes $name and refocuses its trigger, as apps/we
       await userEvent.keyboard("{Enter}");
       await expect.element(picker.popup()).toBeVisible();
       await userEvent.keyboard("{ArrowDown}");
-      expect(document.activeElement).not.toBe(trigger.element());
+      await expect.poll(() => document.activeElement).not.toBe(trigger.element());
       await userEvent.keyboard("{Escape}");
       await expect.element(picker.popup()).not.toBeInTheDocument();
       expect(document.activeElement).toBe(trigger.element());
