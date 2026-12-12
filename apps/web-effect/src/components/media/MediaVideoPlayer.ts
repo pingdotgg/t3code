@@ -153,6 +153,12 @@ export const AttachVideo = Mount.makeStream(
             video.removeEventListener("webkitendfullscreen", pauseWhenHidden);
             video.removeEventListener("loadedmetadata", firstFrame);
             video.pause();
+            // Pausing leaves the download open; the release can run before the patch detaches it.
+            queueMicrotask(() => {
+              if (video.isConnected) return;
+              video.removeAttribute("src");
+              video.load();
+            });
           };
         }),
         (release) => Effect.sync(release),
