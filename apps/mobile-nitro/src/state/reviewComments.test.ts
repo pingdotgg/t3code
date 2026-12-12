@@ -1,4 +1,9 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -40,4 +45,40 @@ it.each([
     text: comment,
     diff: "@@ -6,0 +7,1 @@\n+const retryLimit = 4;",
   });
+});
+
+it("stores oversized file quotes and notes within the draft limits", () => {
+  const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("file-quote") };
+  const filePath = `${"nested/".repeat(45)}large.ts`;
+  const lines = ["const first = 1;", "x".repeat(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS + 1)];
+  const fileTarget: ReviewCommentTarget = {
+    sectionId: `file:${filePath}`,
+    sectionTitle: "File comment",
+    filePath,
+    startIndex: 0,
+    endIndex: 1,
+    lines: lines.map((content, index) => ({
+      change: "context",
+      oldLineNumber: index + 1,
+      newLineNumber: index + 1,
+      oldPosition: index + 1,
+      newPosition: index + 1,
+      content,
+    })),
+  };
+  const note = "n".repeat(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS + 1);
+
+  expect(addReviewComment(ref, fileTarget, "")).toBe(true);
+  expect(addReviewComment(ref, fileTarget, note)).toBe(true);
+  const records = appAtomRegistry.get(pendingReviewCommentsAtom(ref)).map((item) => item.record);
+  expect(records).toMatchObject([
+    { sectionTitle: "File excerpt", text: "" },
+    { sectionTitle: "File comment", text: expect.stringMatching(/… truncated …$/) },
+  ]);
+  expect(records[0]!.sectionId).toBe(fileTarget.sectionId.slice(0, 255));
+  expect(records[0]!.filePath).toBe(filePath);
+  expect(records[0]!.diff).toHaveLength(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS);
+  expect(records[0]!.diff).toMatch(/^const first = 1;\nx+\n… truncated …$/);
+  expect(records[1]!.diff).toBe(records[0]!.diff);
+  expect(records[1]!.text).toHaveLength(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS);
 });

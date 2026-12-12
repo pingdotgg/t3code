@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "lucide-react";
-import { createContext, use, useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
@@ -61,7 +61,7 @@ export function resolveSpeechPresentation(
 }
 
 /** The recording-stop square, the same shape as the composer's Interrupt glyph. */
-export function StopGlyph(props: { tone?: "destructive" | "current" }) {
+export function StopGlyph() {
   return (
     <svg
       width="12"
@@ -69,7 +69,7 @@ export function StopGlyph(props: { tone?: "destructive" | "current" }) {
       viewBox="0 0 12 12"
       fill="currentColor"
       aria-hidden="true"
-      className={props.tone === "current" ? "size-3" : "size-3 text-destructive"}
+      className="size-3 text-destructive"
     >
       <rect x="2" y="2" width="8" height="8" rx="1.5" />
     </svg>
@@ -82,8 +82,6 @@ type SpeechControlsProps = {
   disabled?: boolean | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
-  /** Inside the capsule shared with the send button: round, so it nests in the capsule's end. */
-  joined?: boolean | undefined;
   /**
    * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, floating
    * beside this control, so the control keeps one size in every state.
@@ -99,17 +97,9 @@ type SpeechControlsProps = {
  * The one dictation control: a mic that becomes Stop while it records and a spinner while
  * dictation starts or the transcript is on its way. It never moves or grows.
  */
-/** True inside the composer's filled pill, where the pill's own color and fill replace a button's. */
-export const ComposerFilledPillContext = createContext(false);
-
-// A slot of the filled pill: no fill or border of its own, only the pill's text color and a hover wash.
-const FILLED_PILL_SLOT_CLASS_NAME =
-  "flex size-9 shrink-0 items-center justify-center rounded-full text-current outline-none transition-colors duration-150 enabled:cursor-pointer enabled:hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50 aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:size-8 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4";
-
 function ComposerSpeechButton(props: SpeechControlsProps) {
   const gt = useGT();
   const m = useMessages();
-  const inFilledPill = use(ComposerFilledPillContext);
   const { phase } = props.state;
   if (phase === "error" && !props.floatingStatus) return null;
   const download = props.download ?? null;
@@ -138,31 +128,18 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
   return (
     <SharedTooltipTrigger
       render={
-        inFilledPill ? (
-          <button
-            type="button"
-            aria-label={label}
-            aria-busy={!idle && !recording ? true : undefined}
-            aria-disabled={!idle && !recording ? true : undefined}
-            disabled={idle && props.disabled}
-            onPointerDown={keepFocus}
-            onClick={onClick}
-            className={FILLED_PILL_SLOT_CLASS_NAME}
-          />
-        ) : (
-          <Button
-            type="button"
-            size={props.joined ? "icon-sm-pill" : props.size === "compact" ? "icon-xs" : "icon-sm"}
-            variant="ghost"
-            aria-label={label}
-            aria-busy={!idle && !recording ? true : undefined}
-            aria-disabled={!idle && !recording ? true : undefined}
-            disabled={idle && props.disabled}
-            onPointerDown={keepFocus}
-            onClick={onClick}
-            className="shrink-0"
-          />
-        )
+        <Button
+          type="button"
+          size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+          variant="ghost"
+          aria-label={label}
+          aria-busy={!idle && !recording ? true : undefined}
+          aria-disabled={!idle && !recording ? true : undefined}
+          disabled={idle && props.disabled}
+          onPointerDown={keepFocus}
+          onClick={onClick}
+          className="shrink-0"
+        />
       }
       label={
         <>
@@ -174,13 +151,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? (
-        <MicIcon />
-      ) : recording ? (
-        <StopGlyph tone={inFilledPill ? "current" : "destructive"} />
-      ) : (
-        <Spinner aria-hidden size="sm" />
-      )}
+      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
     </SharedTooltipTrigger>
   );
 }
@@ -190,7 +161,6 @@ export function ComposerSpeechControls(
   props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
-  const inFilledPill = use(ComposerFilledPillContext);
   if (props.floatingStatus) return <ComposerSpeechButton {...props} />;
   if (props.state.phase === "error") {
     return (
@@ -208,16 +178,7 @@ export function ComposerSpeechControls(
   }
   return (
     <>
-      {props.state.phase !== "post-processing" ? null : inFilledPill ? (
-        <button
-          type="button"
-          onPointerDown={keepFocus}
-          onClick={props.onSkipPostProcessing}
-          className="flex h-9 shrink-0 cursor-pointer items-center rounded-full px-3 text-sm font-medium text-current outline-none transition-colors duration-150 hover:bg-white/16 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset sm:h-8"
-        >
-          {gt({ context: "verb, skips cleaning up the transcript" })`Skip`}
-        </button>
-      ) : (
+      {props.state.phase !== "post-processing" ? null : (
         <Button
           type="button"
           size={props.size === "compact" ? "xs-pill" : "sm-pill"}
@@ -237,8 +198,6 @@ export function ComposerSpeechControls(
 /** A first-use model download, reported where the mic sits until dictation can start. */
 function ComposerSpeechDownload(props: {
   progress: NonNullable<DownloadProgress>;
-  /** Inside the capsule shared with the send button, which already draws the outline. */
-  joined?: boolean;
   onCancel(): void;
 }) {
   const gt = useGT();
@@ -248,8 +207,8 @@ function ComposerSpeechDownload(props: {
     props.progress,
     m,
   );
-  const content = (
-    <>
+  return (
+    <VoiceInputPill>
       <SharedTooltipTrigger
         render={
           <Button
@@ -270,12 +229,7 @@ function ComposerSpeechDownload(props: {
         <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
         <span className="min-w-0 truncate text-sm text-muted-foreground">{status}</span>
       </div>
-    </>
-  );
-  return props.joined ? (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5">{content}</div>
-  ) : (
-    <VoiceInputPill>{content}</VoiceInputPill>
+    </VoiceInputPill>
   );
 }
 
@@ -286,8 +240,8 @@ function ComposerSpeechDownload(props: {
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
-  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. */
-  size?: "row" | "pill";
+  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
+  size?: "row" | "pill" | "compact";
 }) {
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { levels } = useVoiceInputSessionActivity(session, props.ownerKey);
@@ -299,7 +253,11 @@ export function ComposerDictationLevel(props: {
       fadeEdges
       className={cn(
         "text-foreground",
-        props.size === "pill" ? "h-5 w-40 shrink-0" : "h-8 w-full",
+        props.size === "pill"
+          ? "h-5 w-40 shrink-0"
+          : props.size === "compact"
+            ? "h-5 min-w-6 flex-1"
+            : "h-8 w-full",
         !props.live && "opacity-50",
       )}
     />
@@ -397,5 +355,9 @@ export function ComposerSpeechNotice(props: {
       </VoiceInputPill>
     ) : null;
   // The capsules are translucent; this backs them so text under the notice does not show through.
-  return content ? <div className="rounded-full bg-popover shadow-lg">{content}</div> : null;
+  return content ? (
+    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+      {content}
+    </div>
+  ) : null;
 }
