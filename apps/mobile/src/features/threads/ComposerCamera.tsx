@@ -83,6 +83,16 @@ function ComposerCamera({ request }: { request: Capture }) {
   const [facing, setFacing] = useState<CameraType>("back");
   const [canSwitch, setCanSwitch] = useState(true);
   const [phase, setPhase] = useState<"starting" | "ready" | "capturing">("starting");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- CameraX can stay pending without sending Expo a mount error.
+  useEffect(() => {
+    if (phase !== "starting") return;
+    const timeout = setTimeout(() => {
+      request.reject(new Error(`Timed out opening the ${facing} camera`));
+    }, 15_000);
+    return () => clearTimeout(timeout);
+  }, [facing, phase, request]);
+
   const close = () => {
     request.resolve(null);
   };
