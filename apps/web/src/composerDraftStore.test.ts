@@ -1019,7 +1019,7 @@ function modelReconciliationHarness(
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => visibleSnapshotAtom,
-    shellStatusAtom: () => Atom.make("live" as const),
+    shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
     hiddenThreadTagsAtom: () => Atom.make(null),
     threadGroupsEnabledAtom: () => Atom.make(true),
   });

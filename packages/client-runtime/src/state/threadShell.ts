@@ -28,7 +28,7 @@ import {
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { EnvironmentShellStatus } from "./shell.ts";
+import type { EnvironmentShellState } from "./shell.ts";
 import {
   arrayElementsEqual,
   parseProjectRefCollectionKey,
@@ -85,7 +85,7 @@ export function isShownUnderParent(
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move, unless
- * `movedCopyKeysAtom` already dropped it from display shell lists.
+ * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
  */
 export function movedThreadCopyKeys(
   threads: Iterable<
@@ -402,7 +402,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
   /** Whether the environment's shell is live: connected, with its current snapshot loaded. */
-  readonly shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellStatus>;
+  readonly shellStateAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<Pick<EnvironmentShellState, "status" | "removedAt">>;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
@@ -923,13 +925,16 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // Shell snapshots leave out older settled threads, so only a live snapshot that left none out
-  // lists every unarchived thread. There a missing continuation was archived or deleted, and the
-  // copy must not come back as a row that redirects into it. Elsewhere the copy stays listed, so
-  // the conversation stays reachable.
+  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
+  // One whose continuation is gone stays hidden only on evidence that it was archived or
+  // deleted: the shell saw it removed, or a live snapshot that cut no older settled threads
+  // lacks it. Otherwise the copy stays listed, so the conversation stays reachable.
+  const removedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
+  );
   const listsEveryUnarchivedThreadAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      if (get(input.shellStatusAtom(environmentId)) !== "live") return false;
+      if (get(input.shellStateAtom(environmentId)).status !== "live") return false;
       const snapshot = get(input.snapshotAtom(environmentId));
       return (
         snapshot !== null &&
@@ -943,10 +948,13 @@ export function createEnvironmentThreadShellAtoms(input: {
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
+        const handoff = thread.handoff;
         if (
-          thread.handoff?.state === "departed" &&
-          enabled.has(thread.handoff.environmentId) &&
-          get(listsEveryUnarchivedThreadAtom(thread.handoff.environmentId))
+          handoff?.state === "departed" &&
+          enabled.has(handoff.environmentId) &&
+          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
+          (get(removedThreadsAtom(handoff.environmentId)).has(handoff.threadId) ||
+            get(listsEveryUnarchivedThreadAtom(handoff.environmentId)))
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
@@ -969,8 +977,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   ).pipe(Atom.withLabel("environment-any-hiding-thread-tags"));
 
   /**
-   * threadShellsAtom without the threads the tag filter hides or moved copies whose destination
-   * is live, for pickers and palettes.
+   * threadShellsAtom without the threads the tag filter hides or moved copies whose continuation
+   * was archived or deleted, for pickers and palettes.
    */
   let previousVisibleThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const visibleThreadShellsAtom = Atom.make((get) => {
