@@ -1,4 +1,5 @@
 import type {
+  AgentDefinition,
   AgentMessage,
   AgentOptions,
   InteractionUpdate,
@@ -62,6 +63,7 @@ import {
   hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
+import { cursorUserSubagents } from "./subagents.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -351,6 +353,7 @@ export function makeCursorAgentOptions(input: {
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly threadId: ThreadId;
   readonly platform: NodeJS.Platform;
+  readonly agents?: Record<string, AgentDefinition>;
 }): AgentOptions {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
@@ -358,6 +361,9 @@ export function makeCursorAgentOptions(input: {
     name: `T3 Code ${input.threadId}`,
     mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "agent",
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
+    ...(input.agents === undefined || Object.keys(input.agents).length === 0
+      ? {}
+      : { agents: input.agents }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
       ...(input.runtimePolicy.workspace === undefined
@@ -2859,6 +2865,17 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               );
         };
 
+        const resolveUserSubagents = cursorUserSubagents(adapterOptions.environment).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          // An unreadable agents folder leaves the turn with the built-in subagents.
+          Effect.catch((cause) =>
+            Effect.logWarning("orchestration-v2.cursor-user-subagents-unresolved", { cause }).pipe(
+              Effect.as({}),
+            ),
+          ),
+        );
+
         const openAgent = Effect.fnUntraced(function* (openInput: {
           readonly operation: "create" | "resume";
           readonly threadId: ThreadId;
@@ -2898,6 +2915,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             runtimePolicy: openInput.runtimePolicy,
             platform,
             threadId: openInput.threadId,
+            agents: yield* resolveUserSubagents,
           });
           if (
             platform === "win32" &&
