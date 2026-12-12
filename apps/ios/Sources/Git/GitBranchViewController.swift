@@ -34,8 +34,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     override func viewDidLoad() {
         super.viewDidLoad()
         title = String(localized: "Branches")
-        if #available(iOS 26, *) { navigationItem.subtitle = destination }
-        else { navigationItem.prompt = destination }
+        navigationItem.setCheckoutSubtitle(destination)
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .cancel,
             primaryAction: UIAction { [weak self] _ in

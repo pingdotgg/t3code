@@ -367,8 +367,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = checkout
-        if #available(iOS 26, *) { navigationItem.subtitle = destination }
-        else { navigationItem.prompt = destination }
+        navigationItem.setCheckoutSubtitle(destination)
         navigationItem.leftBarButtonItem = UIBarButtonItem(
             systemItem: .cancel,
             primaryAction: UIAction { [weak self] _ in
@@ -601,8 +600,7 @@ final class GitCommitViewController: UITableViewController, UITextViewDelegate {
         })
         let name = visibleApprovalText(checkout)
         let context = destination + " · " + name
-        if #available(iOS 26, *) { page.navigationItem.subtitle = context }
-        else { page.navigationItem.prompt = context }
+        page.navigationItem.setCheckoutSubtitle(context)
         let target =
             draft.newBranch
             ? pushPreview.map { String(localized: "Create \(visibleApprovalText($0.branch)) from \(name).") }

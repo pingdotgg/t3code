@@ -11,6 +11,14 @@ extension UINavigationItem {
         }
     }
 
+    func setCheckoutSubtitle(_ text: String) {
+        if #available(iOS 26, *) {
+            var value = AttributedString(text)
+            value.foregroundColor = UIColor.label
+            attributedSubtitle = value
+        } else { prompt = text }
+    }
+
     @available(iOS 26, *)
     func setMachineSubtitle(_ machine: String?, in text: String) {
         guard let machine else {

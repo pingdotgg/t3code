@@ -675,8 +675,7 @@ extension GitViewController {
     private func showStaging(_ review: GitStagingReview, target: GitDiffBookmark, from diff: GitDiffViewController, socket: Int) {
         let page = GitCommitReview()
         page.title = visibleApprovalText(target.branch)
-        if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
-        else { page.navigationItem.prompt = destination }
+        page.navigationItem.setCheckoutSubtitle(destination)
         page.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak page] _ in
             page?.dismiss(animated: true)
         })
@@ -1073,8 +1072,7 @@ extension GitViewController {
                 page.expandedPatch = {
                     try await file.patch(kind, action: action, rpc: rpc, cwd: cwd, socket: socket, expanded: true)
                 }
-                if #available(iOS 26, *) { page.navigationItem.subtitle = destination }
-                else { page.navigationItem.prompt = destination }
+                page.navigationItem.setCheckoutSubtitle(destination)
                 page.revisionLabel = kind == .staged ? String(localized: "Staged changes") : action.fileHeading
                 return page
             }
