@@ -4773,6 +4773,53 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("a session approval for a tool covers later calls with different arguments", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "ui-bash-a",
+        method: "confirm",
+        title: "Allow bash?",
+        message: JSON.stringify({ command: "sed -n 1,40p a.ts" }, null, 2),
+      });
+      const pending = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      const requestId =
+        pending.type === "runtime_request.updated" ? pending.runtimeRequest.id : undefined;
+      yield* runtime.respondToRuntimeRequest({
+        requestId: requestId!,
+        decision: "acceptForSession",
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["id"], "ui-bash-a");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "ui-bash-b",
+        method: "confirm",
+        title: "Allow bash?",
+        message: JSON.stringify({ command: "sed -n 1,40p b.ts" }, null, 2),
+      });
+      const outcome = yield* Effect.raceFirst(
+        fake
+          .takeRequest("extension_ui_response")
+          .pipe(Effect.map((response) => `auto-confirmed ${String(response["id"])}`)),
+        takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        ).pipe(Effect.as("asked the user again")),
+      );
+      assert.equal(outcome, "auto-confirmed ui-bash-b");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("renders an ask_user_question select from the tool call's structured question", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
