@@ -9,6 +9,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+const SIDE_CHAT_PANE_SELECTOR = "[data-side-chat-pane]";
+const DIALOG_SELECTOR =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
 const FOCUS_BOUNDARY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-slot$="-popup"]:not([data-slot="tooltip-popup"]):not([role="tooltip"])';
 const FOCUSABLE_SELECTOR =
@@ -29,10 +32,38 @@ function isVisible(element: HTMLElement): boolean {
   return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
 }
 
-function focusArea(area: HTMLElement, lastFocused: ReadonlyMap<string, HTMLElement>): boolean {
+function scrollingAncestors(target: HTMLElement): ReadonlyArray<HTMLElement> {
+  const scrollers: Array<HTMLElement> = [];
+  for (let element = target.parentElement; element; element = element.parentElement) {
+    const { overflowY } = getComputedStyle(element);
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      element.scrollHeight > element.clientHeight
+    )
+      scrollers.push(element);
+  }
+  return scrollers;
+}
+
+function isInScrollView(target: HTMLElement): boolean {
+  const rect = target.getBoundingClientRect();
+  return scrollingAncestors(target).every((scroller) => {
+    const box = scroller.getBoundingClientRect();
+    return rect.bottom > box.top && rect.top < box.bottom;
+  });
+}
+
+function focusArea(
+  area: HTMLElement,
+  lastFocused: ReadonlyMap<string, HTMLElement>,
+  keepScroll = false,
+): boolean {
   const name = area.dataset.workspaceArea ?? "";
   const belongs = (element: HTMLElement) =>
-    element.closest(AREA_SELECTOR) === area && isVisible(element) && !element.matches(":disabled");
+    element.closest(AREA_SELECTOR) === area &&
+    isVisible(element) &&
+    !element.matches(":disabled") &&
+    (!keepScroll || isInScrollView(element));
   const previous = lastFocused.get(name);
   const preferred = Array.from(
     area.querySelectorAll<HTMLElement>(
@@ -96,6 +127,96 @@ function moveFocus(doc: Document, history: FocusHistory, direction: 1 | -1): boo
   return focusArea(areas[index]!, history.lastFocused);
 }
 
+function focusNamedArea(
+  doc: Document,
+  history: FocusHistory,
+  name: string,
+  keepScroll: boolean,
+): boolean {
+  const areas = Array.from(doc.querySelectorAll<HTMLElement>(AREA_SELECTOR)).filter(isVisible);
+  const named = (areaName: string) =>
+    areas.find((element) => element.dataset.workspaceArea === areaName);
+  const area =
+    name === "content"
+      ? (named("composer") ??
+        areas.find(
+          (element) => element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
+        ) ??
+        named("conversation") ??
+        named("panel"))
+      : named(name);
+  return area !== undefined && focusArea(area, history.lastFocused, keepScroll);
+}
+
+/**
+ * apps/web's focus recovery: focus that drops to the body because its element was hidden,
+ * disabled or removed returns to a remounted control, a neighbour in its list, else its area, or
+ * the composer for a finished timeline prompt. A side chat reuses the main chat's area names and
+ * control labels, so recovery stays inside the chat that lost focus.
+ */
+function recoverFocus(doc: Document, history: FocusHistory, event: FocusEvent): void {
+  const lost = event.target;
+  if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+  const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
+  const area = lost.closest<HTMLElement>(AREA_SELECTOR);
+  const areaName = area?.dataset.workspaceArea;
+  const recoveryArea = areaName === "conversation" ? "composer" : areaName;
+  const pane = lost.closest(SIDE_CHAT_PANE_SELECTOR);
+  const inSameChat = (element: Element) => element.closest(SIDE_CHAT_PANE_SELECTOR) === pane;
+  const label = lost.getAttribute("aria-label");
+  // Removal fires focusout while the row is still laid out, so its list and place are known.
+  const list = scrollingAncestors(lost)[0];
+  const lostTop = lost.getBoundingClientRect().top;
+  requestAnimationFrame(() => {
+    if (
+      doc.activeElement !== doc.body ||
+      !doc.hasFocus() ||
+      (isVisible(lost) && !lost.matches(":disabled"))
+    )
+      return;
+    const remounted = Array.from(doc.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).find(
+      (element) =>
+        inSameChat(element) &&
+        element.tagName === lost.tagName &&
+        ((lost.id !== "" && element.id === lost.id) ||
+          (label !== null && element.getAttribute("aria-label") === label)) &&
+        isVisible(element) &&
+        !element.matches(":disabled"),
+    );
+    const distance = (element: HTMLElement) =>
+      Math.abs(element.getBoundingClientRect().top - lostTop);
+    const neighbour =
+      !lost.isConnected && list?.isConnected && recoveryArea === areaName
+        ? Array.from(list.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+            .filter(
+              (element) => element.tabIndex >= 0 && isVisible(element) && isInScrollView(element),
+            )
+            .reduce<HTMLElement | undefined>(
+              (best, element) => (!best || distance(element) < distance(best) ? element : best),
+              undefined,
+            )
+        : undefined;
+    const paneArea =
+      pane === null
+        ? undefined
+        : (Array.from(pane.querySelectorAll<HTMLElement>(AREA_SELECTOR)).find(
+            (element) => element.dataset.workspaceArea === recoveryArea && isVisible(element),
+          ) ?? (area && pane.contains(area) && isVisible(area) ? area : undefined));
+    if (remounted) remounted.focus({ preventScroll: true });
+    else if (neighbour) neighbour.focus({ preventScroll: true });
+    else if (
+      recoveryArea === undefined ||
+      !(paneArea
+        ? focusArea(paneArea, history.lastFocused, true)
+        : focusNamedArea(doc, history, recoveryArea, true))
+    ) {
+      if (dialog && isVisible(dialog)) dialog.focus({ preventScroll: true });
+      // A dialog without a tabindex cannot take focus.
+      if (doc.activeElement !== dialog) focusNamedArea(doc, history, "content", false);
+    }
+  });
+}
+
 /**
  * F6 focus movement. While provided it remembers the last focused element of each area, so a
  * move returns to it.
@@ -156,9 +277,17 @@ export class WorkspaceFocus extends Context.Service<
         history.lastArea = name;
         history.lastFocused.set(name, event.target);
       };
+      const onFocusOut = (event: FocusEvent) => recoverFocus(doc, history, event);
       yield* Effect.acquireRelease(
-        Effect.sync(() => doc.addEventListener("focusin", onFocusIn)),
-        () => Effect.sync(() => doc.removeEventListener("focusin", onFocusIn)),
+        Effect.sync(() => {
+          doc.addEventListener("focusin", onFocusIn);
+          doc.addEventListener("focusout", onFocusOut);
+        }),
+        () =>
+          Effect.sync(() => {
+            doc.removeEventListener("focusin", onFocusIn);
+            doc.removeEventListener("focusout", onFocusOut);
+          }),
       );
       const context = Stream.callback<FocusContext>((queue) =>
         Effect.acquireRelease(
