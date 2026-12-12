@@ -1,7 +1,6 @@
 import {
   ProviderDriverKind,
   ProviderSetupError,
-  type ProviderInstanceEnvironment,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
@@ -45,10 +44,6 @@ import * as CursorUsageAccounts from "./CursorUsageAccounts.ts";
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
 
-function configuredCursorKey(environment: ProviderInstanceEnvironment | undefined) {
-  return environment?.findLast((entry) => entry.name.toUpperCase() === "CURSOR_API_KEY")?.value;
-}
-
 const DRIVER_KIND = ProviderDriverKind.make("cursor");
 const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
@@ -80,16 +75,11 @@ export const CursorDriver: ProviderDriver<
     kind: "scan",
     provider: "cursor",
     rateModel: cursorRateModel,
-    scan: ({ instances, settings, windowStartMs, retentionCutoffMs, awaitRefresh }) =>
+    scan: ({ instances, windowStartMs, retentionCutoffMs, awaitRefresh }) =>
       CursorUsageAccounts.CursorUsageAccounts.pipe(
         Effect.flatMap((accounts) =>
           accounts.scan({
-            instances: instances.flatMap(({ instanceId }) => {
-              const key = configuredCursorKey(settings.providerInstances[instanceId]?.environment);
-              // A secret reference must never fall back to a different saved account.
-              if (key !== undefined && typeof key !== "string") return [];
-              return [{ instanceId, environment: { CURSOR_API_KEY: key } }];
-            }),
+            instances,
             windowStartMs,
             retentionCutoffMs,
             awaitRefresh,
@@ -110,13 +100,7 @@ export const CursorDriver: ProviderDriver<
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
     const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
-    const key = configuredCursorKey(environment);
-    const instanceApiKey = typeof key === "string" ? key.trim() : undefined;
-    const processEnv = { ...(yield* mergeProviderInstanceEnvironment(environment)) };
-    for (const key of Object.keys(processEnv)) {
-      if (key.toUpperCase() === "CURSOR_API_KEY") delete processEnv[key];
-    }
-    if (instanceApiKey) processEnv.CURSOR_API_KEY = instanceApiKey;
+    const processEnv = yield* mergeProviderInstanceEnvironment(environment);
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -152,7 +136,7 @@ export const CursorDriver: ProviderDriver<
       instanceId,
       displayName: displayName ?? "Grok Build",
       enabled,
-      ...(instanceApiKey ? { apiKey: instanceApiKey } : {}),
+      ...(processEnv.CURSOR_API_KEY ? { apiKey: processEnv.CURSOR_API_KEY } : {}),
       store: credentials.store,
       credentialBinding: credentials.binding,
       onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>

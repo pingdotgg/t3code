@@ -1387,15 +1387,10 @@ describe("UsageService", () => {
           Effect.provide(
             layerService({
               prefix: "usage-service-cursor-restart",
+              environment: { CURSOR_API_KEY: "test-key" },
               home,
               settings: {
-                providerInstances: {
-                  ...settings.providerInstances,
-                  [ProviderInstanceId.make("cursor")]: {
-                    driver: ProviderDriverKind.make("cursor"),
-                    environment: [{ name: "CURSOR_API_KEY", value: "test-key", sensitive: true }],
-                  },
-                },
+                ...withDefaultInstances(settings, "cursor"),
                 ...(retention === undefined ? {} : { usageHistoryRetentionDays: retention }),
               },
             }),
@@ -1423,17 +1418,9 @@ describe("UsageService", () => {
         );
       });
       for (const [index, testCase] of [
-        { key: "environment-key", stored: Option.none(), expectedKey: "environment-key" },
-        {
-          key: {
-            provider: SecretProviderId.make("personal"),
-            reference: "op://Private/Cursor/key",
-          },
-          stored: Option.some(signIn),
-          expectedKey: undefined,
-        },
-        { key: undefined, stored: Option.some(signIn), expectedKey: "signed-in-key" },
-        { key: undefined, stored: Option.none(), expectedKey: undefined },
+        { environment: { CURSOR_API_KEY: "environment-key" }, stored: Option.none() },
+        { environment: {}, stored: Option.some(signIn) },
+        { environment: {}, stored: Option.none() },
       ].entries()) {
         const cursor = makeFakeCursor();
         const summary = yield* Effect.gen(function* () {
@@ -1452,30 +1439,19 @@ describe("UsageService", () => {
             layerService({
               prefix: `usage-service-cursor-api-key-${index}`,
               home,
-              settings: {
-                providerInstances: {
-                  ...settings.providerInstances,
-                  [ProviderInstanceId.make("cursor")]: {
-                    driver: ProviderDriverKind.make("cursor"),
-                    environment: testCase.key
-                      ? [{ name: "CURSOR_API_KEY", value: testCase.key, sensitive: true }]
-                      : [],
-                  },
-                },
-              },
+              settings: withDefaultInstances(settings, "cursor"),
               platform: "darwin",
-              environment: { CURSOR_API_KEY: "ambient-host-key" },
-              secretStore: { get: () => Effect.succeed(testCase.stored) },
+              environment: testCase.environment,
             }),
           ),
         );
-        if (testCase.expectedKey === undefined) {
+        if (index === 2) {
           assert.deepStrictEqual(cursor.state.credentials, []);
           assert.isUndefined(cursorSource(summary));
           continue;
         }
         assert.deepStrictEqual(cursor.state.credentials, [
-          { kind: "apiKey", apiKey: testCase.expectedKey },
+          { kind: "apiKey", apiKey: index === 0 ? "environment-key" : "signed-in-key" },
         ]);
         assert.strictEqual(cursorSource(summary)?.status, "ok");
       }
@@ -1501,23 +1477,14 @@ describe("UsageService", () => {
             layerService({
               prefix,
               home,
-              settings: {
-                providerInstances: {
-                  ...settings.providerInstances,
-                  [ProviderInstanceId.make("cursor")]: {
-                    driver: ProviderDriverKind.make("cursor"),
-                    environment: [
-                      { name: "cursor_api_key", value: "configured-key", sensitive: true },
-                    ],
-                  },
-                },
-              },
+              settings: withDefaultInstances(settings, "cursor"),
               platform: "darwin",
               environment: { CURSOR_API_KEY: "inherited-key" },
             }),
           ),
         );
 
+        const unresolvedSettings = withDefaultInstances(settings, "cursor");
         const restored = yield* Effect.gen(function* () {
           const restarted = yield* makeWithCursor(makeFakeCursor().read);
           return yield* restarted.readSummary({ ...WINDOW, provisional: true });
@@ -1527,13 +1494,14 @@ describe("UsageService", () => {
               prefix,
               home,
               settings: {
+                ...unresolvedSettings,
                 providerInstances: {
-                  ...settings.providerInstances,
+                  ...unresolvedSettings.providerInstances,
                   [ProviderInstanceId.make("cursor")]: {
                     driver: ProviderDriverKind.make("cursor"),
                     environment: [
                       {
-                        name: "cursor_api_key",
+                        name: "CURSOR_API_KEY",
                         value: {
                           provider: SecretProviderId.make("personal"),
                           reference: "op://Private/Cursor/credential",

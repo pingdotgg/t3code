@@ -24,13 +24,7 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario:
-    | "complete"
-    | "hang"
-    | "deviceCodeDisabled"
-    | "rejectApiKey"
-    | "loopbackRedirect"
-    | "externalRedirect",
+  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey" | "redirect",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -214,37 +208,27 @@ it.live("reports a missing Codex binary as not installed", () =>
   }).pipe(Effect.scoped, provide),
 );
 
-it.live.each(["loopbackRedirect", "externalRedirect"] as const)(
-  "only follows redirects on the Codex listener during browser sign-in (%s)",
-  (scenario) =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness(scenario);
-      const { flowId } = yield* h.controller.start(
-        "owner",
-        undefined,
-        "chatgpt-browser",
-        undefined,
-        "client",
-      );
-      const { interaction } = yield* h.phase("waiting");
-      if (interaction?.type !== "browser") return assert.fail("Expected a browser sign-in");
-      assert.isTrue(interaction.acceptsCallback);
-      const { searchParams } = new URL(interaction.url);
-      const callback = new URL(searchParams.get("redirect_uri")!);
-      callback.searchParams.set("code", "test-code");
-      callback.searchParams.set("state", searchParams.get("state")!);
-      const complete = h.controller.complete("owner", {
-        flowId: flowId!,
-        callbackUrl: callback.href,
-      });
-      if (scenario === "externalRedirect") {
-        assert.strictEqual((yield* Effect.result(complete))._tag, "Failure");
-        assert.strictEqual(h.changed(), 0);
-        yield* h.controller.cancel("owner", flowId!);
-      } else {
-        yield* complete;
-        assert.strictEqual((yield* h.phase("succeeded")).credentialOwner, "provider");
-        assert.strictEqual(h.changed(), 1);
-      }
-    }).pipe(Effect.scoped, provide),
+it.live("rejects stale state and off-listener redirects before accepting a valid retry", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness("redirect");
+    const { flowId } = yield* h.controller.start(
+      "owner",
+      undefined,
+      "chatgpt-browser",
+      undefined,
+      "client",
+    );
+    const { interaction } = yield* h.phase("waiting");
+    if (interaction?.type !== "browser") return assert.fail("Expected a browser sign-in");
+    assert.isTrue(interaction.acceptsCallback);
+    const redirect = new URL(interaction.url).searchParams.get("redirect_uri");
+    const submit = (query: string) =>
+      h.controller.complete("owner", { flowId: flowId!, callbackUrl: `${redirect}?${query}` });
+    assert.strictEqual((yield* Effect.result(submit("state=wrong&code=ok")))._tag, "Failure");
+    assert.strictEqual((yield* Effect.result(submit("state=s&code=external")))._tag, "Failure");
+    assert.strictEqual(h.changed(), 0);
+    yield* submit("state=s&code=ok");
+    assert.strictEqual((yield* h.phase("succeeded")).credentialOwner, "provider");
+    assert.strictEqual(h.changed(), 1);
+  }).pipe(Effect.scoped, provide),
 );

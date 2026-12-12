@@ -71,7 +71,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
       version: null,
       status: "warning",
       auth: { status: "unknown" },
-      message: "Checking Grok Build availability...",
+      message: "Checking Cursor SDK availability...",
     },
   });
 });
@@ -286,7 +286,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
       probe: {
         installed: true,
         version: null,
-        status: "warning",
+        status: "error",
         auth: { status: "unauthenticated" },
         message: "Sign in with Grok Build or add CURSOR_API_KEY in provider settings.",
       },
@@ -313,12 +313,12 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
       cause: catalogResult.failure.cause,
     });
     const failure = catalogResult.failure;
-    let message = "Grok Build catalog request failed. Check server logs for details.";
+    let message = "Cursor SDK catalog request failed. Check server logs for details.";
     if (failure.authenticationFailure) {
       message =
         authenticationType === "browser"
           ? "Grok Build sign-in expired or was rejected. Sign in again in provider settings."
-          : "Grok Build authentication failed. Check CURSOR_API_KEY.";
+          : "Cursor SDK authentication failed. Check CURSOR_API_KEY.";
     } else if (failure.planRequired) {
       message =
         authenticationType === "browser"
@@ -351,7 +351,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: `Grok Build catalog request timed out after ${timeoutMs}ms.`,
+        message: `Cursor SDK catalog request timed out after ${timeoutMs}ms.`,
       },
     });
   }
@@ -368,7 +368,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
     },
     discoveredModels,
     ...(discoveredModels.length === 0
-      ? { discoveryWarning: "Grok Build model discovery returned no built-in models." }
+      ? { discoveryWarning: "Cursor SDK model discovery returned no built-in models." }
       : {}),
   });
 });
