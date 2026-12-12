@@ -2119,6 +2119,8 @@ interface ActiveAcpTurn {
   contextUsage: ThreadTokenUsageSnapshot | null;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
+  /** Tool calls that took over the row of the agent terminal they reference, by tool call id. */
+  readonly adoptedToolItemIds: Map<string, string>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
   readonly claimedToolResults: Map<string, unknown>;
   /** Image characters recovered into `claimedToolResults` this turn. */
@@ -6690,7 +6692,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               : undefined) ??
             toolStatus(toolCall.status);
           const now = yield* DateTime.now;
-          const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
+          const nativeItemId =
+            context.adoptedToolItemIds.get(toolCall.toolCallId) ??
+            `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
             yield* closeTextStreamsForNewTool(context);
           }
@@ -7666,6 +7670,63 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) => Effect.Effect<boolean> = () => Effect.succeed(false);
 
+        const agentTerminalToolCallId = (terminalId: string) => `acp-agent-terminal:${terminalId}`;
+
+        /**
+         * ACP v2 lets a terminal's updates arrive before the tool call that references it. Such a
+         * tool call takes over the row its terminal already has, and its buffered command and output.
+         */
+        const claimAgentTerminals = (
+          context: ActiveAcpTurn,
+          incoming: AcpToolCallState,
+        ): AcpToolCallState => {
+          const terminalIds = embeddedTerminalsByToolCallId.get(
+            sessionScopedId(context.nativeThreadId, incoming.toolCallId),
+          )?.terminalIds;
+          if (terminalIds === undefined) return incoming;
+          const previous = context.tools.get(incoming.toolCallId);
+          let command = incoming.command ?? previous?.command;
+          let output: string | undefined;
+          for (const terminalId of terminalIds) {
+            const standaloneId = agentTerminalToolCallId(terminalId);
+            // Rows cannot be retracted, so only a tool call that has none yet can take one over.
+            if (
+              previous === undefined &&
+              !context.adoptedToolItemIds.has(incoming.toolCallId) &&
+              context.tools.has(standaloneId)
+            ) {
+              context.adoptedToolItemIds.set(
+                incoming.toolCallId,
+                `${context.nativeThreadId}:tool:${standaloneId}`,
+              );
+              const startedAt = context.toolStartedAt.get(standaloneId);
+              if (startedAt !== undefined) {
+                context.toolStartedAt.set(incoming.toolCallId, startedAt);
+              }
+              context.tools.delete(standaloneId);
+              context.toolStartedAt.delete(standaloneId);
+              context.toolUpdatesSkipped.delete(standaloneId);
+            }
+            const terminal = agentTerminalsById.get(
+              sessionScopedId(context.nativeThreadId, terminalId),
+            );
+            command ??= terminal?.command;
+            if (terminal !== undefined && terminal.output.length > 0) {
+              output ??= terminal.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+            }
+          }
+          const claimed =
+            command === undefined || command === incoming.command
+              ? incoming
+              : { ...incoming, command };
+          // The agent's own output wins; later terminal updates replace it as they always have.
+          return output === undefined ||
+            incoming.data.rawOutput !== undefined ||
+            previous?.data.rawOutput !== undefined
+            ? claimed
+            : setToolOutputText(claimed, output);
+        };
+
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
@@ -7689,9 +7750,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : ("failed" as const);
           const embeddedToolCallIds = toolCallIdsByAgentTerminalId.get(terminalKey);
           const linked = embeddedToolCallIds !== undefined && embeddedToolCallIds.size > 0;
-          const projectedToolCallIds = linked
-            ? [...embeddedToolCallIds]
-            : [`acp-agent-terminal:${update.terminalId}`];
+          const standaloneId = agentTerminalToolCallId(update.terminalId);
+          // Nothing to show yet, and a tool call may still claim it: a row now could become a duplicate.
+          if (
+            !linked &&
+            !context.tools.has(standaloneId) &&
+            next.command === undefined &&
+            next.output.length === 0 &&
+            next.exitStatus === undefined
+          ) {
+            return true;
+          }
+          const projectedToolCallIds = linked ? [...embeddedToolCallIds] : [standaloneId];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
@@ -8453,7 +8523,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
-                  yield* emitTool(context, event.toolCall, undefined, event.rawPayload);
+                  yield* emitTool(
+                    context,
+                    claimAgentTerminals(context, event.toolCall),
+                    undefined,
+                    event.rawPayload,
+                  );
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {
@@ -12324,6 +12399,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
+              adoptedToolItemIds: new Map(),
               claimedToolResults: new Map(),
               recoveredImageChars: 0,
               drainedToolResultKeys: new Set(),
