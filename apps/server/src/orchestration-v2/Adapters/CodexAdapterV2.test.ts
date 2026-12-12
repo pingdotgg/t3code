@@ -1564,7 +1564,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
       const firstTerminal = yield* Deferred.make<void>();
-      yield* runtime.events.pipe(
+      const eventsFiber = yield* runtime.events.pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
             events.push(event);
@@ -1612,6 +1612,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         subagentUpdates,
         hasPendingBackgroundWork,
         firstTerminal: Deferred.await(firstTerminal),
+        eventsExit: Fiber.await(eventsFiber),
         until: changes.until,
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
@@ -4936,10 +4937,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     "step down",
     "inherited effort",
+    "additionalDetails",
     "stale pin",
     "unrecorded prompt",
     "second rejection",
     "resume error",
+    "disabled mcp config error",
+    "unsubscribe timeout",
   ] as const)(
     "reloads the thread and retries once when Codex rejects its reasoning effort (%s)",
     (scenario) =>
@@ -4952,6 +4956,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             : scenario === "inherited effort"
               ? undefined
               : "persistent";
+        const firstTurnError =
+          scenario === "additionalDetails"
+            ? {
+                message:
+                  '{"error":{"message":"Unsupported value: \'disabled\' is not supported.","param":"reasoning.effort","code":"unsupported_value"}}',
+                additionalDetails: effortError.message,
+              }
+            : effortError;
         const entries = withConfigReadBeforeTurnStart(
           codexReplayPreamble({
             nativeThreadId,
@@ -4971,7 +4983,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               threadId: nativeThreadId,
               turn: {
                 ...makeCodexReplayTurn({ id, status }),
-                ...(status === "failed" && scenario !== "stale pin" ? { error: effortError } : {}),
+                ...(status === "failed" && scenario !== "stale pin"
+                  ? { error: id === "first" ? firstTurnError : effortError }
+                  : {}),
               },
             },
           },
@@ -5078,22 +5092,81 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ),
           );
         };
-        reload(7, "retry", scenario === "unrecorded prompt" ? prompt : null, {
-          failResume: scenario === "resume error",
-        });
-        if (scenario === "second rejection") reload(11, "manual", prompt);
-        if (scenario === "resume error") reload(10, "manual", prompt, { alreadyUnloaded: true });
+        if (scenario === "disabled mcp config error") {
+          entries.push(
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: {
+                id: 7,
+                method: "config/read",
+                params: { cwd: "/workspace", includeLayers: false },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "config/read",
+              frame: { id: 7, error: { code: -32603, message: "config read failed" } },
+            },
+          );
+        } else if (scenario === "unsubscribe timeout") {
+          entries.push(
+            ...exchange(
+              7,
+              "config/read",
+              { cwd: "/workspace", includeLayers: false },
+              { config: {}, origins: {} },
+            ),
+            {
+              type: "expect_outbound",
+              label: "unsubscribe-stalled",
+              frame: { id: 8, method: "thread/unsubscribe", params: { threadId: nativeThreadId } },
+            },
+          );
+        } else {
+          reload(7, "retry", scenario === "unrecorded prompt" ? prompt : null, {
+            failResume: scenario === "resume error",
+          });
+          if (scenario === "second rejection") reload(11, "manual", prompt);
+          if (scenario === "resume error") reload(10, "manual", prompt, { alreadyUnloaded: true });
+        }
 
         const closing = yield* Deferred.make<void>();
         const closed = yield* Deferred.make<void>();
+        const unsubscribeSent = yield* Deferred.make<void>();
         const requests: Array<string> = [];
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const harness = yield* makeCodexReplayHarness(
           { ...makeCodexReplayTranscript({ scenario, entries }), includesConfigReads: true },
-          undefined,
+          (event) =>
+            scenario === "disabled mcp config error" &&
+            event.type === "thread_model_selection.updated"
+              ? mcpSessions.set({
+                  environmentId: EnvironmentId.make("environment-codex-effort"),
+                  threadId: event.threadId,
+                  providerSessionId: `provider-session-${scenario}`,
+                  providerInstanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+                  endpoint: "http://127.0.0.1:43123/mcp",
+                  authorizationHeader: "Bearer test-token",
+                  browserToolsAvailable: false,
+                  tools: {
+                    servers: [],
+                    disabledSkills: [],
+                    disabledAgentMcpServers: ["blocked"],
+                    fingerprint: "disabled-mcp",
+                  },
+                })
+              : Effect.void,
           (method) =>
             Effect.sync(() => {
               requests.push(method);
-            }),
+            }).pipe(
+              Effect.andThen(
+                method === "thread/unsubscribe"
+                  ? Deferred.succeed(unsubscribeSent, undefined)
+                  : Effect.void,
+              ),
+            ),
           undefined,
           (entry) =>
             entry.label === "closed"
@@ -5116,6 +5189,29 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 : { ...CODEX_TEST_MODEL_SELECTION, options: [{ id: "reasoningEffort", value }] },
           });
         yield* start("first", effort);
+        if (scenario === "disabled mcp config error") {
+          yield* harness.firstTerminal;
+          assert.isFalse(requests.includes("thread/unsubscribe"));
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["failed"],
+          );
+          return;
+        }
+        if (scenario === "unsubscribe timeout") {
+          yield* Deferred.await(unsubscribeSent);
+          yield* TestClock.adjust("2 minutes");
+          const eventsExit = yield* harness.eventsExit;
+          assert.isTrue(Exit.isFailure(eventsExit));
+          if (Exit.isFailure(eventsExit)) {
+            const error = Cause.squash(eventsExit.cause);
+            assert.isTrue(
+              Predicate.hasProperty(error, "cause") &&
+                Predicate.isTagged(error.cause, "CodexAppServerUnresponsiveError"),
+            );
+          }
+          return;
+        }
         yield* Effect.raceFirst(Deferred.await(closing), harness.firstTerminal);
         yield* TestClock.adjust(0);
         assert.equal(requests.at(-1), "thread/unsubscribe");
@@ -5143,6 +5239,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   driver: CodexAdapterV2.CODEX_DRIVER_KIND,
                   threadId: harness.threadId,
                   instanceId: CODEX_TEST_MODEL_SELECTION.instanceId,
+                  model: CODEX_TEST_MODEL_SELECTION.model,
                   changes: [
                     {
                       id: "reasoningEffort",

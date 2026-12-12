@@ -127,6 +127,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     threadId: ThreadId,
     instanceId: ProviderInstanceId,
+    model: Schema.optional(Schema.String),
     /**
      * Applies only where the thread still holds `from`, so newer user picks win. Without
      * `from`, it adds an option the thread only inherited and leaves one it already holds.

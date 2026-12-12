@@ -149,7 +149,10 @@ it.effect("adds an option the agent changed that the thread only inherited", () 
       providerInstanceId: modelSelection.instanceId,
       threadId: threadEvent.threadId,
     });
-    const report = (to: string) =>
+    const report = (
+      changes: ReadonlyArray<{ readonly id: string; readonly to: string }>,
+      model: string = modelSelection.model,
+    ) =>
       ingestor.ingestNormalized({
         providerSessionId,
         providerInstanceId: modelSelection.instanceId,
@@ -159,17 +162,22 @@ it.effect("adds an option the agent changed that the thread only inherited", () 
           driver: CODEX_DRIVER,
           threadId: threadEvent.threadId,
           instanceId: modelSelection.instanceId,
-          changes: [{ id: "reasoningEffort", to }],
+          model,
+          changes,
         },
       });
-    const [stepped] = yield* report("max");
+    assert.deepEqual(yield* report([{ id: "reasoningEffort", to: "max" }], "gpt-other"), []);
+    const [stepped] = yield* report([
+      { id: "reasoningEffort", to: "max" },
+      { id: "reasoningEffort", to: "high" },
+    ]);
     assert.deepEqual(
       stepped?.event.type === "thread.model-selection-updated"
         ? stepped.event.payload.modelSelection
         : null,
       { ...modelSelection, options: [{ id: "reasoningEffort", value: "max" }] },
     );
-    assert.deepEqual(yield* report("high"), []);
+    assert.deepEqual(yield* report([{ id: "reasoningEffort", to: "high" }]), []);
   }).pipe(Effect.provide(makeLayerTest(layerTestEventSink))),
 );
 

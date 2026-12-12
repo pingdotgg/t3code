@@ -1661,6 +1661,7 @@ type CodexSteerUpdate = Extract<
 
 interface ActiveCodexTurnContext {
   promptPending?: boolean;
+  pendingPromptInput?: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
   /**
    * Steers Codex acknowledged but has not recorded, by the client id sent with each.
    * Stop can drop one after the acknowledgement, so only its user message item proves delivery.
@@ -2794,6 +2795,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             {
               readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
               readonly hasPrompt?: boolean;
+              readonly promptInput?: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
               readonly startSent?: boolean;
             }
           >(),
@@ -2845,6 +2847,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         };
         // Codex also keeps an effort OpenAI rejected, even after turn/start names another.
         const threadsNeedingReload = new Set<string>();
+        const reloadingThreads = new Set<string>();
         const clearThreadPins = (id: string) => {
           loadedConfig.delete(id);
           threadsNeedingReload.delete(id);
@@ -3333,6 +3336,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const registerRootTurn = Effect.fn("CodexAdapterV2.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
           readonly hasPrompt?: boolean;
+          readonly promptInput?: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
           readonly nativeTurnId: string;
           readonly startedAt: DateTime.Utc;
           readonly waitForNativeStart?: boolean;
@@ -3351,7 +3355,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
           const context: ActiveCodexTurnContext = {
             ...(input.waitForNativeStart ? { nativeStartReady: yield* Deferred.make<void>() } : {}),
-            ...(input.hasPrompt ? { promptPending: true } : {}),
+            ...(input.hasPrompt
+              ? {
+                  promptPending: true,
+                  ...(input.promptInput === undefined
+                    ? {}
+                    : { pendingPromptInput: input.promptInput }),
+                }
+              : {}),
             input: input.turnInput,
             projectionAppThread: input.turnInput.appThread,
             projectionThreadId: input.turnInput.threadId,
@@ -6251,7 +6262,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const load = restartLoads.get(payload.threadId);
               const endedLoad = load?.ended === true ? load : undefined;
               const keepsGoal =
-                load !== undefined && endedLoad === undefined && !goalStops.has(payload.threadId);
+                ((load !== undefined && endedLoad === undefined) ||
+                  turnContinuations.has(payload.threadId) ||
+                  reloadingThreads.has(payload.threadId)) &&
+                !goalStops.has(payload.threadId);
               // This turn shows that Codex accepted a load whose run already ended.
               if (endedLoad !== undefined) endedLoad.loaded = true;
               // Codex runs one turn on a thread at a time, so an earlier orphan turn has ended.
@@ -6530,6 +6544,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             if (payload.item.type === "userMessage") {
               context.promptPending = false;
+              delete context.pendingPromptInput;
               yield* markSteerRecorded(context, payload.item.clientId);
               yield* emitSubagentUserMessage(
                 context,
@@ -6724,6 +6739,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             if (payload.item.type === "userMessage") {
               context.promptPending = false;
+              delete context.pendingPromptInput;
               yield* markSteerRecorded(context, payload.item.clientId);
               if (yield* emitSubagentUserMessage(context, payload.item)) {
                 return;
@@ -8480,7 +8496,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const { retry } = claimed;
             const resendPrompt = effort !== undefined && context.promptPending === true;
             yield* Effect.gen(function* () {
-              const codexInput = resendPrompt ? yield* toCodexInput(context.input) : [];
+              const codexInput = resendPrompt
+                ? (context.pendingPromptInput ?? (yield* toCodexInput(context.input)))
+                : [];
               yield* startNativeTurn(
                 {
                   ...context.input,
@@ -8567,6 +8585,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       driver: CODEX_PROVIDER,
                       threadId: context.projectionThreadId,
                       instanceId: adapterOptions.instanceId,
+                      model: modelSelection.model,
                       changes: [
                         {
                           id: "reasoningEffort",
@@ -8593,14 +8612,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           terminal: CodexTurnTerminal,
           nativeThreadId: string,
         ) => {
-          const rejected = [
+          const parsed = [
             terminal.failureMessage,
             terminal.failureDetails,
             terminal.context.latestProviderFailure?.nativeMessage,
             terminal.context.latestProviderFailure?.failure.message,
           ]
             .map((text) => parseCodexUnsupportedReasoningEffort(text))
-            .find((parsed) => parsed !== undefined);
+            .filter((entry): entry is CodexUnsupportedReasoningEffort => entry !== undefined);
+          const rejected = parsed.find((entry) => entry.supportedValues.length > 0) ?? parsed[0];
           if (rejected !== undefined) threadsNeedingReload.add(nativeThreadId);
           return rejected;
         };
@@ -8722,6 +8742,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               payload.turn.items.some((item) => item.type === "userMessage")
             ) {
               context.promptPending = false;
+              delete context.pendingPromptInput;
             }
             const promptDropped = nativeStatus === "interrupted" && context.promptPending === true;
             const additionalDetails = payload.turn.error?.additionalDetails?.trim();
@@ -8990,9 +9011,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const pending = threadClosings.get(nativeThreadId);
             const closing = pending ?? Deferred.makeUnsafe<void>();
             threadClosings.set(nativeThreadId, closing);
-            const { status } = yield* client.request("thread/unsubscribe", {
-              threadId: nativeThreadId,
-            });
+            const { status } = yield* client
+              .request("thread/unsubscribe", {
+                threadId: nativeThreadId,
+              })
+              .pipe(
+                Effect.onError(() =>
+                  Effect.sync(() => {
+                    if (pending === undefined && threadClosings.get(nativeThreadId) === closing) {
+                      threadClosings.delete(nativeThreadId);
+                    }
+                  }),
+                ),
+              );
             if (status === "notLoaded" || (status === "notSubscribed" && pending === undefined)) {
               if (threadClosings.get(nativeThreadId) === closing) {
                 threadClosings.delete(nativeThreadId);
@@ -9053,7 +9084,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               (pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)));
             if (needsEffortReload || needsConfigReload) {
-              const closing = yield* unsubscribeNativeThread(threadId);
+              if (
+                needsEffortReload &&
+                mcpServerNames === undefined &&
+                (mcpSession?.tools?.disabledAgentMcpServers?.length ?? 0) > 0
+              ) {
+                return yield* toProtocolError(
+                  "Codex config could not be read; cannot reload thread without disabled MCP server overrides.",
+                );
+              }
+              const closing = yield* unsubscribeNativeThread(threadId).pipe(
+                withAppServerDeadline("thread/unsubscribe"),
+              );
               if (needsEffortReload) {
                 yield* Deferred.await(closing).pipe(Effect.timeoutOption("10 seconds"));
               }
@@ -9065,6 +9107,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     runtimePolicy: turnInput.runtimePolicy,
                   }
                 : {};
+              reloadingThreads.add(threadId);
               yield* resumeNativeThread(threadId, names, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
@@ -9080,6 +9123,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.onError(() =>
                   Effect.sync(() => {
                     if (needsEffortReload) threadsNeedingReload.add(threadId);
+                  }),
+                ),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    reloadingThreads.delete(threadId);
                   }),
                 ),
               );
@@ -9099,7 +9147,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
-            const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
+            const pendingTurn = {
+              turnInput,
+              hasPrompt: codexInput.length > 0,
+              promptInput: codexInput,
+              startSent: false,
+            };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
               updated.set(threadId, pendingTurn);
@@ -9169,6 +9222,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : yield* toCodexInput(withRestartGoalContext(turnInput.message, activeGoal));
             }
             pendingTurn.hasPrompt = input.length > 0;
+            pendingTurn.promptInput = input;
             pendingTurn.startSent = true;
             const started = yield* client
               .request("turn/start", { ...turnStartParams, input })
