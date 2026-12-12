@@ -48,6 +48,7 @@ import {
 } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
 const layerTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
@@ -2597,25 +2598,28 @@ describe("CursorAdapterV2", () => {
         USERPROFILE: home,
         CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
       });
-      const agent = yield* Effect.acquireRelease(
+      const store = yield* Effect.acquireRelease(
         Effect.promise(() =>
-          Agent.create(
-            makeCursorAgentOptions({
-              apiKey: "synthetic-cursor-api-key",
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("cursor"),
-                model: "composer-2",
-              },
-              runtimePolicy: {
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                cwd: workspace,
-              },
-              threadId: ThreadId.make("cursor-ancestor-rules-thread"),
-              platform: "linux",
-            }),
-          ),
+          loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: workspace }),
         ),
+        (store) => Effect.promise(() => store.dispose()),
+      );
+      const options = makeCursorAgentOptions({
+        apiKey: "synthetic-cursor-api-key",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("cursor"),
+          model: "composer-2",
+        },
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        },
+        threadId: ThreadId.make("cursor-ancestor-rules-thread"),
+        platform: "linux",
+      });
+      const agent = yield* Effect.acquireRelease(
+        Effect.promise(() => Agent.create({ ...options, local: { ...options.local, store } })),
         (agent) => Effect.sync(() => agent.close()),
       );
       yield* Effect.promise(() => agent.send("What is 17 + 25?"));
@@ -2649,7 +2653,7 @@ describe("CursorAdapterV2", () => {
               apiKey: "synthetic-cursor-api-key",
               modelSelection: { instanceId: ProviderInstanceId.make("cursor"), model },
               runtimePolicy: {
-                runtimeMode: "full-access",
+                runtimeMode: "auto-accept-edits",
                 interactionMode: "default",
                 cwd: home,
               },
