@@ -696,8 +696,12 @@ export interface RunExecutionServiceV2StartRootRunInput {
     OrchestrationV2ProviderThread | undefined,
     ProviderAdapter.ProviderAdapterV2Error
   >;
-  /** Runs before a failed start settles the run, to put back what the unsent prompt had taken. */
-  readonly onStartFailed?: (cause: Cause.Cause<unknown>) => Effect.Effect<void>;
+  /**
+   * Puts back what the prompt had taken when the provider never got it: before a failed start
+   * settles the run, and before a terminal that dropped the prompt is stored, so a restart waiting
+   * on that terminal reads the result.
+   */
+  readonly onPromptUnsent?: (startFailure?: Cause.Cause<unknown>) => Effect.Effect<void>;
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -1841,6 +1845,9 @@ export const layer: Layer.Layer<
                 ? event.providerTurn.id
                 : undefined;
           firstRootProviderTurnId ??= rootProviderTurnId;
+          if (deliveredEvent.type === "turn.terminal" && deliveredEvent.promptDropped === true) {
+            yield* input.onPromptUnsent?.() ?? Effect.void;
+          }
           const storedEvents = yield* providerEventIngestor.ingestNormalized({
             analyticsContext: nativeChildTurn
               ? {
@@ -2429,7 +2436,7 @@ export const layer: Layer.Layer<
               cause,
             }).pipe(
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
-              Effect.andThen(input.onStartFailed?.(cause) ?? Effect.void),
+              Effect.andThen(input.onPromptUnsent?.(cause) ?? Effect.void),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(

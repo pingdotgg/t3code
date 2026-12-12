@@ -3333,19 +3333,19 @@ export const layer: Layer.Layer<
           baseline,
         ),
         recoverLostNativeSession,
-        // A start that failed never sent the carried steers, so they wait for a follow-up turn again.
+        // A failed start or a dropped prompt never sent the carried steers, so they are unread
+        // again. Not guarded on the attempt: a later restart may already have superseded it, and
+        // only a prompt that carries them marks them read.
         ...(carriedSteers.length === 0
           ? {}
           : {
-              onStartFailed: (cause: Cause.Cause<unknown>) =>
-                Cause.hasInterruptsOnly(cause) || outcomeUnknown(Cause.squash(cause))
+              onPromptUnsent: (startFailure?: Cause.Cause<unknown>) =>
+                startFailure !== undefined &&
+                (Cause.hasInterruptsOnly(startFailure) ||
+                  outcomeUnknown(Cause.squash(startFailure)))
                   ? Effect.void
                   : Effect.gen(function* () {
-                      yield* eventSink.writeIfRunCurrent({
-                        threadId: projection.thread.id,
-                        runId: run.id,
-                        activeAttemptId: attempt.id,
-                        expectedStatus: "running",
+                      yield* eventSink.write({
                         events: yield* Effect.forEach(carriedSteers, ({ item }) =>
                           Effect.map(
                             idAllocator.allocate.event({ threadId: projection.thread.id }),
