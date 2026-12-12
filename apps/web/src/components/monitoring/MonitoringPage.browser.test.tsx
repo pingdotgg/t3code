@@ -387,6 +387,10 @@ it("keeps Fleet navigation and period controls in reach on a 320px window", asyn
     expect(rect.right, name).toBeLessThanOrEqual(320);
     expect(rect.left, name).toBeGreaterThanOrEqual(0);
   }
+  (page.getByRole("button", { name: "Fleet pages" }).element() as HTMLElement).focus();
+  await userEvent.tab();
+  const period = page.getByRole("group", { name: "Monitoring period" });
+  expect(period.element().contains(document.activeElement)).toBe(true);
 });
 
 it("keeps analysis notes on a 390 wide window without scrolling sideways", async () => {

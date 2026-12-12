@@ -6,7 +6,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -96,6 +96,25 @@ async function mount(path: string, count: number) {
 }
 
 describe("projects admin page", () => {
+  it("keeps the lower edge of each project filter tappable on a narrow phone", async () => {
+    const session = cdp();
+    await page.viewport(320, 680);
+    await session.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    try {
+      await using screen = await mount("/projects", 1);
+      const filters = screen.getByRole("group", { name: "Show threads" });
+      await expect.element(filters).toBeVisible();
+      expect(matchMedia("(pointer: coarse)").matches).toBe(true);
+      for (const button of filters.element().querySelectorAll("button")) {
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 1);
+        expect(hit?.closest("button"), button.textContent ?? "").toBe(button);
+      }
+    } finally {
+      await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    }
+  });
+
   it("fits ten projects on one 1280x800 screen without scrolling the list", async () => {
     await page.viewport(1280, 800);
     await using screen = await mount("/projects", 10);

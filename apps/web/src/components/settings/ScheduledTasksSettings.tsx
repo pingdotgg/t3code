@@ -226,7 +226,8 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { RailGroupTabs } from "../sidebar/RailGroupTabs";
+import { WorkspacePageActions, WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -642,25 +643,36 @@ export function ScheduledTasksSettings(target: {
   }
   return (
     <>
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        <WorkspaceBreadcrumb ariaLabel={t("Scheduled tasks breadcrumb")}>
+      <WorkspacePageHeader
+        electron={isElectron}
+        railGroupTabs={false}
+        wrapActions
+        className="border-b"
+      >
+        <WorkspaceBreadcrumb
+          ariaLabel={t("Scheduled tasks breadcrumb")}
+          className="flex min-h-(--workspace-topbar-height) items-center"
+        >
           <WorkspaceBreadcrumbItem current>
             <h1>{t("Scheduled tasks")}</h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
-        <div className="ms-auto flex shrink-0 items-center">
+        <RailGroupTabs />
+        <WorkspacePageActions>
           {!failingOnly ? <ShowAllTasksIn /> : null}
           {saveFolderIds.length > 0 ? (
             <Button size="xs" variant="ghost" onClick={() => void createFolder()}>
               <FolderPlusIcon className="size-3" />
-              <span className="sr-only sm:not-sr-only">{t("New folder…")}</span>
+              <span className="sr-only @min-[40rem]/page-header:not-sr-only">
+                {t("New folder…")}
+              </span>
             </Button>
           ) : null}
           <Button size="xs" variant="ghost" disabled={!startTask} onClick={startTask}>
             <PlusIcon className="size-3" />
             {t("New task")}
           </Button>
-        </div>
+        </WorkspacePageActions>
       </WorkspacePageHeader>
       <SettingsPageContainer width="expanded" scopeLead={t("Showing tasks for")}>
         {scope.kind === "unavailable" ? (

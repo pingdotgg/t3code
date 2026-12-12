@@ -60,9 +60,10 @@ import { SidebarInset } from "../ui/sidebar";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { MetricStrip } from "../MetricStrip";
+import { RailGroupTabs } from "../sidebar/RailGroupTabs";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { WorkspacePageActions, WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
   MissingEnvironmentNotes,
   MONITORING_PAGE_SIZE,
@@ -232,11 +233,13 @@ export function MonitoringPage() {
     <SidebarInset
       {...workspaceAreaProps("monitoring-page", 1, t("Monitoring"))}
       role="main"
-      className="@container/monitoring h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <WorkspacePageHeader
         electron={isElectron}
-        className="border-b @max-[32rem]/monitoring:h-auto! @max-[32rem]/monitoring:max-h-none! @max-[32rem]/monitoring:flex-wrap @max-[32rem]/monitoring:gap-y-0"
+        railGroupTabs={false}
+        wrapActions
+        className="border-b"
       >
         <WorkspaceBreadcrumb
           ariaLabel={t("Monitoring breadcrumb")}
@@ -246,7 +249,8 @@ export function MonitoringPage() {
             <h1>{t("Monitoring")}</h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
-        <div className="ms-auto flex shrink-0 items-center gap-2 @max-[32rem]/monitoring:order-last @max-[32rem]/monitoring:mb-2 @max-[32rem]/monitoring:w-full @max-[32rem]/monitoring:flex-wrap">
+        <RailGroupTabs />
+        <WorkspacePageActions className="gap-2">
           <ToggleGroup
             aria-label={t("Monitoring period")}
             variant="segmented"
@@ -270,7 +274,7 @@ export function MonitoringPage() {
             timedOut={(deepDive === null ? overviewRefresh : detailRefresh).timedOut}
             onRefresh={deepDive === null ? refreshOverview : refreshDetail}
           />
-        </div>
+        </WorkspacePageActions>
       </WorkspacePageHeader>
       <ScrollArea className="min-h-0 flex-1">
         <WorkspacePageContainer width="expanded">

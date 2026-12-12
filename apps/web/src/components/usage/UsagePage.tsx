@@ -98,7 +98,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { WorkspacePageActions, WorkspacePageHeader } from "../WorkspacePageHeader";
 import { UsageGapsNotice } from "./UsageGapsNotice";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
@@ -501,8 +501,11 @@ export function UsagePage() {
 
   const windowLabel = usageWindowLabel(shownWindow, hour12);
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb ariaLabel={t("Usage breadcrumb")} className="min-w-0">
+    <>
+      <WorkspaceBreadcrumb
+        ariaLabel={t("Usage breadcrumb")}
+        className="flex min-h-(--workspace-topbar-height) items-center @min-[32rem]/page-header:flex-1"
+      >
         <WorkspaceBreadcrumbItem>
           <h1>{t("Usage")}</h1>
         </WorkspaceBreadcrumbItem>
@@ -529,11 +532,11 @@ export function UsagePage() {
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {!showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/page-header:block">
           {windowLabel}
         </span>
       ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
+      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/page-header:flex">
         {/* Limits are always current, so they have no period. The period sits before the metric
             tabs so dropping it never moves them. */}
         {showingLimits ? null : (
@@ -570,7 +573,7 @@ export function UsagePage() {
         </ToggleGroup>
         {refreshButton}
       </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
+      <WorkspacePageActions className="justify-end gap-1 @4xl/page-header:hidden">
         {showingLimits ? null : (
           <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
             <SelectTrigger
@@ -621,8 +624,8 @@ export function UsagePage() {
           </SelectPopup>
         </Select>
         {refreshButton}
-      </div>
-    </div>
+      </WorkspacePageActions>
+    </>
   );
 
   return (
@@ -633,7 +636,7 @@ export function UsagePage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <WorkspacePageHeader electron={isElectron} className="@container/usage-header border-b">
+        <WorkspacePageHeader electron={isElectron} wrapActions className="border-b">
           {topbarContent}
         </WorkspacePageHeader>
 

@@ -105,7 +105,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { WorkspacePageActions, WorkspacePageHeader } from "../WorkspacePageHeader";
 import {
   addProjectThreadCounts,
   countProjectThreads,
@@ -495,20 +495,23 @@ export function ProjectsPage() {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <WorkspacePageHeader electron={isElectron} className="border-b">
-          <WorkspaceBreadcrumb ariaLabel={t("Projects breadcrumb")} className="min-w-0">
+        <WorkspacePageHeader electron={isElectron} wrapActions className="border-b">
+          <WorkspaceBreadcrumb
+            ariaLabel={t("Projects breadcrumb")}
+            className="flex min-h-(--workspace-topbar-height) items-center"
+          >
             <WorkspaceBreadcrumbItem current>
               <h1>{t("Projects")}</h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
-          <div className="ml-auto flex items-center gap-2">
-            <InputGroup className="w-40 sm:w-56">
+          <WorkspacePageActions className="gap-2">
+            <InputGroup className="w-40 @max-[32rem]/page-header:flex-1 @min-[40rem]/page-header:w-56">
               <InputGroupAddon>
                 <SearchIcon aria-hidden className="size-3" />
               </InputGroupAddon>
               <InputGroupInput
                 aria-label={t("Search projects and threads")}
-                placeholder={t("Search projects and threads")}
+                placeholder={t("Search")}
                 size="sm"
                 value={query}
                 onFocus={() => setTypedQuery(search.q ?? "")}
@@ -527,7 +530,7 @@ export function ProjectsPage() {
             </InputGroup>
             <Button size="sm" variant="outline" onClick={() => updateSearch({ defaults: true })}>
               <SlidersHorizontalIcon aria-hidden />
-              <span className="max-sm:sr-only">{t("Defaults")}</span>
+              <span className="@max-[40rem]/page-header:sr-only">{t("Defaults")}</span>
             </Button>
             <Button
               size="sm"
@@ -535,9 +538,9 @@ export function ProjectsPage() {
               onClick={() => openCommandPalette({ open: "add-project" })}
             >
               <FolderPlusIcon aria-hidden />
-              <span className="max-sm:sr-only">{t("Add project")}</span>
+              <span className="@max-[40rem]/page-header:sr-only">{t("Add project")}</span>
             </Button>
-          </div>
+          </WorkspacePageActions>
         </WorkspacePageHeader>
 
         <ScrollArea className="min-h-0 flex-1">
@@ -570,9 +573,9 @@ export function ProjectsPage() {
               )
             ) : (
               <>
-                {/* On the narrowest phones the filters scroll on their own, never the page. */}
-                <div className="max-w-full overflow-x-auto">
+                <div className="@container/project-filters max-w-full overflow-x-auto">
                   <ToggleGroup
+                    className="@max-[21rem]/project-filters:grid @max-[21rem]/project-filters:w-full @max-[21rem]/project-filters:grid-cols-2 @max-[21rem]/project-filters:items-center @max-[21rem]/project-filters:pointer-coarse:auto-rows-[2.75rem]"
                     aria-label={t("Show threads")}
                     value={[filter]}
                     onValueChange={(next) => {
