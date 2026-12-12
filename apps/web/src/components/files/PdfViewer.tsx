@@ -305,7 +305,13 @@ export default function PdfViewer(props: {
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
-  const zoomAnchor = useRef<{ page: number; offset: number; width: number } | null>(null);
+  const zoomAnchor = useRef<{
+    page: number;
+    offset: number;
+    width: number;
+    zoom: number | null;
+    point: { x: number; y: number; left: number } | undefined;
+  } | null>(null);
   const initialPage = initialView.page;
   const ready = pdf !== null && error === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Focus the Find input once it mounts.
@@ -468,14 +474,45 @@ export default function PdfViewer(props: {
     if (atLimit) scroll.current?.focus({ preventScroll: true });
     showPage(next);
   };
-  const changeZoom = (value: number | null) => {
+  const pageLeft = (pageWidthPx: number) => Math.max(16, (viewport.width - pageWidthPx) / 2);
+  const changeZoom = (value: number | null, point?: { x: number; y: number }) => {
+    const node = scroll.current;
+    const top = (node?.scrollTop ?? 0) + (point?.y ?? 0);
+    const page = point ? currentPdfPage(offsets, ratios.length, top) : current;
     zoomAnchor.current = {
-      page: current,
-      offset: (scroll.current?.scrollTop ?? 0) - (offsets[current]! - 16),
+      page,
+      offset: top - (offsets[page]! - 16),
       width,
+      zoom: value,
+      point: point && { ...point, left: (node?.scrollLeft ?? 0) + point.x - pageLeft(width) },
     };
     setZoom(value);
   };
+  const pinchZoom = useEffectEvent((event: WheelEvent, node: HTMLDivElement) => {
+    if (!event.ctrlKey || !pdf) return;
+    event.preventDefault();
+    // Several wheel events can arrive before React commits the previous zoom.
+    const pending = zoomAnchor.current;
+    const from = pending?.zoom ?? scale;
+    const delta = Math.max(-25, Math.min(25, event.deltaY));
+    const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * Math.exp(-delta / 100)));
+    if (next === from) return;
+    if (pending) {
+      pending.zoom = next;
+      setZoom(next);
+      return;
+    }
+    const rect = node.getBoundingClientRect();
+    changeZoom(next, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive, so only a native listener can stop a ctrl-wheel pinch from zooming the page.
+  useEffect(() => {
+    const node = scroll.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => pinchZoom(event, node);
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => node.removeEventListener("wheel", onWheel);
+  }, []);
   const stepZoom = (direction: -1 | 1) => {
     const next = stepPdfZoom(scale, direction);
     const atLimit = direction < 0 ? next <= PDF_MIN_ZOOM : next >= PDF_MAX_ZOOM;
@@ -489,8 +526,12 @@ export default function PdfViewer(props: {
     const node = scroll.current;
     if (!node || !pdf) return;
     if (anchor && anchor.width !== width) {
+      const point = anchor.point;
       node.scrollTo({
-        top: offsets[anchor.page]! - 16 + (anchor.offset * width) / anchor.width,
+        top: offsets[anchor.page]! - 16 + (anchor.offset * width) / anchor.width - (point?.y ?? 0),
+        left: point
+          ? pageLeft(width) + (point.left * width) / anchor.width - point.x
+          : node.scrollLeft,
       });
     } else if (resized) node.scrollTo({ top: scrollTop });
     saveView(node, anchor !== null);
