@@ -383,6 +383,21 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("keeps prompt suggestions on near the usage limit only when T3 asks for them", () => {
+    const flag = (environment: NodeJS.ProcessEnv, promptSuggestions: boolean) =>
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-suggestions",
+        resume: false,
+        cwd: "/workspace",
+        environment,
+        promptSuggestions,
+      }).env?.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION;
+    assert.equal(flag({}, true), "true");
+    assert.isUndefined(flag({}, false));
+    assert.equal(flag({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, true), "false");
+  });
+
   it("maps canonical read-only never policy to Claude dontAsk with read-only tools", () => {
     const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
       ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
