@@ -1088,6 +1088,7 @@ export const layer: Layer.Layer<
                   if (
                     providerTurn.status === "completed" &&
                     providerTurn.runAttemptId !== null &&
+                    providerTurn.nativeTurnRef !== null &&
                     input.analyticsContext
                   ) {
                     const instance = yield* instances.getInstance(input.providerInstanceId);

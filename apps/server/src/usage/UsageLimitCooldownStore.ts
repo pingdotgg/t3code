@@ -30,18 +30,22 @@ const unknownResetMs = 15 * 60_000;
 const canonicalModel = (provider: ServerProvider | undefined, model: string) =>
   provider ? (resolveSelectableModel(provider.driver, model, provider.models) ?? model) : model;
 const key = (instanceId: ProviderInstanceId, model: string) => JSON.stringify([instanceId, model]);
-const account = (provider: ServerProvider) => {
-  const { profileId, workspaceId, email, endpoint } = provider.auth;
-  return JSON.stringify([profileId, workspaceId, email, endpoint]);
-};
+const accountIdentity = (provider?: ServerProvider) => [
+  provider?.auth.profileId,
+  provider?.auth.workspaceId,
+  provider?.auth.email?.trim().toLowerCase(),
+  provider?.auth.endpoint,
+  provider?.usageLimits?.credentialFingerprint,
+];
 
 export const layer = Layer.sync(UsageLimitCooldownStore, () => {
+  // Session-scoped corrections can commit before the run's terminal event.
+  const earlyResets = new Map<TurnItemId, number>();
   const limits = new Map<
     string,
     {
       until: number;
-      account: string | undefined;
-      fingerprint: string | undefined;
+      identity: ReturnType<typeof accountIdentity>;
       pendingReset: TurnItemId | undefined;
     }
   >();
@@ -50,12 +54,14 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
       for (const [id, limit] of limits) {
         if (limit.until <= now) limits.delete(id);
       }
-      const reset = resetAt === null ? NaN : Date.parse(resetAt);
+      const early = failureId === undefined ? undefined : earlyResets.get(failureId);
+      if (failureId !== undefined) earlyResets.delete(failureId);
+      const reported = Date.parse(resetAt ?? "");
+      const reset = Number.isFinite(reported) ? reported : early;
       limits.set(key(instanceId, canonicalModel(provider, model)), {
-        until: Number.isFinite(reset) ? reset : now + unknownResetMs,
-        account: provider && account(provider),
-        fingerprint: provider?.usageLimits?.credentialFingerprint,
-        pendingReset: Number.isFinite(reset) ? undefined : failureId,
+        until: reset ?? now + unknownResetMs,
+        identity: accountIdentity(provider),
+        pendingReset: reset === undefined ? failureId : undefined,
       });
     },
     resolveReset(failureId, resetAt) {
@@ -65,6 +71,13 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
         if (limit.pendingReset !== failureId) continue;
         limit.until = reset;
         limit.pendingReset = undefined;
+        return;
+      }
+      earlyResets.set(failureId, reset);
+      // Some terminal writes are discarded when a run loses ownership.
+      if (earlyResets.size > 4096) {
+        const oldest = earlyResets.keys().next().value;
+        if (oldest !== undefined) earlyResets.delete(oldest);
       }
     },
     clear(instanceId, model, provider) {
@@ -76,15 +89,16 @@ export const layer = Layer.sync(UsageLimitCooldownStore, () => {
       const limit = limits.get(id);
       let until = 0;
       if (limit !== undefined) {
-        const fingerprint = provider.usageLimits?.credentialFingerprint;
-        if (
-          limit.until > now &&
-          (limit.account === undefined || limit.account === account(provider)) &&
-          (limit.fingerprint === undefined ||
-            fingerprint === undefined ||
-            limit.fingerprint === fingerprint)
-        ) {
-          limit.fingerprint ??= fingerprint;
+        // Probes may fill in missing fields or temporarily omit them.
+        const current = accountIdentity(provider);
+        const changed = current.some(
+          (value, index) =>
+            value !== undefined &&
+            limit.identity[index] !== undefined &&
+            value !== limit.identity[index],
+        );
+        if (limit.until > now && !changed) {
+          limit.identity = current.map((value, index) => value ?? limit.identity[index]);
           until = limit.until;
         } else {
           limits.delete(id);
