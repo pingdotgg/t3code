@@ -472,6 +472,7 @@ function ScheduledTaskEditor(props: {
   const task = props.task;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const environmentUnavailable = !targets.some((target) => target.environmentId === environmentId);
+  const canMoveDraft = targets.length > (environmentUnavailable ? 0 : 1);
   const environmentLabel =
     targets.find((target) => target.environmentId === environmentId)?.label ?? environmentId;
 
@@ -732,15 +733,15 @@ function ScheduledTaskEditor(props: {
           {m(msg("This environment is disconnected. Reconnect before saving."))}
         </Note>
       ) : null}
-      {targets.length > 1 || task !== null ? (
+      {canMoveDraft || task !== null ? (
         <GroupedSection>
           <ValueRow
             label={m(msg("Runs on"))}
             value={environmentLabel}
             chevron="down"
-            disabled={task !== null || saving || targets.length <= 1}
+            disabled={task !== null || saving || !canMoveDraft}
             menu={
-              task !== null || targets.length <= 1 ? undefined : (
+              task !== null || !canMoveDraft ? undefined : (
                 <MenuOverlay
                   items={targets.map((target) => ({
                     id: target.environmentId,
