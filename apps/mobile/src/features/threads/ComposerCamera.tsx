@@ -1,54 +1,39 @@
+import { useIsFocused, useRoute } from "@react-navigation/native";
 import { Camera, CameraView, type CameraType } from "expo-camera";
 import type { ImagePickerResult } from "expo-image-picker";
 import { useGT } from "gt-react-native";
-import { use, useEffect, useRef, useState, type RefObject } from "react";
-import {
-  Linking,
-  Platform,
-  Pressable,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-  type ViewInstance,
-} from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { FullWindowOverlay } from "react-native-screens";
+import { use, useEffect, useRef, useState } from "react";
+import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { KeyboardController } from "react-native-keyboard-controller";
 
-import { OverlayPortal } from "../../components/ui/OverlayPortal";
-import { useHardwareBack } from "../../lib/backHandler";
-import { removeTemporaryPhoto } from "../../lib/composerImages";
-import { deriveMenuHorizontalPlacement } from "../../lib/menu-placement";
+import { CameraPanel } from "../../components/ui/CameraPanel";
 import * as Dialog from "../../components/ui/Dialog";
-import { WindowHingeContext } from "../../native/window-hinge-context";
-
-const CameraOverlay = Platform.OS === "ios" ? FullWindowOverlay : OverlayPortal;
+import { removeTemporaryPhoto } from "../../lib/composerImages";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
 type Capture = {
   resolve: (result: ImagePickerResult | null) => boolean;
   reject: (error: unknown) => void;
 };
 
-type CameraPopover = {
-  request: Capture;
-  anchorX: number;
-  anchorY: number;
-};
-
-export function useComposerCamera(anchor: RefObject<ViewInstance | null>) {
+export function useComposerCamera() {
   const gt = useGT();
   const pending = useRef<Capture | null>(null);
-  const [capture, setCapture] = useState<CameraPopover | null>(null);
+  const [capture, setCapture] = useState<Capture | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the draft operation if the composer disappears during permission or capture
-  useEffect(
-    () => () => {
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const active = useIsFocused() && tabActive;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a retained screen can lose focus while permission or capture is pending
+  useEffect(() => {
+    if (!active) return;
+    return () => {
       pending.current?.resolve(null);
-    },
-    [],
-  );
+    };
+  }, [active]);
 
   const takePhoto = () => {
-    if (pending.current) return Promise.resolve(null);
+    if (!active || pending.current) return Promise.resolve(null);
     const { promise, resolve, reject } = Promise.withResolvers<ImagePickerResult | null>();
     const request: Capture = {
       resolve(result) {
@@ -74,12 +59,8 @@ export function useComposerCamera(anchor: RefObject<ViewInstance | null>) {
       }
       if (pending.current !== request) return;
       if (permission.granted) {
-        if (!anchor.current) {
-          request.resolve(null);
-          return;
-        }
-        const { x: anchorX, y: anchorY } = anchor.current.getBoundingClientRect();
-        setCapture({ request, anchorX, anchorY });
+        void KeyboardController.dismiss();
+        setCapture(request);
         return;
       }
       request.resolve(null);
@@ -98,29 +79,11 @@ export function useComposerCamera(anchor: RefObject<ViewInstance | null>) {
     return promise;
   };
 
-  return { camera: capture && <ComposerCamera {...capture} />, takePhoto };
+  return { camera: capture && <ComposerCamera request={capture} />, takePhoto };
 }
 
-function ComposerCamera({ request, anchorX, anchorY }: CameraPopover) {
-  const { width: overlayWidth, height: overlayHeight } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const desiredWidth = Math.min(
-    180,
-    Math.max(0, overlayHeight - insets.top - insets.bottom - 24) * 0.75,
-  );
-  const { left, width } = deriveMenuHorizontalPlacement({
-    anchorX,
-    anchorWidth: desiredWidth,
-    overlayWidth,
-    desiredWidth,
-    margin: 12,
-    hinge: use(WindowHingeContext),
-  });
-  const height = (width * 4) / 3;
-  const top = Math.max(
-    insets.top + 12,
-    Math.min(anchorY - 12, overlayHeight - insets.bottom - 12) - height,
-  );
+function ComposerCamera({ request }: { request: Capture }) {
+  const overSheet = useRoute().name === "ThreadReviewComment";
   const gt = useGT();
   const camera = useRef<CameraView>(null);
   const [facing, setFacing] = useState<CameraType>("back");
@@ -138,10 +101,6 @@ function ComposerCamera({ request, anchorX, anchorY }: CameraPopover) {
   const close = () => {
     request.resolve(null);
   };
-  useHardwareBack(true, () => {
-    close();
-    return true;
-  });
   const shoot = async () => {
     if (phase !== "ready" || !camera.current) return;
     setPhase("capturing");
@@ -159,48 +118,31 @@ function ComposerCamera({ request, anchorX, anchorY }: CameraPopover) {
     }
   };
   return (
-    <CameraOverlay unstable_accessibilityContainerViewIsModal>
-      <View className="flex-1" accessibilityViewIsModal onAccessibilityEscape={close}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Cancel`}
-          style={StyleSheet.absoluteFill}
-          onPress={close}
-        />
-        <View
-          className="absolute rounded-[24px] bg-black shadow-lg"
-          style={{ top, left, width, height }}
-        >
-          <View className="flex-1 items-center justify-end overflow-hidden rounded-[24px] pb-3">
-            <CameraView
-              ref={camera}
-              key={facing}
-              facing={facing}
-              responsiveOrientationWhenOrientationLocked
-              style={StyleSheet.absoluteFill}
-              onCameraReady={() =>
-                setPhase((current) => (current === "starting" ? "ready" : current))
-              }
-              onMountError={(error) => {
-                if (facing === "back" && phase === "starting") {
-                  setFacing("front");
-                } else {
-                  request.reject(error);
-                }
-              }}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Take Photo`}
-              disabled={phase !== "ready"}
-              onPress={() => void shoot()}
-              className="size-14 items-center justify-center rounded-full border-[3px] border-white bg-black/25 active:opacity-70 disabled:opacity-50"
-            >
-              <View className="size-11 rounded-full bg-white" />
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </CameraOverlay>
+    <CameraPanel overSheet={overSheet} onClose={close}>
+      <CameraView
+        ref={camera}
+        key={facing}
+        facing={facing}
+        responsiveOrientationWhenOrientationLocked
+        style={StyleSheet.absoluteFill}
+        onCameraReady={() => setPhase((current) => (current === "starting" ? "ready" : current))}
+        onMountError={(error) => {
+          if (facing === "back" && phase === "starting") {
+            setFacing("front");
+          } else {
+            request.reject(error);
+          }
+        }}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Take Photo`}
+        disabled={phase !== "ready"}
+        onPress={() => void shoot()}
+        className="size-[80px] items-center justify-center rounded-full border-4 border-white bg-black/25 active:opacity-70 disabled:opacity-50"
+      >
+        <View className="size-[64px] rounded-full bg-white" />
+      </Pressable>
+    </CameraPanel>
   );
 }

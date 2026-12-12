@@ -1,7 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, useGT, useMessages } from "gt-react-native";
-import { useRef, type ReactNode, type RefObject } from "react";
-import { Pressable, View, type ViewInstance } from "react-native";
+import type { ReactNode } from "react";
+import { Pressable } from "react-native";
 
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -16,7 +16,6 @@ const MEDIA_MENU_ACTIONS: MenuAction[] = [
 const FILES_MENU_ACTION: MenuAction = { id: "files", title: msg("Choose Files"), image: "folder" };
 
 export function ComposerAttachmentButton(props: {
-  readonly cameraAnchor?: RefObject<ViewInstance | null>;
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly supportsFiles?: boolean;
@@ -27,8 +26,7 @@ export function ComposerAttachmentButton(props: {
   const gt = useGT();
   const m = useMessages();
   const { scale } = useAndroidControlSizing();
-  const buttonRef = useRef<ViewInstance>(null);
-  const { camera, takePhoto } = useComposerCamera(props.cameraAnchor ?? buttonRef);
+  const { camera, takePhoto } = useComposerCamera();
   const label = props.children ? gt`Add image` : gt`Add attachment`;
   const button = props.children ?? (
     <Pressable
@@ -54,7 +52,7 @@ export function ComposerAttachmentButton(props: {
       : MEDIA_MENU_ACTIONS;
 
   return (
-    <View ref={buttonRef} collapsable={false}>
+    <>
       {camera}
       {props.disabled ? (
         button
@@ -77,6 +75,6 @@ export function ComposerAttachmentButton(props: {
           {button}
         </Menu>
       )}
-    </View>
+    </>
   );
 }
