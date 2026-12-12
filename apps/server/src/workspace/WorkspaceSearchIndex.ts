@@ -1993,6 +1993,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const matches: Array<ProjectSearchContentsResult["matches"][number]> = [];
     const matchesPerFile = new Map<string, number>();
     let fileCapped = false;
+    let confirmationTruncated = false;
+    let allConfirmedLines: Set<string> | undefined;
     let nextCursor: GrepCursor | null = null;
     let regexFallbackError: string | undefined;
     let retryLiterally = false;
@@ -2065,11 +2067,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           }
         }
       }
-      // A hit past the preview has no range to check, so fff checks the whole line instead, over
-      // the same page. A line it does not return again is dropped, as before.
-      const confirmedLines = new Set<string>();
+      // A hit past the preview has no range to check, so fff checks the whole line instead.
+      const confirmedLines = allConfirmedLines ?? new Set<string>();
+      let confirmationIncomplete = false;
       if (
         input.wholeWord &&
+        allConfirmedLines === undefined &&
         result.regexFallbackError === undefined &&
         visibleItems.some(
           (match, index) =>
@@ -2085,22 +2088,33 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
               : `(?${input.caseSensitive ? "" : "i"}:${escapeRegExp(input.query)})`,
             wordRegex !== undefined,
           );
+        const timeBudgetMs = Math.ceil(deadline - performance.now());
         const confirmation =
           confirmationQuery === searchQuery
             ? result
-            : yield* runSearch(input.query, input.limit, "grep", () =>
-                finder.grepAsync(confirmationQuery, {
-                  mode: "regex",
-                  smartCase: false,
-                  maxMatchesPerFile: Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
-                  pageSize: rawPageSize,
-                  cursor: pageCursor,
-                  timeBudgetMs: Math.max(1, Math.ceil(deadline - performance.now())),
-                }),
-              );
-        if (confirmation.regexFallbackError === undefined) {
+            : timeBudgetMs > 0
+              ? yield* runSearch(input.query, input.limit, "grep", () =>
+                  finder.grepAsync(confirmationQuery, {
+                    mode: "regex",
+                    smartCase: false,
+                    maxMatchesPerFile:
+                      Math.min(CONTENT_SEARCH_MAX_MATCHES_PER_FILE, rawPageSize) + 1,
+                    pageSize: rawPageSize,
+                    cursor: pageCursor,
+                    timeBudgetMs,
+                    enforceTimeBudget: true,
+                  }),
+                )
+              : undefined;
+        if (confirmation === undefined) {
+          confirmationIncomplete = true;
+        } else if (confirmation.regexFallbackError === undefined) {
           for (const match of confirmation.items) {
             confirmedLines.add(`${match.relativePath}\0${match.lineNumber}`);
+          }
+          confirmationIncomplete = confirmation !== result && confirmation.nextCursor !== null;
+          if (pageCursor === null && confirmation.nextCursor === null) {
+            allConfirmedLines = confirmedLines;
           }
         }
       }
@@ -2113,6 +2127,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           (!confirmedLines.has(`${match.relativePath}\0${match.lineNumber}`) ||
             (wordRegex === undefined && !mayHaveMoreLineContent(match.lineContent)))
         ) {
+          if (confirmationIncomplete && mayHaveMoreLineContent(match.lineContent)) {
+            confirmationTruncated = true;
+          }
           continue;
         }
         const matchPath = toPosixPath(match.relativePath, hostIsWindows);
@@ -2138,7 +2155,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
 
     return {
       matches: matches.slice(0, input.limit),
-      truncated: matches.length > input.limit || fileCapped || nextCursor !== null,
+      truncated:
+        matches.length > input.limit || fileCapped || nextCursor !== null || confirmationTruncated,
       ...(regexFallbackError !== undefined ? { regexFallbackError } : {}),
     };
   });
