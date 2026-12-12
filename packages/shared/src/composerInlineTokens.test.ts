@@ -124,7 +124,7 @@ describe("collectComposerInlineTokens", () => {
     },
   );
 
-  it("drops trailing sentence punctuation from unquoted file mentions", () => {
+  it("drops trailing sentence punctuation from file mentions", () => {
     expect(collectComposerInlineTokens("Read @AGENTS.md. Thanks")).toEqual([
       {
         type: "mention",
@@ -170,6 +170,13 @@ describe("collectComposerInlineTokens", () => {
         end: 18,
       },
     ]);
+    expect(collectComposerInlineTokens('Read @"my notes.md". Thanks')).toEqual([
+      { type: "mention", value: "my notes.md", source: '@"my notes.md"', start: 5, end: 19 },
+    ]);
+    expect(collectComposerInlineTokens('(see @"my notes.md") ok')).toEqual([
+      { type: "mention", value: "my notes.md", source: '@"my notes.md"', start: 5, end: 19 },
+    ]);
+    expect(collectComposerInlineTokens('Read @"my notes.md"x ok')).toEqual([]);
     expect(collectComposerInlineTokens("Ignore @... and @expo/ui, next")).toEqual([]);
     for (const [text, value, start] of [
       ["看 @AGENTS.md。 谢谢", "AGENTS.md", 2],
