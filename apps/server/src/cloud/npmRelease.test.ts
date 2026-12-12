@@ -160,3 +160,34 @@ it.effect.each(["--registry=https://example.com"])(
       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
     }),
 );
+
+it.effect("names the signal when a broken local npm crashes on launch", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService(() =>
+      Effect.fail(
+        new ProcessRunner.ProcessReadError({
+          command: "/opt/homebrew/bin/npm",
+          argumentCount: 6,
+          stream: "exitCode",
+          cause: new Error("Process interrupted due to receipt of signal: 'SIGABRT'"),
+        }),
+      ),
+    );
+    const found = yield* service.get({ spec: "nightly" }).pipe(Effect.flip);
+    expect(found.message).toContain("SIGABRT");
+  }),
+);
+
+it.effect("shows npm's stderr when a broken local npm exits before printing JSON", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService(() =>
+      Effect.succeed({
+        ...output("", 127),
+        stderr:
+          "node: error while loading shared libraries: libsimdutf.so.36: cannot open shared object file: No such file or directory\n",
+      }),
+    );
+    const found = yield* service.get({ spec: "nightly" }).pipe(Effect.flip);
+    expect(found.message).toContain("libsimdutf.so.36");
+  }),
+);
