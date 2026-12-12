@@ -472,10 +472,34 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
   };
 }
 
+const pendingImports = new Map<string, number>();
+
+/** Whether a pick or paste into the composer `key` has not finished attaching yet. */
+export const isImportingDraftAttachments = (key: string) => pendingImports.has(key);
+
+async function importing<A>(key: string, run: () => Promise<A>): Promise<A> {
+  pendingImports.set(key, (pendingImports.get(key) ?? 0) + 1);
+  try {
+    return await run();
+  } finally {
+    const remaining = pendingImports.get(key)! - 1;
+    if (remaining === 0) pendingImports.delete(key);
+    else pendingImports.set(key, remaining);
+  }
+}
+
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
-export async function addPastedImages(input: {
+export function addPastedImages(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly fileURLs: ReadonlyArray<string>;
+}): Promise<void> {
+  return importing(input.key, () => pasteImagesInto(input));
+}
+
+async function pasteImagesInto(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly fileURLs: ReadonlyArray<string>;
@@ -516,7 +540,17 @@ export async function addPastedImages(input: {
  * apps/mobile's onNativePasteText: a paste too long for the draft becomes a `pasted-text.txt`
  * attachment. Resolves false when the server cannot take it as a file, so the caller can insert it.
  */
-export async function addPastedTextAttachment(input: {
+export function addPastedTextAttachment(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly text: string;
+  /** A queued message being edited keeps its attachments outside the draft. */
+  readonly existingAttachmentNames?: ReadonlyArray<string>;
+}): Promise<boolean> {
+  return importing(input.key, () => pasteTextInto(input));
+}
+
+async function pasteTextInto(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly text: string;
@@ -588,7 +622,15 @@ export function previewDraftAttachments(
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
  */
-export async function pickDraftAttachments(input: {
+export function pickDraftAttachments(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly source: "media" | "camera" | "files";
+}): Promise<void> {
+  return importing(input.key, () => pickInto(input));
+}
+
+async function pickInto(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly source: "media" | "camera" | "files";

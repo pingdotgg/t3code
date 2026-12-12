@@ -10993,6 +10993,14 @@
     ]
   ],
   "b76bd86598f18228": "Reachable",
+  "9920fdb274a59504": "Prefer",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Less often",
+  "830cff6cd71685a3": "Manual only",
+  "4bfcc5874edbfbc4": "Load balancing",
+  "7cbf6648fc51999c": "Automatically balance load",
+  "0437f14dc850d81d": [["environment"], " load preference"],
+  "f0c9f014a895f63b": "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.",
   "4c6b2d924da2c94d": "No environments connected yet.",
   "28494052dfb4647a": [
     "Tap ",
@@ -12322,6 +12330,7 @@
   "19074843c7d134dc": "No transcript yet.",
   "49c9b8a07b7e7cf2": ["Hide connection details for ", ["title"]],
   "c13537d20c3ff6a9": ["Show connection details for ", ["title"]],
+  "e7fa4b36cd271dda": "Auto balance",
   "dd4665158847ac53": "Clear branch search",
   "7428cee66ea1309a": [
     "Next reconnect at ",
@@ -12331,6 +12340,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Switching branch...",
+  "4de003568e8815a2": "Checking machine resources",
+  "f78afb774a96163b": "Resource checks are still running. You can choose a machine in the composer.",
+  "07d96b279f79c972": "Choose a machine to continue",
+  "9c1ce0ddc95aba57": "No eligible machine has available resources. Choose a machine in the composer to override.",
   "2bc2042ad0d9099f": "Attached thread unavailable",
   "e0739762afd0b0ff": [
     "\"",
@@ -12348,6 +12361,8 @@
   "5ed58f4bd714f5b2": "The task could not be saved to the outbox.",
   "e5a6480346fec1d3": "Choose a base branch before creating a worktree.",
   "b36dbdd5a03a16ad": "Wait for shared content to finish importing.",
+  "36a3e7febd54104c": "Checking machines…",
+  "74030afb758bbdd2": "Auto balance unavailable",
   "e6c73e602ae27cbf": "Opens the project picker",
   "55c1f1fbda09abfe": ["Project: ", ["project"]],
   "38b8880647a409b9": "Switches to a new worktree",
@@ -12880,6 +12895,8 @@
   "c28d4acb59f3bc45": "messages queued to send",
   "c222cb94d9e147e5": "regenerating title",
   "2dc9aa6d357cd5bd": "Remove queued message",
+  "c9cebcbb002b8170": "Keep attachments on this machine",
+  "57c5c4fe882f1167": "Remove attachments before choosing automatic routing, then attach them on the selected machine.",
   "8354df41546ca2a0": [
     [
       "term",

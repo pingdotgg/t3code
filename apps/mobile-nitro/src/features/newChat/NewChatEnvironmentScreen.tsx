@@ -31,6 +31,7 @@ import {
   phaseColor,
 } from "../settings/environmentStatus.ts";
 import { useNewChatContext } from "./newChatContext.ts";
+import { useNewChatAutoBalance } from "./useNewChatAutoBalance.ts";
 
 function EnvironmentRow(props: {
   readonly environmentId: EnvironmentId;
@@ -154,10 +155,11 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
-    props.draft,
-  );
+  const context = useNewChatContext(props.draft);
+  const { targets, allProjects, environmentId, project, workspaceMode } = context;
+  const autoBalance = useNewChatAutoBalance(props.draft, context, null);
   const select = (chosen: EnvironmentId) => {
+    updateNewChat({ environmentSelection: "manual", loadBalancedEnvironmentId: null });
     if (chosen !== environmentId) {
       // The same project on the other machine, matched by title as apps/mobile falls back to.
       const match = allProjects.find(
@@ -202,7 +204,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         environmentId={target.environmentId}
         title={target.label}
         pinned={target.pinned}
-        selected={target.environmentId === environmentId}
+        selected={autoBalance.status === null && target.environmentId === environmentId}
         onPress={() => select(target.environmentId)}
       />
     ));
@@ -210,28 +212,64 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar title={{ text: m(msg("Environment")) }} />
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        {pinnedTargets.length > 0 ? (
-          <View layout={{ gap: 20 }}>
-            <GroupedSection
-              key="pinned"
-              title={m(msg({ context: "section heading for pinned environments" })`Pinned`)}
-            >
-              {renderRows(pinnedTargets)}
-            </GroupedSection>
-            {otherTargets.length > 0 ? (
-              <GroupedSection
-                key="other"
-                title={m(
-                  msg({ context: "section heading for unpinned environments" })`Other environments`,
-                )}
+        <View layout={{ gap: 20 }}>
+          {autoBalance.canAutoBalance ? (
+            <GroupedSection key="auto">
+              <Pressable
+                key="auto"
+                onPress={() => {
+                  if (autoBalance.selectAutoBalance()) navigation.goBack();
+                }}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 11,
+                  minHeight: 64,
+                  paddingLeft: 14,
+                  paddingRight: 16,
+                }}
               >
-                {renderRows(otherTargets)}
+                <Icon name="chart.bar.xaxis" size={20} color={theme.iconMuted} />
+                <Text
+                  fontSize={16}
+                  fontWeight="medium"
+                  color={theme.foreground}
+                  numberOfLines={1}
+                  layout={{ flex: 1 }}
+                >
+                  {m(msg("Auto balance"))}
+                </Text>
+                {autoBalance.status !== null ? (
+                  <Icon name="checkmark" size={16} color={theme.foreground} />
+                ) : null}
+              </Pressable>
+            </GroupedSection>
+          ) : null}
+          {pinnedTargets.length > 0 ? (
+            <View layout={{ gap: 20 }}>
+              <GroupedSection
+                key="pinned"
+                title={m(msg({ context: "section heading for pinned environments" })`Pinned`)}
+              >
+                {renderRows(pinnedTargets)}
               </GroupedSection>
-            ) : null}
-          </View>
-        ) : (
-          <GroupedSection key="environments">{renderRows(targets)}</GroupedSection>
-        )}
+              {otherTargets.length > 0 ? (
+                <GroupedSection
+                  key="other"
+                  title={m(
+                    msg({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`,
+                  )}
+                >
+                  {renderRows(otherTargets)}
+                </GroupedSection>
+              ) : null}
+            </View>
+          ) : (
+            <GroupedSection key="environments">{renderRows(targets)}</GroupedSection>
+          )}
+        </View>
       </ScrollPage>
     </View>
   );

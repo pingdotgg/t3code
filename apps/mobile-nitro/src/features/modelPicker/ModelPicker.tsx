@@ -1130,6 +1130,19 @@ export function openModelPicker(ref: ThreadRef): void {
   presentModelSheet(ref);
 }
 
+/** Points an open sheet at `to` when it edits `from`, as when a new-chat draft changes machine. */
+export function retargetModelPicker(from: ThreadRef, to: ThreadRef): void {
+  const target = appAtomRegistry.get(targetAtom);
+  if (
+    target !== null &&
+    !isDraftTarget(target) &&
+    target.environmentId === from.environmentId &&
+    target.threadId === from.threadId
+  ) {
+    appAtomRegistry.set(targetAtom, to);
+  }
+}
+
 /** Opens the native model sheet for an external draft (e.g. a scheduled task). */
 export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): void {
   presentModelSheet({ ...target, kind: "draft" });

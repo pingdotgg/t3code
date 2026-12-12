@@ -12166,6 +12166,14 @@
     ]
   ],
   "b76bd86598f18228": "Osiągalna",
+  "9920fdb274a59504": "Preferuj",
+  "ca272a649715dd4d": "Normalnie",
+  "796905c02c52d80b": "Rzadziej",
+  "830cff6cd71685a3": "Tylko ręcznie",
+  "4bfcc5874edbfbc4": "Równoważenie obciążenia",
+  "7cbf6648fc51999c": "Automatycznie balansuj obciążenie",
+  "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
+  "f0c9f014a895f63b": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
   "4c6b2d924da2c94d": "Nie połączono jeszcze żadnych środowisk.",
   "28494052dfb4647a": [
     "Dotknij ",
@@ -13535,6 +13543,7 @@
   "19074843c7d134dc": "Brak transkrypcji.",
   "49c9b8a07b7e7cf2": ["Ukryj szczegóły połączenia dla ", ["title"]],
   "c13537d20c3ff6a9": ["Pokaż szczegóły połączenia dla ", ["title"]],
+  "e7fa4b36cd271dda": "Automatyczne balansowanie",
   "dd4665158847ac53": "Wyczyść wyszukiwanie gałęzi",
   "7428cee66ea1309a": [
     "Następne ponowne połączenie o ",
@@ -13544,6 +13553,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Przełączanie gałęzi...",
+  "4de003568e8815a2": "Sprawdzanie zasobów komputera",
+  "f78afb774a96163b": "Sprawdzanie zasobów nadal trwa. Możesz wybrać komputer w kompozytorze.",
+  "07d96b279f79c972": "Wybierz komputer, aby kontynuować",
+  "9c1ce0ddc95aba57": "Żaden kwalifikujący się komputer nie ma dostępnych zasobów. Wybierz komputer w kompozytorze, aby wymusić.",
   "2bc2042ad0d9099f": "Dołączony wątek niedostępny",
   "e0739762afd0b0ff": [
     "„",
@@ -13561,6 +13574,8 @@
   "5ed58f4bd714f5b2": "Nie udało się zapisać zadania do skrzynki nadawczej.",
   "e5a6480346fec1d3": "Wybierz gałąź bazową przed utworzeniem worktree.",
   "b36dbdd5a03a16ad": "Poczekaj, aż zakończy się importowanie udostępnionej treści.",
+  "36a3e7febd54104c": "Sprawdzanie komputerów…",
+  "74030afb758bbdd2": "Automatyczne balansowanie niedostępne",
   "e6c73e602ae27cbf": "Otwiera selektor projektów",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
   "38b8880647a409b9": "Przełącza na nowy worktree",
@@ -14147,6 +14162,8 @@
   "c28d4acb59f3bc45": "wiadomości w kolejce do wysłania",
   "c222cb94d9e147e5": "ponowne generowanie tytułu",
   "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
+  "c9cebcbb002b8170": "Zachowaj załączniki na tym komputerze",
+  "57c5c4fe882f1167": "Usuń załączniki przed wyborem automatycznego routingu, a potem załącz je na wybranym komputerze.",
   "8354df41546ca2a0": [
     [
       "term",

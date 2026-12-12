@@ -11190,6 +11190,14 @@
     ]
   ],
   "b76bd86598f18228": "Accesible",
+  "9920fdb274a59504": "Preferir",
+  "ca272a649715dd4d": "Normal",
+  "796905c02c52d80b": "Con menos frecuencia",
+  "830cff6cd71685a3": "Solo manual",
+  "4bfcc5874edbfbc4": "Equilibrio de carga",
+  "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
+  "0437f14dc850d81d": ["Preferencia de carga de ", ["environment"]],
+  "f0c9f014a895f63b": "Los nuevos hilos de los proyectos compartidos empiezan en la máquina con más CPU y memoria libres, ponderado por la preferencia de cada máquina.",
   "4c6b2d924da2c94d": "Aún no hay entornos conectados.",
   "28494052dfb4647a": [
     "Toca ",
@@ -12521,6 +12529,7 @@
   "19074843c7d134dc": "Aún no hay transcripción.",
   "49c9b8a07b7e7cf2": ["Ocultar los detalles de conexión de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar los detalles de conexión de ", ["title"]],
+  "e7fa4b36cd271dda": "Equilibrio automático",
   "dd4665158847ac53": "Borrar búsqueda de ramas",
   "7428cee66ea1309a": [
     "Próxima reconexión a las ",
@@ -12530,6 +12539,10 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Cambiando de rama...",
+  "4de003568e8815a2": "Comprobando los recursos de las máquinas",
+  "f78afb774a96163b": "Las comprobaciones de recursos siguen en curso. Puedes elegir una máquina en el cuadro de mensaje.",
+  "07d96b279f79c972": "Elige una máquina para continuar",
+  "9c1ce0ddc95aba57": "Ninguna máquina apta tiene recursos disponibles. Elige una máquina en el cuadro de mensaje para forzarlo.",
   "2bc2042ad0d9099f": "Hilo adjunto no disponible",
   "e0739762afd0b0ff": [
     "\"",
@@ -12547,6 +12560,8 @@
   "5ed58f4bd714f5b2": "No se pudo guardar la tarea en la bandeja de salida.",
   "e5a6480346fec1d3": "Elige una rama base antes de crear un worktree.",
   "b36dbdd5a03a16ad": "Espera a que termine de importarse el contenido compartido.",
+  "36a3e7febd54104c": "Comprobando máquinas…",
+  "74030afb758bbdd2": "Equilibrio automático no disponible",
   "e6c73e602ae27cbf": "Abre el selector de proyectos",
   "55c1f1fbda09abfe": ["Proyecto: ", ["project"]],
   "38b8880647a409b9": "Cambia a un worktree nuevo",
@@ -13086,6 +13101,8 @@
   "c28d4acb59f3bc45": "mensajes en cola para enviar",
   "c222cb94d9e147e5": "regenerando título",
   "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
+  "c9cebcbb002b8170": "Mantener los adjuntos en esta máquina",
+  "57c5c4fe882f1167": "Quita los adjuntos antes de elegir el enrutamiento automático y adjúntalos en la máquina seleccionada.",
   "8354df41546ca2a0": [
     [
       "term",
