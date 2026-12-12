@@ -1,4 +1,5 @@
 import {
+  type BotRouterInboxItemKind,
   type ChatAttachment,
   CommandId,
   MessageId,
@@ -6,8 +7,10 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
+  type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
+  type RunId,
   type ServerSettings as ServerSettingsType,
   type ThreadId,
   TrimmedNonEmptyString,
@@ -22,6 +25,10 @@ import {
   messageMentionsBot,
   parseLeadingBotMention,
 } from "@t3tools/shared/botMention";
+import {
+  backgroundWorkHoldsCompletion,
+  monitorHoldsWakeCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -50,6 +57,22 @@ const MAX_CONSECUTIVE_FAILURE_WAKES = 3;
 const ESCALATION_FAILURE_WAKE = MAX_CONSECUTIVE_FAILURE_WAKES + 1;
 const MAX_TRACKED_MENTION_IDS = 500;
 const MENTION_EXCERPT_MAX_CHARS = 600;
+
+const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+const SUPERVISION_THREAD_INBOX_KINDS: ReadonlyArray<BotRouterInboxItemKind> = [
+  "milestone_ready",
+  "approval",
+  "user_input",
+  "watchdog_circuit_open",
+  "watchdog_confirmation",
+  "mention",
+];
 
 interface PendingWakeItem {
   readonly event: MilestoneEvent;
@@ -180,6 +203,36 @@ function formatWakeItem(item: PendingWakeItem, threadLink: string, autoRemediate
 /** A watched pull request whose watch has not ended still needs CI/review follow-up. */
 function hasUnresolvedPullRequestFollowUp(shell: OrchestrationV2ThreadShell): boolean {
   return threadPullRequestsOf(shell).some((link) => link.watch != null && link.endedWatch == null);
+}
+
+/** Suppress run-completion wakes/cards when background work, subagents, or a newer run still hold the thread. */
+function isRunCompletionSupersededOrHeld(
+  thread: OrchestrationV2ThreadShell,
+  runId: RunId,
+): boolean {
+  return (
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
+    monitorHoldsWakeCompletion(thread) ||
+    (thread.runningSubagentCount ?? 0) > 0 ||
+    thread.blockedOnThreadWait === true ||
+    thread.activeRunId !== null ||
+    (thread.latestRunId !== null && thread.latestRunId !== runId)
+  );
+}
+
+function isCompletedRunWakeStale(
+  latest: OrchestrationV2ThreadShell | null,
+  settings: ServerSettingsType,
+  runId: RunId,
+): boolean {
+  return (
+    latest === null ||
+    latest.deletedAt !== null ||
+    latest.archivedAt !== null ||
+    settings.botExcludedThreadIds.includes(latest.id) ||
+    (!settings.botGlobalSupervision && !settings.botWatchedThreadIds.includes(latest.id)) ||
+    isRunCompletionSupersededOrHeld(latest, runId)
+  );
 }
 
 function laneSummaryForItem(item: PendingLaneItem): string {
@@ -343,7 +396,39 @@ const make = Effect.gen(function* () {
 
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!settings?.botEnabled || settings.botThreadId === null) return;
-    yield* dispatchRouterWake(batch, settings, settings.botThreadId);
+
+    const latestShells = new Map<ThreadId, OrchestrationV2ThreadShell | null>();
+    const filteredBatch: Array<PendingWakeItem> = [];
+    const resolvedThreads = new Set<ThreadId>();
+    for (const item of batch) {
+      if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
+        let latest = latestShells.get(item.thread.id);
+        if (latest === undefined) {
+          latest = yield* projections
+            .getThreadShell(item.thread.id)
+            .pipe(Effect.orElseSucceed(() => item.thread));
+          latestShells.set(item.thread.id, latest);
+        }
+        if (isCompletedRunWakeStale(latest, settings, item.event.runId)) {
+          if (Option.isSome(laneService) && !resolvedThreads.has(item.thread.id)) {
+            resolvedThreads.add(item.thread.id);
+            yield* laneService.value
+              .resolveInboxItems({
+                targetThreadId: item.thread.id,
+                kinds: ["milestone_ready"],
+              })
+              .pipe(Effect.ignore);
+          }
+          continue;
+        }
+        filteredBatch.push({ ...item, thread: latest! });
+        continue;
+      }
+      filteredBatch.push(item);
+    }
+
+    if (filteredBatch.length === 0) return;
+    yield* dispatchRouterWake(filteredBatch, settings, settings.botThreadId);
   });
 
   const flushLaneWakes = Effect.fn("BotWatchReactor.flushLaneWakes")(function* (
@@ -358,9 +443,29 @@ const make = Effect.gen(function* () {
 
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!settings?.botEnabled || settings.botThreadId === null) return;
+
+    const filteredBatch: Array<PendingLaneItem> = [];
+    let latestTargetShell: OrchestrationV2ThreadShell | null | undefined;
+    for (const item of batch) {
+      if (item.event.type === "thread.run_settled" && item.event.outcome === "completed") {
+        if (latestTargetShell === undefined) {
+          latestTargetShell = yield* projections
+            .getThreadShell(targetThreadId)
+            .pipe(Effect.orElseSucceed(() => item.thread));
+        }
+        if (isCompletedRunWakeStale(latestTargetShell, settings, item.event.runId)) {
+          continue;
+        }
+        filteredBatch.push({ ...item, thread: latestTargetShell! });
+        continue;
+      }
+      filteredBatch.push(item);
+    }
+    if (filteredBatch.length === 0) return;
+
     const environmentId = yield* environment.getEnvironmentId;
-    const latest = batch[batch.length - 1]!;
-    const lines = batch.map((item) =>
+    const latest = filteredBatch[filteredBatch.length - 1]!;
+    const lines = filteredBatch.map((item) =>
       formatLaneItem(
         item,
         formatThreadLink({ environmentId, threadId: item.thread.id }, item.thread.title),
@@ -368,14 +473,14 @@ const make = Effect.gen(function* () {
       ),
     );
     const summary =
-      batch.length === 1
+      filteredBatch.length === 1
         ? laneSummaryForItem(latest)
-        : `${batch.length} updates for "${latest.thread.title}"`;
+        : `${filteredBatch.length} updates for "${latest.thread.title}"`;
     const delivered = yield* laneService.value.dispatchToLane({
       targetThreadId,
       text: lines.join("\n"),
       summary,
-      outcome: laneOutcomeForItems(batch),
+      outcome: laneOutcomeForItems(filteredBatch),
       autoRemediate: settings.botAutoRemediate,
     });
     if (delivered) return;
@@ -393,7 +498,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.ignore);
     yield* dispatchRouterWake(
-      batch.map((item) => ({ ...item, escalation: false })),
+      filteredBatch.map((item) => ({ ...item, escalation: false })),
       settings,
       settings.botThreadId,
     );
@@ -551,6 +656,14 @@ const make = Effect.gen(function* () {
       settings.botGlobalSupervision || settings.botWatchedThreadIds.includes(thread.id);
     if (!supervised) return;
 
+    if (
+      event.type === "thread.run_settled" &&
+      event.outcome === "completed" &&
+      isRunCompletionSupersededOrHeld(thread, event.runId)
+    ) {
+      return;
+    }
+
     if (laneEnabled) {
       const lane = laneService.value;
       // Ordinary failures, CI/review churn, and mid-run completions stay inside the thread's
@@ -633,7 +746,7 @@ const make = Effect.gen(function* () {
             targetTitle: thread.title,
             summary: `Run completed on "${thread.title}"`,
             detail: String(event.runId),
-            dedupeKey: `${String(thread.id)}\0milestone_ready\0${String(event.runId)}`,
+            dedupeKey: `${String(thread.id)}\0milestone_ready`,
           })
           .pipe(Effect.ignore);
         yield* queueRouterWake({ event, thread, escalation: false }, scope);
@@ -720,8 +833,39 @@ const make = Effect.gen(function* () {
     thread.lineage.relationshipToParent !== "subagent" &&
     thread.lineage.sideChat !== true;
 
-  // Untraced: runs for every domain event; returns immediately for non-user messages.
+  // Untraced: runs for every domain event; returns immediately for streaming/irrelevant events.
   const handleDomainEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+    if (event.type === "run.created" || event.type === "run.updated") {
+      if (
+        !isBotLaneThreadId(event.threadId) &&
+        ACTIVE_RUN_STATUSES.has(event.payload.status) &&
+        Option.isSome(laneService)
+      ) {
+        yield* laneService.value
+          .resolveInboxItems({
+            targetThreadId: event.threadId,
+            kinds: ["milestone_ready"],
+          })
+          .pipe(Effect.ignore);
+      }
+      return;
+    }
+
+    if (event.type === "thread.archived" || event.type === "thread.deleted") {
+      if (!isBotLaneThreadId(event.threadId)) {
+        failureWakeCounts.delete(event.threadId);
+        if (Option.isSome(laneService)) {
+          yield* laneService.value
+            .resolveInboxItems({
+              targetThreadId: event.threadId,
+              kinds: SUPERVISION_THREAD_INBOX_KINDS,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
+      return;
+    }
+
     if (
       event.type !== "message.updated" ||
       event.payload.role !== "user" ||

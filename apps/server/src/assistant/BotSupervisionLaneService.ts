@@ -88,7 +88,7 @@ interface InboxEntry {
   summary: string;
   detail: string | null;
   readonly requestId: RuntimeRequestId | null;
-  readonly createdAtMs: number;
+  createdAtMs: number;
   resolvedAtMs: number | null;
   readonly delivery?: BotRouterInboxDeliveryPayload | undefined;
   issueCreate?: BotRouterInboxIssueCreatePayload | undefined;
@@ -901,11 +901,16 @@ const make = Effect.gen(function* () {
     readonly targetTitle: string;
     readonly summary: string;
   }) {
-    const state = stateFor(input.targetThreadId, input.targetTitle);
-    state.bypassedEventCount += 1;
-    state.lastEventAtMs = yield* nowMs();
-    state.lastEventSummary = truncate(input.summary, 280);
-    totalBypassedEventCount += 1;
+    const atMs = yield* nowMs();
+    yield* mutex.withPermit(
+      Effect.sync(() => {
+        const state = stateFor(input.targetThreadId, input.targetTitle);
+        state.bypassedEventCount += 1;
+        state.lastEventAtMs = atMs;
+        state.lastEventSummary = truncate(input.summary, 280);
+        totalBypassedEventCount += 1;
+      }),
+    );
   });
 
   const dispatchToLane: BotSupervisionLaneService["Service"]["dispatchToLane"] = Effect.fn(
@@ -1042,44 +1047,51 @@ const make = Effect.gen(function* () {
     "BotSupervisionLaneService.recordEscalation",
   )(function* (input) {
     const targetThreadId = targetThreadIdOf(input.targetThreadId);
-    const state = stateFor(targetThreadId, input.targetTitle);
-    state.escalatedEventCount += 1;
-    totalEscalatedEventCount += 1;
-    const dedupeKey =
-      input.dedupeKey ??
-      `${input.kind}\0${String(targetThreadId)}\0${String(input.requestId ?? input.summary)}`;
-    const existing = inbox.find(
-      (entry) => entry.dedupeKey === dedupeKey && entry.resolvedAtMs === null,
-    );
-    if (existing !== undefined) {
-      existing.summary = input.summary;
-      state.lastEventAtMs = yield* nowMs();
-      state.lastEventSummary = truncate(input.summary, 280);
-      return;
-    }
     const atMs = yield* nowMs();
-    inboxSequence += 1;
-    inbox.push({
-      id: `bot-router-inbox:${inboxSequence}`,
-      kind: input.kind,
-      dedupeKey,
-      targetThreadId,
-      targetTitle: input.targetTitle,
-      laneThreadId: state.laneThreadId,
-      summary: input.summary,
-      detail: input.detail ?? null,
-      requestId: input.requestId ?? null,
-      createdAtMs: atMs,
-      resolvedAtMs: null,
-    });
-    state.lastEventAtMs = atMs;
-    state.lastEventSummary = truncate(input.summary, 280);
-    trimInbox();
+    const syncLaneThreadId = yield* mutex.withPermit(
+      Effect.sync(() => {
+        const state = stateFor(targetThreadId, input.targetTitle);
+        state.escalatedEventCount += 1;
+        totalEscalatedEventCount += 1;
+        const dedupeKey =
+          input.dedupeKey ??
+          `${input.kind}\0${String(targetThreadId)}\0${String(input.requestId ?? input.summary)}`;
+        const existing = inbox.find(
+          (entry) => entry.dedupeKey === dedupeKey && entry.resolvedAtMs === null,
+        );
+        state.lastEventAtMs = atMs;
+        state.lastEventSummary = truncate(input.summary, 280);
+        if (existing !== undefined) {
+          existing.targetTitle = input.targetTitle;
+          existing.summary = input.summary;
+          existing.detail = input.detail ?? null;
+          existing.createdAtMs = atMs;
+          return null;
+        }
+        inboxSequence += 1;
+        inbox.push({
+          id: `bot-router-inbox:${inboxSequence}`,
+          kind: input.kind,
+          dedupeKey,
+          targetThreadId,
+          targetTitle: input.targetTitle,
+          laneThreadId: state.laneThreadId,
+          summary: input.summary,
+          detail: input.detail ?? null,
+          requestId: input.requestId ?? null,
+          createdAtMs: atMs,
+          resolvedAtMs: null,
+        });
+        trimInbox();
+        return state.laneThreadId;
+      }),
+    );
+    if (syncLaneThreadId === null) return;
     // A milestone or escalation is worth flushing so a later recovery anchor sees it.
     yield* laneStore
       .syncLane({
         threadId: targetThreadId,
-        laneThreadId: state.laneThreadId,
+        laneThreadId: syncLaneThreadId,
         flushReason: "router_escalation",
       })
       .pipe(Effect.ignore);
@@ -1090,13 +1102,17 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const targetThreadId = targetThreadIdOf(input.targetThreadId);
     const resolvedAtMs = yield* nowMs();
-    for (const entry of inbox) {
-      if (entry.resolvedAtMs !== null) continue;
-      if (entry.targetThreadId !== targetThreadId) continue;
-      if (input.kinds !== undefined && !input.kinds.includes(entry.kind)) continue;
-      if (input.requestId !== undefined && entry.requestId !== input.requestId) continue;
-      entry.resolvedAtMs = resolvedAtMs;
-    }
+    yield* mutex.withPermit(
+      Effect.sync(() => {
+        for (const entry of inbox) {
+          if (entry.resolvedAtMs !== null) continue;
+          if (entry.targetThreadId !== targetThreadId) continue;
+          if (input.kinds !== undefined && !input.kinds.includes(entry.kind)) continue;
+          if (input.requestId !== undefined && entry.requestId !== input.requestId) continue;
+          entry.resolvedAtMs = resolvedAtMs;
+        }
+      }),
+    );
   });
 
   const dismissInboxItem: BotSupervisionLaneService["Service"]["dismissInboxItem"] = Effect.fn(
@@ -1200,6 +1216,7 @@ const make = Effect.gen(function* () {
   )(function* () {
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const now = yield* DateTime.now;
+    const nowEpochMs = DateTime.toEpochMillis(now);
     const snapshot = yield* projections
       .getShellSnapshot({ location: "active" })
       .pipe(Effect.orElseSucceed(() => null));
@@ -1209,15 +1226,22 @@ const make = Effect.gen(function* () {
 
     // A snapshot is authoritative for active supervision: drop in-memory states for threads that
     // were deleted, archived, unwatched, or excluded. Global totals stay as lifetime counters.
-    if (snapshot !== null && settings !== null) {
-      const activeTargetIds = new Set(
-        threads
-          .filter((shell) => isSupervisedTarget(shell, settings))
-          .map((shell) => String(shell.id)),
+    const activeTargetIds =
+      snapshot !== null && settings !== null
+        ? new Set(
+            threads
+              .filter((shell) => isSupervisedTarget(shell, settings))
+              .map((shell) => String(shell.id)),
+          )
+        : null;
+    if (activeTargetIds !== null) {
+      yield* mutex.withPermit(
+        Effect.sync(() => {
+          for (const targetThreadId of lanes.keys()) {
+            if (!activeTargetIds.has(String(targetThreadId))) lanes.delete(targetThreadId);
+          }
+        }),
       );
-      for (const targetThreadId of lanes.keys()) {
-        if (!activeTargetIds.has(String(targetThreadId))) lanes.delete(targetThreadId);
-      }
     }
 
     let routerContextTokens: number | null = null;
@@ -1304,11 +1328,31 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => []))
         : [];
 
-    const inboxItems = [
-      ...inbox.filter((entry) => entry.resolvedAtMs === null).map(toInboxItemOf),
-      ...deliveryItems,
-      ...triageItems,
-    ].toSorted(
+    const { activeInboxEntries, bypassedTotal, escalatedTotal } = yield* mutex.withPermit(
+      Effect.sync(() => {
+        if (activeTargetIds !== null) {
+          for (const entry of inbox) {
+            if (
+              entry.resolvedAtMs === null &&
+              entry.kind !== "issue_create_confirm" &&
+              entry.targetThreadId !== null &&
+              !activeTargetIds.has(String(entry.targetThreadId))
+            ) {
+              entry.resolvedAtMs = nowEpochMs;
+            }
+          }
+        }
+        return {
+          activeInboxEntries: inbox
+            .filter((entry) => entry.resolvedAtMs === null)
+            .map(toInboxItemOf),
+          bypassedTotal: totalBypassedEventCount,
+          escalatedTotal: totalEscalatedEventCount,
+        };
+      }),
+    );
+
+    const inboxItems = [...activeInboxEntries, ...deliveryItems, ...triageItems].toSorted(
       (left, right) =>
         BOT_ROUTER_INBOX_KIND_PRIORITY[left.kind] - BOT_ROUTER_INBOX_KIND_PRIORITY[right.kind] ||
         right.createdAt.localeCompare(left.createdAt),
@@ -1321,8 +1365,8 @@ const make = Effect.gen(function* () {
         routerContextTokens === null ? null : NonNegativeInt.make(routerContextTokens),
       routerContextWindowTokens:
         routerContextWindowTokens === null ? null : PositiveInt.make(routerContextWindowTokens),
-      totalBypassedEventCount: NonNegativeInt.make(totalBypassedEventCount),
-      totalEscalatedEventCount: NonNegativeInt.make(totalEscalatedEventCount),
+      totalBypassedEventCount: NonNegativeInt.make(bypassedTotal),
+      totalEscalatedEventCount: NonNegativeInt.make(escalatedTotal),
       inboxItems,
       lanes: lanesOut,
       updatedAt: IsoDateTime.make(DateTime.formatIso(now)),
