@@ -122,8 +122,10 @@ export class OpenCodeRuntimeError extends Schema.TaggedError<OpenCodeRuntimeErro
     reason: Schema.optional(OpenCodeStartupFailureReason),
   },
 ) {
+  // Without a cause, `detail` is text T3 wrote (a timeout, a missing binary); with one it may
+  // copy outside text, which stays in `cause`.
   override get message(): string {
-    return `OpenCode ${this.operation} failed.`;
+    return this.cause === undefined ? this.detail : `OpenCode ${this.operation} failed.`;
   }
 }
 
