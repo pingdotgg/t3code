@@ -594,6 +594,7 @@ const cell = (text: string): GhosttyCell => ({
   wide: 0,
   foreground: { r: 255, g: 255, b: 255 },
   background: { r: 0, g: 0, b: 0 },
+  hasBackground: false,
   bold: false,
   italic: false,
   invisible: false,

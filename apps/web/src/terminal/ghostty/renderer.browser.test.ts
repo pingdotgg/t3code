@@ -10,6 +10,7 @@ const blank: GhosttyCell = {
   wide: 0,
   foreground: { r: 0, g: 0, b: 0 },
   background,
+  hasBackground: false,
   bold: false,
   italic: false,
   invisible: false,
@@ -49,6 +50,38 @@ const layout = {
 };
 
 describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", (scale) => {
+  it("clears stale pixels but preserves explicit fills matching the default color", () => {
+    const context = scaledContext(scale);
+    const cells = [blank, { ...blank, hasBackground: true }, { ...blank, selected: true }];
+    const snapshot: GhosttySnapshot = {
+      cols: 3,
+      rows: 1,
+      foreground: blank.foreground,
+      background,
+      cursor: blank.foreground,
+      cursorX: 0,
+      cursorY: 0,
+      cursorVisible: true,
+      cursorBlinking: true,
+      cursorStyle: 1,
+      dirtyRows: new Set([0]),
+      rowData: [{ cells, text: "", isWrapContinuation: false, wrapsToNext: false }],
+    };
+    const alpha = (x: number, y: number) =>
+      context.getImageData(Math.floor(x * scale), Math.floor(y * scale), 1, 1).data[3];
+    const options = { ...layout, context, snapshot, transparentBackground: true };
+    renderGhosttySnapshot({ ...options, forceFull: true, cursorOn: true });
+    expect(alpha(1, 1)).toBe(0);
+    expect(alpha(7, 10)).toBe(255);
+    expect(alpha(15, 10)).toBe(255);
+    const selection = alpha(23, 10);
+    expect(selection).toBeGreaterThan(0);
+    expect(selection).toBeLessThan(255);
+    renderGhosttySnapshot({ ...options, forceFull: false, cursorOn: false });
+    expect(alpha(7, 10)).toBe(0);
+    expect(alpha(23, 10)).toBe(selection);
+  });
+
   it.each([
     ["bar", 0],
     ["block", 1],

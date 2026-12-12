@@ -153,6 +153,12 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
   { kind: "at", day: "monday", time: "09:00" },
 ];
 
+export const WindowMaterial = Schema.Literals(["off", "sidebar", "menu", "hud", "clear"]);
+export type WindowMaterial = typeof WindowMaterial.Type;
+const GlassTint = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+export const MAX_GLASS_BLUR = 48;
+const GlassBlur = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_GLASS_BLUR }));
+
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
 export const GlassOpacity = Schema.Int.check(
@@ -510,6 +516,10 @@ export const ClientSettingsSchema = Schema.Struct({
   environmentIdentificationMode: EnvironmentIdentificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE)),
   ),
+  windowMaterial: WindowMaterial.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
+  windowTint: GlassTint.pipe(Schema.withDecodingDefault(Effect.succeed(70))),
+  sidebarTint: GlassTint.pipe(Schema.withDecodingDefault(Effect.succeed(78))),
+  glassBlur: GlassBlur.pipe(Schema.withDecodingDefault(Effect.succeed(16))),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
   ),
@@ -2503,6 +2513,10 @@ export const ClientSettingsPatch = Schema.Struct({
   diffIgnoreWhitespace: Schema.optionalKey(Schema.Boolean),
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
+  windowMaterial: Schema.optionalKey(WindowMaterial),
+  windowTint: Schema.optionalKey(GlassTint),
+  sidebarTint: Schema.optionalKey(GlassTint),
+  glassBlur: Schema.optionalKey(GlassBlur),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),

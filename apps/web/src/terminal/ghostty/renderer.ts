@@ -247,6 +247,7 @@ export function renderGhosttySnapshot(options: {
   readonly fontFamily: string;
   readonly padding: number;
   readonly forceFull: boolean;
+  readonly transparentBackground?: boolean;
   readonly cursorOn: boolean;
   readonly previousCursorY?: number | null;
   readonly focused?: boolean;
@@ -296,11 +297,18 @@ export function renderGhosttySnapshot(options: {
     rowsToDraw.push(snapshot.cursorY);
   }
 
+  const resetBackground = (top: number, width: number, height: number) => {
+    if (options.transparentBackground) {
+      context.clearRect(0, top, width, height);
+    } else {
+      context.fillStyle = cssColor(snapshot.background);
+      context.fillRect(0, top, width, height);
+    }
+  };
   if (forceFull) {
     context.save();
     context.resetTransform();
-    context.fillStyle = cssColor(snapshot.background);
-    context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+    resetBackground(0, context.canvas.width, context.canvas.height);
     context.restore();
   }
 
@@ -311,8 +319,7 @@ export function renderGhosttySnapshot(options: {
     const top = rowTop(rowIndex);
     const height = rowTop(rowIndex + 1) - top;
 
-    context.fillStyle = cssColor(snapshot.background);
-    context.fillRect(0, top, rowWidth, height);
+    if (!forceFull) resetBackground(top, rowWidth, height);
 
     let backgroundStart = 0;
     while (backgroundStart < row.cells.length) {
@@ -324,16 +331,17 @@ export function renderGhosttySnapshot(options: {
         if (
           !next ||
           next.selected !== first.selected ||
+          next.hasBackground !== first.hasBackground ||
           !ghosttyColorsEqual(next.background, first.background)
         ) {
           break;
         }
         backgroundEnd += 1;
       }
-      if (first.selected || !ghosttyColorsEqual(first.background, snapshot.background)) {
+      if (first.selected || first.hasBackground) {
         const left = padding + backgroundStart * metrics.width;
         const width = (backgroundEnd - backgroundStart) * metrics.width;
-        if (!ghosttyColorsEqual(first.background, snapshot.background)) {
+        if (first.hasBackground) {
           context.fillStyle = cssColor(first.background);
           context.fillRect(left, top, width, height);
         }

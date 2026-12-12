@@ -253,6 +253,7 @@ describe("GhosttyTerminalCore snapshots", () => {
       wide: 0,
       foreground: { r: 123, g: 45, b: 67 },
       background: { r: 9, g: 8, b: 7 },
+      hasBackground: true,
       bold: true,
       italic: true,
       invisible: true,
@@ -342,7 +343,12 @@ describe("GhosttyTerminalCore snapshots", () => {
 
     // Inverse, default and explicit-background cells, cached before a program sets OSC 10/11.
     core.resetAndWrite("\x1b[7mI\x1b[0mD\x1b[48;2;9;8;7mB\x1b[0m\r\n");
-    core.snapshot();
+    expect(
+      core
+        .snapshot()
+        .rowData[0]!.cells.slice(0, 3)
+        .map((cell) => cell.hasBackground),
+    ).toEqual([true, false, true]);
     const colors = () => {
       const { background, rowData } = core.snapshot();
       return {
