@@ -69,7 +69,9 @@ struct GitPatch: Sendable {
     var isSource = false
     var isPartial = false
     var canExpand = false
-    private(set) var textForLongLines: Substring?
+    private(set) var originalText: Substring?
+    private var shortensLines = false
+    var textForLongLines: Substring? { shortensLines ? originalText : nil }
     enum Coverage: Sendable {
         case partial, shortened, opened
 
@@ -87,9 +89,10 @@ struct GitPatch: Sendable {
         }
     }
 
-    // Keep the exact text for Find, including any differences past the cell limit.
-    mutating func keepLongLines(in source: Substring) {
-        if lines.contains(where: \.shortened) { textForLongLines = source }
+    // A live text reader must keep updating even when the lines get shorter.
+    mutating func keepText(_ source: Substring) {
+        originalText = source
+        shortensLines = lines.contains(where: \.shortened)
     }
 
     func comparison(at row: Int) -> WordComparison? {
@@ -256,7 +259,7 @@ struct GitPatch: Sendable {
             file.previousPath = file.previousPath.flatMap { $0 == file.path ? nil : prefix + $0 }
             file.path = prefix + file.path
             file.isPartial = partial || clipped
-            file.keepLongLines(in: diff[fileStart..<end])
+            file.keepText(diff[fileStart..<end])
             files.append(file)
         }
 

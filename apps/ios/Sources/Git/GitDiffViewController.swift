@@ -7,6 +7,12 @@ struct GitDiffBookmark: Codable, Sendable {
         let fraction: CGFloat
     }
 
+    struct Text: Codable, Sendable {
+        let digest: Data
+        let offset: Int
+        let distance: CGFloat?
+    }
+
     struct Version: Codable, Sendable {
         let sha: String
         let path: String
@@ -21,6 +27,7 @@ struct GitDiffBookmark: Codable, Sendable {
     var version: Version?
     var ignoreWhitespace = false
     var expanded: Bool?
+    var text: Text?
     var position: Position?
     var horizontalOffset: CGFloat?
 
@@ -38,7 +45,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private let columns = DiffColumns()
     var tableView: UITableView { columns.table }
     private var scrolling: Bool {
-        tableView.isDragging || tableView.isDecelerating || columns.isDragging || columns.isDecelerating
+        if let text = activeText?.text { return text.isDragging || text.isDecelerating }
+        return tableView.isDragging || tableView.isDecelerating || columns.isDragging || columns.isDecelerating
     }
 
     var revisionLabel: String?
@@ -69,7 +77,13 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private let canIgnoreWhitespace: Bool
     private var filter = Options()
     private var bookmark: GitDiffBookmark?
-    fileprivate var textSearch: FindBar.Input?
+    var textSearch: FindBar.Input?
+    private weak var activeText: GitTextReader?
+
+    private var changedBranch: Bool {
+        guard let liveBranch, let bookmark else { return false }
+        return !bookmark.branch.utf8.elementsEqual(liveBranch.utf8)
+    }
 
     func setBookmark(_ location: GitDiffBookmark) {
         bookmark = location
@@ -77,7 +91,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     var restorationLocation: GitDiffBookmark? {
-        guard var saved = bookmark else { return nil }
+        guard var saved = bookmark, !changedBranch else { return nil }
         saved.ignoreWhitespace = filter.ignoreWhitespace
         saved.expanded = filter.expanded ? true : nil
         guard let file = files.first else { return saved }
@@ -177,10 +191,20 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         columns.navigation = navigationController
-        guard let liveSource else { return }
+        observe()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        restoreText()
+    }
+
+    // The formatted and text views share one subscription and the same file selection.
+    func observe(_ reader: GitTextReader? = nil) {
+        activeText = reader
+        guard let liveSource, subscription == nil else { return }
         guard let workspace else { fetch(); return }
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
-        subscription?.cancel()
         subscription = workspace.observeWorkingTree(in: liveSource.directory) { [weak self] staged, branch in
             self?.liveBranch = branch
             self?.hasStagedChanges = staged
@@ -188,15 +212,23 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         }
         // Editing a line twice can leave the Git summary unchanged.
         if !liveSource.staged, let path = bookmark?.path {
-            fileWatch?.cancel()
             fileWatch = workspace.observeWorkingFile(path) { [weak self] in self?.changed() }
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if let next = navigationController?.topViewController as? GitTextReader, next.diff === self { return }
+        stopObserving()
+    }
+
+    func stopObserving(_ reader: GitTextReader? = nil) {
+        guard activeText === reader else { return }
+        activeText = nil
         subscription?.cancel()
+        subscription = nil
         fileWatch?.cancel()
+        fileWatch = nil
         needsRefresh = false
         if liveSource != nil, task != nil {
             task?.cancel()
@@ -212,7 +244,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         refreshIfNeeded()
     }
 
-    private func refreshIfNeeded() {
+    func refreshIfNeeded() {
         guard needsRefresh, task == nil, !selectingLines, !scrolling else { return }
         loadPatch(automatic: true)
     }
@@ -305,6 +337,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                     search.reload(files, keeping: selected, follow: following)
                 }
                 if files.isEmpty {
+                    bookmark?.text = nil
                     var empty = UIContentUnavailableConfiguration.empty()
                     if liveSource?.staged == true {
                         empty.text = String(localized: "No staged changes")
@@ -320,7 +353,12 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 }
                 options.isEnabled = true
                 setDiffAction(options)
-                rememberDiff()
+                if let reader = activeText {
+                    reader.refresh(files, branchChanged: changedBranch)
+                } else {
+                    restoreText()
+                    rememberDiff()
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 task = nil
@@ -332,6 +370,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 columns.reset()
                 tableView.reloadData()
                 setDiffAction(nil)
+                activeText?.unavailable(String(localized: "Could not load changes"), reason: error.localizedDescription)
                 if error is GitCommitFile.Changed, let onVersionMismatch {
                     onVersionMismatch()
                     return
@@ -507,10 +546,20 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         return reader
     }
 
+    private func restoreText() {
+        guard let saved = bookmark?.text, viewIfLoaded?.window != nil, navigationController?.topViewController === self,
+              let file = files.first else { return }
+        bookmark?.text = nil
+        guard let location = restorationLocation, let text = file.originalText else { return }
+        showText(text, lines: file.lines, title: location.version?.path ?? location.path, revision: revisionLabel, restoring: saved)
+    }
+
     private func showText(_ text: Substring, lines: [GitPatch.Line], title: String, revision: String?,
-                          partial: Bool = false, find: Bool = false, excerpt: Bool = false) {
+                          partial: Bool = false, find: Bool = false, excerpt: Bool = false,
+                          restoring saved: GitDiffBookmark.Text? = nil) {
         let reader = textReader(text, lines: lines)
-        let warning = partial ? String(localized: "Partial diff") : nil
+        let warning = partial ? String(localized: "Partial diff") :
+            (excerpt && liveSource != nil ? String(localized: "Not live") : nil)
         reader.title = [warning, revision, visibleApprovalText(title)].compactMap { $0 }.joined(separator: " · ")
         if let source = navigationController?.topViewController?.navigationItem {
             if #available(iOS 26, *) { reader.navigationItem.attributedSubtitle = source.attributedSubtitle }
@@ -519,8 +568,12 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         reader.navigationItem.rightBarButtonItem = reader.searchButton
         guard let nav = navigationController else { return }
         reader.startFinding = find
-        if !excerpt, files.count == 1 { reader.diff = self }
-        nav.pushViewController(reader, animated: true)
+        reader.parentDiff = self
+        if !excerpt, files.count == 1 {
+            reader.path = title
+            if let saved { reader.restore(saved) }
+        }
+        nav.pushViewController(reader, animated: saved == nil)
         if !excerpt, !partial, files.count == 1, nav.topViewController === reader { onCoverageChange?(.opened) }
     }
 
@@ -863,75 +916,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             }
             return UIMenu(children: actions)
         }
-    }
-}
-
-final class GitTextReader: OutputReaderController {
-    var workspace: WorkspaceFiles?
-    var startFinding = false
-    weak var diff: GitDiffViewController?
-
-    override func didMove(toParent parent: UIViewController?) {
-        super.didMove(toParent: parent)
-        if parent == nil {
-            diff?.textSearch = find.isHidden || find.searchQuery() == nil ? nil : find.input
-        }
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if startFinding {
-            startFinding = false
-            find.open()
-        }
-    }
-
-    func display(_ source: Substring, lines: [GitPatch.Line]) {
-        let output = NSMutableAttributedString(string: String(source), attributes: [.font: outputFont, .foregroundColor: UIColor.label])
-        var changes: [(range: NSRange, added: Bool, number: Int)] = []
-        // A wrapped match can be screens away from its sign. The parser keeps
-        // slices of the original patch, so measure each UTF-16 span just once.
-        var start = source.startIndex
-        var offset = 0
-        var run: (kind: GitPatch.Line.Kind, start: Int)?
-        func finishRun() {
-            guard let run else { return }
-            let ink = run.kind == .addition ? UIColor.additionInk : UIColor.deletionInk
-            output.addAttribute(.foregroundColor, value: ink, range: NSRange(run.start..<offset))
-        }
-        // Color a block in one pass even when it replaces thousands of lines.
-        output.beginEditing()
-        for line in lines {
-            if run?.kind != line.kind {
-                finishRun()
-                run = nil
-            }
-            guard line.kind == .addition || line.kind == .deletion, let number = line.number else { continue }
-            offset += source[start..<line.text.startIndex].utf16.count
-            let first = max(0, offset - 1) // Include the sign unless this is a single-line excerpt.
-            if run == nil { run = (line.kind, first) }
-            offset += line.text.utf16.count
-            changes.append((NSRange(first..<offset), line.kind == .addition, number))
-            start = line.text.endIndex
-        }
-        finishRun()
-        output.endEditing()
-        find.matchDetail = nil
-        if !changes.isEmpty {
-            find.matchDetail = { [changes] match in
-                var left = 0, right = changes.count
-                while left < right {
-                    let mid = (left + right) / 2
-                    if NSMaxRange(changes[mid].range) <= match.location { left = mid + 1 }
-                    else { right = mid }
-                }
-                guard left < changes.count, NSIntersectionRange(changes[left].range, match) == match else { return nil }
-                let change = changes[left]
-                let label = change.added ? String(localized: "Added") : String(localized: "Removed")
-                return label + " " + String(change.number)
-            }
-        }
-        text.replaceOutput(output, in: view)
     }
 }
 

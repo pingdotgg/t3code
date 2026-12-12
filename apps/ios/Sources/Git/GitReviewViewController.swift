@@ -416,20 +416,18 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             if filter.expanded { request["file"]["expandPatch"] = true }
             let result = try await call("review.getDiffPreview", request)
             if page == .staged { try Self.checkStagedSource(result["sources"].array ?? []) }
+            let sources = result["sources"].array?.filter { $0["kind"] == request["file"]["sourceKind"] } ?? []
             if let saved {
-                let sources = result["sources"].array?.filter { $0["kind"] == request["file"]["sourceKind"] } ?? []
-                guard sources.count == 1, let source = sources.first, source["truncated"] != true,
+                guard sources.count == 1, let source = sources.first,
                       result["cwd"].string?.utf8.elementsEqual(saved.directory.utf8) == true,
                       let entries = source["files"].array, entries.count == 1,
                       entries[0]["path"].string?.utf8.elementsEqual(saved.path.utf8) == true else { return [] }
-                let patches = GitPatch.parse(source["diff"].string ?? "", fallback: filePath)
-                guard patches.count == 1, patches[0].path.utf8.elementsEqual(saved.path.utf8) else { return [] }
-                return patches
             }
-            return (result["sources"].array ?? []).flatMap { source in
+            return sources.flatMap { source -> [GitPatch] in
                 let text = source["diff"].string ?? ""
                 let patches = GitPatch.parse(text, fallback: filePath, partial: source["truncated"] == true,
                                              canExpand: !filter.expanded && source["canExpandPatch"] == true)
+                if let saved, patches.count != 1 || !patches[0].path.utf8.elementsEqual(saved.path.utf8) { return [] }
                 // A staged deletion can coexist with new files under a folder of the same name.
                 return page == .staged ? patches.filter { $0.path.utf8.elementsEqual(path.utf8) } : patches
             }

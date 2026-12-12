@@ -515,6 +515,7 @@ final class GitViewController: UITableViewController {
         if saved.version != nil {
             patch.version = nil
             patch.position = nil
+            patch.text = nil
             patch.horizontalOffset = nil
         }
         let diff = list.diff(for: file, restoring: patch)

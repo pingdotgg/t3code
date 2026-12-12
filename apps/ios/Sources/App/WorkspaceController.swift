@@ -1203,6 +1203,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                                dirty: file.hasFileDraft, scroll: location.scroll)
             }
         case let diff as GitDiffViewController: page = diff.restorationLocation.map(ToolBookmark.Page.diff)
+        case let reader as GitTextReader: page = reader.restorationLocation.map(ToolBookmark.Page.diff)
         case is FilesViewController: page = .files
         case is GitViewController: page = .changes
         default: page = nil
