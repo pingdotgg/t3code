@@ -165,6 +165,12 @@ function toThreads(
   return [...threads.values()];
 }
 
+// Only the workspace path can contain a newline, so it keeps whatever the other fields leave.
+const keyFields = (key: string, count: number) => {
+  const fields = key.split("\n");
+  return [fields.slice(0, fields.length - count + 1).join("\n"), ...fields.slice(1 - count)];
+};
+
 export const make = Effect.gen(function* () {
   const cli = yield* OriginCli.OriginCli;
   const scope = yield* Effect.scope;
@@ -182,7 +188,7 @@ export const make = Effect.gen(function* () {
   // A repository's merge settings change rarely, and every detail read asks for them.
   const repositorySettings = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = ""] = key.split("\n");
+      const [cwd = "", repository = ""] = keyFields(key, 2);
       return recover(
         cli.api(
           { cwd, operation: "getRepository", path: OriginCli.originRepositoryPath(repository) },
@@ -229,7 +235,7 @@ export const make = Effect.gen(function* () {
     `${input.cwd}\n${input.repository}\n${input.number}`;
   const pulls = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", number = ""] = key.split("\n");
+      const [cwd = "", repository = "", number = ""] = keyFields(key, 3);
       return cli
         .api(
           { cwd, operation: "getPullRequest", path: pullPath(repository, Number(number)) },
@@ -310,7 +316,7 @@ export const make = Effect.gen(function* () {
   // The detail and the checks tab both list the head commit's check runs, usually together.
   const checkRuns = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", sha = ""] = key.split("\n");
+      const [cwd = "", repository = "", sha = ""] = keyFields(key, 3);
       return readPages(
         {
           cwd,
@@ -348,7 +354,7 @@ export const make = Effect.gen(function* () {
   // `cwd, repository, , commit` for one commit's.
   const patches = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", number = "", commits = ""] = key.split("\n");
+      const [cwd = "", repository = "", number = "", commits = ""] = keyFields(key, 4);
       if (number === "")
         return readPatch(
           cwd,
@@ -380,7 +386,7 @@ export const make = Effect.gen(function* () {
   // Every pull request into a branch compares against the same tip, so it is read once a moment.
   const baseTips = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", branch = ""] = key.split("\n");
+      const [cwd = "", repository = "", branch = ""] = keyFields(key, 3);
       return cli
         .api(
           {
@@ -399,7 +405,7 @@ export const make = Effect.gen(function* () {
   // against the rate limit, so a definite answer is kept for that pair of commits.
   const mergeabilities = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", number = "", head = ""] = key.split("\n");
+      const [cwd = "", repository = "", number = "", head = ""] = keyFields(key, 6);
       return cli
         .api(
           {
