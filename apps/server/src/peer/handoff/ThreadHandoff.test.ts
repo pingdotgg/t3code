@@ -432,6 +432,9 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      restartHandoff: Layer.build(layerHere).pipe(
+        Effect.map((context) => Context.get(context, ThreadHandoff.ThreadHandoff)),
+      ),
     };
   });
 
@@ -609,8 +612,10 @@ it.live.each([
           if (checkoutRemoved) {
             expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
             yield* fileSystem.remove(laptopRepo, { recursive: true });
+            // The new session can read the original import but cannot write through its old link.
+            yield* linkTo(a.links, b, "approval-required");
           }
-          yield* a.handoff.settle(threadId);
+          yield* (yield* a.restartHandoff).settle(threadId);
         } else {
           yield* start;
         }
@@ -669,7 +674,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases), yield* Ref.make(2));
       yield* linkTo(a.links, b, "full-access");
       const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
       const asked = (yield* until(a.orchestrator, threadId, (projection) =>
@@ -754,6 +759,17 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         ],
       });
       yield* a.handoff.settle(threadId);
+      const branch = `t3code/moved/${waiting.handoffId.slice(0, 8)}/1-sub-bisect`;
+      const commit = (yield* git(boxRepo, ["rev-parse", branch])).trim();
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        phase: "confirming",
+        sentBundle: { branches: [{ branch, commit, lfs: true }] },
+      });
+      // Confirm from the persisted upload. Only the import should need a peer probe.
+      yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# changed after upload\n");
+      const probes = yield* Ref.get(b.probes);
+      yield* (yield* a.restartHandoff).settle(threadId);
+      expect(yield* Ref.get(b.probes)).toBe(probes + 1);
       const source = yield* a.orchestrator.getThreadProjection(threadId);
       const moved = source.thread.handoff;
       expect(moved?.handoffId).toBe(waiting.handoffId);
@@ -767,7 +783,6 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       );
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
-      const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
       expect(there.thread.movedSubagentBranches).toEqual([branch]);
       const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
       expect(first?.text).toContain(`${branch} (Git LFS pointers)`);

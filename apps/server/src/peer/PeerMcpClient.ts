@@ -70,7 +70,11 @@ const ToolCallResponse = Schema.Struct({
 const decodeToolCallResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCallResponse));
 const decodeFailure = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
+    Schema.Struct({
+      code: OrchestratorMcpFailure.fields.code,
+      message: Schema.String,
+      refusedHandoffId: OrchestratorMcpFailure.fields.refusedHandoffId,
+    }),
   ),
 );
 
@@ -352,10 +356,7 @@ const make = Effect.gen(function* () {
         const refused = decodeFailure(text);
         return Result.fail(
           refused._tag === "Some"
-            ? new OrchestratorMcpFailure({
-                code: refused.value.code,
-                message: refused.value.message,
-              })
+            ? new OrchestratorMcpFailure(refused.value)
             : new OrchestratorMcpFailure({
                 code: "orchestration_error",
                 message: text || "The linked environment refused the call.",

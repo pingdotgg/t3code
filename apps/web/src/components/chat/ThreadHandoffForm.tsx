@@ -364,6 +364,8 @@ export function ThreadHandoffForm({ threadRef, request, onClose }: HandoffFormPr
       </section>
     );
   }
+  // The destination can open before the start command finishes adopting the thread.
+  if (handoff?.state === "departed") return null;
   const moving = handoff?.state === "departing" ? handoff : null;
   return (
     <Dialog
