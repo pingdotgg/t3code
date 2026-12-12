@@ -1414,6 +1414,34 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
+  it("opens a message another agent sent without words, so its files show", async () => {
+    setup();
+    const onFileDownload = vi.fn();
+    await using screen = await renderTimeline(
+      [
+        message("", {
+          createdBy: "agent",
+          senderThreadId: SENDER_THREAD_ID,
+          attachments: [
+            {
+              type: "file",
+              id: "attachment-report",
+              name: "report.xlsx",
+              mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              sizeBytes: 22_305,
+            },
+          ],
+        }),
+      ],
+      { onFileDownload },
+    );
+    expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true");
+    await click(screen.button("Download report.xlsx"));
+    expect(onFileDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "attachment-report" }),
+    );
+  });
+
   it("reveals a find match inside a folded agent message", async () => {
     setup();
     const text = `${"Checked the next file.\n\n".repeat(16)}The migration drops the index.`;
