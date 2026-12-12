@@ -78,23 +78,37 @@ struct MachineInbox: Sendable {
     var nextWake: Date?
 
     static func name(_ machine: SavedEnvironment, among machines: [SavedEnvironment]) -> String {
+        identity(machine, among: machines).name
+    }
+
+    static func identity(_ machine: SavedEnvironment, among machines: [SavedEnvironment]) -> (name: String, suffix: String?) {
         let others = machines.filter { $0.id != machine.id && $0.name == machine.name }
-        guard !others.isEmpty else { return machine.name }
+        guard !others.isEmpty else { return (machine.name, nil) }
         // Connect can change its address while a chat stays open.
         if !machine.isCloud, !others.contains(where: { !$0.isCloud && $0.address == machine.address }) {
-            return machine.address
+            if let port = machine.baseURL.port,
+               others.contains(where: { !$0.isCloud && $0.baseURL.host() == machine.baseURL.host() }),
+               !others.contains(where: { !$0.isCloud && $0.baseURL.port == port }) {
+                return (machine.address, ":\(port)")
+            }
+            return (machine.address, nil)
         }
-        return distinctName(machine.name, id: machine.id, otherIDs: others.map(\.id))
+        return identity(machine.name, id: machine.id, otherIDs: others.map(\.id))
     }
 
     static func distinctName(_ name: String, id: String, otherIDs: [String]) -> String {
-        guard !otherIDs.isEmpty else { return name }
+        identity(name, id: id, otherIDs: otherIDs).name
+    }
+
+    private static func identity(_ name: String, id: String, otherIDs: [String]) -> (name: String, suffix: String?) {
+        guard !otherIDs.isEmpty else { return (name, nil) }
         var count = 4
         while count < id.count && otherIDs.contains(where: { $0.suffix(count) == id.suffix(count) }) {
             count += 1
         }
         let marker = count < id.count ? "…" : ""
-        return name + " · " + marker + id.suffix(count)
+        let suffix = String(id.suffix(count))
+        return (name + " · " + marker + suffix, suffix)
     }
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,

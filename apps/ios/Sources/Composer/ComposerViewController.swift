@@ -28,12 +28,20 @@ final class ComposerStack: UIStackView {
 }
 
 final class ComposerViewController: UIViewController, UITextViewDelegate, NSTextStorageDelegate {
+    struct Destination: Equatable {
+        let machine: String
+        var project: String?
+        var suffix: String?
+
+        var label: String { project.map { machine + " · " + $0 } ?? machine }
+    }
+
     var onSubmit: ((DraftSubmission) async throws -> Void)?
     var onSideChat: ((ComposerSubmission) async throws -> Void)?
     var onOpenAttachment: ((JSON, [JSON]) -> Void)?
     var draftPreview: ComposerPreview?
     var onUsage: (() -> Void)?
-    var destination: String? { didSet { if oldValue != destination, isViewLoaded { renderControls() } } }
+    var destination: Destination? { didSet { if oldValue != destination, isViewLoaded { renderControls() } } }
     var shortViewport = false {
         didSet { if shortViewport != oldValue { viewIfLoaded?.setNeedsLayout() } }
     }
@@ -137,6 +145,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let notice = UILabel()
     private let add = UIButton(type: .system)
     private let models = UIButton(type: .system)
+    private let modelChevron = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
     private lazy var largeModelWidth = models.widthAnchor.constraint(equalTo: input.widthAnchor)
     private var measuredModelWidth: CGFloat?
     private let stop = UIButton(type: .system)
@@ -481,7 +490,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             config.baseForegroundColor = warning ? .warningInk : .tintColor
             offlineButton.configuration = config
         }
-        offlineButton.accessibilityValue = destination
+        offlineButton.accessibilityValue = destination?.label
         offlineButton.isUserInteractionEnabled = !draft.queue.isEmpty && !deliveringMessage
         offlineButton.accessibilityTraits = offlineButton.isUserInteractionEnabled ? .button : .staticText
         offlineButton.isHidden = false
@@ -1134,8 +1143,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         // Reserve Jump before the first swipe. Even a fractional point of
         // compression can make UIKit truncate the model or machine name.
         let controls: CGFloat = 96 + (stop.isHidden || send.isHidden ? 0 : 44) + (threadID == nil ? 0 : 44)
-        let room = width - controls - ceil(models.intrinsicContentSize.width)
         let minimum = ceil(max(width * 0.25, editor.placeholder.intrinsicContentSize.width + 8))
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if large || destination != nil { fitModelLabels(in: width - controls - (height < 520 ? minimum : 0), large: large) }
+        let room = width - controls - ceil(models.intrinsicContentSize.width)
         let needsRoom: Bool
         if editor.textStorage.length == 0 {
             needsRoom = width > 0 && minimum > room
@@ -1147,11 +1158,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         } else {
             needsRoom = true
         }
-        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let open = height >= 520 && (needsRoom || !files.isHidden || !existingFiles.isHidden || large)
         if largeModelWidth.constant != -controls { largeModelWidth.constant = -controls }
         largeModelWidth.isActive = open && large
-        if large { fitModelLabels(in: open ? width - controls : 0) }
         if let messageIndex {
             let fits = open ? room >= 44 : room >= minimum + 44 && editor.textStorage.length == 0
             let hide = !fits || large
@@ -1165,11 +1174,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     // Configured buttons ignore UILabel.numberOfLines. Allow a second line
     // at larger sizes only when the full label fits in those two lines.
-    private func fitModelLabels(in width: CGFloat) {
+    private func fitModelLabels(in width: CGFloat, large: Bool) {
         guard width != measuredModelWidth, var config = models.configuration else { return }
         measuredModelWidth = width
         func mode(_ label: AttributedString?) -> NSLineBreakMode {
-            guard width > 44, let label, !label.characters.contains(where: \.isNewline) else { return .byTruncatingTail }
+            guard large, width > 44, let label, !label.characters.contains(where: \.isNewline) else { return .byTruncatingTail }
             let text = NSAttributedString(label)
             let line = text.size()
             guard line.width < 2 * (width - 24) else { return .byTruncatingTail }
@@ -1177,11 +1186,36 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             let rect = text.boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
             return rect.height <= 2 * ceil(line.height) ? .byWordWrapping : .byTruncatingTail
         }
-        let name = mode(config.attributedTitle), target = mode(config.attributedSubtitle)
-        guard config.titleLineBreakMode != name || config.subtitleLineBreakMode != target else { return }
-        config.titleLineBreakMode = name
-        config.subtitleLineBreakMode = target
-        models.configuration = config
+        var subtitle = destination.map { modelSubtitle($0.label) }
+        var indicator = models.isEnabled ? modelChevron : nil
+        var target = mode(subtitle)
+        var name = mode(config.attributedTitle)
+        // A port or the end of a Connect ID can be the only difference between two machines.
+        if let destination, target != .byWordWrapping {
+            let machine = modelSubtitle(destination.machine)
+            if NSAttributedString(machine).size().width > width - 36 {
+                if let suffix = destination.suffix {
+                    let project = destination.project.map { " · " + $0 } ?? ""
+                    let short = modelSubtitle(large ? suffix : "…" + suffix + project)
+                    if large && NSAttributedString(short).size().width > width - 24 { indicator = nil }
+                    subtitle = short
+                } else {
+                    subtitle = machine
+                    target = .byTruncatingMiddle
+                }
+                name = .byTruncatingTail
+            }
+        }
+        if config.titleLineBreakMode != name || config.subtitleLineBreakMode != target ||
+            config.attributedSubtitle != subtitle || config.image !== indicator {
+            config.attributedSubtitle = subtitle
+            config.image = indicator
+            config.titleLineBreakMode = name
+            config.subtitleLineBreakMode = target
+            models.configuration = config
+        }
+        models.subtitleLabel?.adjustsFontSizeToFitWidth = large && destination?.suffix != nil
+        models.subtitleLabel?.minimumScaleFactor = 0.75
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1574,6 +1608,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
         measuredModelWidth = nil
         models.configuration = modelLabel(name, detail: detail ?? offlineAccount, plan: plan, fullAccess: access == "full-access")
+        let destination = self.destination?.label
         models.accessibilityLabel = needsChoice || name == String(localized: "Model") ? name : String(localized: "Model, \(name)")
         models.accessibilityValue = [account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
@@ -1599,6 +1634,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                      state: action == followUp ? .on : .off) { [weak self] _ in self?.submit(action) }
         }) : nil
         updateSend()
+    }
+
+    private func modelSubtitle(_ text: String) -> AttributedString {
+        AttributedString(text, attributes: AttributeContainer()
+            .font(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection))
+            .foregroundColor(UIColor.label.withAlphaComponent(0.9)))
     }
 
     private func modelLabel(_ name: String, detail: String?, plan: Bool, fullAccess: Bool) -> UIButton.Configuration {
@@ -1629,16 +1670,14 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(title)
         config.titleLineBreakMode = .byTruncatingTail
+        config.cornerStyle = .fixed
+        config.background.cornerRadius = 0
         if let destination {
-            config.attributedSubtitle = AttributedString(destination, attributes: AttributeContainer()
-                .font(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection))
-                .foregroundColor(UIColor.label.withAlphaComponent(0.9)))
+            config.attributedSubtitle = modelSubtitle(destination.label)
             config.subtitleLineBreakMode = .byTruncatingTail
             config.titleAlignment = .leading
         }
-        if models.isEnabled {
-            config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
-        }
+        config.image = models.isEnabled ? modelChevron : nil
         config.imagePlacement = .trailing
         config.imagePadding = 2
         config.baseForegroundColor = .label

@@ -20,11 +20,11 @@ final class ChatController: UIViewController {
     weak var workspace: WorkspaceController?
     private(set) var project: Project
     let environment: SavedEnvironment
-    private var machineHeading: String? {
+    private var machineHeading: (name: String, suffix: String?)? {
         guard let machines = workspace?.sessions?.machines, machines.count > 1 else { return nil }
-        return MachineInbox.name(environment, among: machines.map(\.environment))
+        return MachineInbox.identity(environment, among: machines.map(\.environment))
     }
-    var machineName: String { machineHeading ?? environment.name }
+    var machineName: String { machineHeading?.name ?? environment.name }
     let commands: ChatCommands
     let rpc: RPCClient
     let data: WorkspaceData
@@ -1082,8 +1082,12 @@ final class ChatController: UIViewController {
 
     func updateHeading() {
         let title = thread?.title ?? String(localized: "New thread")
-        let host = machineHeading
-        composer.destination = host.map { visibleApprovalText("\($0) · \(checkoutProject ?? CheckoutPath.folderName(cwd))") }
+        let identity = machineHeading
+        let host = identity?.name
+        composer.destination = identity.map {
+            .init(machine: visibleApprovalText($0.name), project: visibleApprovalText(checkoutProject ?? CheckoutPath.folderName(cwd)),
+                  suffix: $0.suffix.map(visibleApprovalText))
+        }
         // Find hides the controls, including the connection banner.
         let status: String?
         if let bannerMessage {
