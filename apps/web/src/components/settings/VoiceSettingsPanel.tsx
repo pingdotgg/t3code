@@ -65,6 +65,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } fr
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { supportsAppleSpeechLocale, useAppleSpeechLocales } from "../../speech/appleSpeech";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import {
   listAudioInputs,
   updateMicrophoneOrder,
@@ -441,14 +442,16 @@ function DictionaryEditor(props: {
               key={term}
               className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
             >
-              <bdi className="font-medium">{term}</bdi>
+              <bdi dir={textDirection(term)} className="font-medium">
+                {term}
+              </bdi>
               {aliases.length > 0 ? (
                 <span className="text-muted-foreground">
                   ←{" "}
                   {aliases.map((alias, index) => (
                     <Fragment key={alias}>
                       {index > 0 ? ", " : null}
-                      <bdi>{alias}</bdi>
+                      <bdi dir={textDirection(alias)}>{alias}</bdi>
                     </Fragment>
                   ))}
                 </span>
