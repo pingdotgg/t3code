@@ -23126,8 +23126,12 @@
   "f33fe215ffde156c": "You can watch this thread. The owner has not let you send messages.",
   "a1a69764bfe7768f": "Messages go straight to the agent",
   "20fef5bb07ea591b": "The agent asks for approval",
+  "d72454d6d8c37c45": "The agent asks a question",
+  "1ff5ca2e6b23a6ef": ["Your answer to ", ["question"]],
+  "2809aeaf6482b9b8": "Your answer",
   "8b17add48e05904e": "The agent asks for approval",
   "7800498c2a9d0972": "Only the owner can answer this request.",
   "8938d69d147dbe3f": "Decline",
-  "f26a0fc98ac9d7e7": "Approve"
+  "f26a0fc98ac9d7e7": "Approve",
+  "2ce25cbd97c6d683": "Answer"
 }

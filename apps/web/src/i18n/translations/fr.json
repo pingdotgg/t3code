@@ -23533,8 +23533,12 @@
   "f33fe215ffde156c": "Vous pouvez suivre ce fil. Le propriétaire ne vous a pas autorisé à envoyer des messages.",
   "a1a69764bfe7768f": "Les messages vont directement à l'agent",
   "20fef5bb07ea591b": "L'agent demande une approbation",
+  "d72454d6d8c37c45": "L'agent pose une question",
+  "1ff5ca2e6b23a6ef": ["Votre réponse à ", ["question"]],
+  "2809aeaf6482b9b8": "Votre réponse",
   "8b17add48e05904e": "L'agent demande une approbation",
   "7800498c2a9d0972": "Seul le propriétaire peut répondre à cette demande.",
   "8938d69d147dbe3f": "Refuser",
-  "f26a0fc98ac9d7e7": "Approuver"
+  "f26a0fc98ac9d7e7": "Approuver",
+  "2ce25cbd97c6d683": "Répondre"
 }

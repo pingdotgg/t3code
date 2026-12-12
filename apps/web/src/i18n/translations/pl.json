@@ -25072,8 +25072,12 @@
   "f33fe215ffde156c": "Możesz oglądać ten wątek. Właściciel nie pozwolił ci wysyłać wiadomości.",
   "a1a69764bfe7768f": "Wiadomości trafiają prosto do agenta",
   "20fef5bb07ea591b": "Agent prosi o zatwierdzenie",
+  "d72454d6d8c37c45": "Agent zadaje pytanie",
+  "1ff5ca2e6b23a6ef": ["Twoja odpowiedź na ", ["question"]],
+  "2809aeaf6482b9b8": "Twoja odpowiedź",
   "8b17add48e05904e": "Agent prosi o zatwierdzenie",
   "7800498c2a9d0972": "Tylko właściciel może odpowiedzieć na tę prośbę.",
   "8938d69d147dbe3f": "Odrzuć",
-  "f26a0fc98ac9d7e7": "Zatwierdź"
+  "f26a0fc98ac9d7e7": "Zatwierdź",
+  "2ce25cbd97c6d683": "Odpowiedz"
 }
