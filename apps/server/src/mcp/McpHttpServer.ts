@@ -79,15 +79,7 @@ import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
-import { AgentBridgeToolkit } from "./toolkits/agentBridge/tools.ts";
-import * as AgentBridgeHandlers from "./toolkits/agentBridge/handlers.ts";
-import * as AgentBridgeService from "../agentBridge/AgentBridgeService.ts";
-import { CompanyBrainToolkit } from "./toolkits/companyBrain/tools.ts";
-import * as CompanyBrainHandlers from "./toolkits/companyBrain/handlers.ts";
-import { CompanyChannelsToolkit } from "./toolkits/companyChannels/tools.ts";
-import * as CompanyChannelsHandlers from "./toolkits/companyChannels/handlers.ts";
-import { ConnectorsToolkit } from "./toolkits/connectors/tools.ts";
-import * as ConnectorsHandlers from "./toolkits/connectors/handlers.ts";
+import * as T4ExtensionRegistry from "../t4/T4ExtensionRegistry.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -1577,22 +1569,9 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
-const layerAgentBridgeToolkit = toolkitRegistration(
-  AgentBridgeToolkit,
-  AgentBridgeHandlers.layer,
-).pipe(Layer.provide(AgentBridgeService.layer));
+const layerT4ExtensionToolkits =
+  T4ExtensionRegistry.t4ExtensionRegistry.layerMcpToolkits(toolkitRegistration);
 
-const layerCompanyChannelsToolkit = toolkitRegistration(
-  CompanyChannelsToolkit,
-  CompanyChannelsHandlers.layer,
-);
-
-const layerConnectorsToolkit = toolkitRegistration(ConnectorsToolkit, ConnectorsHandlers.layer);
-
-const layerCompanyBrainToolkit = toolkitRegistration(
-  CompanyBrainToolkit,
-  CompanyBrainHandlers.layer,
-).pipe(Layer.provide(OrchestratorMcpService.layer));
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
 // Reports may name any tool this server advertises, read when a report arrives.
@@ -1680,10 +1659,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  layerAgentBridgeToolkit,
-  layerCompanyChannelsToolkit,
-  layerConnectorsToolkit,
-  layerCompanyBrainToolkit,
+  layerT4ExtensionToolkits,
 );
 
 const enabledWhenFallbackClient = {
@@ -1719,6 +1695,7 @@ const layerToolExposure = Layer.effect(
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
+      { domainBindings: T4ExtensionRegistry.t4ExtensionRegistry.getToolDomainBindings() },
     );
   }),
 );

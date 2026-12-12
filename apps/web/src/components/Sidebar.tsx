@@ -270,6 +270,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarBots } from "./sidebar/SidebarBots";
+import { T4SidebarSlotOutlet } from "../t4/T4SidebarSlotOutlet";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -3521,6 +3522,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         {isSearchingThreads ? null : <SidebarBots />}
+        <T4SidebarSlotOutlet
+          placement="above-projects"
+          context={{
+            isSearchingThreads,
+            isMobile,
+            pathname: router.state.location.pathname,
+          }}
+        />
         <SidebarGroup className="flex-1" role="presentation">
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
