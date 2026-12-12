@@ -13,6 +13,7 @@ import {
   type UploadChatImageAttachment,
 } from "@t3tools/contracts";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
+import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -450,7 +451,24 @@ async function loadImagePicker() {
   }
 }
 
-export async function pickComposerImages(input: { readonly existingCount: number }): Promise<{
+export type ComposerMediaSource =
+  | "library"
+  | { readonly takePhoto: () => Promise<ImagePickerResult | null> };
+
+export async function removeTemporaryPhoto(uri: string) {
+  try {
+    const { File } = await import("expo-file-system");
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch (error) {
+    console.warn("[composer-attachments] could not remove temporary photo", error);
+  }
+}
+
+export async function pickComposerImages(input: {
+  readonly existingCount: number;
+  readonly source?: ComposerMediaSource;
+}): Promise<{
   readonly images: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
 }> {
@@ -461,19 +479,9 @@ export async function pickComposerImages(input: { readonly existingCount: number
   };
 }
 
-export type ComposerMediaSource = "library" | "camera";
-
-async function isCameraUnavailableIosSimulator(): Promise<boolean> {
-  const [{ Platform }, { isDevice }] = await Promise.all([
-    import("react-native"),
-    import("expo-device"),
-  ]);
-  return Platform.OS === "ios" && !isDevice;
-}
-
 export async function pickComposerMedia(input: {
-  readonly existingCount: number;
   readonly source?: ComposerMediaSource;
+  readonly existingCount: number;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
 }): Promise<{
@@ -490,69 +498,57 @@ export async function pickComposerMedia(input: {
     };
   }
 
-  let imagePicker: Awaited<ReturnType<typeof loadImagePicker>>;
-  try {
-    imagePicker = await loadImagePicker();
-  } catch (error) {
-    return {
-      attachments: [],
-      error: errorDisplayMessage(error, m) ?? m(msg("The photo library is unavailable right now.")),
-    };
-  }
-
-  // Expo's iOS camera picker crashes rather than rejects where there is no camera.
-  if (input.source === "camera" && (await isCameraUnavailableIosSimulator())) {
-    return { attachments: [], error: m(msg("Could not open the camera.")) };
-  }
-
-  // Android pickers and permission prompts report background state; guard against deferred restarts mid-pick.
+  const source = input.source ?? "library";
+  // Android pickers report background state; guard against deferred restarts mid-pick.
   const endHandoff = beginForegroundHandoff();
-  let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
+  let result: ImagePickerResult | null;
   try {
-    if (input.source === "camera") {
-      const permission = await imagePicker.requestCameraPermissionsAsync().catch(() => null);
-      if (!permission?.granted) {
-        return {
-          attachments: [],
-          error: m(msg("Camera access was denied for this app. Open Settings to enable it.")),
-        };
-      }
+    if (source !== "library") {
+      result = await source.takePhoto();
+    } else {
+      const imagePicker = await loadImagePicker();
+      result = await imagePicker.launchImageLibraryAsync({
+        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+        allowsMultipleSelection: true,
+        selectionLimit: remainingSlots,
+        // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
+        base64: false,
+        quality: 1,
+        shouldDownloadFromNetwork: true,
+      });
     }
-    result = await (input.source === "camera"
-      ? imagePicker.launchCameraAsync({ mediaTypes: ["images"], base64: false, quality: 1 })
-      : imagePicker.launchImageLibraryAsync({
-          mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
-          allowsMultipleSelection: true,
-          selectionLimit: remainingSlots,
-          // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
-          base64: false,
-          quality: 1,
-          shouldDownloadFromNetwork: true,
-        }));
   } catch (error) {
     return {
       attachments: [],
       error:
-        errorDisplayMessage(error, m) ??
-        (input.source === "camera"
+        source !== "library"
           ? m(msg("Could not open the camera."))
-          : m(msg("Could not open the photo library."))),
+          : (errorDisplayMessage(error, m) ?? m(msg("Could not open the photo library."))),
     };
   } finally {
     endHandoff();
   }
 
-  if (result.canceled || input.acceptSelection?.() === false) {
-    return {
-      attachments: [],
-      error: null,
-    };
+  if (!result || result.canceled) return { attachments: [], error: null };
+  try {
+    if (input.acceptSelection?.() === false) return { attachments: [], error: null };
+    return await prepareComposerMedia(result.assets, remainingSlots, input.maxVideoBytes);
+  } finally {
+    if (source !== "library") {
+      for (const asset of result.assets) await removeTemporaryPhoto(asset.uri);
+    }
   }
+}
 
+async function prepareComposerMedia(
+  assets: NonNullable<ImagePickerResult["assets"]>,
+  remainingSlots: number,
+  maxVideoBytes: number | undefined,
+) {
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
 
-  for (const asset of result.assets) {
+  for (const asset of assets) {
     if (attachments.length >= remainingSlots) {
       error = m(
         msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
@@ -561,7 +557,7 @@ export async function pickComposerMedia(input: {
     }
     const mimeType = asset.mimeType?.toLowerCase();
     if (asset.type === "video" || mimeType?.startsWith("video/")) {
-      if (input.maxVideoBytes === undefined) {
+      if (maxVideoBytes === undefined) {
         error = m(msg("Video attachments are unavailable here."));
         continue;
       }
@@ -574,7 +570,7 @@ export async function pickComposerMedia(input: {
             name: asset.fileName?.trim() || file.name || "video",
             mimeType: mimeType || file.type || "application/octet-stream",
             sizeBytes: asset.fileSize ?? null,
-            maxBytes: clampFileAttachmentUploadBytes(input.maxVideoBytes),
+            maxBytes: clampFileAttachmentUploadBytes(maxVideoBytes),
           }),
         );
       } catch (cause) {
@@ -635,12 +631,11 @@ export async function pickComposerMedia(input: {
       continue;
     }
 
-    if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
-      continue;
-    }
-
     try {
+      if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
+        continue;
+      }
       const fileUri = await persistComposerAttachmentFile(
         image.uri,
         image.name,
@@ -651,6 +646,8 @@ export async function pickComposerMedia(input: {
       );
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
+    } finally {
+      if (image.uri !== asset.uri) await removeTemporaryPhoto(image.uri);
     }
   }
 
