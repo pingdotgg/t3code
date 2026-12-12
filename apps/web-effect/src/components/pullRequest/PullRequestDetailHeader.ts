@@ -452,8 +452,9 @@ function StackPopover(
                     StateBadge(h, { state: layer.state, isDraft: layer.isDraft === true }, m),
                     h.span.class(`font-mono ${MUTED}`).children(`#${layer.number}`),
                     h.span
-                      .class("min-w-0 flex-1 truncate text-left")
-                      .children(layer.title ?? layer.headBranch),
+                      .attr("dir", layer.title ? textDirection(layer.title) : undefined)
+                      .class("min-w-0 flex-1 truncate text-start")
+                      .children(layer.title || layer.headBranch),
                   ),
               ),
             ),
@@ -615,8 +616,9 @@ export function StackConfirmDialog(
                     StateBadge(h, { state: layer.state, isDraft: layer.isDraft === true }, m),
                     h.span.class(`font-mono ${MUTED}`).children(`#${layer.number}`),
                     h.span
+                      .attr("dir", layer.title ? textDirection(layer.title) : undefined)
                       .class("min-w-0 flex-1 truncate")
-                      .children(layer.title ?? layer.headBranch),
+                      .children(layer.title || layer.headBranch),
                   ),
               ),
             ),
