@@ -1595,7 +1595,7 @@ const GeneratorWizard = (
                                         element: h.button
                                           .key(candidate.id)
                                           .class(
-                                            "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-checked:border-primary data-checked:bg-primary/5 data-checked:font-medium data-checked:text-foreground data-checked:ring-1 data-checked:ring-primary data-checked:ring-inset data-checked:hover:bg-primary/5",
+                                            "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-checked:border-primary data-checked:bg-primary/5 data-checked:font-medium data-checked:text-foreground data-checked:ring-1 data-checked:ring-primary data-checked:ring-inset data-checked:hover:bg-primary/5 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2 forced-colors:data-checked:focus-visible:outline-4 forced-colors:data-checked:focus-visible:outline-double forced-colors:data-checked:focus-visible:-outline-offset-4",
                                           ),
                                         value: candidate.id,
                                       })
