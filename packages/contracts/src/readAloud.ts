@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { EnvironmentId, NonNegativeInt } from "./baseSchemas.ts";
-import { CloudSpeechProvider } from "./speech.ts";
+import { CloudSpeechKeyProvider } from "./speech.ts";
 /** Hosted read-aloud APIs. OpenAI is left out: its speech models shut down on 6 January 2027. */
 export const CloudSpeechSynthesisProvider = Schema.Literals(["xai", "openrouter", "elevenlabs"]);
 export type CloudSpeechSynthesisProvider = typeof CloudSpeechSynthesisProvider.Type;
@@ -157,7 +157,7 @@ export const SpeechSynthesisModelRequest = Schema.Struct({
 });
 export const SpeechSynthesisCatalog = Schema.Struct({
   defaultModel: Schema.String,
-  apiKeyProvider: Schema.NullOr(CloudSpeechProvider),
+  apiKeyProvider: Schema.NullOr(CloudSpeechKeyProvider),
   supportsModelSelection: Schema.Boolean,
   supportsVoiceSelection: Schema.Boolean,
   speedAppliedByProvider: Schema.Boolean,

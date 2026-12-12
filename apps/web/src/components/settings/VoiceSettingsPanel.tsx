@@ -1668,28 +1668,31 @@ export function VoiceSettingsPanel() {
                   ) : null}
                 </SelectPopup>
               </Select>
-              {destination.cloudProvider && chosenEnvironment && canManageKey && (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                      aria-label={manageLabel}
-                      onClick={() => {
-                        if (destination.cloudProvider)
-                          setPendingCloud({
-                            provider: destination.cloudProvider,
-                            environmentId: chosenEnvironment.environmentId,
-                          });
-                      }}
-                    >
-                      <KeyRoundIcon aria-hidden className="size-4" />
-                    </Button>
-                  }
-                  label={manageLabel}
-                />
-              )}
+              {destination.cloudProvider &&
+                destination.cloudProvider !== "codex" &&
+                chosenEnvironment &&
+                canManageKey && (
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        type="button"
+                        variant="ghost"
+                        aria-label={manageLabel}
+                        onClick={() => {
+                          if (destination.cloudProvider)
+                            setPendingCloud({
+                              provider: destination.cloudProvider,
+                              environmentId: chosenEnvironment.environmentId,
+                            });
+                        }}
+                      >
+                        <KeyRoundIcon aria-hidden className="size-4" />
+                      </Button>
+                    }
+                    label={manageLabel}
+                  />
+                )}
             </div>
           }
         />
@@ -1749,20 +1752,24 @@ export function VoiceSettingsPanel() {
                       : gt`This model uses one fixed language.`
             }
             control={
-              <SpeechLanguageSelect
-                automaticLabel={
-                  destination.device
-                    ? gt({ context: "automatic language detection" })`Auto`
-                    : undefined
-                }
-                model={
-                  destination.device
-                    ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
-                    : destination.cloudProvider
-                      ? cloudSpeechLanguages
-                      : model
-                }
-              />
+              destination.cloudProvider === "codex" ? (
+                <span className="text-sm text-muted-foreground">{gt`Auto-detect`}</span>
+              ) : (
+                <SpeechLanguageSelect
+                  automaticLabel={
+                    destination.device
+                      ? gt({ context: "automatic language detection" })`Auto`
+                      : undefined
+                  }
+                  model={
+                    destination.device
+                      ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
+                      : destination.cloudProvider
+                        ? cloudSpeechLanguages
+                        : model
+                  }
+                />
+              )
             }
           />
         )}

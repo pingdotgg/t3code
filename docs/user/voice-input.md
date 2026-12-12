@@ -10,6 +10,22 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
   - **Cloud providers (OpenAI, Grok Voice Transcribe, OpenRouter, ElevenLabs)**: Configure an API key (or [secret reference](./secrets.md)) on an environment to forward recordings to that provider. For OpenRouter you can choose **Sign in with OpenRouter** instead of pasting a key. Dictation starts on a default OpenRouter model; each user can pick another from its live STT catalog in **Settings → Voice**, and T3 Code requests zero data retention.
 - **Mobile (iOS and Android)**: Transcribes on-device by default (iOS 26+ or Android 12+ with compatible Google speech services; first use may download a speech model, then works offline). To transcribe on a paired environment or cloud provider instead, configure **Settings → Voice → Transcribe on**. Keep T3 Code open while dictating on Android.
 
+## Codex (ChatGPT) dictation (experimental)
+
+To enable this option, set `T3_CODEX_DICTATION_HOME` in the T3 server process to the absolute path of a Codex directory with a ChatGPT login in `auth.json` (usually `$HOME/.codex`). Restart the server, then choose **Codex (ChatGPT)** under **Settings → Voice**. Anyone with dictation access to that environment can use the selected account for transcription. Only enable it on an environment you trust.
+
+On macOS, Finder and the Dock do not read your shell startup files. Quit the desktop app completely, then launch its executable from Terminal with the variable set. Adjust the app name if your build uses a different name.
+
+```sh
+T3_CODEX_DICTATION_HOME="$HOME/.codex" "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)"
+```
+
+Keep Terminal open while testing. Repeat this command for each launch. A regular Finder launch does not retain this setting.
+
+Codex detects the language automatically. Switching back to another provider restores your saved language preference. When you stop recording, the server sends a WAV clip to ChatGPT’s internal transcription endpoint. It sends no vocabulary hints or project context. The transcript goes into your draft. The endpoint may change, and account limits may apply.
+
+The server reads the current login for each clip. Codex manages sign-in and token refresh. If the login expires, sign in again through Codex. Keychain-only profiles and API keys are unsupported. To withdraw access for everyone, unset the variable and restart the server.
+
 ## Where settings live
 
 To turn off dictation on this device, open **Settings → Voice**. On web and desktop, choose **Off** under **Transcribe with**. On mobile, turn off **Enable dictation**. This removes the microphone and disables the dictation shortcut. Read aloud stays available.

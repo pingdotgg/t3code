@@ -3339,11 +3339,6 @@
   "6584426816280685": "Środowisko nie jest połączone",
   "70db8b135e278033": "Nie udało się wczytać kluczy · Ponów",
   "6c91097864a2f81e": "Sprawdzanie kluczy API…",
-  "f48e45a740513248": [
-    "Audio jest wysyłane przez ",
-    ["environment"],
-    " przy użyciu jego klucza API."
-  ],
   "e4b437458f47d6e7": "Zaktualizuj środowisko, aby używać tego dostawcy",
   "48f6766374016e4a": [["model"], " · Dotknij, aby zmienić model lub klucz"],
   "1923e86125bf5ba8": [["model"], " · Dotknij, aby zmienić model"],
@@ -15214,5 +15209,17 @@
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "d190acbbafe85e81": [
+    "Dźwięk jest wysyłany przez ",
+    ["environment"],
+    " przy użyciu skonfigurowanego konta."
+  ],
+  "72ab631be3507ef2": "Używa sesji Codex środowiska",
+  "94990028ca545c7e": "Włącz dyktowanie Codex na serwerze",
+  "de9f80d992c1ed91": [
+    "Po zatrzymaniu ",
+    ["environment"],
+    " wysyła nagranie do ChatGPT przez sesję Codex. Ta eksperymentalna integracja używa wewnętrznego punktu końcowego OpenAI."
+  ]
 }

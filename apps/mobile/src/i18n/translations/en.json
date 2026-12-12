@@ -3187,7 +3187,6 @@
   "6584426816280685": "Environment not connected",
   "70db8b135e278033": "Could not load keys · Retry",
   "6c91097864a2f81e": "Checking API keys…",
-  "f48e45a740513248": ["Audio is sent through ", ["environment"], " using its API key."],
   "e4b437458f47d6e7": "Update the environment to use this provider",
   "48f6766374016e4a": [["model"], " · Tap to change model or key"],
   "1923e86125bf5ba8": [["model"], " · Tap to change model"],
@@ -13898,5 +13897,13 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "d190acbbafe85e81": ["Audio is sent through ", ["environment"], " using its configured account."],
+  "72ab631be3507ef2": "Uses the environment’s Codex login",
+  "94990028ca545c7e": "Enable Codex dictation on the server",
+  "de9f80d992c1ed91": [
+    "After you stop, ",
+    ["environment"],
+    " sends the recording to ChatGPT using its Codex login. This experimental integration uses an internal OpenAI endpoint."
+  ]
 }

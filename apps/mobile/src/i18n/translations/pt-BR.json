@@ -3236,7 +3236,6 @@
   "6584426816280685": "Ambiente não conectado",
   "70db8b135e278033": "Não foi possível carregar as chaves · Tentar novamente",
   "6c91097864a2f81e": "Verificando chaves de API…",
-  "f48e45a740513248": ["O áudio é enviado por ", ["environment"], " usando a chave de API dele."],
   "e4b437458f47d6e7": "Atualize o ambiente para usar este provedor",
   "48f6766374016e4a": [["model"], " · Toque para trocar o modelo ou a chave"],
   "1923e86125bf5ba8": [["model"], " · Toque para trocar o modelo"],
@@ -14105,5 +14104,13 @@
   ],
   "c868b348e6b2f4b0": "Remover da fila",
   "a8edc9a3b31cf829": "Remover da fila?",
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "d190acbbafe85e81": ["O áudio é enviado via ", ["environment"], " com a conta configurada."],
+  "72ab631be3507ef2": "Usa o login do Codex do ambiente",
+  "94990028ca545c7e": "Ative o ditado do Codex no servidor",
+  "de9f80d992c1ed91": [
+    "Ao parar, ",
+    ["environment"],
+    " envia a gravação ao ChatGPT usando o login do Codex. Esta integração experimental usa um endpoint interno da OpenAI."
+  ]
 }

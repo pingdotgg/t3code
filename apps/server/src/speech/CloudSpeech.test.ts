@@ -1,3 +1,6 @@
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
@@ -63,6 +66,7 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
       yield* service.setKey(provider, Redacted.make("chosen"));
       expect(yield* service.configured).toEqual({
+        codex: expect.any(Boolean),
         openai: true,
         xai: provider !== "elevenlabs",
         openrouter: false,
@@ -280,4 +284,71 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
+);
+
+it.effect("Codex uploads only the clip and stops using a signed-out profile", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const file = path.join(home, "auth.json");
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+
+    const transcribe = service
+      .transcribe(
+        "codex",
+        new Uint8Array(new Float32Array([0, 0.5]).buffer),
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      )
+      .pipe(
+        Effect.provideService(FetchHttpClient.Fetch, upstream),
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3_CODEX_DICTATION_HOME: home } })),
+        ),
+      );
+    yield* fs.writeFileString(
+      file,
+      JSON.stringify({
+        auth_mode: "chatgpt",
+        tokens: { access_token: "test-login", account_id: "test-account" },
+      }),
+    );
+    expect(yield* transcribe).toBe("hello");
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe("https://chatgpt.com/backend-api/transcribe");
+    expect(init?.redirect).toBe("error");
+    expect(sentKey(init)).toBe("test-login");
+    expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe("test-account");
+    if (!(init?.body instanceof FormData)) throw new Error("Expected a multipart upload");
+    expect(Array.from(init.body.keys())).toEqual(["file"]);
+    const tokens = { access_token: "legacy", account_id: "legacy-account" };
+    yield* fs.writeFileString(file, JSON.stringify({ tokens, OPENAI_API_KEY: null }));
+    expect(yield* transcribe).toBe("hello");
+    expect(sentKey(upstream.mock.calls[1]?.[1])).toBe("legacy");
+    for (const other of [
+      { OPENAI_API_KEY: "other" },
+      { personal_access_token: "other" },
+      { bedrock_api_key: {} },
+      { bedrock_access_keys: {} },
+      { agent_identity: "other" },
+    ]) {
+      yield* fs.writeFileString(file, JSON.stringify({ tokens, ...other }));
+      expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
+    }
+    yield* fs.writeFileString(file, JSON.stringify({ auth_mode: "apikey", tokens }));
+    expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
+    yield* fs.remove(file);
+    expect(yield* Effect.flip(transcribe)).toMatchObject({ reason: "missing-key" });
+    expect(upstream).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

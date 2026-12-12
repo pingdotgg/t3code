@@ -8,6 +8,10 @@ export function cloudSpeechDisclosure(
   environment: string,
   resolve: M = mFallback,
 ) {
+  if (provider === "codex")
+    return resolve(
+      msg`After you stop, ${{ environment }} sends the recording to ChatGPT using its Codex login. This experimental integration uses an internal OpenAI endpoint.`,
+    );
   return provider === "openrouter"
     ? resolve(
         msg`After you stop, ${{ environment }} sends the recording to OpenRouter. OpenRouter chooses who runs your model. T3 requests zero data retention; your OpenRouter account may allow safety retention.`,

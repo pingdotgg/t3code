@@ -21843,5 +21843,13 @@
   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
   "4dfea773d58f15a8": ["输入：", ["tokens"]],
   "a9de1f058a7e1f55": ["输出：", ["tokens"]],
-  "eaf3beb8101eccd9": "未选择任何选项"
+  "eaf3beb8101eccd9": "未选择任何选项",
+  "de9f80d992c1ed91": [
+    "停止录音后，",
+    ["environment"],
+    " 会使用其 Codex 登录信息将录音发送到 ChatGPT。此实验性集成使用 OpenAI 内部接口。"
+  ],
+  "ac4ec45fad3d2d01": "选择关闭以停止共享。",
+  "02c6931dd6573cde": "在服务器上将 T3_CODEX_DICTATION_HOME 设为已登录 ChatGPT 的 Codex 目录。",
+  "d17ec05b02778723": "正在检查 Codex 登录状态…"
 }
