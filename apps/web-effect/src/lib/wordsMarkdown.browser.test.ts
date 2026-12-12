@@ -287,3 +287,20 @@ it.live("cancels an unfinished image download when its markdown closes, as apps/
     expect(image?.isConnected).toBe(false);
   }),
 );
+
+it.live("keeps a relative workflow run link in the app, as apps/web (#54101)", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("[Open workflow run](/workflows?env=env-1&run=run-1)");
+    const link = page.getByRole("link", { name: "Open workflow run" });
+    yield* Effect.promise(() => expectElement.element(link).toBeVisible());
+    expect(container.querySelectorAll("a[target=_blank]")).toHaveLength(0);
+    const before = location.href;
+    yield* Effect.addFinalizer(() => Effect.sync(() => history.replaceState(null, "", before)));
+    yield* Effect.promise(() => link.click());
+    expect(location.pathname).toBe("/workflows");
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      env: "env-1",
+      run: "run-1",
+    });
+  }),
+);

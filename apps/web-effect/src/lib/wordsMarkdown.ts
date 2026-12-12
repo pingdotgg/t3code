@@ -56,6 +56,7 @@ import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
+import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { textDirection } from "@t3tools/shared/textDirection";
 
 import { LINK_HERE } from "../model.ts";
@@ -1366,6 +1367,16 @@ function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: M) {
       );
       anchor.setAttribute("href", threadPath);
       anchor.addEventListener("click", (event) => openThreadLink(event, threadPath));
+      continue;
+    }
+    // apps/web ChatMarkdown's workflow run Link: the run opens in the app, not a reloaded page.
+    const workflowRun = parseWorkflowRunHref(href);
+    if (workflowRun !== null) {
+      const runPath = `/workflows?${new URLSearchParams({ env: workflowRun.environmentId, run: workflowRun.runId })}`;
+      anchor.setAttribute("href", runPath);
+      if ((anchor.textContent ?? "").length === 0)
+        anchor.setAttribute("data-markdown-image-link", "");
+      anchor.addEventListener("click", (event) => openThreadLink(event, runPath));
       continue;
     }
     const host = externalLinkHost(href);
