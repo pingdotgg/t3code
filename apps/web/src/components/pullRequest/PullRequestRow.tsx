@@ -131,7 +131,12 @@ function PullRequestRowImpl({
         onBlur={(event) => {
           if (!event.currentTarget.matches(":hover")) onIntent?.(null);
         }}
-        className={cn(PULL_REQUEST_ROW_CLASS, PULL_REQUEST_PAGE_ROW_CLASS)}
+        className={cn(
+          PULL_REQUEST_ROW_CLASS,
+          PULL_REQUEST_PAGE_ROW_CLASS,
+          selected &&
+            "text-accent-foreground [--contrast-muted-foreground:var(--contrast-accent-foreground)]",
+        )}
       >
         <PullRequestRowGlyph
           state={entry.state}
