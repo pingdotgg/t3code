@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -175,26 +176,25 @@ export class KeepAwakeInhibitorDenied extends Schema.TaggedError<KeepAwakeInhibi
   }
 }
 
-export function holdInhibitor<E, R>(
-  holdOnce: Effect.Effect<void, KeepAwakeInhibitorExited | KeepAwakeInhibitorDenied | E, R>,
+const isKeepAwakeInhibitorDenied = Schema.is(KeepAwakeInhibitorDenied);
+
+// A denial is remembered until the server restarts, so later work does not respawn the inhibitor.
+export const holdInhibitor = Effect.fn("KeepAwake.holdInhibitor")(function* (
+  holdOnce: Effect.Effect<
+    void,
+    KeepAwakeInhibitorExited | KeepAwakeInhibitorDenied | PlatformError.PlatformError
+  >,
   denied: Ref.Ref<boolean>,
-): Effect.Effect<void, never, R> {
-  return Effect.gen(function* () {
-    if (yield* Ref.get(denied)) return;
-    yield* holdOnce.pipe(
-      Effect.tapCause((cause) =>
-        Effect.logWarning("keep-awake sleep inhibitor stopped", { cause }),
-      ),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- transient exits retry with capped backoff; permanent host denials stop immediately
-      Effect.retry({
-        schedule: backoff,
-        while: (error) => !(error instanceof KeepAwakeInhibitorDenied),
-      }),
-      Effect.catchTag("KeepAwakeInhibitorDenied", () => Ref.set(denied, true)),
-      Effect.ignore,
-    );
-  });
-}
+) {
+  if (yield* Ref.get(denied)) return;
+  yield* holdOnce.pipe(
+    Effect.tapCause((cause) => Effect.logWarning("keep-awake sleep inhibitor stopped", { cause })),
+    // oxlint-disable-next-line t3code/no-unbounded-retry -- transient exits retry with capped backoff; permanent host denials stop immediately
+    Effect.retry({ schedule: backoff, while: (error) => !isKeepAwakeInhibitorDenied(error) }),
+    Effect.catchTags({ KeepAwakeInhibitorDenied: () => Ref.set(denied, true) }),
+    Effect.ignore,
+  );
+});
 
 // An active run, or a pull request watch with checks running (or unanswered after a push), which
 // resumes its thread with no run in between. One waiting on a person must not hold: it can stay
