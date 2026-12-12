@@ -61,6 +61,64 @@ it.effect("filters listed pull requests by the requested state", () =>
   }),
 );
 
+it.effect("lists nothing for an @me author while the viewer is unknown", () =>
+  Effect.gen(function* () {
+    const paths: Array<string> = [];
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            paths.push(input.path);
+            return Effect.succeed(TestSourceControlHost.processOutput("[]"));
+          },
+        }),
+      ),
+    );
+    const page = yield* provider.listChangeRequests({
+      cwd: "/forgejo",
+      repository: "maria/project",
+      host: "forge.example:3000",
+      state: "open",
+      involvement: "all",
+      // `/user` answered 403, so who is signed in is unknown.
+      viewer: "",
+      limit: 10,
+      filters: { author: "@me" },
+    });
+    assert.deepStrictEqual(page.items, []);
+    assert.isFalse(page.truncated);
+    assert.isFalse(paths.some((path) => path.includes("poster=")));
+  }),
+);
+
+it.effect("lists no authored pull requests while the viewer is unknown", () =>
+  Effect.gen(function* () {
+    const paths: Array<string> = [];
+    const provider = yield* ForgejoPullRequestProvider.make.pipe(
+      Effect.provide(
+        Layer.mock(ForgejoCli.ForgejoCli)({
+          api: (input) => {
+            paths.push(input.path);
+            return Effect.succeed(TestSourceControlHost.processOutput("[]"));
+          },
+        }),
+      ),
+    );
+    const page = yield* provider.listChangeRequests({
+      cwd: "/forgejo",
+      repository: "maria/project",
+      host: "forge.example:3000",
+      state: "open",
+      involvement: "authored",
+      viewer: "",
+      limit: 10,
+    });
+    assert.deepStrictEqual(page.items, []);
+    assert.isFalse(page.truncated);
+    assert.deepStrictEqual(paths, []);
+  }),
+);
+
 const fastForwardOnly = {
   cwd: "/forgejo",
   repository: "maria/project",
@@ -79,6 +137,8 @@ const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
   timeline: ReadonlyArray<{ type: string }> = [],
+  // A token scoped to repositories only: no read:user, no read:issue.
+  repositoryScopeOnly = false,
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -95,6 +155,16 @@ const fastForwardOnlyProvider = (
             writes.push({ path: input.path, body: input.body, method: "DELETE" });
             return reply("");
           }
+          if (repositoryScopeOnly && (path === "user" || path?.includes("/issues/")))
+            return Effect.fail(
+              new ForgejoCli.ForgejoCliError({
+                command: "fj",
+                cwd: input.cwd,
+                httpStatus: 403,
+                reason: "forbidden",
+                detail: "token does not have at least one of required scope(s)",
+              }),
+            );
           switch (path) {
             case "user":
               return reply({ login: "maria" });
@@ -144,6 +214,21 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
       (method) => detail.mergeCapabilities[method],
     );
     assert.deepStrictEqual(allowed, ["fast-forward"]);
+  }),
+);
+
+it.effect("lists and opens pull requests with a token scoped to repositories only", () =>
+  Effect.gen(function* () {
+    const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], true);
+    // The pull request list reads a host only once its viewer resolves; empty means unknown.
+    assert.strictEqual(yield* provider.getViewer(fastForwardOnly), "");
+    const detail = yield* provider.getChangeRequest(fastForwardOnly);
+    assert.strictEqual(detail.number, 3);
+    // Without knowing who is viewing, the author's own pull request must not offer approval.
+    assert.deepStrictEqual(detail.viewerPermissions.verdicts, ["comment"]);
+    const activity = yield* provider.getChangeRequestActivity(fastForwardOnly);
+    // Comments live in the issue API; the conversation is reported incomplete, not failed.
+    assert.isTrue(activity.commentsTruncated);
   }),
 );
 

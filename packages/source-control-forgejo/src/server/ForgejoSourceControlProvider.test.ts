@@ -89,7 +89,7 @@ it.effect("publishes to the signed-in user's account whatever case its owner is 
         process: {
           run: (input) => {
             assert.strictEqual(input.command, "fj");
-            assert.deepStrictEqual(input.args, ["--host", "https://forgejo.test", "whoami"]);
+            assert.deepStrictEqual(input.args, ["version"]);
             return Effect.succeed(processOutput(""));
           },
         },
@@ -1269,7 +1269,6 @@ it.effect("checks out a pull request with gt on the resolved server and account"
 it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
   const commands: string[] = [];
   const requests: string[] = [];
-  let repositoryCwd = "";
   return Effect.gen(function* () {
     const cli = yield* ForgejoCli.make;
     for (const remoteUrl of [
@@ -1387,7 +1386,6 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
           run: (input) => {
             commands.push(input.command);
             if (input.command === "git") {
-              repositoryCwd = input.cwd;
               return Effect.succeed(
                 input.cwd === "/no-remotes"
                   ? processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) })
@@ -1399,13 +1397,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
               );
             }
             assert.strictEqual(input.command, "fj");
-            assert.deepStrictEqual(input.args, [
-              "--host",
-              repositoryCwd === "/no-remotes"
-                ? "https://forgejo.local:3000"
-                : "http://forgejo.local:3000",
-              "whoami",
-            ]);
+            assert.deepStrictEqual(input.args, ["version"]);
             return Effect.succeed(processOutput(""));
           },
         },
@@ -1730,3 +1722,111 @@ it.effect(
     });
   },
 );
+
+const fjKeysFileSystem = (read: () => string) =>
+  FileSystem.makeNoop({
+    exists: () => Effect.succeed(true),
+    readFileString: () => Effect.sync(read),
+  });
+
+const pullRequestRequest = {
+  cwd: "/repo",
+  repository: "https://forgejo.example.com/maria/project",
+  path: "repos/maria/project/pulls/1",
+};
+
+it.effect("falls back to gt when fj is uninstalled but an application token remains", () => {
+  const commands: string[] = [];
+  return Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const result = yield* cli.api(pullRequestRequest);
+    assert.strictEqual(result.stdout, '{"number":1}');
+    assert.deepStrictEqual(commands.slice(0, 2), ["fj version", "gt auth"]);
+    assert.isTrue(commands.some((command) => command.startsWith("gt api")));
+  }).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      fjKeysFileSystem(() =>
+        encodeJson({
+          hosts: { "forgejo.example.com": { type: "Application", token: "stale-token" } },
+        }),
+      ),
+    ),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make(() => {
+        throw new Error("gt must handle its own HTTP request");
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            commands.push(`${input.command} ${input.args[0]}`);
+            if (input.command === "fj")
+              return Effect.fail(
+                new VcsProcessSpawnError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  cause: new Error("fj not found"),
+                }),
+              );
+            return Effect.succeed(
+              input.args[0] === "auth"
+                ? processOutput(
+                    encodeJson([
+                      { host: "https://forgejo.example.com", user: "maria", active: true },
+                    ]),
+                  )
+                : processOutput('{"number":1}', { stderr: "HTTP/1.1 200 OK\n\n" }),
+            );
+          },
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("renews an fj OAuth token through whoami and uses the refreshed token", () => {
+  let renewed = false;
+  return Effect.gen(function* () {
+    const cli = yield* ForgejoCli.make;
+    const result = yield* cli.api(pullRequestRequest);
+    assert.strictEqual(result.stdout, '{"number":1}');
+    assert.isTrue(renewed);
+  }).pipe(
+    Effect.provideService(
+      FileSystem.FileSystem,
+      fjKeysFileSystem(() =>
+        encodeJson({
+          hosts: {
+            "forgejo.example.com": {
+              type: "OAuth",
+              token: renewed ? "renewed-token" : "expired-token",
+            },
+          },
+        }),
+      ),
+    ),
+    Effect.provideService(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        assert.strictEqual(request.headers.authorization, "token renewed-token");
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"number":1}')));
+      }),
+    ),
+    Effect.provide(
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            assert.strictEqual(input.command, "fj");
+            assert.deepStrictEqual(input.args, ["--host", "https://forgejo.example.com", "whoami"]);
+            renewed = true;
+            return Effect.succeed(processOutput(""));
+          },
+        },
+      }),
+    ),
+  );
+});

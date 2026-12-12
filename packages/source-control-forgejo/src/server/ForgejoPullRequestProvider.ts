@@ -45,6 +45,15 @@ import { ForgejoBranchStatusChecks, markRequiredForgejoChecks } from "./forgejoR
 import { definition } from "../shared/definition.ts";
 
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
+/** A 403: the token lacks a scope, such as read:user or read:issue, that the rest of the API does not need. */
+const isForbidden = (error: PullRequestProviderError) =>
+  isForgejoCliError(error.cause) && error.cause.reason === "forbidden";
+const whenForbidden =
+  <B>(fallback: B) =>
+  <A, R>(
+    effect: Effect.Effect<A, PullRequestProviderError, R>,
+  ): Effect.Effect<A | B, PullRequestProviderError, R> =>
+    Effect.catchIf(effect, isForbidden, () => Effect.succeed(fallback));
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
@@ -227,14 +236,21 @@ export const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly repository?: string;
     readonly host?: string;
-  }) => read({ ...input, path: "user" }, ForgejoUser).pipe(Effect.map((user) => user.login));
+  }) =>
+    read({ ...input, path: "user" }, ForgejoUser).pipe(
+      Effect.map((user) => user.login),
+      // A token without read:user can still read repositories and pull requests. An empty viewer
+      // is an unknown one: nothing is attributed to it and it gets no author-only rights.
+      whenForbidden(""),
+    );
   const permissions = (
     repo: typeof ForgejoRepository.Type,
     pr: typeof ForgejoPullRequest.Type,
     viewer: string,
   ): PullRequestViewerPermissions => {
     const canWrite = repo.permissions?.push ?? false;
-    const canEdit = canWrite || pr.user?.login === viewer;
+    const isAuthor = viewer !== "" && pr.user?.login === viewer;
+    const canEdit = canWrite || isAuthor;
     const active = !repo.archived;
     return {
       actions: active
@@ -243,7 +259,7 @@ export const make = Effect.gen(function* () {
       comment: active && (!pr.is_locked || canWrite),
       resolve: false,
       verdicts: active
-        ? pr.user?.login === viewer
+        ? viewer === "" || isAuthor
           ? ["comment"]
           : CAPABILITIES.review.verdicts
         : [],
@@ -379,6 +395,9 @@ export const make = Effect.gen(function* () {
     getViewer,
     listChangeRequests: Effect.fn("ForgejoPullRequestProvider.listChangeRequests")(
       function* (input) {
+        // An unknown viewer authors and reviews nothing: never group rows under "Authored"/"Reviewing".
+        if (input.viewer.trim() === "" && input.involvement !== "all")
+          return { items: [], truncated: false, continues: false };
         const offset = input.cursor?.delivered ?? 0;
         const items: ReturnType<typeof forgejoChangeRequest>[] = [];
         const state = input.state === "merged" ? "closed" : input.state;
@@ -404,8 +423,13 @@ export const make = Effect.gen(function* () {
           const [id] = ids;
           if (ids.size === 1 && id !== undefined) params.set("labels", String(id));
         }
-        if (filters?.author !== undefined)
-          params.set("poster", resolvePullRequestAuthorFilter(filters.author, input.viewer));
+        if (filters?.author !== undefined) {
+          const poster = resolvePullRequestAuthorFilter(filters.author, input.viewer);
+          // An unknown viewer is nobody: `@me` lists nothing rather than asking Forgejo for "@me".
+          if (input.viewer.trim() === "" && /^@?me$/i.test(poster))
+            return { items: [], truncated: false, continues: false };
+          params.set("poster", poster);
+        }
         const query = { ...input, path: `${repoPath(input)}/pulls?${params}` };
         // Self-hosted servers may cap pages below 50. Establish their actual page size before
         // translating the service's row offset into an API page number.
@@ -504,6 +528,9 @@ export const make = Effect.gen(function* () {
                 items: items.slice(0, 500),
                 truncated: items.length > 500,
               })),
+              // Pull request comments live in the issue API. Without read:issue, say the
+              // conversation is incomplete rather than failing the reviews and commits with it.
+              whenForbidden({ items: [], truncated: true }),
             ),
             page({ ...input, path: `${pullPath(input)}/reviews` }, ForgejoReview),
             // Commit file lists can exceed the output limit on large merges.
@@ -511,7 +538,9 @@ export const make = Effect.gen(function* () {
               { ...input, path: `${pullPath(input)}/commits?files=false&verification=false` },
               ForgejoCommit,
             ),
-            page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction),
+            page({ ...input, path: `${issuePath(input)}/reactions` }, ForgejoReaction).pipe(
+              whenForbidden({ items: [], truncated: false }),
+            ),
             getViewer(input),
           ],
           { concurrency: 5 },
@@ -555,7 +584,7 @@ export const make = Effect.gen(function* () {
               : readArray(
                   { ...input, path: `${repoPath(input)}/issues/comments/${reactionId}/reactions` },
                   ForgejoReaction,
-                )
+                ).pipe(whenForbidden([]))
             ).pipe(
               Effect.map((rows) => ({ ...comment, reactions: forgejoReactions(rows, viewer) })),
             ),
