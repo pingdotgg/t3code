@@ -1044,11 +1044,21 @@ export const layer = Layer.effect(
         scheduledRunMessageId: messageId,
       });
       if (dispatched === undefined) return yield* finished;
-      const { run } = yield* threadManagement.waitForThread({
+      const wait = threadManagement.waitForThread({
         ...thread,
         runId: dispatched.id,
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
+      let outcome = yield* wait;
+      while (outcome.timedOut) {
+        const [pending] = yield* sql`
+          SELECT 1 FROM scheduled_tasks
+          WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
+        `;
+        if (pending === undefined) return;
+        outcome = yield* wait;
+      }
+      const { run } = outcome;
       if (run === null) return yield* finished;
       if (!ThreadManagementService.isTerminalRunStatus(run.status)) return;
       const clearHeldWarning = () =>
