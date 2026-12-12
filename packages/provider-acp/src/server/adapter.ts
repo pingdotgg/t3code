@@ -2991,7 +2991,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        const pendingWirePrompts = new Set<object>();
+        const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -11826,7 +11826,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return Effect.acquireUseRelease(
             Effect.sync(() => {
               const pending = {};
-              pendingWirePrompts.add(pending);
+              pendingWirePrompts.set(pending, context);
               return pending;
             }),
             () => prompt(superseded),
@@ -12996,7 +12996,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
 
         const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;
+          // A turn's own prompt is foreground until the turn is released.
+          for (const context of pendingWirePrompts.values()) if (context.finalized) return true;
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
