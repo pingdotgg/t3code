@@ -685,13 +685,14 @@ function record(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {};
 }
-function notebookText(value: unknown, limit = 256_000): string {
+function notebookText(value: unknown, limit = 256_000, onOverflow?: string): string {
   const result =
     typeof value === "string"
       ? value
       : Array.isArray(value)
         ? value.filter((part) => typeof part === "string").join("")
         : "";
+  if (result.length > limit && onOverflow !== undefined) return onOverflow;
   if (result.length > limit) throw new PreviewError({ code: "notebook-cell-too-large" });
   return result;
 }
@@ -744,10 +745,11 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const data = record(output.data);
         for (const mime of ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]) {
           if (data[mime]) {
-            const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-            if (base64ImageFits(base64)) {
+            const base64 = notebookText(data[mime], 4 * 1024 * 1024, "").replaceAll(/\s/g, "");
+            if (base64 && base64ImageFits(base64)) {
               const type = mime === "image/jpg" ? "image/jpeg" : mime;
-              return { kind: "image" as const, text: `data:${type};base64,${base64}` };
+              const fallback = notebookPlainText(notebookText(data["text/plain"], 256_000, ""));
+              return { kind: "image" as const, text: `data:${type};base64,${base64}`, fallback };
             }
           }
         }

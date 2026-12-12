@@ -59,6 +59,7 @@ export default function NotebookPreview(props: {
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
+  const [failedImages, setFailedImages] = useState(() => new Set<string>());
   const scroll = useRef<HTMLDivElement>(null);
   const savePosition = (root: HTMLElement, expanded: number) => {
     const top = root.getBoundingClientRect().top;
@@ -210,16 +211,20 @@ export default function NotebookPreview(props: {
                             estimatedOutputHeight={estimatedHeight}
                           />
                         ) : null
-                      ) : output.kind === "image" ? (
+                      ) : output.kind === "image" &&
+                        !(output.fallback && failedImages.has(output.text)) ? (
                         <img
                           src={output.text}
+                          onError={() =>
+                            setFailedImages((failed) => new Set(failed).add(output.text))
+                          }
                           alt={gt`Cell ${{ number: String(index + 1) }} output`}
                           loading="lazy"
                           className="max-h-96 max-w-full p-4 object-contain"
                         />
                       ) : (
                         <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
-                          {output.text}
+                          {output.fallback || output.text}
                         </pre>
                       )}
                     </div>
