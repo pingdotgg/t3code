@@ -1820,9 +1820,13 @@ export function AddProjectDestinationScreen(props: {
           <PrimaryActionButton
             label={
               clonedProject
-                ? gt`Move`
+                ? isSubmitting
+                  ? gt`Moving…`
+                  : gt`Move`
                 : props.handoff
-                  ? gt`Add project and move`
+                  ? isSubmitting
+                    ? gt`Starting clone…`
+                    : gt`Add project and move`
                   : gt`Clone project`
             }
             disabled={!canCloneProject || isBrowseNavigating || isSubmitting || !remoteUrl}

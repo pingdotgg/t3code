@@ -5,6 +5,7 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
+import { createActiveRelayUrlsAtom } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -18,9 +19,14 @@ import {
 } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
+import { environmentSession } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+const activeRelayUrlsAtom = createActiveRelayUrlsAtom(
+  environmentPresentations.presentationsAtom,
+  environmentSession.preparedConnectionValueAtom,
+);
 
 const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
@@ -97,7 +103,6 @@ export function useLinkedEnvironments(
  * whether it answers.
  */
 export function useLinkableMachines(environmentId: EnvironmentId, enabled: boolean) {
-  const { environments } = useEnvironments();
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const refreshDiscovery = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
@@ -113,10 +118,22 @@ export function useLinkableMachines(environmentId: EnvironmentId, enabled: boole
   const links = useEnvironmentQuery(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : null,
   );
+  return useOtherMachines(environmentId, links.data?.links);
+}
+
+/** A move already knows the linked IDs. Use the client catalog without probing those IDs again. */
+export function useOtherMachines(
+  environmentId: EnvironmentId,
+  links: Parameters<typeof linkableMachines>[0]["links"] = [],
+) {
+  const { environments } = useEnvironments();
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const activeRelayUrls = useAtomValue(activeRelayUrlsAtom);
   return linkableMachines({
     environments,
     threadEnvironmentId: environmentId,
-    links: links.data?.links ?? [],
+    links,
+    activeRelayUrls,
     connect: discovery.environments,
   });
 }

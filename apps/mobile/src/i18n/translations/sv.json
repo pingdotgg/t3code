@@ -3506,9 +3506,6 @@
   "007de9a4cd3083c7": "Kunde inte läsa in länkade maskiner.",
   "2a81ada236077479": "Flytta den här tråden till en annan maskin?",
   "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
-  "95aa1ee493ef0d9d": "Frågar länkade datorer…",
-  "eb1ec0903b8ed338": "Den här maskinen har inga länkade maskiner.",
-  "e2037b82572fb3c6": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
   "ef6e33947cebd566": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
   "4a60f0faf05b4ef1": "Dator",
   "172369da3b8a662e": "Inte länkad än",
@@ -3516,11 +3513,6 @@
     "Den här enheten får inte skapa en länk på ",
     ["machine"],
     ". Länka den från Inställningar på en enhet som får."
-  ],
-  "abb2b1c0ab8a69cf": [
-    "Den här maskinen är inte länkad till ",
-    ["machine"],
-    " än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där."
   ],
   "522b0a03d2b2eae6": "Vad agenter här får göra där",
   "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
@@ -3723,8 +3715,6 @@
   ],
   "7f7d9cafe0ef59ce": "Gör till vanlig tråd",
   "a7035bda0397843c": "Det gick inte att avbryta flytten",
-  "25acf871e04fd9e1": ["Flyttas till ", ["machine"], " när den här omgången är klar"],
-  "9fc74d4e879282e0": ["Flyttas till ", ["machine"], "…"],
   "85c008045c774474": ["Ansluter till ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Den här tråden fortsätter på ", ["machine"]],
   "8b89c0dbe806dc05": ["Det gick inte att flytta till ", ["machine"]],
@@ -3737,9 +3727,7 @@
   "f58539dda26ef3a3": "Tråd flyttad",
   "bec2ae5558e973aa": "från en annan dator",
   "50f167ba2a9765f4": "Kontextöverlämning",
-  "5ba1a795e4ccbb92": "Det gick inte att flytta tråden.",
   "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
-  "1c0a01f61338cfd9": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "0470729a34dd357e": [
     "Använder ",
     ["usage"],
@@ -12637,9 +12625,6 @@
   "c0a91279ab9b7a3e": "Skicka den till en person. Länken kan användas en gång och går ut om 24 timmar.",
   "356ec2ce33231586": "Gästen ser tråden på samma sätt som du, inklusive kommandoutdata och agentens resonemang. Varje meddelande som gästen skickar väntar på att du hanterar det.",
   "11bb30071c8d00e4": "Länken kan användas en gång och går ut om 24 timmar.",
-  "f174b5d3c91658f9": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
-  "a87c05459518cd4a": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller ta bort det först.",
-  "7fa8a4d836b4d075": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "195408eb265c7db4": "Stäng filer",
   "895fa5806e9d7771": ["Ljud · ", ["size"]],
   "b25c8e5689b78802": "Ljud",
@@ -13982,5 +13967,32 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "8f36f5abcec7a7c5": "Läser in datorer…",
+  "f7dce25f7f12fdae": "Ingen destination är tillgänglig. Anslut en annan dator i Inställningar.",
+  "f92ffd707f5d4ad1": "Flytten börjar när den här omgången och dess subagenter är klara.",
+  "ca9ce21661722043": "Kontrollerar projektet…",
+  "4abd38c8e7bbcaa5": [
+    "När du flyttar tråden ersätts länken till ",
+    ["machine"],
+    " med en ny länk med den åtkomst du väljer."
+  ],
+  "b59c30add4cf755a": [
+    "Länken låter agenter på den här datorn arbeta på ",
+    ["machine"],
+    ". Du kan återkalla länken under Delning och åtkomst."
+  ],
+  "de748d3e8a6fef1e": "Åtkomst via länken",
+  "2aa56aef0e883fd7": ["Flyttas till ", ["machine"], " när arbetet är klart"],
+  "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
+  "be64b43efb012fe6": "Förbereder ändringar",
+  "6b48d91c70ba4e08": "Skickar filer",
+  "c2af6f80f6ceb190": "Konfigurerar arbetsytan",
+  "ff65777c76e4744c": "Väntar på bekräftelse. Låt båda datorerna vara uppkopplade. T3 Code försöker igen automatiskt.",
+  "0379e9fdf946043a": "Förbereder flytten",
+  "3787a341a2ee5ae4": "Startar flytten…",
+  "4577a0c25a2dc442": "Lägg till projekt, länka och flytta",
+  "68f7cc6f696da917": "Länka om och flytta",
+  "66e4b3e778f6dc5b": ["Flytta till ", ["machine"]],
+  "98e49c7a31366df9": "Flytten börjar när den här omgången och dess subagenter är klara."
 }

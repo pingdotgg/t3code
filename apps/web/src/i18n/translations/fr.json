@@ -9920,22 +9920,11 @@
   "7a2d510eac9e4587": "Lien invité expiré",
   "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
   "f8aff030f772cdeb": "Machine sur laquelle continuer",
-  "95aa1ee493ef0d9d": "Interrogation des machines liées…",
   "3142a6397a47397d": "Choisir une machine",
-  "bd89fcb9c155edd4": [["machine"], " (pas encore liée)"],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
-    ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
-  ],
-  "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
   "ecda9fcf706022e0": "Ajouter le projet et déplacer",
   "f857fb59247dda45": "Déplacer ce fil vers une autre machine ?",
-  "1ad453f8658db1fe": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
   "6b2743e5e1d65c18": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
   "21d0ab2cb7685f9c": "Pas maintenant",
-  "599ad83173ef7607": "Déplacer",
-  "8d565e4ae2a09706": "Lier et déplacer",
   "7a8be2a02eeeb420": ["Aperçu agrandi de ", ["title"]],
   "d14a69aabac45068": "Zoom arrière",
   "f4dee37d2c7da429": "Réinitialiser le zoom",
@@ -10798,7 +10787,6 @@
   ],
   "f98692d4248cd7c5": "Impossible d’en faire un fil normal",
   "7f7d9cafe0ef59ce": "En faire un fil normal",
-  "25acf871e04fd9e1": ["Déplacement vers ", ["machine"], " à la fin de ce tour"],
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
   "7741c39a6118bd1b": "Le garder ici",
@@ -10808,14 +10796,10 @@
   "be370e07948a1bd6": ["Ouvrir sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
   "54aa046892677e0e": "Réessayer",
-  "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],
   "eb1ec0903b8ed338": "Cette machine n’a aucune machine associée.",
-  "36b67972144524cb": "Associez-en une dans les Paramètres",
   "6984eaf8ef935d1e": "Déplacer le fil",
   "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
-  "5c22704c8f35eb62": "Continuer sur une autre machine",
   "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
-  "619892264737e0aa": "Interrogation des machines associées…",
   "560be3ec0622a04c": "en cours",
   "f854bef94bef8739": "en échec",
   "5eec9a47686ed263": "arrêtée",
@@ -16032,7 +16016,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23543,5 +23536,34 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "be64b43efb012fe6": "Préparation des modifications",
+  "6b48d91c70ba4e08": "Envoi des fichiers",
+  "c2af6f80f6ceb190": "Configuration de l’espace de travail",
+  "ff65777c76e4744c": "En attente de confirmation. Gardez les deux machines en ligne. T3 Code réessaiera automatiquement.",
+  "0379e9fdf946043a": "Préparation du déplacement",
+  "3787a341a2ee5ae4": "Démarrage du déplacement…",
+  "ca9ce21661722043": "Vérification du projet…",
+  "4577a0c25a2dc442": "Ajouter le projet, lier et déplacer",
+  "68f7cc6f696da917": "Lier à nouveau et déplacer",
+  "5876a5055aedbd50": "Lier et déplacer",
+  "338147cdb95ab166": "Continuer sur une autre machine",
+  "2aa56aef0e883fd7": ["Déplacement vers ", ["machine"], " dès la fin du travail"],
+  "8f36f5abcec7a7c5": "Chargement des machines…",
+  "4abd38c8e7bbcaa5": [
+    "Le déplacement remplacera le lien vers ",
+    ["machine"],
+    " par un lien avec les droits d’accès choisis."
+  ],
+  "b59c30add4cf755a": [
+    "Ce lien permet aux agents d’ici de travailler sur ",
+    ["machine"],
+    ". Vous pouvez le révoquer dans Partage et accès."
+  ],
+  "080d893e7dea4aba": "Lier à nouveau",
+  "da24253b975fc665": "Lier une autre machine",
+  "49d1be29d40cbc2f": "Pas encore liée",
+  "dfa08f9553455a5d": "Aucun projet n’est disponible sur cette machine.",
+  "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés.",
+  "d95c0ec500affcbd": "Masquer"
 }

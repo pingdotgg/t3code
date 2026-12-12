@@ -559,9 +559,9 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, outDir } = yield* repos;
         const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${"c".repeat(64)}\nsize 42\n`;
-        // More small files than one `git grep` takes, so the pointer is in a later batch.
+        // More small files than one grep batch.
         yield* fileSystem.makeDirectory(path.join(laptop, "many"));
-        for (let index = 0; index < 300; index++) {
+        for (let index = 0; index < 1_600; index++) {
           yield* fileSystem.writeFileString(
             path.join(laptop, "many", `${index}.ts`),
             `export const n = ${index};\n`,
@@ -1236,7 +1236,13 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           handoff.pack({ cwd: laptop, handoffId: "lfs-changed", outDir }),
         );
         assert.match(changed.message, /Git LFS files changed here are not on the remote/);
+        yield* sh(laptop, ["add", "asset.bin"]);
         yield* fileSystem.writeFileString(path.join(laptop, "asset.bin"), pointer("a"));
+        const stagedOnly = yield* Effect.flip(
+          handoff.pack({ cwd: laptop, handoffId: "lfs-staged", outDir }),
+        );
+        assert.match(stagedOnly.message, /Git LFS files changed here are not on the remote/);
+        yield* sh(laptop, ["reset", "--quiet", "HEAD", "--", "asset.bin"]);
         yield* fileSystem.makeDirectory(path.join(laptop, "nested"));
         yield* fileSystem.writeFileString(path.join(laptop, "more.bin"), pointer("c"));
         const added = yield* Effect.flip(
@@ -1571,7 +1577,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses a branch that moved on here, and leaves everything as it was", () =>
+  it.effect("leaves a divergent branch alone and detaches the moved work", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1590,18 +1596,22 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const boxBranch = yield* sh(box, ["rev-parse", "fix/login"]);
         const worktreesBefore = yield* sh(box, ["worktree", "list", "--porcelain"]);
 
-        const refused = yield* handoff
-          .apply({
-            repoRoot: box,
-            worktreePath: path.join(root, "box-worktree"),
-            handoffId: "h2",
-            bundlePath: packed.bundlePath,
-            branch: packed.branch,
-            tip: packed.tip,
-            snapshot: packed.snapshot,
-          })
-          .pipe(Effect.flip);
-        assert.equal(refused._tag, "HandoffBranchDivergedError");
+        const worktree = path.join(root, "box-worktree");
+        const applied = yield* handoff.apply({
+          repoRoot: box,
+          worktreePath: worktree,
+          handoffId: "h2",
+          bundlePath: packed.bundlePath,
+          branch: packed.branch,
+          tip: packed.tip,
+          snapshot: packed.snapshot,
+        });
+        assert.isNull(applied.branch);
+        assert.equal(yield* sh(worktree, ["rev-parse", "HEAD"]), packed.tip);
+        assert.equal(yield* sh(worktree, ["branch", "--show-current"]), "");
+        assert.deepEqual(yield* status(worktree), yield* status(laptop));
+        assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), boxBranch);
+        yield* applied.undo;
         assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), boxBranch);
         assert.equal(yield* sh(box, ["worktree", "list", "--porcelain"]), worktreesBefore);
         assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");

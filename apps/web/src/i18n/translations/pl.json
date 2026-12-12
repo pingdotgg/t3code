@@ -10831,22 +10831,11 @@
   "7a2d510eac9e4587": "Link gościa wygasł",
   "a43197fc01c3931b": "Nie udało się przenieść wątku.",
   "f8aff030f772cdeb": "Komputer, na którym kontynuować",
-  "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
   "3142a6397a47397d": "Wybierz komputer",
-  "bd89fcb9c155edd4": [["machine"], " (jeszcze niepowiązany)"],
-  "abb2b1c0ab8a69cf": [
-    "Ten komputer nie jest jeszcze powiązany z ",
-    ["machine"],
-    ". Przeniesienie wątku najpierw je powiąże, używając kodu, który to urządzenie tam utworzy. Wybierz, co agenci stąd mogą tam robić."
-  ],
-  "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
   "ecda9fcf706022e0": "Dodaj projekt i przenieś",
   "f857fb59247dda45": "Przenieść ten wątek na inny komputer?",
-  "1ad453f8658db1fe": "Przenosi się z rozmową i kodem, łącznie z niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "6b2743e5e1d65c18": "Tylko osoba, która może uruchamiać agentów na tym komputerze, może go przenieść lub odmówić.",
   "21d0ab2cb7685f9c": "Nie teraz",
-  "599ad83173ef7607": "Przenieś",
-  "8d565e4ae2a09706": "Powiąż i przenieś",
   "7a8be2a02eeeb420": ["Rozwinięty podgląd: ", ["title"]],
   "d14a69aabac45068": "Pomniejsz",
   "f4dee37d2c7da429": "Resetuj powiększenie",
@@ -11720,7 +11709,6 @@
   ],
   "f98692d4248cd7c5": "Nie udało się zmienić go w zwykły wątek",
   "7f7d9cafe0ef59ce": "Zmień w zwykły wątek",
-  "25acf871e04fd9e1": ["Przeniesienie na ", ["machine"], " po zakończeniu tej tury"],
   "baf64071cc2e04c5": "Wysłanie wiadomości zostawi go tutaj.",
   "a7035bda0397843c": "Nie udało się anulować przeniesienia",
   "7741c39a6118bd1b": "Zostaw tutaj",
@@ -11730,14 +11718,10 @@
   "be370e07948a1bd6": ["Otwórz na ", ["machine"]],
   "8b89c0dbe806dc05": ["Nie udało się przenieść na ", ["machine"]],
   "54aa046892677e0e": "Spróbuj ponownie",
-  "ad21c43bec138cbf": ["Nie udało się przenieść wątku na ", ["machine"]],
   "eb1ec0903b8ed338": "Ten komputer nie ma powiązanych komputerów.",
-  "36b67972144524cb": "Powiąż jeden w Ustawieniach",
   "6984eaf8ef935d1e": "Przenieś wątek",
   "66e4b3e778f6dc5b": ["Przenieś na ", ["machine"]],
-  "5c22704c8f35eb62": "Kontynuuj na innym komputerze",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
-  "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
   "560be3ec0622a04c": "w toku",
   "f854bef94bef8739": "zakończone niepowodzeniem",
   "5eec9a47686ed263": "zatrzymane",
@@ -17307,7 +17291,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25084,5 +25073,34 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "be64b43efb012fe6": "Przygotowywanie zmian",
+  "6b48d91c70ba4e08": "Wysyłanie plików",
+  "c2af6f80f6ceb190": "Konfigurowanie obszaru roboczego",
+  "ff65777c76e4744c": "Oczekiwanie na potwierdzenie. Pozostaw oba komputery online. T3 Code automatycznie ponowi próbę.",
+  "0379e9fdf946043a": "Przygotowywanie do przeniesienia",
+  "3787a341a2ee5ae4": "Rozpoczynanie przenoszenia…",
+  "ca9ce21661722043": "Sprawdzanie projektu…",
+  "4577a0c25a2dc442": "Dodaj projekt, powiąż i przenieś",
+  "68f7cc6f696da917": "Powiąż ponownie i przenieś",
+  "5876a5055aedbd50": "Powiąż i przenieś",
+  "338147cdb95ab166": "Kontynuuj na innym komputerze",
+  "2aa56aef0e883fd7": ["Przeniesienie na ", ["machine"], " po zakończeniu pracy"],
+  "8f36f5abcec7a7c5": "Wczytywanie komputerów…",
+  "4abd38c8e7bbcaa5": [
+    "Przeniesienie zastąpi obecne powiązanie z ",
+    ["machine"],
+    " nowym, z wybranymi uprawnieniami."
+  ],
+  "b59c30add4cf755a": [
+    "Po powiązaniu agenci z tego komputera będą mogli pracować na ",
+    ["machine"],
+    ". Powiązanie możesz usunąć w sekcji „Udostępnianie i dostęp”."
+  ],
+  "080d893e7dea4aba": "Powiąż ponownie",
+  "da24253b975fc665": "Powiąż inny komputer",
+  "49d1be29d40cbc2f": "Jeszcze niepowiązany",
+  "dfa08f9553455a5d": "Na tym komputerze nie ma dostępnych projektów.",
+  "98e49c7a31366df9": "Przenoszenie rozpocznie się po zakończeniu tej tury i pracy jej subagentów.",
+  "d95c0ec500affcbd": "Ukryj"
 }

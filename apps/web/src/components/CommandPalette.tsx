@@ -33,6 +33,7 @@ import {
   type AddProjectRemoteSourceReadiness,
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import {
   canPreloadBrowsePath,
@@ -81,6 +82,7 @@ import {
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
+  MonitorUpIcon,
   PinIcon,
   PinOffIcon,
   PlugIcon,
@@ -130,6 +132,7 @@ import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesys
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
+import { canMoveThreadsAtom, openThreadHandoffDialog } from "../state/threadHandoff";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
@@ -597,6 +600,7 @@ function OpenCommandPaletteDialog(props: {
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
+  const canMoveActiveThread = useAtomValue(canMoveThreadsAtom(activeThread?.environmentId ?? null));
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
@@ -1798,6 +1802,20 @@ function OpenCommandPaletteDialog(props: {
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "subagents");
+      },
+    });
+  }
+
+  if (activeThread !== null && canMoveActiveThread && threadCanStartHandoff(activeThread.handoff)) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:continue-elsewhere",
+      searchTerms: ["transfer", "move", "thread", "machine", "environment", "handoff"],
+      title: gt`Continue on another machine`,
+      icon: <MonitorUpIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openThreadHandoffDialog(threadRef);
       },
     });
   }

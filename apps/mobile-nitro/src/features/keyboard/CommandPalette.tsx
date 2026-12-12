@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   type EnvironmentId,
+  isProviderNativeSubagentThread,
   type ScopedThreadRef,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
@@ -60,6 +61,7 @@ import {
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useThreadSearch } from "../../state/threadList.ts";
@@ -120,6 +122,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   review: "doc.plaintext",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
+  continueElsewhere: "arrow.up.right",
   moveWorkspace: "folder",
   toggleSidebar: "sidebar.left",
   toggleInspector: "sidebar.right",
@@ -365,6 +368,7 @@ function CommandPaletteContent() {
     activeThreadRef !== null &&
     canShareWithGuest(guestSharePermitted, activeServerConfig ?? undefined);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
 
   const contentMatchByKey = useMemo(
     () =>
@@ -547,6 +551,21 @@ function CommandPaletteContent() {
             openTabDetail("Chats", "ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
         });
       }
+      if (
+        canMoveThreads &&
+        activeThread != null &&
+        activeThread.archivedAt === null &&
+        !isProviderNativeSubagentThread(activeThread.source) &&
+        threadCanStartHandoff(activeThread.handoff)
+      ) {
+        actions.push({
+          key: "continueElsewhere",
+          kind: "action",
+          title: m(msg("Continue on another machine")),
+          searchTerms: ["continue", "move", "hand off", "handoff", "machine", "environment"],
+          run: () => openTabDetail("Chats", "ThreadHandoff", activeThreadRef),
+        });
+      }
     }
 
     const projectItems: CommandPaletteItem[] = projects
@@ -606,6 +625,7 @@ function CommandPaletteContent() {
   }, [
     activeThread,
     activeThreadRef,
+    canMoveThreads,
     canMoveWorkspace,
     shareWithGuestAllowed,
     canTriage,

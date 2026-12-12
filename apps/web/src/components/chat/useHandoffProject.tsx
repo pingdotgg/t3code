@@ -1,7 +1,7 @@
 import type {
   EnvironmentId,
   ProjectId,
-  ScopedThreadRef,
+  ScopedProjectRef,
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -9,24 +9,25 @@ import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironments";
-import { useProject, useProjects, useThreadShell } from "~/state/entities";
+import { useProject, useProjects } from "~/state/entities";
 import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
 export function useHandoffProject(
-  threadRef: ScopedThreadRef,
+  projectRef: ScopedProjectRef | null,
   targetId: EnvironmentId | undefined,
   needsProject: boolean,
   disabled: boolean,
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
 ) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef);
-  const source = useProject(
-    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
-  );
+  const source = useProject(projectRef);
   const projects = useProjects();
-  const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
+  const cloneTargets = useAddProjectTargets(
+    source,
+    useLogicalProjectEnvironments(source, false),
+    needsProject ? (targetId ?? null) : null,
+  );
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
   const synced = needsProject
     ? projects.filter((project) => project.environmentId === targetId)

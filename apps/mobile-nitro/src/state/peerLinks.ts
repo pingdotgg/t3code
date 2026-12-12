@@ -13,6 +13,7 @@ import {
   createThreadHandoffEnvironmentAtoms,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { createPeerPairingCodeCommand } from "@t3tools/client-runtime/state/peerPairingCode";
+import { createActiveRelayUrlsAtom } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { AuthMcpClientAccess, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -28,12 +29,17 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { environmentSession } from "./server.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
+const activeRelayUrlsAtom = createActiveRelayUrlsAtom(
+  environmentPresentations.presentationsAtom,
+  environmentSession.preparedConnectionValueAtom,
+);
 
 const NO_LINKS = Atom.make(AsyncResult.initial<{ readonly links: ReadonlyArray<never> }>());
 const NO_PERMISSION = Atom.make(false);
@@ -58,19 +64,28 @@ export function useLinkableMachines(
   environmentId: EnvironmentId,
   enabled = true,
 ): ReadonlyArray<LinkableMachine> {
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
   const links = useAtomValue(
     enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : NO_LINKS,
   );
-  if (!enabled) return [];
+  const machines = useOtherMachines(environmentId, AsyncResult.getOrElse(links, () => null)?.links);
+  return enabled ? machines : [];
+}
+
+export function useOtherMachines(
+  environmentId: EnvironmentId,
+  links: Parameters<typeof linkableMachines>[0]["links"] = [],
+) {
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
+  const activeRelayUrls = useAtomValue(activeRelayUrlsAtom);
   return linkableMachines({
     environments: [...presentations.entries()].map(([id, presentation]) => ({
       ...presentation,
       environmentId: id,
     })),
     threadEnvironmentId: environmentId,
-    links: AsyncResult.getOrElse(links, () => null)?.links ?? [],
+    links,
+    activeRelayUrls,
     connect: discovery.environments,
   });
 }

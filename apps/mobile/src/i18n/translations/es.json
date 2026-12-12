@@ -3536,9 +3536,6 @@
   "007de9a4cd3083c7": "No se pudieron cargar las máquinas vinculadas.",
   "2a81ada236077479": "¿Mover este hilo a otra máquina?",
   "a0f6a0dbc5d114e1": "Todavía hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
-  "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
-  "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
-  "e2037b82572fb3c6": "Se mueve con su conversación y su código, incluidos los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "ef6e33947cebd566": "Solo quien pueda ejecutar agentes en esta máquina puede moverlo o rechazarlo.",
   "4a60f0faf05b4ef1": "Máquina",
   "172369da3b8a662e": "Aún sin vincular",
@@ -3546,11 +3543,6 @@
     "Este dispositivo no puede crear un vínculo en ",
     ["machine"],
     ". Vincúlala desde Ajustes en un dispositivo que pueda."
-  ],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina aún no está vinculada a ",
-    ["machine"],
-    ". Al mover el hilo, primero se vinculan con un código que este dispositivo crea allí. Elige qué pueden hacer allí los agentes de aquí."
   ],
   "522b0a03d2b2eae6": "Qué pueden hacer allí los agentes de aquí",
   "0f07629ec19e8b16": "No hay ningún proyecto disponible en esta máquina.",
@@ -3750,8 +3742,6 @@
   ],
   "7f7d9cafe0ef59ce": "Convertir en hilo normal",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
-  "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
-  "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "85c008045c774474": ["Conectando con ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
@@ -3764,9 +3754,7 @@
   "f58539dda26ef3a3": "Hilo movido",
   "bec2ae5558e973aa": "desde otra máquina",
   "50f167ba2a9765f4": "Traspaso de contexto",
-  "5ba1a795e4ccbb92": "No se pudo mover el hilo.",
   "f3ea92a83471df49": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
-  "1c0a01f61338cfd9": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
   "0470729a34dd357e": [
     "Usa ",
     ["usage"],
@@ -12746,9 +12734,6 @@
   "c0a91279ab9b7a3e": "Envíalo a una persona. Solo se puede usar una vez y caduca en 24 horas.",
   "356ec2ce33231586": "El invitado ve el hilo tal como lo ves tú, incluidas la salida de los comandos y el razonamiento del agente. Cada mensaje que envía queda en espera hasta que lo revises.",
   "11bb30071c8d00e4": "El enlace solo se puede usar una vez y caduca en 24 horas.",
-  "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
-  "a87c05459518cd4a": "Aún hay un mensaje pendiente de envío en este dispositivo. Envíalo o descártalo primero.",
-  "7fa8a4d836b4d075": "Esta máquina no tiene máquinas vinculadas. Vincula una en Ajustes desde la app de escritorio o la web.",
   "195408eb265c7db4": "Cerrar archivos",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
@@ -14125,5 +14110,32 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "8f36f5abcec7a7c5": "Cargando máquinas…",
+  "f7dce25f7f12fdae": "No hay destinos disponibles. Conecta otra máquina en Ajustes.",
+  "f92ffd707f5d4ad1": "El traslado comenzará cuando terminen este turno y sus subagentes.",
+  "ca9ce21661722043": "Comprobando el proyecto…",
+  "4abd38c8e7bbcaa5": [
+    "Al mover el hilo, se sustituirá el vínculo con ",
+    ["machine"],
+    " por uno con los permisos que elijas."
+  ],
+  "b59c30add4cf755a": [
+    "El vínculo permite que los agentes de aquí trabajen en ",
+    ["machine"],
+    ". Puedes revocarlo en Compartir y acceso."
+  ],
+  "de748d3e8a6fef1e": "Permisos del vínculo",
+  "2aa56aef0e883fd7": ["Se moverá a ", ["machine"], " cuando termine el trabajo"],
+  "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
+  "be64b43efb012fe6": "Preparando cambios",
+  "6b48d91c70ba4e08": "Enviando archivos",
+  "c2af6f80f6ceb190": "Configurando el espacio de trabajo",
+  "ff65777c76e4744c": "Esperando confirmación. Mantén ambos equipos en línea. T3 Code volverá a intentarlo automáticamente.",
+  "0379e9fdf946043a": "Preparando el traslado",
+  "3787a341a2ee5ae4": "Iniciando el traslado…",
+  "4577a0c25a2dc442": "Añadir proyecto, vincular y mover",
+  "68f7cc6f696da917": "Volver a vincular y mover",
+  "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
+  "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes."
 }

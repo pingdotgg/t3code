@@ -3511,9 +3511,6 @@
   "007de9a4cd3083c7": "Verknüpfte Computer konnten nicht geladen werden.",
   "2a81ada236077479": "Diesen Thread auf einen anderen Rechner verschieben?",
   "a0f6a0dbc5d114e1": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
-  "95aa1ee493ef0d9d": "Verknüpfte Rechner werden gefragt…",
-  "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
-  "e2037b82572fb3c6": "Er zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "ef6e33947cebd566": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Thread verschieben oder ablehnen.",
   "4a60f0faf05b4ef1": "Rechner",
   "172369da3b8a662e": "Noch nicht verknüpft",
@@ -3521,11 +3518,6 @@
     "Dieses Gerät darf auf ",
     ["machine"],
     " keine Verknüpfung erstellen. Verknüpfe den Rechner in den Einstellungen auf einem Gerät, das das darf."
-  ],
-  "abb2b1c0ab8a69cf": [
-    "Dieser Rechner ist noch nicht mit ",
-    ["machine"],
-    " verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen."
   ],
   "522b0a03d2b2eae6": "Was Agenten von hier dort tun dürfen",
   "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
@@ -3728,8 +3720,6 @@
   ],
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
-  "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
-  "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
   "85c008045c774474": ["Verbindung zu ", ["machine"], " wird hergestellt…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
@@ -3742,9 +3732,7 @@
   "f58539dda26ef3a3": "Thread verschoben",
   "bec2ae5558e973aa": "von einem anderen Rechner",
   "50f167ba2a9765f4": "Kontextübergabe",
-  "5ba1a795e4ccbb92": "Der Thread konnte nicht verschoben werden.",
   "f3ea92a83471df49": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
-  "1c0a01f61338cfd9": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
   "0470729a34dd357e": [
     "Belegt ",
     ["usage"],
@@ -12790,9 +12778,6 @@
   "c0a91279ab9b7a3e": "Sende ihn an eine Person. Er kann einmal verwendet werden und läuft nach 24 Stunden ab.",
   "356ec2ce33231586": "Der Gast sieht den Thread genauso wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Jede Nachricht, die der Gast sendet, wartet auf dich.",
   "11bb30071c8d00e4": "Der Link kann einmal verwendet werden und läuft nach 24 Stunden ab.",
-  "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
-  "a87c05459518cd4a": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
-  "7fa8a4d836b4d075": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
   "195408eb265c7db4": "Dateien schließen",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
@@ -14162,5 +14147,36 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "8f36f5abcec7a7c5": "Rechner werden geladen…",
+  "f7dce25f7f12fdae": "Kein Ziel verfügbar. Verbinde in den Einstellungen einen weiteren Rechner.",
+  "f92ffd707f5d4ad1": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind.",
+  "ca9ce21661722043": "Projekt wird geprüft…",
+  "4abd38c8e7bbcaa5": [
+    "Beim Verschieben wird die Verknüpfung mit ",
+    ["machine"],
+    " durch eine neue mit den gewählten Zugriffsrechten ersetzt."
+  ],
+  "b59c30add4cf755a": [
+    "Mit der Verknüpfung können Agenten von hier aus auf ",
+    ["machine"],
+    " arbeiten. Du kannst sie unter „Freigabe & Zugriff“ widerrufen."
+  ],
+  "de748d3e8a6fef1e": "Zugriffsrechte der Verknüpfung",
+  "2aa56aef0e883fd7": [
+    "Wird auf ",
+    ["machine"],
+    " verschoben, sobald die Arbeit abgeschlossen ist"
+  ],
+  "4a4f474fd09e90fd": ["Wird auf ", ["machine"], " verschoben"],
+  "be64b43efb012fe6": "Änderungen werden vorbereitet",
+  "6b48d91c70ba4e08": "Dateien werden gesendet",
+  "c2af6f80f6ceb190": "Arbeitsbereich wird eingerichtet",
+  "ff65777c76e4744c": "Warten auf Bestätigung. Lassen Sie beide Rechner online. T3 Code versucht es automatisch erneut.",
+  "0379e9fdf946043a": "Verschiebung wird vorbereitet",
+  "3787a341a2ee5ae4": "Verschiebung wird gestartet…",
+  "4577a0c25a2dc442": "Projekt hinzufügen, verknüpfen und verschieben",
+  "68f7cc6f696da917": "Erneut verknüpfen und verschieben",
+  "66e4b3e778f6dc5b": ["Auf ", ["machine"], " verschieben"],
+  "98e49c7a31366df9": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind."
 }

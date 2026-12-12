@@ -3553,9 +3553,6 @@
   "007de9a4cd3083c7": "Impossible de charger les machines liées.",
   "2a81ada236077479": "Déplacer ce fil vers une autre machine ?",
   "a0f6a0dbc5d114e1": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
-  "95aa1ee493ef0d9d": "Interrogation des machines associées…",
-  "eb1ec0903b8ed338": "Cette machine n’a aucune machine liée.",
-  "e2037b82572fb3c6": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
   "ef6e33947cebd566": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
   "4a60f0faf05b4ef1": "Machine",
   "172369da3b8a662e": "Pas encore liée",
@@ -3563,11 +3560,6 @@
     "Cet appareil ne peut pas créer de lien sur ",
     ["machine"],
     ". Liez-la depuis les Réglages sur un appareil autorisé."
-  ],
-  "abb2b1c0ab8a69cf": [
-    "Cette machine n’est pas encore liée à ",
-    ["machine"],
-    ". Le déplacement du fil les lie d’abord, avec un code que cet appareil crée là-bas. Choisissez ce que les agents d’ici peuvent y faire."
   ],
   "522b0a03d2b2eae6": "Ce que les agents d’ici peuvent faire là-bas",
   "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
@@ -3767,8 +3759,6 @@
   ],
   "7f7d9cafe0ef59ce": "En faire un fil normal",
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
-  "25acf871e04fd9e1": ["Déplacement vers ", ["machine"], " à la fin de ce tour"],
-  "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
   "85c008045c774474": ["Connexion à ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "8b89c0dbe806dc05": ["Impossible de déplacer vers ", ["machine"]],
@@ -3781,9 +3771,7 @@
   "f58539dda26ef3a3": "Fil déplacé",
   "bec2ae5558e973aa": "depuis une autre machine",
   "50f167ba2a9765f4": "Transfert de contexte",
-  "5ba1a795e4ccbb92": "Impossible de déplacer le fil.",
   "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
-  "1c0a01f61338cfd9": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
   "0470729a34dd357e": [
     "Utilise ",
     ["usage"],
@@ -12793,9 +12781,6 @@
   "c0a91279ab9b7a3e": "Envoyez-le à une personne. Il est à usage unique et expire dans 24 heures.",
   "356ec2ce33231586": "L'invité voit le fil comme vous, y compris les sorties des commandes et le raisonnement de l'agent. Chaque message qu'il envoie attend votre intervention.",
   "11bb30071c8d00e4": "Le lien est à usage unique et expire dans 24 heures.",
-  "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
-  "a87c05459518cd4a": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
-  "7fa8a4d836b4d075": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
   "195408eb265c7db4": "Fermer les fichiers",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
@@ -14166,5 +14151,32 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "8f36f5abcec7a7c5": "Chargement des machines…",
+  "f7dce25f7f12fdae": "Aucune destination disponible. Connectez une autre machine dans les paramètres.",
+  "f92ffd707f5d4ad1": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés.",
+  "ca9ce21661722043": "Vérification du projet…",
+  "4abd38c8e7bbcaa5": [
+    "Le déplacement remplacera le lien vers ",
+    ["machine"],
+    " par un lien avec les droits d’accès choisis."
+  ],
+  "b59c30add4cf755a": [
+    "Ce lien permet aux agents d’ici de travailler sur ",
+    ["machine"],
+    ". Vous pouvez le révoquer dans Partage et accès."
+  ],
+  "de748d3e8a6fef1e": "Droits d’accès du lien",
+  "2aa56aef0e883fd7": ["Déplacement vers ", ["machine"], " dès la fin du travail"],
+  "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
+  "be64b43efb012fe6": "Préparation des modifications",
+  "6b48d91c70ba4e08": "Envoi des fichiers",
+  "c2af6f80f6ceb190": "Configuration de l’espace de travail",
+  "ff65777c76e4744c": "En attente de confirmation. Gardez les deux machines en ligne. T3 Code réessaiera automatiquement.",
+  "0379e9fdf946043a": "Préparation du déplacement",
+  "3787a341a2ee5ae4": "Démarrage du déplacement…",
+  "4577a0c25a2dc442": "Ajouter le projet, lier et déplacer",
+  "68f7cc6f696da917": "Lier à nouveau et déplacer",
+  "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
+  "98e49c7a31366df9": "Le déplacement commencera une fois ce tour et le travail de ses sous-agents terminés."
 }

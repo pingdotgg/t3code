@@ -187,7 +187,7 @@ const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
 });
 
 /**
- * A thread moving to a linked environment. `pending` waits for the thread's turn to end;
+ * A thread moving to a linked environment. `pending` waits for the turn and its subagents;
  * `departing` takes no new runs; `departed` continues there as `threadId` and only reads here.
  */
 export const OrchestrationV2ThreadHandoff = Schema.Union([
@@ -203,6 +203,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
+    phase: Schema.optionalKey(Schema.Literals(["packing", "uploading", "importing", "confirming"])),
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,

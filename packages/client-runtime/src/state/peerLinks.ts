@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadShell,
   type PeerLinkSummary,
   type PeerLinkThreadInput,
+  type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -23,8 +24,15 @@ import { request, subscribe } from "../rpc/client.ts";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
   followStreamInEnvironment,
 } from "./runtime.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
+
+// Servers predating the live picker need an explicit refresh on this client's link edits.
+const linkEdits = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.withLabel(`environment-data:peer-links:edits:${environmentId}`)),
+);
 
 /** The environment a client reads through, and the linked environment's thread it reads. */
 export interface LinkedThreadViewTarget {
@@ -55,6 +63,7 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   });
   const refreshLinks = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => {
+      registry.update(linkEdits(environmentId), (n) => n + 1);
       registry.refresh(list({ environmentId, input: {} }));
       registry.refresh(names({ environmentId, input: {} }));
     });
@@ -134,6 +143,8 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     linkInBatch: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:link-in-batch",
       tag: WS_METHODS.peerLinksLink,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.update(linkEdits(environmentId), (n) => n + 1)),
     }),
     unlink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:unlink",
@@ -192,14 +203,70 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
     tag: WS_METHODS.threadHandoffAdopt,
     concurrency: sameThread,
   });
+  const sessions = createEnvironmentSessionAtoms(runtime);
+  const destinations = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:thread-handoff:destinations",
+    tag: WS_METHODS.threadHandoffSubscribeOptions,
+    idleTtlMs: 0,
+  });
+  const inspect = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:thread-handoff:options",
+    tag: WS_METHODS.threadHandoffOptions,
+    idleTtlMs: 0,
+    refreshTrigger: ({ environmentId, input }) =>
+      input.environmentId === undefined
+        ? linkEdits(environmentId)
+        : destinations({ environmentId, input: { threadId: input.threadId } }),
+  });
+  const choices = Atom.family((key: string) => {
+    const [environmentId, threadId, wanted] = JSON.parse(key) as [
+      EnvironmentId,
+      ThreadId,
+      EnvironmentId | null,
+    ];
+    const target = { environmentId, input: { threadId } };
+    const live = destinations(target);
+    const legacy = inspect(target);
+    return Atom.readable(
+      (get) => {
+        const config = get(sessions.initialConfigValueAtom(environmentId));
+        if (config === null) return AsyncResult.initial(true);
+        if (!config.environment.capabilities.threadHandoffSubscribeOptions) return get(legacy);
+        const list = get(live);
+        if (!AsyncResult.isSuccess(list)) return list;
+        const options = list.value.options;
+        const selected =
+          wanted === null
+            ? defaultHandoffTarget(options, null)
+            : options.find((option) => option.environmentId === wanted);
+        if (!selected?.checking) return AsyncResult.success(list.value);
+        const checked = get(
+          inspect({ environmentId, input: { threadId, environmentId: selected.environmentId } }),
+        );
+        if (checked._tag === "Failure") return checked;
+        if (checked.waiting || !AsyncResult.isSuccess(checked)) return list;
+        const match = checked.value.options.find(
+          (option) => option.environmentId === selected.environmentId,
+        );
+        return AsyncResult.success({
+          options: options.flatMap((option) => (option === selected ? (match ?? []) : option)),
+        });
+      },
+      (refresh) => {
+        refresh(live);
+        refresh(legacy);
+      },
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-data:thread-handoff:choices:${key}`));
+  });
   return {
     adopt,
-    options: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:thread-handoff:options",
-      tag: WS_METHODS.threadHandoffOptions,
-      // Each read asks every linked environment for a matching project.
-      staleTimeMs: 15_000,
-    }),
+    options: (
+      target: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly threadId: ThreadId };
+      },
+      wanted?: EnvironmentId | null,
+    ) => choices(JSON.stringify([target.environmentId, target.input.threadId, wanted ?? null])),
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
       tag: WS_METHODS.threadHandoffStart,

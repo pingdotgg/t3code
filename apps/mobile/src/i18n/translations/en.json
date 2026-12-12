@@ -3481,9 +3481,6 @@
   "007de9a4cd3083c7": "Could not load linked machines.",
   "2a81ada236077479": "Move this thread to another machine?",
   "a0f6a0dbc5d114e1": "A message is still waiting to send from this device. Send or discard it first.",
-  "95aa1ee493ef0d9d": "Asking linked machines…",
-  "eb1ec0903b8ed338": "This machine has no linked machines.",
-  "e2037b82572fb3c6": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
   "ef6e33947cebd566": "Only someone who can run agents on this machine can move it or decline.",
   "4a60f0faf05b4ef1": "Machine",
   "172369da3b8a662e": "Not linked yet",
@@ -3491,11 +3488,6 @@
     "This device may not create a link on ",
     ["machine"],
     ". Link it from Settings on a device that can."
-  ],
-  "abb2b1c0ab8a69cf": [
-    "This machine is not linked to ",
-    ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
   ],
   "522b0a03d2b2eae6": "What agents here may do there",
   "0f07629ec19e8b16": "No project is available on this machine.",
@@ -3694,8 +3686,6 @@
   ],
   "7f7d9cafe0ef59ce": "Make it a normal thread",
   "a7035bda0397843c": "Could not cancel the move",
-  "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
-  "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
   "85c008045c774474": ["Connecting to ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
@@ -3708,9 +3698,7 @@
   "f58539dda26ef3a3": "Thread moved",
   "bec2ae5558e973aa": "from another machine",
   "50f167ba2a9765f4": "Context handoff",
-  "5ba1a795e4ccbb92": "Could not move the thread.",
   "f3ea92a83471df49": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
-  "1c0a01f61338cfd9": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "0470729a34dd357e": [
     "Using ",
     ["usage"],
@@ -12544,9 +12532,6 @@
   "c0a91279ab9b7a3e": "Send it to one person. It works once and expires in 24 hours.",
   "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "11bb30071c8d00e4": "The link works once and expires in 24 hours.",
-  "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
-  "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
-  "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "195408eb265c7db4": "Close files",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
@@ -13898,5 +13883,32 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "8f36f5abcec7a7c5": "Loading machines…",
+  "f7dce25f7f12fdae": "No destination available. Connect another machine in Settings.",
+  "f92ffd707f5d4ad1": "The move will start when this turn and its subagents finish.",
+  "ca9ce21661722043": "Checking project…",
+  "4abd38c8e7bbcaa5": [
+    "Moving will replace the link to ",
+    ["machine"],
+    " with the access you choose."
+  ],
+  "b59c30add4cf755a": [
+    "Linking lets agents here work on ",
+    ["machine"],
+    ". You can revoke the link in Sharing & access."
+  ],
+  "de748d3e8a6fef1e": "Link access",
+  "2aa56aef0e883fd7": ["Moving to ", ["machine"], " when work finishes"],
+  "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
+  "be64b43efb012fe6": "Preparing changes",
+  "6b48d91c70ba4e08": "Sending files",
+  "c2af6f80f6ceb190": "Setting up the workspace",
+  "ff65777c76e4744c": "Waiting for confirmation. Keep both machines online. T3 Code will retry automatically.",
+  "0379e9fdf946043a": "Preparing the move",
+  "3787a341a2ee5ae4": "Starting move…",
+  "4577a0c25a2dc442": "Add project, link and move",
+  "68f7cc6f696da917": "Relink and move",
+  "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
+  "98e49c7a31366df9": "The move will start when this turn and its subagents finish."
 }
