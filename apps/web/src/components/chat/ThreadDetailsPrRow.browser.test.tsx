@@ -357,7 +357,7 @@ it("mounts and reads only the linked pull requests near the scrolled view", asyn
   using details = vi.spyOn(pullRequestEnvironment, "detail");
   using checks = vi.spyOn(pullRequestEnvironment, "checks");
   await screen.rerender(
-    <div data-testid="scroller" style={{ height: 192, overflowY: "auto" }}>
+    <div data-testid="scroller" className="h-48 overflow-y-auto">
       <ThreadDetailsThreadPrRows threadRef={threadRef} project={repositoryProject} />
     </div>,
   );
@@ -372,16 +372,19 @@ it("mounts and reads only the linked pull requests near the scrolled view", asyn
     screen.container.querySelectorAll(
       '[data-thread-details-pr-list] button[aria-label^="Pull request #"]',
     ).length;
-  expect(mountedRows()).toBeGreaterThan(0);
-  expect(mountedRows()).toBeLessThan(count / 2);
+  await vi.waitFor(() => {
+    expect(mountedRows()).toBeGreaterThan(0);
+    expect(mountedRows()).toBeLessThan(count / 2);
+  });
 
   const scroller = screen.container.querySelector<HTMLElement>('[data-testid="scroller"]')!;
   scroller.scrollTop = scroller.scrollHeight;
   await vi.waitFor(() => {
     expect(requested(details.mock.calls)).toContain(count);
     expect(requested(checks.mock.calls)).toContain(count);
+    expect(mountedRows()).toBeGreaterThan(0);
+    expect(mountedRows()).toBeLessThan(count / 2);
   });
-  expect(mountedRows()).toBeLessThan(count / 2);
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {
