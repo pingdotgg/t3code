@@ -5,6 +5,30 @@ import UIKit
 final class TimelineToolController: OutputReaderController {
     typealias CommandStream = (String) async throws -> AsyncThrowingStream<JSON, Error>?
 
+    struct Bookmark: Codable {
+        let itemID: String
+        let sourceThread: String?
+        let run: String?
+        let offset: Int
+        let distance: CGFloat?
+
+        func matches(_ item: TimelineItem) -> Bool {
+            item.kind == .tool && item.raw["type"] == "command_execution" &&
+                item.id == itemID && item.runId == run && item.raw["threadId"].string == sourceThread
+        }
+    }
+
+    var resumePosition: Bookmark?
+    var bookmark: Bookmark? {
+        guard item.raw["type"] == "command_execution" else { return nil }
+        if let resumePosition { return resumePosition }
+        // A live tail can drop its earliest lines. Only a saved result has stable offsets.
+        let place = mode == .ready && output != nil ? text.readingPlace : nil
+        let offset = mode == .ready ? (text.parts?.offset ?? 0) + (place?.range.location ?? 0) : 0
+        return Bookmark(itemID: item.id, sourceThread: item.raw["threadId"].string, run: item.runId,
+                        offset: offset, distance: place?.distance)
+    }
+
     var openAttachment: ((JSON, [JSON]) -> Void)?
     var commandStream: CommandStream?
     var onVisibility: ((Bool) -> Void)?
@@ -185,7 +209,19 @@ final class TimelineToolController: OutputReaderController {
 
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         super.scrollViewWillBeginDragging(scrollView)
+        resumePosition = nil
         pause()
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { rememberOutput() }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { rememberOutput() }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { rememberOutput() }
+    }
+
+    private func rememberOutput() {
+        guard let tools = navigationController as? ThreadTools, tools.topViewController === self else { return }
+        tools.activeSource?.workspace?.rememberTool()
     }
 
     override func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
@@ -200,6 +236,7 @@ final class TimelineToolController: OutputReaderController {
 
     private func showLive(_ tail: CommandTail) {
         guard !Task.isCancelled else { return }
+        resumePosition = nil
         let label = tail.truncated ? String(localized: "Recent lines only") : String(localized: "Running")
         if mode != .following || status.text != label { setMode(.following, label) }
         let content = [item.text, tail.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -290,6 +327,13 @@ final class TimelineToolController: OutputReaderController {
                     text.replaceOutput(result.text, in: view)
                 }
                 if followed { showEnd() }
+                else if let saved = resumePosition, saved.matches(item), saved.offset > 0,
+                        saved.offset < result.text.length, saved.distance?.isFinite != false {
+                    let offset = (result.text.string as NSString).rangeOfComposedCharacterSequence(at: saved.offset).location
+                    let range = NSRange(location: offset, length: 0)
+                    text.restore((text.parts?.show(range) ?? range, saved.distance))
+                }
+                resumePosition = nil
                 copyOutput.isEnabled = raw["outputOmitted"].bool != true || raw["output"] != .null
                 if font != outputFont { updateFont() }
             } catch {

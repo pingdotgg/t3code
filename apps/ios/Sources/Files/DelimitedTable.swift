@@ -35,6 +35,8 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
     var didStop: (() -> Void)?
     private let grid = Grid()
     private var content: Content?
+    private var pending: SourceScroll?
+    var readingLocation: SourceScroll? { pending ?? grid.readingLocation }
     var limited: Bool { content?.preview.truncated == true }
     private var rows: [[String]] { content?.preview.rows ?? [] }
 
@@ -50,10 +52,27 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ next: Content) {
+    // UICollectionView otherwise keeps the center of the old viewport on resize.
+    override var frame: CGRect {
+        willSet {
+            if frame.size != newValue.size, !bounds.isEmpty, !isDragging {
+                pending = readingLocation
+            }
+        }
+    }
+
+    func show(_ next: Content, restoring saved: SourceScroll? = nil) {
+        pending = saved ?? readingLocation
         content = next
         grid.set(widths: next.widths, heights: next.heights)
         reloadData()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let pending, !bounds.isEmpty else { return }
+        self.pending = nil
+        if let point = grid.offset(for: pending, size: bounds.size) { contentOffset = point }
     }
 
     func openCells(in page: UIViewController) {
@@ -109,6 +128,7 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { didStop?() }
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { didStop?() }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { didStop?() }
     }
@@ -159,6 +179,27 @@ final class DelimitedTable: UICollectionView, UICollectionViewDataSource, UIColl
         }
 
         override var collectionViewContentSize: CGSize { CGSize(width: x.last ?? 0, height: y.last ?? 0) }
+
+        // The first readable row starts below the pinned header. Keep its position
+        // within the cell when different fonts or refreshed data change the grid.
+        var readingLocation: SourceScroll? {
+            guard let view = collectionView, y.count > 2, x.count > 1 else { return nil }
+            let top = view.bounds.minY + y[1]
+            let row = min(y.count - 2, max(1, y.lastIndex { $0 <= top } ?? 1))
+            let column = min(x.count - 2, x.lastIndex { $0 <= view.bounds.minX } ?? 0)
+            return SourceScroll(column: column, distance: top - y[row],
+                                horizontalOffset: view.bounds.minX - x[column], view: .table(row: row))
+        }
+
+        func offset(for saved: SourceScroll, size: CGSize) -> CGPoint? {
+            guard case .table(let row) = saved.view, y.count > 2, x.count > 1 else { return nil }
+            let r = min(y.count - 2, max(1, row))
+            let c = min(x.count - 2, max(0, saved.column))
+            let left = min(x[c + 1] - 1, x[c] + max(0, saved.horizontalOffset ?? 0))
+            let top = min(y[r + 1] - 1, y[r] + max(0, saved.distance)) - y[1]
+            return CGPoint(x: max(0, min(left, collectionViewContentSize.width - size.width)),
+                           y: max(0, min(top, collectionViewContentSize.height - size.height)))
+        }
 
         override func shouldInvalidateLayout(forBoundsChange bounds: CGRect) -> Bool {
             bounds.width != width || bounds.minY != collectionView?.bounds.minY

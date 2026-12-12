@@ -1,3 +1,4 @@
+import CryptoKit
 import UIKit
 
 struct SourcePosition: Codable, Sendable, Equatable {
@@ -10,9 +11,15 @@ struct SourcePosition: Codable, Sendable, Equatable {
 
 // A reader saves the top character within its line, never a selection to replace.
 struct SourceScroll: Codable {
+    enum View: Codable, Equatable {
+        case linked, markdown, table(row: Int)
+    }
+
     let column: Int
     let distance: CGFloat
     let horizontalOffset: CGFloat?
+    var view: View?
+    var lineDigest: Data?
 }
 
 final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutManagerDelegate {
@@ -34,6 +41,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
     private var lastSize = CGSize.zero
     private var caretWasVisible = false
     private var followedSelection: (range: NSRange, atTop: Bool, distance: CGFloat?)?
+    private var pannedLink = false
     private var match: NSRange?
     private var followsMatch = false
     private var markers: [UIView] = []
@@ -93,11 +101,13 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
 
     func revealSelectionOnLayout() {
         reading = nil
+        pannedLink = false
         followedSelection = (selectedRange, contentOffset.y <= -adjustedContentInset.top + 0.5, nil)
         setNeedsLayout()
     }
 
     func rememberReadingPosition() {
+        if pannedLink, !isEditable, followedSelection?.range == selectedRange { return }
         // A deliberate scroll chooses the top line even if the caret is still visible.
         reading = sourcePosition
         reading?.showsCaret = false
@@ -109,7 +119,13 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         showAnchor(reading)
     }
 
-    func beginReadingScroll() {
+    func beginReadingScroll(sideways: Bool = false) {
+        // Panning to read the end of a linked line changes only the column.
+        if sideways, !isEditable, followedSelection?.range == selectedRange {
+            pannedLink = true
+            return
+        }
+        pannedLink = false
         highlight = nil
         followedSelection = nil
         followsMatch = false
@@ -260,26 +276,85 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         return index < lineStarts.count ? lineStarts[index] : textStorage.length
     }
 
+    private func digest(ofLine number: Int) -> Data? {
+        guard number > 0, number <= lineStarts.count else { return nil }
+        let start = lineStarts[number - 1]
+        let end = number < lineStarts.count ? lineStarts[number] : textStorage.length
+        guard (2...4096).contains(end - start) else { return nil }
+        let line = textStorage.mutableString.substring(with: NSRange(start..<end))
+        return Data(SHA256.hash(data: Data(line.utf8)))
+    }
+
+    // An explicit file link always names its original line. A saved passage can
+    // follow an insertion nearby, without storing any of the file's text.
+    private func restoredLine(_ number: Int, digest: Data?) -> Int {
+        guard let digest, !lineStarts.isEmpty, number > 0, number <= lineStarts.count + 64,
+              self.digest(ofLine: number) != digest else { return number }
+        var match: Int?
+        for candidate in max(1, number - 64)...min(lineStarts.count, number + 64)
+            where self.digest(ofLine: candidate) == digest {
+            guard match == nil else { return number }
+            match = candidate
+        }
+        return match ?? number
+    }
+
+    func preservingSourcePosition(replacingWith source: String?, _ update: () -> Void) {
+        // The normal text anchor can follow a large insertion. Keep following a
+        // link across the next wrap change if its line is still present.
+        let link = source != nil && !isEditable && followedSelection != nil ? readingLocation : nil
+        preservingReadingPosition(replacingWith: source, update)
+        guard let link, let old = link.line, let scroll = link.scroll, scroll.view == .linked,
+              let digest = scroll.lineDigest, let selectedLine else { return }
+        if self.digest(ofLine: selectedLine) == digest {
+            followedSelection = (selectedRange, false, scroll.distance)
+            setNeedsLayout()
+        } else {
+            let line = restoredLine(old, digest: digest)
+            if self.digest(ofLine: line) == digest { restoreScroll(scroll, line: line) }
+        }
+    }
+
     var readingLocation: (line: Int?, scroll: SourceScroll?) {
-        if isEditable || followedSelection != nil, let selectedLine { return (selectedLine, nil) }
+        if isEditable, let selectedLine { return (selectedLine, nil) }
+        if let followedSelection, followedSelection.range == selectedRange, let selectedLine {
+            let column = selectedRange.location - lineStart(selectedLine)
+            let x = pannedLink ? columns?.contentOffset.x : nil
+            return (selectedLine, SourceScroll(column: column, distance: followedSelection.distance ?? 0,
+                                                horizontalOffset: x, view: .linked, lineDigest: digest(ofLine: selectedLine)))
+        }
         guard hasText, let position = sourcePosition else { return (nil, nil) }
         let line = lineStarts.isEmpty ? nil : firstLine(after: position.anchor)
         let start = line.map(lineStart) ?? 0
         return (line, SourceScroll(column: position.anchor - start, distance: position.distance,
-                                   horizontalOffset: position.horizontalOffset))
+                                   horizontalOffset: position.horizontalOffset, lineDigest: line.flatMap(digest(ofLine:))))
     }
 
     func restoreScroll(_ scroll: SourceScroll, line: Int?) {
         // The file may have shrunk or changed since it was last open. Large
         // files have no line index, so their column is relative to the start.
         let source = textStorage.mutableString
-        let start = line.map(lineStart) ?? 0
+        let start = line.map { lineStart(restoredLine($0, digest: scroll.lineDigest)) } ?? 0
         var end = source.length
         if line != nil {
             source.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
         }
         var anchor = start + min(max(0, scroll.column), end - start)
         if anchor < source.length { anchor = source.rangeOfComposedCharacterSequence(at: anchor).location }
+        if scroll.view == .linked, scroll.distance.isFinite {
+            beginReadingScroll()
+            let selection = NSRange(location: anchor, length: 0)
+            selectedRange = selection
+            scrollRangeToVisible(selection)
+            layoutIfNeeded()
+            if let columns, let x = scroll.horizontalOffset, x.isFinite {
+                pannedLink = true
+                columns.contentOffset.x = max(0, min(x, bounds.width - columns.bounds.width))
+            }
+            followedSelection = (selection, false, scroll.distance)
+            setNeedsLayout()
+            return
+        }
         restore(SourcePosition(selection: NSRange(location: anchor, length: 0), anchor: anchor,
                                distance: scroll.distance, showsCaret: false, horizontalOffset: scroll.horizontalOffset))
     }
@@ -524,7 +599,7 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSTextLayoutMana
         // A display change can adjust the offset again after the last resize.
         // Follow the current range until the user scrolls or moves the selection.
         let follow = followedSelection != nil || (resized && caretWasVisible)
-        if !isTracking, !isDecelerating { columns?.reveal(caret, gutter: gutterWidth) }
+        if !isTracking, !isDecelerating, !pannedLink || isEditable { columns?.reveal(caret, gutter: gutterWidth) }
         if followedSelection?.atTop == true, !isTracking, !isDecelerating,
            caret.maxY <= bounds.height - adjustedContentInset.top - adjustedContentInset.bottom {
             // UIKit can center the caret when the keyboard splits, even if the

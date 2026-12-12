@@ -208,8 +208,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func parkTool() {
         // Restore UIKit's Back stack before the user can leave the thread.
+        rememberTool()
         parkedTool = inspector as? ThreadTools
-        closeInspector()
+        closeInspector(keepingBookmark: true)
     }
 
     func resumeTool() {
@@ -561,6 +562,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func closeThread(_ id: String) {
         recentTools.removeAll { $0.tools.context?.target == .thread(id) }
+        saveTool(nil, for: id)
         if chat?.threadID == id { showPlaceholder(); recordSelection(nil) }
         sessions?.forgetThread(id, in: environment.id)
     }
@@ -736,7 +738,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             if RecentChatID.Target(page) == target { continue }
             rememberTools(page, detached: removing)
         }
-        closeInspector()
+        closeInspector(keepingBookmark: true)
         let visible = chat?.isChatVisible == true
         if linked, chat != nil {
             if detailNavigation.viewControllers.contains(controller) {
@@ -768,6 +770,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         if canShowInspector, !linked, let parkedTool, parkedTool.source === controller {
             presentInspector(parkedTool)
+        } else if !linked, previous == nil, controller.threadTools == nil, controller === chat,
+                  let id = controller.threadID,
+                  let saved = toolBookmarks.first(where: { $0.threadID == id }) {
+            pendingTool = saved
+            restoreToolIfReady()
         }
     }
 
@@ -784,7 +791,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         controller.updateProject()
         controller.setConnectionMessage(connectionMessage)
         selectedChat = controller
-        closeInspector()
+        closeInspector(keepingBookmark: true)
         parkReturningTools(controller)
         recordSelection(controller.threadID)
     }
@@ -812,7 +819,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     private func recordSelection(_ id: String?) {
         guard !stopped else { return }
-        if savedThreadID != id { UserDefaults.standard.removeObject(forKey: toolKey) }
         sidebar.select(threadID: id, draft: id == nil ? chat : nil)
         sessions?.recordSelection(in: self)
         sessions?.changed(self)
@@ -850,6 +856,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func saveReadingPosition() {
+        if viewIfLoaded?.window != nil { rememberTool() }
         if let chat { saveReadingPosition(of: chat) }
     }
 
@@ -886,7 +893,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func closeTool(from source: ChatController, completion: (() -> Void)? = nil) {
-        if parkedTool?.source === source { parkedTool = nil }
+        if parkedTool?.source === source {
+            parkedTool = nil
+            if let id = source.threadID { saveTool(nil, for: id) }
+        }
         if let tools = source.threadTools, inspector === tools { closeInspector(completion: completion) }
         else { completion?() }
     }
@@ -1007,15 +1017,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
     }
 
-    func closeInspector(completion: (() -> Void)? = nil) {
+    func closeInspector(keepingBookmark: Bool = false, completion: (() -> Void)? = nil) {
         guard let columns else { completion?(); return }
-        (columns.inspector as? ThreadTools)?.localPreview?.stop()
+        let tools = columns.inspector as? ThreadTools
+        tools?.localPreview?.stop()
         columns.detach()
         let pages = columns.main.viewControllers
         columns.main.setViewControllers([], animated: false)
         self.columns = nil
         // A disappearing editor flushes its draft and can save a final bookmark during detach.
-        if !stopped { UserDefaults.standard.removeObject(forKey: toolKey) }
+        if !keepingBookmark, case .thread(let id) = tools?.context?.target { saveTool(nil, for: id) }
         secondaryNavigation.setViewControllers(pages, animated: false)
         secondaryNavigation.setNavigationBarHidden(false, animated: false)
         updateSidebar()
@@ -1146,6 +1157,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private struct ToolBookmark: Codable {
         enum Page: Codable {
             case terminal(TerminalRestoration)
+            case output(TimelineToolController.Bookmark)
             case source(directory: String, path: String, line: Int?, dirty: Bool, scroll: SourceScroll?)
             case diff(GitDiffBookmark)
             case files, changes
@@ -1153,6 +1165,24 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let threadID: String
         let checkout: JSON
         let page: Page
+    }
+
+    // Keep only the last tool per recent conversation, even when UIKit has dropped the stack.
+    private var toolBookmarks: [ToolBookmark] {
+        guard let data = UserDefaults.standard.data(forKey: toolKey) else { return [] }
+        let decoder = JSONDecoder()
+        if let list = try? decoder.decode([ToolBookmark].self, from: data) { return list }
+        return (try? decoder.decode(ToolBookmark.self, from: data)).map { [$0] } ?? []
+    }
+
+    private func saveTool(_ bookmark: ToolBookmark?, for id: String) {
+        guard !stopped else { return }
+        var list = toolBookmarks
+        guard bookmark != nil || list.contains(where: { $0.threadID == id }) else { return }
+        list.removeAll { $0.threadID == id }
+        if let bookmark { list.insert(bookmark, at: 0) }
+        let data = list.isEmpty ? nil : try? JSONEncoder().encode(Array(list.prefix(8)))
+        UserDefaults.standard.set(data, forKey: toolKey)
     }
 
     func rememberTool() {
@@ -1164,6 +1194,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         switch tools.topViewController {
         case let terminal as TerminalViewController:
             page = terminal.restorableTerminal.map(ToolBookmark.Page.terminal)
+        case let output as TimelineToolController:
+            page = output.bookmark.map(ToolBookmark.Page.output)
         case let file as SourceFileViewController:
             page = file.restorationLocation.map {
                 let location = file.readingLocation
@@ -1176,14 +1208,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         default: page = nil
         }
         let bookmark = page.map { ToolBookmark(threadID: thread.id, checkout: thread.queueCheckout(in: chat.cwd), page: $0) }
-        UserDefaults.standard.set(bookmark.flatMap { try? JSONEncoder().encode($0) }, forKey: toolKey)
-    }
-
-    private func reopen(_ thread: ThreadSummary) {
-        let saved = UserDefaults.standard.data(forKey: toolKey).flatMap { try? JSONDecoder().decode(ToolBookmark.self, from: $0) }
-        guard let page = open(thread), chat === page, saved?.threadID == thread.id else { return }
-        pendingTool = saved
-        restoreToolIfReady()
+        saveTool(bookmark, for: thread.id)
     }
 
     func restoreToolIfReady(taskFolder: JSON? = nil, diffFile: GitReviewFile? = nil) {
@@ -1244,6 +1269,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         pendingTool = nil
         switch saved.page {
+        case .output(let output) where environment.permissions.contains("orchestration:read"):
+            guard let item = chat.detail?.items.first(where: output.matches) else { return }
+            chat.openOutput(item, restoring: output)
         case .terminal(let terminal) where actions.contains(.terminal) && environment.permissions.contains("terminal:read"):
             chat.terminal(restoring: terminal)
         case .source(let directory, let path, let line, let dirty, let scroll) where actions.contains(.files):
@@ -1281,7 +1309,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard let id = savedThreadID else { restoredSelection = true; return }
         if snapshot.isCached && !sidebar.canOpenCachedThread(id, in: snapshot) { return }
         if let row = snapshot.threads.first(where: { $0.id == id }) {
-            if !sidebar.visibleThreads([row]).isEmpty { reopen(row) }
+            if !sidebar.visibleThreads([row]).isEmpty { open(row) }
             if !snapshot.isCached { restoredSelection = true }
             return
         }
@@ -1297,7 +1325,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             guard !hasInspector, presentedViewController == nil, savedThreadID == id,
                   let row, row.archivedAt == nil, project(row.projectId) != nil,
                   !sidebar.visibleThreads([row]).isEmpty else { return }
-            reopen(row)
+            open(row)
         }
     }
 

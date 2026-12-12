@@ -298,8 +298,10 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
     var readingLocation: (line: Int?, scroll: SourceScroll?) {
         if line != nil || pendingScroll != nil { return (line, pendingScroll) }
         if edit != nil { return (text.selectedLine, nil) }
-        if renderedMarkdown || prefersTable { return (nil, nil) }
-        return text.readingLocation
+        if prefersTable { return (nil, table?.readingLocation) }
+        var location = text.readingLocation
+        if renderedMarkdown, document?.canFormat == true { location.scroll?.view = .markdown }
+        return location
     }
     var hasFileDraft: Bool { needsRecovery }
     var hasUnsavedText: Bool { edit.map { document?.contains($0) != true } ?? false }
@@ -371,8 +373,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         pendingScroll = scroll
         super.init(nibName: nil, bundle: nil)
         title = (path as NSString).lastPathComponent
-        renderedMarkdown = isMarkdown && line == nil && scroll == nil
-        prefersTable = isTable && line == nil && scroll == nil
+        renderedMarkdown = isMarkdown && line == nil && (scroll == nil || scroll?.view == .markdown)
+        if case .table = scroll?.view { prefersTable = isTable && line == nil }
+        else { prefersTable = isTable && line == nil && scroll == nil }
         navigationItem.largeTitleDisplayMode = .never
     }
 
@@ -1009,6 +1012,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             self.line = nil
             text.stopScrollingAndZooming()
             text.revealLine(number: line, column: column, countsBytes: ext != "rs")
+            (navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
         }
         return true
     }
@@ -1032,10 +1036,14 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 grid.bottomAnchor.constraint(equalTo: columns.bottomAnchor),
             ])
             grid.openCells(in: self)
-            grid.didStop = { [weak self] in self?.refreshChangedFile() }
+            grid.didStop = { [weak self] in
+                (self?.navigationController as? ThreadTools)?.activeSource?.workspace?.rememberTool()
+                self?.refreshChangedFile()
+            }
             table = grid
         }
-        grid.show(content)
+        grid.show(content, restoring: pendingScroll)
+        pendingScroll = nil
         updateFileStatus()
     }
 
@@ -1059,6 +1067,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
             let toggle = UIAction(title: prefersTable ? String(localized: "Show Source") : String(localized: "Table"),
                                   image: UIImage(systemName: prefersTable ? "doc.text" : "tablecells")) { [weak self] _ in
                 guard let self else { return }
+                pendingScroll = nil
                 prefersTable.toggle()
                 display()
             }
@@ -1069,6 +1078,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
                 title: renderedMarkdown ? String(localized: "Show Source") : String(localized: "Show Preview"),
                 image: UIImage(systemName: renderedMarkdown ? "chevron.left.forwardslash.chevron.right" : "eye")
             ) { [weak self] _ in
+                self?.pendingScroll = nil
                 self?.renderedMarkdown.toggle()
                 self?.display()
             }
@@ -1135,7 +1145,7 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         }
         if table != nil { removeTable(); updateFileStatus() }
         let replacing = edit == nil && !markdown && !text.text.utf8.elementsEqual(source.utf8)
-        text.preservingReadingPosition(replacingWith: replacing ? source : nil) {
+        text.preservingSourcePosition(replacingWith: replacing ? source : nil) {
             if self.edit != nil || (!self.search.isHidden && self.text.text.utf8.elementsEqual(styled.string.utf8)) {
                 self.text.applyCodeStyle(styled)
             } else {
@@ -1653,7 +1663,9 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         if needsRecovery { persist() }
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { text.beginReadingScroll() }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        text.beginReadingScroll(sideways: scrollView === columns)
+    }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if scrollView === columns { text.setNeedsLayout() }

@@ -589,13 +589,14 @@ final class ChatController: UIViewController {
         composer.insert(text)
     }
 
-    private func openOutput(_ item: TimelineItem) {
+    func openOutput(_ item: TimelineItem, restoring bookmark: TimelineToolController.Bookmark? = nil) {
         // The tools can outlive this chat controller. A fork can also show its parent's command.
         guard let threadID = item.raw["threadId"].string ?? threadID else { return }
         func makeReader() -> TimelineToolController {
             let reader = TimelineToolController(item: item) { [data] id in
                 try await data.item(threadID: threadID, itemID: id)
             }
+            reader.resumePosition = bookmark
             if item.raw["type"] == "command_execution" {
                 reader.commandStream = { [data, weak workspace] id in
                     guard workspace?.catalog?.supportsCommandOutput == true else { return nil }
