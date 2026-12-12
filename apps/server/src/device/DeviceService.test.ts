@@ -777,6 +777,45 @@ it.effect("stops the emulator its failed boot left running", () =>
   }),
 );
 
+it.effect("shuts a device down when a close with shutdown follows a close without it", () =>
+  Effect.gen(function* () {
+    const { service, requests } = yield* fixture(Effect.void, undefined, true);
+    yield* service.configure({ enabled: true });
+    const threadId = ThreadId.make("close-then-shutdown");
+    const session = yield* service.open({
+      threadId,
+      deviceId: "Pixel_API_35",
+      platform: "android",
+    });
+    yield* service.close({ threadId, deviceId: session.deviceId, shutdown: false });
+    yield* service.close({ threadId, deviceId: session.deviceId, shutdown: true });
+    expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(true);
+    const state = yield* service.state;
+    expect(state.devices.find((device) => device.id === session.deviceId)?.booted).toBe(false);
+  }),
+);
+
+it.effect("refuses to shut down a closed device that another thread still has open", () =>
+  Effect.gen(function* () {
+    const { service, requests } = yield* fixture(Effect.void, undefined, true);
+    yield* service.configure({ enabled: true });
+    const threadId = ThreadId.make("closed-thread");
+    const other = ThreadId.make("other-thread");
+    const session = yield* service.open({
+      threadId,
+      deviceId: "Pixel_API_35",
+      platform: "android",
+    });
+    yield* service.open({ threadId: other, deviceId: session.deviceId, platform: "android" });
+    yield* service.close({ threadId, deviceId: session.deviceId });
+    const error = yield* Effect.flip(
+      service.close({ threadId, deviceId: session.deviceId, shutdown: true }),
+    );
+    expect(error._tag).toBe("DeviceHostUnavailableError");
+    expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(false);
+  }),
+);
+
 it.effect.each(["shutdown", "close"] as const)(
   "%s releases iOS capture and the session's launcher so reopening uses a fresh session",
   (operation) =>

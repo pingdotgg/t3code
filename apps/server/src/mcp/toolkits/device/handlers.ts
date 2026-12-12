@@ -471,7 +471,15 @@ const handlers = {
           : yield* devices
               .locateSession({ threadId: scope.thread.threadId, deviceId, hostId: inputHostId })
               .pipe(mapLocateErrors);
-      const hostId = Option.isSome(open) ? open.value.hostId : inputHostId;
+      const located =
+        Option.isNone(open) && input.shutdown && deviceId !== undefined
+          ? yield* devices.locateDevice({ deviceId, hostId: inputHostId }).pipe(mapLocateErrors)
+          : Option.none();
+      const hostId = Option.isSome(open)
+        ? open.value.hostId
+        : Option.isSome(located)
+          ? located.value.hostId
+          : inputHostId;
       yield* devices.close({
         threadId: scope.thread.threadId,
         ...(hostId === undefined ? {} : { hostId }),

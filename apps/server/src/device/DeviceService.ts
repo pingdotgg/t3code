@@ -1145,8 +1145,30 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             }
           }
           if (input.shutdown) yield* releaseLaunchers(ending);
+          // A close without shutdown already retired this thread's session, so turn off the device it names.
+          const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+          const unclaimed =
+            input.shutdown && input.deviceId !== undefined && closing.length === 0
+              ? state.devices
+                  .filter(
+                    (device) =>
+                      device.hostId === hostId && device.id === input.deviceId && device.booted,
+                  )
+                  .map((device) => ({ hostId, deviceId: device.id, platform: device.platform }))
+              : [];
+          if (
+            unclaimed.length > 0 &&
+            state.sessions.some(
+              (session) => session.hostId === hostId && session.deviceId === input.deviceId,
+            )
+          )
+            return yield* new DeviceHostUnavailableError({
+              hostId,
+              reason: `Device ${input.deviceId} is open in another thread. Close it there first.`,
+            });
+          const shuttingDown = [...closing, ...unclaimed];
           if (input.shutdown) {
-            for (const session of closing) {
+            for (const session of shuttingDown) {
               const ready = yield* currentReadiness(session.hostId);
               if (!ready)
                 return yield* new DeviceHostUnavailableError({
@@ -1160,7 +1182,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             ...current,
             sessions: current.sessions.filter((session) => !ending.includes(session)),
           }));
-          return closing;
+          return shuttingDown;
         }),
       );
       if (input.shutdown)
