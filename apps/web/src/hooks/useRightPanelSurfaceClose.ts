@@ -110,7 +110,7 @@ export function useRightPanelSurfaceClose(input: {
       () => undefined,
     );
   };
-  const finishClose = (toClose: readonly RightPanelSurface[]) => {
+  const finishClose = (toClose: readonly RightPanelSurface[], single = false) => {
     if (!threadRef) return;
     const store = useRightPanelStore.getState();
     const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);
@@ -118,10 +118,11 @@ export function useRightPanelSurfaceClose(input: {
     const closingSurfaces = toClose.filter((surface) => openIds.has(surface.id));
     if (closingSurfaces.length === 0) return;
     // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
-    store.closeSurfaces(
-      threadRef,
-      closingSurfaces.map((surface) => surface.id),
-    );
+    // Only closing a single tab keeps the file explorer; bulk closes still collapse the panel.
+    const closingIds = closingSurfaces.map((surface) => surface.id);
+    const [onlyId] = closingIds;
+    if (single && onlyId !== undefined) store.closeSurface(threadRef, onlyId);
+    else store.closeSurfaces(threadRef, closingIds);
     // The active tab's session closes last so reopening restores it first.
     const releaseOrder = closingSurfaces.toSorted(
       (left, right) => Number(left.id === activeSurfaceId) - Number(right.id === activeSurfaceId),
@@ -169,7 +170,7 @@ export function useRightPanelSurfaceClose(input: {
       surface.kind !== "terminal" ||
       !readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
     ) {
-      finishClose([surface]);
+      finishClose([surface], true);
       return;
     }
     const otherLabels = surface.terminalIds
@@ -177,7 +178,7 @@ export function useRightPanelSurfaceClose(input: {
       .map(labelFor);
     void confirmTerminalClose([labelFor(surface.activeTerminalId), ...otherLabels], view).then(
       (confirmed) => {
-        if (confirmed) finishClose([surface]);
+        if (confirmed) finishClose([surface], true);
       },
     );
   });
