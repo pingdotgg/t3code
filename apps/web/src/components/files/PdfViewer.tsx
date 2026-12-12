@@ -310,7 +310,17 @@ export default function PdfViewer(props: {
     offset: number;
     width: number;
     zoom: number | null;
-    point: { x: number; y: number; left: number } | undefined;
+    // A pinch keeps the page point under the pointer; x and y are on the page at `width`.
+    point: { clientX: number; clientY: number; time: number; x: number; y: number } | undefined;
+  } | null>(null);
+  const lastPinch = useRef<{
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+    page: number;
+    width: number;
+    time: number;
   } | null>(null);
   const initialPage = initialView.page;
   const ready = pdf !== null && error === null;
@@ -475,20 +485,37 @@ export default function PdfViewer(props: {
     showPage(next);
   };
   const pageLeft = (pageWidthPx: number) => Math.max(16, (viewport.width - pageWidthPx) / 2);
-  const changeZoom = (value: number | null, point?: { x: number; y: number }) => {
+  const changeZoom = (value: number | null, client?: { x: number; y: number; time: number }) => {
     const node = scroll.current;
-    const top = (node?.scrollTop ?? 0) + (point?.y ?? 0);
-    const page = point ? currentPdfPage(offsets, ratios.length, top) : current;
+    const rect = client && node?.getBoundingClientRect();
+    const top = (node?.scrollTop ?? 0) + (rect ? client.y - rect.top : 0);
+    // Scrolling can clamp at an edge, so a pinch that goes on at the same spot keeps its first page point.
+    const last = lastPinch.current;
+    const same =
+      client &&
+      last &&
+      last.clientX === client.x &&
+      last.clientY === client.y &&
+      client.time - last.time < 500;
+    const page = same ? last.page : rect ? currentPdfPage(offsets, ratios.length, top) : current;
     zoomAnchor.current = {
       page,
       offset: top - (offsets[page]! - 16),
       width,
       zoom: value,
-      point: point && { ...point, left: (node?.scrollLeft ?? 0) + point.x - pageLeft(width) },
+      point: rect && {
+        clientX: client.x,
+        clientY: client.y,
+        time: client.time,
+        x: same
+          ? (last.x * width) / last.width
+          : node!.scrollLeft + client.x - rect.left - pageLeft(width),
+        y: same ? (last.y * width) / last.width : top - offsets[page]!,
+      },
     };
     setZoom(value);
   };
-  const zoomBy = (factor: number, clientX: number, clientY: number) => {
+  const zoomBy = (factor: number, clientX: number, clientY: number, time: number) => {
     const node = scroll.current;
     if (!pdf || !node) return;
     // Several pinch events can arrive before React commits the previous zoom.
@@ -501,14 +528,13 @@ export default function PdfViewer(props: {
       setZoom(next);
       return;
     }
-    const rect = node.getBoundingClientRect();
-    changeZoom(next, { x: clientX - rect.left, y: clientY - rect.top });
+    changeZoom(next, { x: clientX, y: clientY, time });
   };
   const wheelZoom = useEffectEvent((event: WheelEvent) => {
     if (!event.ctrlKey || !pdf) return;
     event.preventDefault();
     const delta = Math.max(-25, Math.min(25, event.deltaY));
-    zoomBy(Math.exp(-delta / 100), event.clientX, event.clientY);
+    zoomBy(Math.exp(-delta / 100), event.clientX, event.clientY, event.timeStamp);
   });
   // Safari reports a trackpad pinch as gesture events with a cumulative scale instead of a ctrl wheel.
   const gestureScale = useRef(1);
@@ -524,7 +550,7 @@ export default function PdfViewer(props: {
     }
     const factor = next / gestureScale.current;
     gestureScale.current = next;
-    zoomBy(factor, gesture.clientX ?? 0, gesture.clientY ?? 0);
+    zoomBy(factor, gesture.clientX ?? 0, gesture.clientY ?? 0, event.timeStamp);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React wheel listeners are passive and React has no gesture events, so only native listeners can stop a pinch from zooming the page.
   useEffect(() => {
@@ -555,12 +581,18 @@ export default function PdfViewer(props: {
     if (!node || !pdf) return;
     if (anchor && anchor.width !== width) {
       const point = anchor.point;
-      node.scrollTo({
-        top: offsets[anchor.page]! - 16 + (anchor.offset * width) / anchor.width - (point?.y ?? 0),
-        left: point
-          ? pageLeft(width) + (point.left * width) / anchor.width - point.x
-          : node.scrollLeft,
-      });
+      const ratio = width / anchor.width;
+      lastPinch.current = point ? { ...point, page: anchor.page, width: anchor.width } : null;
+      // The region can move while zooming (the toolbar label changes), so measure it again.
+      const rect = node.getBoundingClientRect();
+      node.scrollTo(
+        point
+          ? {
+              top: offsets[anchor.page]! + point.y * ratio - (point.clientY - rect.top),
+              left: pageLeft(width) + point.x * ratio - (point.clientX - rect.left),
+            }
+          : { top: offsets[anchor.page]! - 16 + anchor.offset * ratio },
+      );
       // A parent re-render from onViewChange can land before the scroll event; without this it reads
       // the old width as a resize and moves back to the old top.
       setScrolled({ top: node.scrollTop, width, pdf });

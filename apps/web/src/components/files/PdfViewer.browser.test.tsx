@@ -312,11 +312,12 @@ it("keeps the point under a pinch in place when the parent stores each view chan
     const start = canvas().getBoundingClientRect();
     const x = start.left + start.width / 2;
     const y = start.top + start.height * 0.6;
-    const pointOnPage = () => {
+    // Screen position of the page point that started under the pointer.
+    const fraction = (y - start.top) / start.height;
+    const pointY = () => {
       const { top, height } = canvas().getBoundingClientRect();
-      return (y - top) / height;
+      return top + fraction * height;
     };
-    const before = pointOnPage();
 
     for (let step = 0; step < 3; step++) {
       const width = canvas().getBoundingClientRect().width;
@@ -333,7 +334,7 @@ it("keeps the point under a pinch in place when the parent stores each view chan
       await vi.waitFor(() => expect(canvas().getBoundingClientRect().width).toBeGreaterThan(width));
     }
 
-    expect(pointOnPage()).toBeCloseTo(before, 1);
+    expect(Math.abs(pointY() - y)).toBeLessThan(3);
   } finally {
     URL.revokeObjectURL(url);
   }
