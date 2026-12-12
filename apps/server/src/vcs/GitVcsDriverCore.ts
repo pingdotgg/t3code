@@ -10063,7 +10063,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
     "GitVcsDriver.listWorktreePaths",
-  )(function* (cwd) {
+  )(function* (cwd, options) {
     const { stdout, stdoutTruncated } = yield* executeWorktreeList(
       "GitVcsDriver.listWorktreePaths",
       cwd,
@@ -10086,12 +10086,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? [{ worktree: path.normalize(worktree), main: index === 0 }]
         : [];
     });
-    if (candidates.length === 0) return [];
+    // Match the symlink-resolved path, since a Git registration can use an alias.
+    const only = options?.only;
+    const matching =
+      only === undefined
+        ? candidates
+        : yield* Effect.filter(
+            candidates,
+            ({ worktree }) =>
+              fileSystem.realPath(path.resolve(worktree)).pipe(
+                Effect.map((physical) => physical === only),
+                Effect.orElseSucceed(() => false),
+              ),
+            { concurrency: 8 },
+          );
+    if (matching.length === 0) return [];
     const commonDir = yield* readGitCommonDir(cwd);
     if (commonDir === null) return [];
 
     const valid = yield* Effect.filter(
-      candidates,
+      matching,
       ({ worktree, main }) =>
         Effect.gen(function* () {
           // Locked registrations can outlive their checkouts, and Git can list a separate metadata

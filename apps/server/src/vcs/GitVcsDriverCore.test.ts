@@ -1674,6 +1674,10 @@ it.effect("lists only current working tree roots of the requested repository", (
       yield* fs.makeDirectory(adminDir, { recursive: true });
       yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(checkout, ".git")}\n`);
 
+      const registeredCheckout = symlinksSupported ? path.join(root, "checkout-alias") : checkout;
+      if (symlinksSupported) yield* fs.symlink(checkout, registeredCheckout);
+
+      const validationCwds: Array<string | undefined> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         if (!ChildProcess.isStandardCommand(command)) {
           return Effect.die("expected a standard Git command");
@@ -1689,7 +1693,7 @@ it.effect("lists only current working tree roots of the requested repository", (
                 `worktree ${unrelated}\0HEAD deadbeef`,
                 `worktree ${subdirectory}\0HEAD deadbeef`,
                 `worktree ${replaced}\0HEAD deadbeef\0locked`,
-                `worktree ${checkout}\0detached`,
+                `worktree ${registeredCheckout}\0detached`,
               ].join("\0\0") + "\0\0",
             ),
           );
@@ -1703,6 +1707,7 @@ it.effect("lists only current working tree roots of the requested repository", (
         }
         if (command.args.includes("--show-toplevel")) {
           const cwd = command.options.cwd;
+          validationCwds.push(cwd);
           const worktreeRoot = cwd === subdirectory ? checkout : cwd;
           const insideMetadata = cwd === metadata;
           return Effect.succeed(makeSuccessfulHandle(`${insideMetadata}\ntrue\n${worktreeRoot}\n`));
@@ -1715,7 +1720,18 @@ it.effect("lists only current working tree roots of the requested repository", (
       const driver = yield* makeGitVcsDriverCore().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
-      assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout]);
+      assert.deepEqual(yield* driver.listWorktreePaths(checkout), [registeredCheckout]);
+
+      for (const [only, expected, expectedProbes] of [
+        [checkout, [registeredCheckout], [checkout]],
+        [missing, [], []],
+        [replaced, [], [replaced]],
+        [root, [], []],
+      ] as const) {
+        validationCwds.length = 0;
+        assert.deepEqual(yield* driver.listWorktreePaths(checkout, { only }), [...expected]);
+        assert.deepEqual(validationCwds, [...expectedProbes]);
+      }
     }),
   ).pipe(
     Effect.provide(
