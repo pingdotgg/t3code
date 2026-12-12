@@ -1162,6 +1162,7 @@ function ThreadListRowView(props: ThreadRowData) {
     return {
       snoozeGateNow,
       actions: resolveThreadListV2SwipeActions({
+        thread,
         variant,
         settlementSupported: context.settlementSupported,
         snoozeSupported: context.snoozeSupported,
@@ -1341,34 +1342,40 @@ function ThreadListRowView(props: ThreadRowData) {
     return triageOnly ? filterMenu(menu, (id) => TRIAGE_ACTION_IDS.has(id)) : menu;
   };
 
+  const { primary: primarySwipe, secondary: secondarySwipe } = resolveSwipeActions().actions;
   const canSwipe =
-    canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary));
+    (canOperate || triageOnly) &&
+    (primarySwipe === null
+      ? secondarySwipe !== null
+      : canOperate || TRIAGE_ACTION_IDS.has(primarySwipe));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
     if (!canSwipe) return [];
     const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();
-    const primary = PRIMARY_SWIPE[swipeActions.primary];
-    const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
-    return [
-      {
+    const actions: SwipeActionSpec[] = [];
+    if (swipeActions.primary !== null) {
+      const primary = PRIMARY_SWIPE[swipeActions.primary];
+      actions.push({
         id: swipeActions.primary,
         title: m(primary.label),
         accessibilityLabel: m(primary.accessibilityLabel(thread.title)),
         systemImage: primary.icon,
         tone: "primary",
-      },
-      ...(swipeActions.secondary === "snooze"
-        ? [
-            {
-              id: "snooze",
-              title: m(msg({ context: "verb, thread action" })`Snooze`),
-              accessibilityLabel: m(msg`Choose when to snooze ${{ title: thread.title }}`),
-              systemImage: "clock",
-              tone: "secondary" as const,
-              menu: { title: m(msg("Snooze until")), items: snoozeEntries },
-            },
-          ]
-        : []),
-    ];
+      });
+    }
+    if (swipeActions.secondary === "snooze") {
+      actions.push({
+        id: "snooze",
+        title: m(msg({ context: "verb, thread action" })`Snooze`),
+        accessibilityLabel: m(msg`Choose when to snooze ${{ title: thread.title }}`),
+        systemImage: "clock",
+        tone: "secondary",
+        menu: {
+          title: m(msg("Snooze until")),
+          items: resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [],
+        },
+      });
+    }
+    return actions;
   };
 
   const selectionMode = context.selectionMode;
@@ -1665,7 +1672,7 @@ function ThreadListRowView(props: ThreadRowData) {
       actions={swipeActionSpecs}
       hasActions={canSwipe}
       compact={variant !== "card"}
-      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}`}
+      resetKey={`${thread.environmentId}:${thread.id}:${variant}:${primarySwipe}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}`}
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }

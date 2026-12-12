@@ -57,11 +57,12 @@ import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import type {
-  ProjectFolderDot,
-  ThreadListV2ProjectFolderListItem,
-  ThreadListV2ProjectFolderMoreListItem,
-  ThreadListV2Variant,
+import {
+  resolveThreadListV2SwipeActions,
+  type ProjectFolderDot,
+  type ThreadListV2ProjectFolderListItem,
+  type ThreadListV2ProjectFolderMoreListItem,
+  type ThreadListV2Variant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import {
@@ -104,7 +105,6 @@ import {
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2ProviderStack,
-  resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
   type ThreadListV2Status,
@@ -1379,6 +1379,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const snoozeGateNowMs = useNowAfter(snoozeGateExpiryMs === null ? null : snoozeGateExpiryMs + 1);
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   const swipeActions = resolveThreadListV2SwipeActions({
+    thread,
     variant,
     settlementSupported: props.settlementSupported,
     snoozeSupported: props.snoozeSupported,
@@ -1763,6 +1764,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ],
   );
   const primaryAction = useMemo(() => {
+    if (swipeActions.primary === null) return null;
     if (swipeActions.primary === "archive") {
       return {
         accessibilityLabel: gt`Archive ${{ title: thread.title }}`,
@@ -1826,13 +1828,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : null,
     [gt, handleMenuAction, snoozePresetActions, swipeActions.secondary, thread.title],
   );
-  const canSwipe =
-    canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
+  const canUseMenu =
+    canOperateThread ||
+    (triageOnly &&
+      (swipeActions.primary === null || TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary)));
+  const canSwipe = canUseMenu && (primaryAction !== null || secondaryAction !== null);
+  const snoozeAccessibilityActions =
+    canSwipe && primaryAction === null && secondaryAction !== null && !props.preview
+      ? snoozePresetActions.flatMap(({ id, title, subtitle }) =>
+          id === undefined
+            ? []
+            : [
+                {
+                  name: id,
+                  label: subtitle
+                    ? gt`Snooze (${{ option: title }}, ${{ time: subtitle }})`
+                    : gt`Snooze (${{ option: title }})`,
+                },
+              ],
+        )
+      : [];
   const swipeAccessibilityHint = !canSwipe
     ? gt`Opens the thread`
-    : secondaryAction === null
-      ? primaryAction.swipeHint
-      : primaryAction.swipeSnoozeHint;
+    : primaryAction === null
+      ? gt`Opens the thread. Snooze options are available as actions.`
+      : secondaryAction === null
+        ? primaryAction.swipeHint
+        : primaryAction.swipeSnoozeHint;
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const rowItemContent: ThreadRowItemContent = {
@@ -2083,6 +2105,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? { ...rowAppearance.style, backgroundColor: theme["--color-thread-hover"] }
       : rowAppearance.style;
 
+  const handleSnoozeAccessibilityAction = (actionName: string, close: () => void) => {
+    if (!snoozeAccessibilityActions.some((action) => action.name === actionName)) return;
+    close();
+    handleMenuAction({ nativeEvent: { event: actionName } });
+  };
   const rowContent = (close: () => void) =>
     variant === "card" || props.outline ? (
       <RowPressable
@@ -2096,7 +2123,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : rowAccessibilityActions}
+        accessibilityActions={
+          selectionMode
+            ? undefined
+            : snoozeAccessibilityActions.length === 0
+              ? rowAccessibilityActions
+              : [...rowAccessibilityActions, ...snoozeAccessibilityActions]
+        }
         onAccessibilityAction={
           selectionMode
             ? undefined
@@ -2104,6 +2137,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+                if (event.nativeEvent.actionName.startsWith("snooze:")) {
+                  handleSnoozeAccessibilityAction(event.nativeEvent.actionName, close);
+                }
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
@@ -2138,13 +2174,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : slimAccessibilityActions}
+        accessibilityActions={
+          selectionMode
+            ? undefined
+            : snoozeAccessibilityActions.length === 0
+              ? slimAccessibilityActions
+              : [...slimAccessibilityActions, ...snoozeAccessibilityActions]
+        }
         onAccessibilityAction={
           selectionMode
             ? undefined
             : (event) => {
                 if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
                 if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+                if (event.nativeEvent.actionName.startsWith("snooze:")) {
+                  handleSnoozeAccessibilityAction(event.nativeEvent.actionName, close);
+                }
                 if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
                   showThreadHostPressureNote(hostPressure);
                 }
@@ -2298,48 +2343,53 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
-  if (props.preview || selectionMode || !canSwipe)
+  if (props.preview || selectionMode || !canUseMenu)
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
 
+  const rowWithMenu = (close: () => void) => (
+    <Menu
+      accessibilityLabel={rowAccessibilityLabel}
+      actions={
+        triageOnly
+          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+          : menuActions
+      }
+      onPressAction={handleMenuAction}
+      shouldOpenOnLongPress
+    >
+      {rowContent(close)}
+    </Menu>
+  );
   return (
     <View collapsable={false}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
-      <ThreadSwipeable
-        dormant={dormant}
-        threadKey={`${thread.environmentId}:${thread.id}`}
-        backgroundColor={rowAppearance.swipeBackgroundColor}
-        compactActions={variant !== "card"}
-        containerStyle={rowAppearance.swipeContainerStyle}
-        enableTrackpadSwipe
-        fullSwipeAction="primary"
-        fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
-        listAnimatesLayout
-        onDelete={handleDelete}
-        onSwipeableClose={props.onSwipeableClose}
-        onSwipeableWillOpen={props.onSwipeableWillOpen}
-        primaryAction={primaryAction}
-        secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
-        simultaneousWith={props.simultaneousSwipeGesture}
-        threadTitle={thread.title}
-      >
-        {(close) => (
-          <Menu
-            accessibilityLabel={rowAccessibilityLabel}
-            actions={
-              triageOnly
-                ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-                : menuActions
-            }
-            onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
-          >
-            {rowContent(close)}
-          </Menu>
-        )}
-      </ThreadSwipeable>
+      {canSwipe ? (
+        <ThreadSwipeable
+          dormant={dormant}
+          threadKey={`${thread.environmentId}:${thread.id}`}
+          backgroundColor={rowAppearance.swipeBackgroundColor}
+          compactActions={variant !== "card"}
+          containerStyle={rowAppearance.swipeContainerStyle}
+          enableTrackpadSwipe
+          fullSwipeAction="primary"
+          fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
+          listAnimatesLayout
+          onDelete={handleDelete}
+          onSwipeableClose={props.onSwipeableClose}
+          onSwipeableWillOpen={props.onSwipeableWillOpen}
+          primaryAction={primaryAction}
+          secondaryAction={secondaryAction}
+          resetKey={`${thread.environmentId}:${thread.id}:${variant}:${swipeActions.primary}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+          simultaneousWith={props.simultaneousSwipeGesture}
+          threadTitle={thread.title}
+        >
+          {rowWithMenu}
+        </ThreadSwipeable>
+      ) : (
+        <View style={rowAppearance.swipeContainerStyle}>{rowWithMenu(() => {})}</View>
+      )}
     </View>
   );
 });

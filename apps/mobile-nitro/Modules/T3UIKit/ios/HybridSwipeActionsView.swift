@@ -120,7 +120,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       if (oldValue > 0) != (reveal > 0) { updateScrollPan() }
     }
   }
-  private var panStartReveal: CGFloat = 0
+  private var panStartReveal: CGFloat?
   private var armed = false
   /// A full swipe slid the content out; it stays out until `reset()` or `close()`.
   private var dismissed = false {
@@ -132,6 +132,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   private weak var scrollPan: UIPanGestureRecognizer?
 
   private var actionsWidth: CGFloat { Metrics.slotWidth * CGFloat(actions.count) }
+  private var canCommitFullSwipe: Bool { actions.first?.menu.isEmpty == true }
   private var fullSwipeThreshold: CGFloat {
     max(actionsWidth + 44, bounds.width * 0.58)
   }
@@ -204,11 +205,13 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   func reset() {
     actionsStale = true
     accessibilityActionsDirty = true
+    // The recognizer can still deliver events from the swipe that was just reset.
+    panStartReveal = nil
+    armed = false
     guard reveal != 0 || dismissed || animator != nil else { return }
     animator?.stopAnimation(true)
     animator = nil
     dismissed = false
-    armed = false
     reveal = 0
     actionsView.alpha = 1
     if Self.openRow === self { Self.openRow = nil }
@@ -400,19 +403,22 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
       }
       animator = nil
       panStartReveal = reveal
-      armed = reveal >= fullSwipeThreshold
+      armed = canCommitFullSwipe && reveal >= fullSwipeThreshold
       if let other = Self.openRow, other !== self { other.close() }
       Self.openRow = self
       haptics.prepare()
     case .changed:
+      guard let panStartReveal else { return }
       reveal = min(max(panStartReveal - recognizer.translation(in: self).x, 0), bounds.width)
-      let nowArmed = reveal >= fullSwipeThreshold
+      let nowArmed = canCommitFullSwipe && reveal >= fullSwipeThreshold
       if nowArmed, !armed { haptics.impactOccurred() }
       armed = nowArmed
       apply()
     case .ended, .cancelled, .failed:
+      guard let panStartReveal else { return }
+      self.panStartReveal = nil
       let velocity = recognizer.velocity(in: self).x
-      if recognizer.state == .ended, reveal >= fullSwipeThreshold {
+      if recognizer.state == .ended, armed, canCommitFullSwipe, reveal >= fullSwipeThreshold {
         commitFullSwipe()
         return
       }
