@@ -1,6 +1,7 @@
 import { definePlugin } from "@oxlint/plugins";
 
 import maxSettingsDescriptionLength from "./rules/max-settings-description-length.ts";
+import maxToastDescriptionLength from "./rules/max-toast-description-length.ts";
 import namespaceNodeImports from "./rules/namespace-node-imports.ts";
 import noDomTestEnvironment from "./rules/no-dom-test-environment.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
@@ -47,6 +48,7 @@ export default definePlugin({
   },
   rules: {
     "max-settings-description-length": maxSettingsDescriptionLength,
+    "max-toast-description-length": maxToastDescriptionLength,
     "namespace-node-imports": namespaceNodeImports,
     "no-dom-test-environment": noDomTestEnvironment,
     "no-em-dash-copy": noEmDashCopy,
