@@ -165,7 +165,8 @@ export function ContentSearchResults<Msg>(
                             // scroll-mt-2 plus the viewport's 1.5rem scroll padding clears the sticky header.
                             .class(
                               "flex h-7 w-full min-w-0 scroll-mt-2 cursor-pointer items-center gap-3 px-3 text-left font-mono text-xs outline-none hover:bg-accent/60 data-disabled:pointer-events-none",
-                              active && "bg-accent text-accent-foreground",
+                              active &&
+                                "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                             )
                             .children(
                               h.span
