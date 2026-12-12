@@ -74,17 +74,20 @@ export function resolveAddProjectEnvironment<
 
 const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
 
+export function isMissingFilesystemBrowseFailure(failure: unknown): boolean {
+  return (
+    isFilesystemBrowseError(failure) &&
+    failure.failure === "read_directory_failed" &&
+    failure.pathMissing === true
+  );
+}
+
 /** Clone destinations may name folders that do not exist yet; cloning creates them. */
 export function isMissingCloneParentBrowseFailure(input: {
   readonly cloning: boolean;
   readonly failure: unknown;
 }): boolean {
-  return (
-    input.cloning &&
-    isFilesystemBrowseError(input.failure) &&
-    input.failure.failure === "read_directory_failed" &&
-    input.failure.pathMissing === true
-  );
+  return input.cloning && isMissingFilesystemBrowseFailure(input.failure);
 }
 
 export function availableScratchWorkspaceRoot(

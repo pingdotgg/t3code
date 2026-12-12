@@ -1,3 +1,4 @@
+import { Cause, Option } from "effect";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -23,6 +24,7 @@ import {
   getNewProjectPublishTargets,
   getNewProjectRepository,
   getAddProjectInitialQuery,
+  isMissingFilesystemBrowseFailure,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
   addProjectRemoteSourceLabel,
@@ -548,6 +550,11 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const refreshBrowsePath = useAtomQueryRunner(filesystemEnvironment.browse, {
+    reportFailure: false,
+    reportDefect: false,
+    refresh: true,
+  });
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
@@ -992,7 +999,8 @@ function OpenCommandPaletteDialog(props: {
     partialPath: string,
     environmentId: EnvironmentId | null = browseEnvironmentId,
     cwd: string | null = currentProjectCwdForBrowse,
-  ): Promise<void> => {
+    load = loadBrowsePath,
+  ) => {
     if (!environmentId) {
       return;
     }
@@ -1004,7 +1012,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    await loadBrowsePath({
+    return load({
       environmentId,
       input: {
         partialPath,
@@ -1231,21 +1239,27 @@ function OpenCommandPaletteDialog(props: {
     const initialQuery = getAddProjectInitialQueryForEnvironment(environmentId);
     const initialBrowsePath = getBrowseDirectoryPath(initialQuery);
     const browseCwd = getBrowseCwdForEnvironment(environmentId);
-    const view: CommandPaletteView = {
-      addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
-      groups: [],
-      initialQuery,
-    };
-
     await browseNavigation.run(
       () =>
         initialBrowsePath.length > 0
-          ? prefetchBrowsePath(initialBrowsePath, environmentId, browseCwd)
-          : Promise.resolve(),
-      () => {
+          ? prefetchBrowsePath(initialBrowsePath, environmentId, browseCwd, refreshBrowsePath)
+          : Promise.resolve(undefined),
+      (result) => {
+        const query =
+          !isExplicitRelativeProjectPath(initialQuery) &&
+          result?._tag === "Failure" &&
+          isMissingFilesystemBrowseFailure(
+            Option.getOrUndefined(Cause.findErrorOption(result.cause)),
+          )
+            ? "~/"
+            : initialQuery;
         setAddProjectEnvironmentId(environmentId);
         setAddProjectCloneFlow(null);
-        pushPaletteView(view);
+        pushPaletteView({
+          addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
+          groups: [],
+          initialQuery: query,
+        });
       },
     );
   };

@@ -238,13 +238,13 @@ export function createBrowseNavigationCoordinator() {
     invalidate: () => {
       generation += 1;
     },
-    run: async (load: () => Promise<void>, commit: () => void) => {
+    run: async <T>(load: () => Promise<T>, commit: (result: T) => void) => {
       const navigationGeneration = ++generation;
-      await load();
+      const result = await load();
       if (navigationGeneration !== generation) {
         return false;
       }
-      commit();
+      commit(result);
       return true;
     },
   };
