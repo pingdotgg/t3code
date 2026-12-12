@@ -627,7 +627,7 @@ function SpreadsheetGrid(props: {
         return;
       }
       const hovered = resizeHit(event);
-      root.style.cursor = hovered ? (hovered.axis === "column" ? "col-resize" : "row-resize") : "";
+      root.style.cursor = hovered ? (hovered.axis === "column" ? "ew-resize" : "ns-resize") : "";
       if (!drag) return;
       const found = hit(event);
       if (found && header !== "all")
