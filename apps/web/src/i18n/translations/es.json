@@ -19704,8 +19704,6 @@
   "63bd95277a1e654f": "Misma hora que una opción de arriba",
   "82d83c6a4bb63a77": ["Opción de posponer ", ["number"]],
   "278d44d3935722d1": ["Quitar la opción de posponer ", ["number"]],
-  "2ac620aaa9462e5e": "Los menús solo ofrecen Personalizado…",
-  "ae45aa87831dc0de": ["Menú actual: ", ["options"]],
   "ddeef0c04500cfb2": "Cuándo",
   "826fef78c75deb51": "a las",
   "f2fa64d0e10aef83": "Hora",
