@@ -175,6 +175,22 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     });
 
     const scopedLimitNames = yield* makeClaudeScopedLimitNames;
+    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
+    const isAccountSwitch = (identity: {
+      readonly email?: string | undefined;
+      readonly workspaceId?: string | undefined;
+    }) =>
+      readCurrentSnapshot.pipe(
+        Effect.map(
+          (current) =>
+            (identity.email !== undefined &&
+              current?.auth.email !== undefined &&
+              identity.email.toLowerCase() !== current.auth.email.toLowerCase()) ||
+            (identity.workspaceId !== undefined &&
+              current?.auth.workspaceId !== undefined &&
+              identity.workspaceId !== current.auth.workspaceId),
+        ),
+      );
     // The SDK's user source is the host's home, not a custom one; same rule as the adapter.
     const customHome =
       effectiveConfig.homePath.trim().length > 0 ||
@@ -304,7 +320,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.flatMap((catalog) =>
             checkClaudeProviderStatus(
               effectiveConfig,
-              () => resolveCapabilities,
+              // A failed usage probe keeps the scoped name, which must not carry over to another account.
+              () =>
+                resolveCapabilities.pipe(
+                  Effect.tap((capabilities) =>
+                    isAccountSwitch(capabilities).pipe(
+                      Effect.flatMap((switched) =>
+                        switched
+                          ? Ref.set(scopedLimitNames, { overageIncluded: undefined })
+                          : Effect.void,
+                      ),
+                    ),
+                  ),
+                ),
               processEnv,
               stateDir,
               catalog,
@@ -338,7 +366,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.provideService(Path.Path, path),
     );
 
-    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const current = yield* readCurrentSnapshot;
@@ -366,15 +393,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               ...(workspaceId ? { workspaceId } : {}),
             }
           : undefined;
-      const switchedAccount =
-        (capabilities.email !== undefined &&
-          current?.auth.email !== undefined &&
-          capabilities.email.toLowerCase() !== current.auth.email.toLowerCase()) ||
-        (workspaceId !== undefined &&
-          current?.auth.workspaceId !== undefined &&
-          workspaceId !== current.auth.workspaceId);
-      if (switchedAccount) {
+      if (yield* isAccountSwitch({ email: capabilities.email, workspaceId })) {
         yield* Ref.set(lastGoodCapabilities, undefined);
+        yield* Ref.set(scopedLimitNames, { overageIncluded: undefined });
         yield* Cache.invalidateAll(capabilitiesProbeCache);
       }
       if (!capabilities.usage) {

@@ -39,6 +39,19 @@ const decodeSpendBudget = Schema.decodeUnknownOption(
   Schema.Struct({ enabled: Schema.Boolean, used: SpendMoney, limit: SpendMoney }),
 );
 
+// The SDK does not yet type the per-window `unifiedWindows` the CLI streams on every change.
+const UnifiedWindow = Schema.Struct({
+  utilization: Schema.Finite,
+  resetsAt: Schema.optionalKey(Schema.Finite),
+});
+const decodeUnifiedWindows = Schema.decodeUnknownOption(
+  Schema.Struct({
+    five_hour: Schema.optionalKey(UnifiedWindow),
+    seven_day: Schema.optionalKey(UnifiedWindow),
+    [OVERAGE_INCLUDED_EVENT_TYPE]: Schema.optionalKey(UnifiedWindow),
+  }),
+);
+
 export interface ClaudeScopedLimitNames {
   readonly overageIncluded: string | undefined;
 }
@@ -52,15 +65,6 @@ const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "
 
 function scopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
-}
-
-/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
-export function windowLimitsModel(
-  window: Pick<ServerProviderUsageWindow, "id">,
-  model: string | null,
-): boolean {
-  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
-  return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
 function scopedWindow(
@@ -163,24 +167,53 @@ function makeWindow(
   };
 }
 
-/** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
+function streamedWindow(
+  type: string,
+  utilization: number,
+  resetsAtSeconds: number | undefined,
+  names: ClaudeScopedLimitNames,
+): ServerProviderUsageWindow | undefined {
+  const usedPercent = utilization * 100;
+  const resetsAt = isoFromEpochSeconds(resetsAtSeconds);
+  if (type in WINDOWS) return makeWindow(type, usedPercent, resetsAt);
+  if (type !== OVERAGE_INCLUDED_EVENT_TYPE) return undefined;
+  if (names.overageIncluded) return scopedWindow(names.overageIncluded, usedPercent, resetsAt);
+  // Accounts whose probe never succeeds never learn the model name; a clean probe replaces this row.
+  return {
+    id: OVERAGE_INCLUDED_EVENT_TYPE,
+    kind: "weekly",
+    label: "Weekly · Model-scoped",
+    windowDurationMins: WEEK_MINS,
+    usedPercent: clampPercent(usedPercent),
+    ...(resetsAt ? { resetsAt } : {}),
+  };
+}
+
+/** Stream utilization is 0-1. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
+  const unified = Option.getOrUndefined(
+    decodeUnifiedWindows((info as { readonly unifiedWindows?: unknown }).unifiedWindows),
+  );
+  const windows: ServerProviderUsageWindow[] = [];
+  for (const [type, entry] of Object.entries(unified ?? {})) {
+    const window = streamedWindow(
+      type,
+      entry.utilization,
+      entry.resetsAt ?? (type === info.rateLimitType ? info.resetsAt : undefined),
+      names,
+    );
+    if (window) windows.push(window);
+  }
+  // Older CLIs stream only the top-level bucket, and only past a warning threshold.
   const type: string | undefined = info.rateLimitType;
-  if (!type || typeof info.utilization !== "number") {
-    return undefined;
+  if (type && typeof info.utilization === "number") {
+    const window = streamedWindow(type, info.utilization, info.resetsAt, names);
+    if (window && !windows.some((existing) => existing.id === window.id)) windows.push(window);
   }
-  const usedPercent = info.utilization * 100;
-  const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
-  }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  return windows.length > 0 ? { windows } : undefined;
 }
 
 /** get_usage percentages are already 0-100. */
@@ -237,5 +270,7 @@ export const recordClaudeUsageResponse = (
   input: Parameters<typeof claudeUsageResponseToLimits>[0],
 ): Effect.Effect<ServerProviderUsageLimits> => {
   const { limits, names } = claudeUsageResponseToLimits(input);
+  // A failed probe keeps the last known names so streamed buckets still land on the named row.
+  if (limits.unavailable) return Effect.succeed(limits);
   return Ref.set(namesRef, names).pipe(Effect.as(limits));
 };

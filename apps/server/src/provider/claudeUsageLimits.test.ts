@@ -1,6 +1,14 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import { describe, expect, it } from "vite-plus/test";
 
-import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
+import {
+  claudeRateLimitEventToUpdate,
+  claudeUsageResponseToLimits,
+  makeClaudeScopedLimitNames,
+  recordClaudeUsageResponse,
+} from "./claudeUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 const noNames = { overageIncluded: undefined } as const;
@@ -146,6 +154,110 @@ describe("claudeRateLimitEventToUpdate", () => {
           usedPercent: 85,
           windowDurationMins: 10080,
           resetsAt: "2026-07-14T03:33:20.000Z",
+        },
+      ],
+    });
+  });
+
+  it("maps every window in the unifiedWindows the CLI streams below the warning threshold", () => {
+    expect(
+      claudeRateLimitEventToUpdate(
+        {
+          status: "allowed",
+          resetsAt: 1_793_576_803,
+          rateLimitType: "five_hour",
+          isUsingOverage: false,
+          ...({
+            unifiedWindows: {
+              five_hour: { utilization: 0.15, resetsAt: 1_793_576_803 },
+              seven_day: { utilization: 0.31, resetsAt: 1_793_994_403 },
+              seven_day_overage_included: { utilization: 0.4, resetsAt: 1_793_994_403 },
+            },
+          } as object),
+        },
+        noNames,
+      ),
+    ).toEqual({
+      windows: [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          usedPercent: 15,
+          windowDurationMins: 300,
+          resetsAt: "2026-11-01T23:46:43.000Z",
+        },
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 31,
+          windowDurationMins: 10080,
+          resetsAt: "2026-11-06T19:46:43.000Z",
+        },
+        {
+          id: "seven_day_overage_included",
+          kind: "weekly",
+          label: "Weekly · Model-scoped",
+          usedPercent: 40,
+          windowDurationMins: 10080,
+          resetsAt: "2026-11-06T19:46:43.000Z",
+        },
+      ],
+    });
+  });
+
+  effectIt.effect("keeps the probed model name through a failed probe", () =>
+    Effect.gen(function* () {
+      const ref = yield* makeClaudeScopedLimitNames;
+      yield* recordClaudeUsageResponse(ref, {
+        checkedAt,
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            model_scoped: [{ display_name: "Fable", utilization: 10, resets_at: null }],
+          } as never,
+        },
+      });
+      yield* recordClaudeUsageResponse(ref, {
+        checkedAt,
+        response: { rate_limits_available: true, rate_limits: null },
+      });
+      expect(yield* Ref.get(ref)).toEqual({ overageIncluded: "Fable" });
+    }),
+  );
+
+  it("keeps one row per window when a warning frame also carries unifiedWindows", () => {
+    expect(
+      claudeRateLimitEventToUpdate(
+        {
+          status: "allowed_warning",
+          rateLimitType: "seven_day",
+          utilization: 0.8,
+          ...({
+            unifiedWindows: {
+              seven_day: { utilization: 0.81 },
+              seven_day_overage_included: { utilization: 0.4 },
+            },
+          } as object),
+        },
+        { overageIncluded: "Fable" },
+      ),
+    ).toEqual({
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 81,
+          windowDurationMins: 10080,
+        },
+        {
+          id: "seven_day_fable",
+          kind: "weekly",
+          label: "Weekly · Fable",
+          usedPercent: 40,
+          windowDurationMins: 10080,
         },
       ],
     });

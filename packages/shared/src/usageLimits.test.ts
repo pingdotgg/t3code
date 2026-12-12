@@ -24,6 +24,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { limitsNotice } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -124,6 +125,8 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
+    ["claudeAgent", ["seven_day_sonnet"], "claude-opus-5-5", false, undefined, undefined],
+    ["claudeAgent", ["seven_day_sonnet"], "claude-sonnet-5-5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "antigravity-default", false, undefined, undefined],
@@ -223,41 +226,38 @@ describe("pools", () => {
       auth: { status: "authenticated", email: "Same@example.com" },
       usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 40 }] },
     });
-    const input = new Map([
-      [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [native] } }],
-      [
-        EnvironmentId.make("env-b"),
-        {
-          entry: { target: { label: "Desktop" } },
-          serverConfig: {
-            providers: [
-              {
-                ...native,
-                usageLimits: {
-                  checkedAt: "2026-09-03T11:30:00.000Z",
-                  windows: [{ ...window, usedPercent: 55 }],
+    const newer: NonNullable<ServerProvider["usageLimits"]> = {
+      checkedAt: "2026-09-03T11:30:00.000Z",
+      windows: [{ ...window, usedPercent: 55 }],
+    };
+    const inputWith = (newerLimits: NonNullable<ServerProvider["usageLimits"]>) =>
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [native] } }],
+        [
+          EnvironmentId.make("env-b"),
+          {
+            entry: { target: { label: "Desktop" } },
+            serverConfig: {
+              providers: [{ ...native, usageLimits: newerLimits }],
+              usageLimitSources: [
+                {
+                  ...source,
+                  accounts: [
+                    {
+                      id: "claude-same@example.com.json",
+                      driver: claude,
+                      email: "same@example.com",
+                      plan: "Claude Subscription",
+                      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
+                    },
+                  ],
                 },
-              },
-            ],
-            usageLimitSources: [
-              {
-                ...source,
-                accounts: [
-                  {
-                    id: "claude-same@example.com.json",
-                    driver: claude,
-                    email: "same@example.com",
-                    plan: "Claude Subscription",
-                    usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
-                  },
-                ],
-              },
-            ],
+              ],
+            },
           },
-        },
-      ],
-    ]);
-    const accounts = collectLimitAccounts(input);
+        ],
+      ]);
+    const accounts = collectLimitAccounts(inputWith(newer));
     expect(accounts).toHaveLength(1);
     expect(accounts[0]).toMatchObject({
       key: "env-a:claude",
@@ -269,6 +269,11 @@ describe("pools", () => {
       ],
     });
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
+    const [clean] = collectLimitAccounts(
+      inputWith({ ...newer, unavailable: { reason: "probeFailed" } }),
+    );
+    expect(clean?.limits).toMatchObject({ windows: [{ usedPercent: 40 }] });
+    expect(clean?.limits.unavailable).toBeUndefined();
   });
 
   it("merges OpenCode Go limits from machines with the same API key", () => {
@@ -1147,6 +1152,24 @@ describe("/usage-limits", () => {
       ),
     ).toEqual(["hub:duplicate", "hub:oss"]);
     const failed = provider({ usageLimits: { ...limits, unavailable: { reason: "probeFailed" } } });
+    expect(limitsNotice(failed.usageLimits!)).toBeNull();
+    expect(limitsNotice({ ...failed.usageLimits!, windows: [] })).toBe("Could not read limits.");
+    const newerEmpty = provider({
+      usageLimits: {
+        checkedAt: "2026-09-03T11:59:00.000Z",
+        windows: [],
+        unavailable: { reason: "probeFailed" },
+      },
+    });
+    for (const duplicates of [
+      [failed, newerEmpty],
+      [newerEmpty, failed],
+    ]) {
+      expect(
+        collectProviderUsageLimits(selected.instanceId, duplicates, [], now)?.accounts[0]?.limits
+          .windows,
+      ).toEqual(limits.windows);
+    }
     expect(
       collectProviderUsageLimits(selected.instanceId, [failed], sources, now)?.accounts.map(
         (account) => account.id,
