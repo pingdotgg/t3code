@@ -776,16 +776,30 @@ export function ThreadLinkedIssueBadgeControl({
             other: part`${{ count: issueCount }} linked issues`,
           },
         )}`;
+  const opensList = issueCount > 1;
+  const element =
+    opensList || firstIssue === undefined ? (
+      <button type="button" />
+    ) : (
+      <a href={firstIssue.url} target="_blank" rel="noopener noreferrer" />
+    );
   const control = useRender({
     render,
     props: {
+      render: element,
       "aria-label": issueLabel,
       onPointerEnter: preloadThreadPullRequestsPanel,
       onFocus: preloadThreadPullRequestsPanel,
       onPointerDown: (event: MouseEvent<HTMLElement>) => event.stopPropagation(),
       onClick: (event: MouseEvent<HTMLElement>) => {
-        event.preventDefault();
         event.stopPropagation();
+        if (
+          !opensList &&
+          (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1)
+        ) {
+          return;
+        }
+        event.preventDefault();
         onOpenList();
       },
     },
@@ -793,6 +807,7 @@ export function ThreadLinkedIssueBadgeControl({
   if (firstIssue === undefined) return null;
   return (
     <ThreadLinkBadge
+      key={opensList ? "list" : "link"}
       control={control}
       Icon={issueStatus?.Icon ?? IssueGlyph.issue}
       toneClassName={issueStatus?.toneClassName ?? "text-muted-foreground"}
