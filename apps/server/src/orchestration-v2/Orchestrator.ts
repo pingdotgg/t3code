@@ -8575,7 +8575,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunStop = {
             runId: target.id,
             reason: "Stopped to apply /goal",
-            skipsHeldQueue: target.restartContinuationOfRunId !== undefined,
+            skipsHeldQueue: restartQueueSource(target, projection.runs) !== undefined,
           };
         }
         dispatchMode = { type: "queue_after_active" };
@@ -19363,7 +19363,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 includeLatestExecutedRun: true,
               });
               const latest = latestExecutedRun(runs);
-              if (latest?.status === "completed" && restartQueueSource(latest, runs) !== undefined)
+              if (
+                latest?.status === "completed" &&
+                (restartQueueSource(latest, runs) !== undefined ||
+                  runs.some(
+                    (run) =>
+                      run.status === "queued" &&
+                      run.queueHeld === false &&
+                      run.queueHoldOwner?.reason === "restart",
+                  ))
+              )
                 yield* handleRunUpdate(latest);
             }),
           { discard: true },
