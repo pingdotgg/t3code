@@ -18,6 +18,7 @@ import type { GhosttyTerminalSurfaceOptions } from "~/terminal/ghostty/surface";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { layoutTerminalIds, paneLayout, splitPaneLayout } from "../terminalPaneLayout";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../../test/render";
@@ -335,6 +336,16 @@ vi.mock("../hooks/useSettings", async () => {
   };
 });
 
+function testLayout(terminalIds: string[]) {
+  return terminalIds
+    .slice(1)
+    .reduce(
+      (layout, terminalId) =>
+        splitPaneLayout(layout, layoutTerminalIds(layout)[0]!, terminalId, "vertical"),
+      paneLayout(terminalIds[0]!),
+    );
+}
+
 function Drawer(props: {
   threadRef: ScopedThreadRef;
   cwd?: string;
@@ -355,7 +366,7 @@ function Drawer(props: {
       height={240}
       terminalIds={terminalIds}
       activeTerminalId={activeTerminalId}
-      terminalGroups={[{ id: "group-1", terminalIds }]}
+      terminalGroups={[{ id: "group-1", terminalIds, layout: testLayout(terminalIds) }]}
       activeTerminalGroupId="group-1"
       onSplitTerminal={() => {}}
       onSplitTerminalVertical={() => {}}
