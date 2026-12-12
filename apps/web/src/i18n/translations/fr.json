@@ -23540,7 +23540,22 @@
   "8938d69d147dbe3f": "Refuser",
   "f26a0fc98ac9d7e7": "Approuver",
   "2ce25cbd97c6d683": "Répondre",
+  "4033573666ce026e": ["Impossible de déplacer le fil vers ", ["machine"], "."],
+  "9d1ecd75bbd91fbb": [
+    "Le fil n'a pas fini d'être déplacé vers ",
+    ["machine"],
+    ", donc aucun lien n'a été créé. Partagez-le depuis cette machine une fois arrivé."
+  ],
+  "426f3f14a34512f0": [
+    "Le fil a été déplacé vers ",
+    ["machine"],
+    ", mais aucun lien n'y a été créé : ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "Ce que l'invité peut faire",
+  "470ebc87ea116893": "Machine sur laquelle le fil s'exécute",
+  "6d1f6c29e79f0bac": ["Déplacement vers ", ["machine"], "..."],
+  "6e62df58af6088dc": "Déplacer et créer le lien",
   "7cabeda5bdf173f0": "Accès complet",
   "e216f702052633c6": "Peut consulter",
   "776cfc95597953df": "L'invité voit le fil comme vous, y compris la sortie des commandes et le raisonnement de l'agent. Vous seul pouvez changer avec qui il est partagé ou arrêter le partage.",
@@ -23549,5 +23564,7 @@
   "2f7a70fc54b23f1b": "Suit le fil en direct. L'invité ne peut ni envoyer de messages ni agir dessus.",
   "d73021b221188fbb": "Accès complet",
   "62bd46f4e242899c": "Envoie des messages à l'agent, arrête les tours et répond aux questions et approbations de l'agent.",
-  "9893d8e5122260a3": "L'invité pilote l'agent sur la machine du fil avec le mode d'autorisation du fil, comme vous. Ne partagez l'accès complet qu'avec quelqu'un à qui vous confieriez cette machine."
+  "9893d8e5122260a3": "L'invité pilote l'agent sur la machine du fil avec le mode d'autorisation du fil, comme vous. Ne partagez l'accès complet qu'avec quelqu'un à qui vous confieriez cette machine.",
+  "190f8764dbd97b90": "Exécuter sur",
+  "f78d7029c3349d72": "Le fil y est d'abord déplacé avec son code, et cette copie passe en lecture seule. Le lien n'y est créé qu'une fois le déplacement réussi."
 }

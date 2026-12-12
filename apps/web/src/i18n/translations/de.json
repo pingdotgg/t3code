@@ -23503,7 +23503,22 @@
   "8938d69d147dbe3f": "Ablehnen",
   "f26a0fc98ac9d7e7": "Genehmigen",
   "2ce25cbd97c6d683": "Antworten",
+  "4033573666ce026e": ["Der Thread konnte nicht auf ", ["machine"], " verschoben werden."],
+  "9d1ecd75bbd91fbb": [
+    "Der Thread ist noch nicht vollständig auf ",
+    ["machine"],
+    " verschoben, daher wurde kein Link erstellt. Teile ihn dort, sobald er angekommen ist."
+  ],
+  "426f3f14a34512f0": [
+    "Der Thread wurde auf ",
+    ["machine"],
+    " verschoben, dort wurde aber kein Link erstellt: ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "Was der Gast tun kann",
+  "470ebc87ea116893": "Rechner, auf dem der Thread läuft",
+  "6d1f6c29e79f0bac": ["Wird auf ", ["machine"], " verschoben..."],
+  "6e62df58af6088dc": "Verschieben und Link erstellen",
   "7cabeda5bdf173f0": "Vollzugriff",
   "e216f702052633c6": "Kann ansehen",
   "776cfc95597953df": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Nur du kannst ändern, mit wem er geteilt wird, oder das Teilen beenden.",
@@ -23512,5 +23527,7 @@
   "2f7a70fc54b23f1b": "Verfolgt den Thread live. Der Gast kann keine Nachrichten senden und nichts darin tun.",
   "d73021b221188fbb": "Vollzugriff",
   "62bd46f4e242899c": "Sendet Nachrichten an den Agenten, stoppt Durchläufe und beantwortet Fragen und Genehmigungen des Agenten.",
-  "9893d8e5122260a3": "Der Gast steuert den Agenten auf dem Rechner des Threads mit dessen Berechtigungsmodus, so wie du. Gib Vollzugriff nur jemandem, dem du diesen Rechner anvertraust."
+  "9893d8e5122260a3": "Der Gast steuert den Agenten auf dem Rechner des Threads mit dessen Berechtigungsmodus, so wie du. Gib Vollzugriff nur jemandem, dem du diesen Rechner anvertraust.",
+  "190f8764dbd97b90": "Ausführen auf",
+  "f78d7029c3349d72": "Der Thread wird zuerst mit seinem Code dorthin verschoben, und diese Kopie wird schreibgeschützt. Der Link wird dort erst erstellt, wenn das Verschieben gelingt."
 }

@@ -23433,7 +23433,22 @@
   "8938d69d147dbe3f": "Rechazar",
   "f26a0fc98ac9d7e7": "Aprobar",
   "2ce25cbd97c6d683": "Responder",
+  "4033573666ce026e": ["No se pudo mover el hilo a ", ["machine"], "."],
+  "9d1ecd75bbd91fbb": [
+    "El hilo aún no ha terminado de moverse a ",
+    ["machine"],
+    ", así que no se creó ningún enlace. Compártelo desde allí cuando llegue."
+  ],
+  "426f3f14a34512f0": [
+    "El hilo se movió a ",
+    ["machine"],
+    ", pero no se creó ningún enlace allí: ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "Qué puede hacer el invitado",
+  "470ebc87ea116893": "Máquina en la que se ejecuta el hilo",
+  "6d1f6c29e79f0bac": ["Moviendo a ", ["machine"], "..."],
+  "6e62df58af6088dc": "Mover y crear enlace",
   "7cabeda5bdf173f0": "Acceso completo",
   "e216f702052633c6": "Puede ver",
   "776cfc95597953df": "El invitado ve el hilo como tú, incluida la salida de los comandos y el razonamiento del agente. Solo tú puedes cambiar con quién se comparte o dejar de compartirlo.",
@@ -23442,5 +23457,7 @@
   "2f7a70fc54b23f1b": "Sigue el hilo en directo. No puede enviar mensajes ni actuar en él.",
   "d73021b221188fbb": "Acceso completo",
   "62bd46f4e242899c": "Envía mensajes al agente, detiene turnos y responde a las preguntas y aprobaciones del agente.",
-  "9893d8e5122260a3": "El invitado usa el agente en la máquina del hilo con el modo de permisos del hilo, como harías tú. Comparte el acceso completo solo con alguien a quien confiarías esa máquina."
+  "9893d8e5122260a3": "El invitado usa el agente en la máquina del hilo con el modo de permisos del hilo, como harías tú. Comparte el acceso completo solo con alguien a quien confiarías esa máquina.",
+  "190f8764dbd97b90": "Ejecutar en",
+  "f78d7029c3349d72": "Primero el hilo se mueve allí con su código y esta copia pasa a ser de solo lectura. El enlace se crea allí solo cuando el traslado termina bien."
 }

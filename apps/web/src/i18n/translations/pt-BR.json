@@ -23441,7 +23441,22 @@
   "8938d69d147dbe3f": "Recusar",
   "f26a0fc98ac9d7e7": "Aprovar",
   "2ce25cbd97c6d683": "Responder",
+  "4033573666ce026e": ["Não foi possível mover a thread para ", ["machine"], "."],
+  "9d1ecd75bbd91fbb": [
+    "A thread ainda não terminou de ir para ",
+    ["machine"],
+    ", então nenhum link foi criado. Compartilhe de lá quando ela chegar."
+  ],
+  "426f3f14a34512f0": [
+    "A thread foi movida para ",
+    ["machine"],
+    ", mas nenhum link foi criado lá: ",
+    ["reason"]
+  ],
   "1cd397b6675e63cb": "O que o convidado pode fazer",
+  "470ebc87ea116893": "Máquina em que a thread é executada",
+  "6d1f6c29e79f0bac": ["Movendo para ", ["machine"], "..."],
+  "6e62df58af6088dc": "Mover e criar link",
   "7cabeda5bdf173f0": "Acesso total",
   "e216f702052633c6": "Pode ver",
   "776cfc95597953df": "O convidado vê a thread como você, incluindo a saída dos comandos e o raciocínio do agente. Só você pode mudar com quem ela é compartilhada ou parar de compartilhar.",
@@ -23450,5 +23465,7 @@
   "2f7a70fc54b23f1b": "Acompanha a thread ao vivo. Não pode enviar mensagens nem agir nela.",
   "d73021b221188fbb": "Acesso total",
   "62bd46f4e242899c": "Envia mensagens ao agente, para turnos e responde às perguntas e aprovações do agente.",
-  "9893d8e5122260a3": "O convidado usa o agente na máquina da thread com o modo de permissão da thread, como você. Compartilhe acesso total só com alguém a quem você confiaria essa máquina."
+  "9893d8e5122260a3": "O convidado usa o agente na máquina da thread com o modo de permissão da thread, como você. Compartilhe acesso total só com alguém a quem você confiaria essa máquina.",
+  "190f8764dbd97b90": "Executar em",
+  "f78d7029c3349d72": "A thread vai primeiro para lá com o código, e esta cópia fica somente leitura. O link só é criado lá depois que a mudança der certo."
 }
