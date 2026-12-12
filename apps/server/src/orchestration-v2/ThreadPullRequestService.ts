@@ -229,10 +229,18 @@ export const make = Effect.gen(function* () {
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
-    const [{ threads: snapshotThreads, snapshotSequence }, projectShells] = yield* Effect.all([
-      readThreadSnapshot(request),
-      projectStore.listShells(),
-    ]);
+    const { threads: snapshotThreads, snapshotSequence } = yield* readThreadSnapshot(request);
+    const requested =
+      request.threadId === null
+        ? undefined
+        : snapshotThreads.find((thread) => thread.id === request.threadId);
+    // A thread without a branch can still link pull requests from its tracked folders.
+    const projectShells =
+      request.threadId === null
+        ? yield* projectStore.listShells()
+        : requested?.archivedAt === null
+          ? yield* projectStore.listShells({ projectIds: [requested.projectId] })
+          : [];
     const projects = new Map(projectShells.map((project) => [project.id, project]));
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     if (request.backfill) {
@@ -499,10 +507,6 @@ export const make = Effect.gen(function* () {
       { concurrency: 32, discard: true },
     );
 
-    const requested =
-      request.threadId === null
-        ? undefined
-        : snapshotThreads.find((thread) => thread.id === request.threadId);
     const requestedProject =
       requested === undefined ? undefined : projects.get(requested.projectId);
     if (requested !== undefined && requestedProject !== undefined) {
