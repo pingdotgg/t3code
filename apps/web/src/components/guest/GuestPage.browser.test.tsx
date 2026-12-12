@@ -113,6 +113,7 @@ const view: GuestShareView = {
   shareId: GuestShareId.make(SHARE_ID),
   title: "Fix login",
   guestName: "Sam",
+  access: "propose",
   expiresAt: "2026-10-24T10:00:00.000Z",
   messages: [],
   model: { driver: ProviderDriverKind.make("codex"), name: "GPT-5.4", shortName: "5.4" },
