@@ -77,4 +77,18 @@ describe("playNotificationSound", () => {
     expect(audio.sounds).toHaveLength(3);
     expect(audio.state).toBe("running");
   });
+
+  it("releases desktop audio when sounds are turned off while it resumes", async () => {
+    vi.stubGlobal("window", { desktopBridge: {} });
+    const { playNotificationSound } = await loadUnlocked();
+    let enabled = true;
+    const shouldPlay = () => {
+      const result = enabled;
+      if (audio.state === "suspended") enabled = false;
+      return result;
+    };
+    await playNotificationSound("completion", shouldPlay);
+    expect(audio.sounds).toHaveLength(0);
+    expect(audio.state).toBe("suspended");
+  });
 });

@@ -85,10 +85,11 @@ export function setNotificationBadge(count: number) {
 let audioContext: AudioContext | undefined;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 const playing = new Set<string>();
+let suspending: Promise<void> | undefined;
 
 function suspendIfIdle(context: AudioContext) {
   // Otherwise Chromium holds the Bluetooth output open for ~30s after the chime.
-  if (isElectron && playing.size === 0) void context.suspend().catch(() => undefined);
+  if (isElectron && playing.size === 0) suspending = context.suspend().catch(() => undefined);
 }
 
 function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
@@ -132,6 +133,8 @@ export async function playNotificationSound(
   try {
     const decoded = await loadNotificationBuffer(context, url);
     if (!shouldPlay()) return;
+    // A suspend still in flight would freeze a chime started now, and its slot would never free.
+    if (isElectron) await suspending;
     if (isElectron && context.state === "suspended") {
       await context.resume();
       if (!shouldPlay()) {
