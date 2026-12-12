@@ -104,6 +104,7 @@ export interface MergedUsage {
   readonly categoryCost: CategoryCost;
   readonly speedCost: SpeedCost;
   readonly duplicateSources: readonly string[];
+  readonly recordedCursorRuns?: true;
   readonly contributingEnvironments: readonly EnvironmentId[];
   readonly contractMismatches: readonly UsageContractMismatch[];
 }
@@ -332,7 +333,7 @@ export function mergeUsage(
 ): MergedUsage {
   if (environments.length === 0) return EMPTY_MERGED;
 
-  const current: EnvironmentUsage[] = [];
+  let current: EnvironmentUsage[] = [];
   const contractMismatches: UsageContractMismatch[] = [];
   for (const environment of environments) {
     if (
@@ -349,6 +350,54 @@ export function mergeUsage(
         contractVersion: environment.summary.contractVersion,
       });
     }
+  }
+
+  // The server has already trimmed individual turns. Across environments we
+  // only have aggregates, so count recorded sources proven to start after
+  // account coverage. Older servers lack bounds and keep account precedence.
+  let accountThroughMs = -1;
+  for (const { summary } of current) {
+    const recordedPaths = new Set<string>();
+    let hasAccount = false;
+    for (const source of summary.sources) {
+      if (source.cursorCoverage === "recordedRuns") {
+        recordedPaths.add(source.fingerprint.resolvedHomePath);
+      } else if (source.cursorCoverage === "account") {
+        hasAccount = true;
+        accountThroughMs = Math.max(accountThroughMs, source.cursorAccountThroughMs ?? Infinity);
+      }
+    }
+    if (
+      !hasAccount &&
+      summary.buckets.some(
+        (bucket) => bucket.provider === "cursor" && !recordedPaths.has(bucket.sourcePath ?? ""),
+      )
+    ) {
+      accountThroughMs = Infinity;
+    }
+  }
+  if (accountThroughMs >= 0) {
+    current = current.map((environment) => {
+      const { summary } = environment;
+      const overlaps = (source: UsageSource) =>
+        source.cursorCoverage === "recordedRuns" &&
+        (source.cursorRecordedFromMs ?? 0) <= accountThroughMs;
+      const overlappingPaths = new Set(
+        summary.sources.filter(overlaps).map((source) => source.fingerprint.resolvedHomePath),
+      );
+      if (overlappingPaths.size === 0) return environment;
+      return {
+        ...environment,
+        summary: {
+          ...summary,
+          sources: summary.sources.filter((source) => !overlaps(source)),
+          buckets: summary.buckets.filter(
+            (bucket) =>
+              bucket.provider !== "cursor" || !overlappingPaths.has(bucket.sourcePath ?? ""),
+          ),
+        },
+      };
+    });
   }
 
   const sourceKey = sourceIdentity(
@@ -412,6 +461,7 @@ export function mergeUsage(
     }
   >();
   const contributingEnvironments: EnvironmentId[] = [];
+  let recordedCursorRuns = false;
 
   for (const environment of current) {
     const { buckets, sessionsByProvider } = ownedContribution(
@@ -422,6 +472,19 @@ export function mergeUsage(
       sourceKey,
     );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
+    if (
+      environment.summary.sources.some(
+        (source) =>
+          source.cursorCoverage === "recordedRuns" &&
+          buckets.some(
+            (bucket) =>
+              bucket.provider === "cursor" &&
+              bucket.sourcePath === source.fingerprint.resolvedHomePath,
+          ),
+      )
+    ) {
+      recordedCursorRuns = true;
+    }
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {
       sessions += providerSessions;
@@ -618,6 +681,7 @@ export function mergeUsage(
       standard: Math.max(0, costUsd - speedCost.fast - speedCost.ultrafast),
     },
     duplicateSources: duplicates,
+    ...(recordedCursorRuns ? { recordedCursorRuns: true as const } : {}),
     contributingEnvironments,
     contractMismatches,
   };

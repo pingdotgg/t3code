@@ -1962,6 +1962,7 @@ describe("usage summary revision deduplication", () => {
             sinceDay: UsageDay.make("2026-08-01"),
             untilDay: UsageDay.make("2026-08-01"),
           };
+          const expectedRequest = { ...queryInput, includeCursorRunFallback: true };
           const query = atoms.usageSummary({
             environmentId: TARGET.environmentId,
             input: queryInput,
@@ -1971,9 +1972,9 @@ describe("usage summary revision deduplication", () => {
             suspendOnWaiting: true,
           });
           expect(requests).toEqual([
-            { ...queryInput, provisional: true },
-            { ...queryInput, maxStaleMs: 60_000, ifRevision: "rev-1" },
-            { ...queryInput, awaitRefresh: true, maxStaleMs: 60_000, ifRevision: "rev-1" },
+            { ...expectedRequest, provisional: true },
+            { ...expectedRequest, maxStaleMs: 60_000, ifRevision: "rev-1" },
+            { ...expectedRequest, awaitRefresh: true, maxStaleMs: 60_000, ifRevision: "rev-1" },
           ]);
           expect(settled.revision).toBe("rev-1");
           expect(settled.notModified).toBeUndefined();
@@ -1985,7 +1986,7 @@ describe("usage summary revision deduplication", () => {
             suspendOnWaiting: true,
           });
           expect(requests[3]).toEqual({
-            ...queryInput,
+            ...expectedRequest,
             maxStaleMs: 60_000,
             ifRevision: "rev-1",
           });
@@ -2004,7 +2005,7 @@ describe("usage summary revision deduplication", () => {
             suspendOnWaiting: true,
           });
           expect(requests[4]).toEqual({
-            ...queryInput,
+            ...expectedRequest,
             ifRevision: "rev-2",
           });
           expect(forced.revision).toBe("rev-2");

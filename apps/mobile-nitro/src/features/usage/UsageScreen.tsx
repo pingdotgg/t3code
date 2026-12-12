@@ -603,6 +603,9 @@ function ProviderSection(props: {
                   : m(
                       msg`${{ share: formatPercent(share, undefined, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`,
                     )}
+                {provider.provider === "cursor" && merged.recordedCursorRuns
+                  ? ` · ${m(msg("Recorded in T3 Code"))}`
+                  : ""}
               </Text>
             </View>
           </View>

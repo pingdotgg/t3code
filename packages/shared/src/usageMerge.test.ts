@@ -5,6 +5,7 @@ import {
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
+  type UsageSource,
   UsageSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -45,6 +46,9 @@ function summary(
     volumeId?: string;
     physicalSourceId?: string;
     distinctSessions?: number;
+    cursorCoverage?: UsageSource["cursorCoverage"];
+    cursorAccountThroughMs?: number;
+    cursorRecordedFromMs?: number;
   }[],
   contractVersion: number = USAGE_CONTRACT_VERSION,
 ): UsageSummary {
@@ -66,6 +70,13 @@ function summary(
           : { physicalSourceId: source.physicalSourceId }),
       },
       status: "ok" as const,
+      ...(source.cursorCoverage === undefined ? {} : { cursorCoverage: source.cursorCoverage }),
+      ...(source.cursorAccountThroughMs === undefined
+        ? {}
+        : { cursorAccountThroughMs: source.cursorAccountThroughMs }),
+      ...(source.cursorRecordedFromMs === undefined
+        ? {}
+        : { cursorRecordedFromMs: source.cursorRecordedFromMs }),
       scannedFiles: 1,
       skippedFiles: 0,
       malformedRecords: 0,
@@ -82,6 +93,73 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("keeps only recorded Cursor runs after the selected environments' account coverage", () => {
+    const recorded = environment(
+      "local",
+      summary(
+        [bucket({ provider: "cursor", sourcePath: "/state" })],
+        [
+          {
+            provider: "cursor",
+            hostId: "local",
+            homePath: "/state",
+            cursorCoverage: "recordedRuns",
+            cursorRecordedFromMs: 100,
+          },
+        ],
+      ),
+    );
+    const remote = environment(
+      "remote",
+      summary(
+        [],
+        [
+          {
+            provider: "cursor",
+            hostId: "cursor.com",
+            homePath: "account",
+            cursorCoverage: "account",
+          },
+        ],
+      ),
+    );
+    const fallback = mergeUsage([recorded], USAGE_CONTRACT_VERSION);
+    expect(fallback.recordedCursorRuns).toBe(true);
+    expect(fallback.totalTokens).toBe(1160);
+    // A model filter can hide all remote buckets even though the account covers the window.
+    const filtered = mergeUsage([recorded, remote], USAGE_CONTRACT_VERSION);
+    expect(filtered.totalTokens).toBe(0);
+    expect(filtered.recordedCursorRuns).toBeUndefined();
+
+    const account = (throughMs: number) =>
+      summary(
+        [bucket({ provider: "cursor", sourcePath: "account" })],
+        [
+          {
+            provider: "cursor",
+            hostId: "cursor.com",
+            homePath: "account",
+            cursorCoverage: "account",
+            cursorAccountThroughMs: throughMs,
+          },
+        ],
+      );
+    const mixed = mergeUsage(
+      [recorded, environment("remote", account(99))],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(mixed.totalTokens).toBe(2320);
+    expect(mixed.sessions).toBe(2);
+    expect(mixed.recordedCursorRuns).toBe(true);
+    const overlap = mergeUsage(
+      [recorded, environment("remote", account(100))],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(overlap.totalTokens).toBe(1160);
+    expect(overlap.sessions).toBe(1);
+    expect(overlap.recordedCursorRuns).toBeUndefined();
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const merged = mergeUsage(
