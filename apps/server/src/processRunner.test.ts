@@ -326,6 +326,42 @@ describe("runProcess", () => {
       expect(spawns).toBe(3);
     }),
   );
+
+  it.effect("includes collected stderr on ProcessReadError when reading exitCode fails", () =>
+    Effect.gen(function* () {
+      const spawner = makeSpawner(() =>
+        Effect.succeed(
+          makeHandle({
+            stdout: "",
+            stderr: "dyld: Library not loaded: /opt/homebrew/opt/simdutf/lib/libsimdutf.36.dylib",
+            exitCode: Effect.fail(
+              new PlatformError.PlatformError(
+                new PlatformError.SystemError({
+                  _tag: "AlreadyExists",
+                  module: "FileSystem",
+                  method: "open",
+                }),
+              ),
+            ),
+          }),
+        ),
+      );
+
+      const error = yield* runWith(spawner)({
+        command: "npm",
+        args: ["view", "t3@nightly"],
+      }).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(ProcessRunner.ProcessReadError);
+      expect(error._tag).toBe("ProcessReadError");
+      if (error._tag !== "ProcessReadError") {
+        return expect.fail("Expected ProcessReadError");
+      }
+      expect(error.stream).toBe("exitCode");
+      expect(error.stderr).toContain("libsimdutf");
+      expect(error.message).toContain("libsimdutf");
+    }),
+  );
 });
 
 // The server's spawner stack, as server.ts builds it.
