@@ -15,6 +15,7 @@ export interface MainWindowRequestHeaderPolicy {
 
 export interface MainWindowRequestHeaderDetails {
   readonly url: string;
+  readonly method?: string | undefined;
   readonly webContentsId?: number | undefined;
   readonly frame?: { readonly parent: unknown } | null | undefined;
   readonly requestHeaders: Record<string, string>;
@@ -69,6 +70,15 @@ function hasExactDesktopOriginHeader(
   return matched;
 }
 
+function isCorsPreflight(details: MainWindowRequestHeaderDetails): boolean {
+  return (
+    details.method === "OPTIONS" &&
+    Object.keys(details.requestHeaders).some(
+      (name) => name.toLowerCase() === "access-control-request-method",
+    )
+  );
+}
+
 function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: URL): boolean {
   const hostname = normalizeHostname(url.hostname);
   if (
@@ -84,24 +94,35 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
   return isLoopbackHostname(hostname);
 }
 
-/**
- * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
- * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
- */
-export function stripDesktopOriginHeaders(
+function governedRemoteUrl(
   policy: MainWindowRequestHeaderPolicy,
   details: MainWindowRequestHeaderDetails,
-): Record<string, string> | undefined {
+): URL | undefined {
   if (details.webContentsId !== policy.mainWebContentsId) return undefined;
   if (isSubframe(details)) return undefined;
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;
   }
-
   const parsedUrl = URL.parse(details.url);
   if (parsedUrl === null || shouldPreserveOriginHeader(policy, parsedUrl)) {
     return undefined;
   }
+  return parsedUrl;
+}
+
+/**
+ * Strips Electron's synthetic `Origin` (`t3code://app`) and `Sec-Fetch-*` headers on outbound
+ * main-window requests so origin-checking reverse proxies treat Desktop like native T3 clients.
+ * CORS preflights to `preflightOriginHosts` keep their headers.
+ */
+export function stripDesktopOriginHeaders(
+  policy: MainWindowRequestHeaderPolicy,
+  details: MainWindowRequestHeaderDetails,
+  preflightOriginHosts: ReadonlySet<string> = new Set(),
+): Record<string, string> | undefined {
+  const parsedUrl = governedRemoteUrl(policy, details);
+  if (parsedUrl === undefined) return undefined;
+  if (isCorsPreflight(details) && preflightOriginHosts.has(parsedUrl.host)) return undefined;
 
   const nextHeaders: Record<string, string> = {};
   for (const [name, value] of Object.entries(details.requestHeaders)) {
@@ -116,14 +137,33 @@ export function installMainWindowRemoteRequestHeaderPolicy(
   session: Pick<Electron.Session, "webRequest">,
   policy: MainWindowRequestHeaderPolicy,
 ): () => void {
-  session.webRequest.onBeforeSendHeaders(
-    { urls: REMOTE_REQUEST_URL_PATTERNS },
-    (details, callback) => {
-      const requestHeaders = stripDesktopOriginHeaders(policy, details);
-      callback(requestHeaders === undefined ? {} : { requestHeaders });
-    },
-  );
+  // Proxies disagree on preflights: Cloudflare Access and Traefik CORS rules reject one without
+  // `Origin`, while some origin-checking proxies reject `Origin: t3code://app`. When a host refuses
+  // a preflight, its next preflight goes out the other way.
+  const preflightOriginHosts = new Set<string>();
+  const pendingPreflightHosts = new Map<number, string>();
+  const filter = { urls: REMOTE_REQUEST_URL_PATTERNS };
+  session.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+    if (isCorsPreflight(details)) {
+      const host = governedRemoteUrl(policy, details)?.host;
+      if (host !== undefined) pendingPreflightHosts.set(details.id, host);
+    }
+    const requestHeaders = stripDesktopOriginHeaders(policy, details, preflightOriginHosts);
+    callback(requestHeaders === undefined ? {} : { requestHeaders });
+  });
+  session.webRequest.onCompleted(filter, (details) => {
+    const host = pendingPreflightHosts.get(details.id);
+    if (host === undefined) return;
+    pendingPreflightHosts.delete(details.id);
+    if (details.statusCode < 400) return;
+    if (!preflightOriginHosts.delete(host)) preflightOriginHosts.add(host);
+  });
+  session.webRequest.onErrorOccurred(filter, (details) => {
+    pendingPreflightHosts.delete(details.id);
+  });
   return () => {
     session.webRequest.onBeforeSendHeaders(null);
+    session.webRequest.onCompleted(null);
+    session.webRequest.onErrorOccurred(null);
   };
 }
