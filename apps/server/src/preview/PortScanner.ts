@@ -13,6 +13,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { routineSpan } from "@t3tools/shared/observability";
 import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -601,9 +602,9 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   // servers it left may still run. So does startup, for agents that ran before a restart.
   let agentScanPending = true;
 
-  const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
-    pids: ReadonlyArray<number>,
-  ) {
+  const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads", {
+    attributes: routineSpan,
+  })(function* (pids: ReadonlyArray<number>) {
     const cached = yield* Ref.get(agentThreadsRef);
     const unread = pids.filter((pid) => !cached.has(pid));
     const launcherPids = unread.length === 0 ? undefined : yield* processLauncher.pids;
@@ -698,10 +699,9 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     return next;
   });
 
-  const withAgentOwners = Effect.fn("PortDiscovery.withAgentOwners")(function* (
-    terminalOwners: ReadonlyMap<number, ServerOwner>,
-    pids: ReadonlyArray<number>,
-  ) {
+  const withAgentOwners = Effect.fn("PortDiscovery.withAgentOwners", {
+    attributes: routineSpan,
+  })(function* (terminalOwners: ReadonlyMap<number, ServerOwner>, pids: ReadonlyArray<number>) {
     // Runs only once a listener snapshot exists, so a failed read leaves the scan pending.
     agentScanPending = false;
     const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
@@ -714,9 +714,9 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     return owners;
   });
 
-  const findSocketOwners = Effect.fn("PortDiscovery.findSocketOwners")(function* (
-    inodes: ReadonlySet<string>,
-  ) {
+  const findSocketOwners = Effect.fn("PortDiscovery.findSocketOwners", {
+    attributes: routineSpan,
+  })(function* (inodes: ReadonlySet<string>) {
     const owners = new Map<string, { pid: number; processName: string | null }>();
     const entries = yield* fileSystem.readDirectory("/proc").pipe(Effect.option);
     if (Option.isNone(entries)) return null;
@@ -748,7 +748,9 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     return budget <= 0 && owners.size < inodes.size && !lsofMissing ? null : owners;
   });
 
-  const scanProcListeners = Effect.fn("PortDiscovery.scanProcListeners")(function* (
+  const scanProcListeners = Effect.fn("PortDiscovery.scanProcListeners", {
+    attributes: routineSpan,
+  })(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
   ) {
     if (hostPlatform !== "linux") return null;
@@ -1079,7 +1081,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     const normalized = normalizeConfiguredUrls(configuredUrls);
     return scanSnapshot(normalized).pipe(
       Effect.map((snapshot) => projectWebProbeSnapshot(snapshot, normalized)),
-      Effect.withSpan("PortDiscovery.scan"),
+      Effect.withSpan("PortDiscovery.scan", { attributes: routineSpan }),
     );
   };
 
