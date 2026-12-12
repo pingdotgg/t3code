@@ -63,9 +63,13 @@ export function applyUsageLimitsUpdate(input: {
   let changed = false;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
+    const usedPercent = clampPercent(window.usedPercent);
     const next: ServerProviderUsageWindow = {
       ...window,
-      usedPercent: clampPercent(window.usedPercent),
+      usedPercent:
+        existing !== undefined && isStaleReading(existing, window.resetsAt, usedPercent)
+          ? existing.usedPercent
+          : usedPercent,
       ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
         ? { resetsAt: existing.resetsAt }
         : {}),
@@ -89,6 +93,23 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
+}
+
+// Concurrent sessions stream readings out of order, trailing the newest by up to 2 points. Within one
+// reset period a drop that small is stale; a larger one is a refund such as a Fable reset.
+// Claude's usage read adds milliseconds to reset times that its stream drops.
+function isStaleReading(
+  existing: ServerProviderUsageWindow,
+  resetsAt: string | undefined,
+  usedPercent: number,
+): boolean {
+  if (existing.resetsAt === undefined || resetsAt === undefined) return false;
+  const drop = existing.usedPercent - usedPercent;
+  return (
+    drop > 0 &&
+    Math.round(drop) <= 2 &&
+    Math.abs(Date.parse(existing.resetsAt) - Date.parse(resetsAt)) < 60_000
+  );
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
