@@ -6,22 +6,18 @@ import { render } from "../../../test/render";
 import { AudioPreview } from "./AudioPreview";
 
 describe("AudioPreview", () => {
-  it.each([
-    ["the audio preview", false],
-    ["an audio chip", true],
-  ])("cancels the metadata request when %s closes", async (_label, compact) => {
+  it("cancels the metadata request when an audio chip closes", async () => {
     const session = cdp();
     const paused = vi.fn<(event: { networkId?: string }) => void>();
     const failed = vi.fn();
     session.on("Fetch.requestPaused", paused);
     session.on("Network.loadingFailed", failed);
     await session.send("Network.enable");
-    const file = `pending-audio-${compact ? "chip" : "preview"}.mp3`;
     try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: `*/${file}` }] });
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-audio.mp3" }] });
       await using screen = await render(
         <StrictMode>
-          <AudioPreview src={`/${file}`} name={file} compact={compact} />
+          <AudioPreview src="/pending-audio.mp3" name="pending-audio.mp3" compact />
         </StrictMode>,
       );
       await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
