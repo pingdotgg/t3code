@@ -14,9 +14,22 @@ setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
 
-// Pierre has no mapping for CUDA sources, but Highlights bundles a cuda lexer.
+// Pierre has no mapping for these files, but Highlights bundles a lexer for each.
 setCustomExtension("cu", "cuda");
 setCustomExtension("cuh", "cuda");
+setCustomExtension("hxx", "cpp");
+setCustomExtension("gradle", "gradle");
+setCustomExtension("sbt", "scala");
+setCustomExtension("xsd", "xml");
+setCustomExtension("zon", "zig");
+setCustomExtension("edn", "clojure");
+setCustomExtension("tscn", "gdresource");
+setCustomExtension("gdshaderinc", "gdshader");
+setCustomExtension("scad", "openscad");
+setCustomExtension("kdl", "kdl");
+setCustomExtension("Containerfile", "dockerfile");
+setCustomExtension("justfile", "just");
+setCustomExtension("Justfile", "just");
 
 // Extensions are matched case-sensitively, so MAIN.PY or DATA.JSON would show as plain text.
 const knownExtensions = { ...EXTENSION_TO_FILE_FORMAT, ...getCustomExtensionsMap() };
