@@ -173,12 +173,30 @@ export const make = Effect.gen(function* () {
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
+    // Run ordinal behind each waiting timer, so a late update for an earlier run cannot replace it.
+    const timerRuns = new Map<ThreadId, { readonly ordinal: number }>();
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "run.updated" && event.payload.status === "completed"
-          ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
-          : Effect.void,
-      ),
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+        if (event.type !== "run.updated" || event.payload.status !== "completed")
+          return Effect.void;
+        const { threadId, payload: run } = event;
+        const waiting = timerRuns.get(threadId);
+        if (waiting && run.ordinal < waiting.ordinal && FiberMap.hasUnsafe(timers, threadId))
+          return Effect.void;
+        const entry = { ordinal: run.ordinal };
+        timerRuns.set(threadId, entry);
+        return FiberMap.run(
+          timers,
+          threadId,
+          compactWhenDue(threadId, run).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (timerRuns.get(threadId) === entry) timerRuns.delete(threadId);
+              }),
+            ),
+          ),
+        );
+      }),
     );
   });
   return { start };
