@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getQuestionAnswerPreview, getQuestionAnswerText } from "./userInput.js";
+import {
+  getQuestionAnswerPreview,
+  getQuestionAnswerText,
+  getQuestionTextPreview,
+} from "./userInput.js";
 
 // agy's ask_question submits 1-based option values that differ from the labels shown.
 const numberedQuestion = {
@@ -30,5 +34,60 @@ describe("answers to questions whose option values differ from their labels", ()
         [numberedQuestion],
       ),
     ).toBe("Add focused tests");
+  });
+});
+
+describe("question text preview", () => {
+  const fruitQuestion = [
+    "Fruit prices this week:",
+    "",
+    "| Fruit | Price (per kg) |",
+    "| --- | --- |",
+    "| Apple | €2.49 |",
+    "| Banana | €1.79 |",
+    "",
+    "Would you buy any of these at these prices?",
+  ].join("\n");
+  const tableOnlyQuestion = ["Fruit | Price \\| VAT", ":--- | ---:", "Apple | €2.49"].join("\n");
+  const answer = (questionTextById: Record<string, string>) => ({
+    requestId: "request-1",
+    answers: {},
+    attachmentsByQuestionId: {},
+    questionTextById,
+  });
+
+  it("leaves GFM tables out of the one-line heading", () => {
+    expect(getQuestionTextPreview(answer({ q1: fruitQuestion, q2: "Pick  a\nday" }))).toBe(
+      "Fruit prices this week: Would you buy any of these at these prices? · Pick a day",
+    );
+  });
+
+  it("names the header cells when the question is only a table", () => {
+    expect(getQuestionTextPreview(answer({ q1: tableOnlyQuestion }))).toBe("Fruit, Price | VAT");
+  });
+
+  it("keeps pipes that do not form a table", () => {
+    expect(getQuestionTextPreview(answer({ q1: "Use a | b\n---\nor c?" }))).toBe(
+      "Use a | b --- or c?",
+    );
+  });
+
+  it("keeps tables inside fenced code", () => {
+    const fenced = ["```", "| a | b |", "| --- | --- |", "| 1 | 2 |", "```"].join("\n");
+    expect(getQuestionTextPreview(answer({ q1: fenced }))).toBe(
+      "``` | a | b | | --- | --- | | 1 | 2 | ```",
+    );
+  });
+
+  it("ends a table at a blank line, not at the first row without pipes", () => {
+    expect(
+      getQuestionTextPreview(answer({ q1: "| Fruit |\n| --- |\nApple\nBanana\n\nPick one?" })),
+    ).toBe("Pick one?");
+  });
+
+  it("falls back to the cleaned question text when nothing was answered", () => {
+    expect(getQuestionAnswerPreview(answer({ q1: fruitQuestion }))).toBe(
+      "Fruit prices this week: Would you buy any of these at these prices?",
+    );
   });
 });

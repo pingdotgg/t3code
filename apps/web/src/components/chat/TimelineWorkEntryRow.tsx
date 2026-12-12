@@ -918,7 +918,7 @@ function QuestionAnswerHistory({
   answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
 }) {
-  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId, markdownCwd, threadRef } = use(TimelineRowCtx);
   const attachments = Object.values(answer.attachmentsByQuestionId).flat();
   const resources = attachments.map((attachment) => ({
     _tag: "attachment" as const,
@@ -941,9 +941,13 @@ function QuestionAnswerHistory({
         return (
           <div key={questionId} className="space-y-1">
             {answer.questionTextById?.[questionId] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                {answer.questionTextById[questionId]}
-              </p>
+              <ChatMarkdown
+                text={answer.questionTextById[questionId]}
+                cwd={markdownCwd}
+                threadRef={threadRef ?? undefined}
+                lineBreaks
+                className="text-sm text-muted-foreground"
+              />
             ) : null}
             {answerText ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
