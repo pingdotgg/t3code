@@ -83,6 +83,7 @@ export const make = Effect.gen(function* () {
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
+      rateLimitTimeout?: Duration.Input,
     ) => Effect.Effect<A, TextGenerationError>,
     responseTimeout?: Duration.Input,
   ) {
@@ -154,11 +155,11 @@ export const make = Effect.gen(function* () {
         { defaultModelSelection: settings.defaultModelSelection },
       );
     });
-    const run = (modelSelection: ModelSelection) =>
+    const run = (modelSelection: ModelSelection, rateLimitTimeout?: Duration.Input) =>
       installationGate.execute(
         modelSelection.instanceId,
         resolveInstance(registry, operation, modelSelection.instanceId).pipe(
-          Effect.flatMap((service) => invoke(service, modelSelection)),
+          Effect.flatMap((service) => invoke(service, modelSelection, rateLimitTimeout)),
         ),
       );
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
@@ -183,14 +184,23 @@ export const make = Effect.gen(function* () {
       });
     }
     const attempted = selection;
-    return yield* run(attempted).pipe(
+    // A caller on a deadline splits it: a provider stuck on a rate limit gives up halfway, so
+    // the other instance has the rest.
+    const alternate =
+      responseTimeout === undefined ? undefined : yield* fallbackFor(attempted, false);
+    return yield* run(
+      attempted,
+      responseTimeout === undefined || alternate === null
+        ? undefined
+        : Duration.millis(Duration.toMillis(responseTimeout) / 2),
+    ).pipe(
       Effect.catchIf(
         (error) => error.reason === "usage_limit",
         // A limit the provider reports mid-request gets one other instance, inside the time the
         // caller allowed. The limit stays the failure: retrying the same request cannot help.
         (limited) =>
           Effect.gen(function* () {
-            const fallback = yield* fallbackFor(attempted, false);
+            const fallback = alternate ?? (yield* fallbackFor(attempted, false));
             if (fallback === null) return yield* limited;
             const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - now;
             return yield* run(fallback).pipe(
@@ -224,7 +234,8 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
+        (service, modelSelection, rateLimitTimeout) =>
+          service.generateBranchName({ ...input, modelSelection, rateLimitTimeout }),
         input.responseTimeout,
       );
     }),

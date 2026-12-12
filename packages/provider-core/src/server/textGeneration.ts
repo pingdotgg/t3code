@@ -58,6 +58,11 @@ export interface BranchNameGenerationInput {
   projectId?: ProjectId | null | undefined;
   /** How long to wait for the model's answer once the provider is ready, not for it to start. */
   responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+  /**
+   * Set when another instance can take the request: a provider that has reported a rate limit
+   * and still has no answer this long in fails with `reason: "usage_limit"`.
+   */
+  rateLimitTimeout?: Duration.Input | undefined;
 }
 
 export interface BranchNameGenerationResult {

@@ -38,6 +38,8 @@ export interface Request<S extends Schema.Top> {
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+  /** See `BranchNameGenerationInput.rateLimitTimeout`. */
+  readonly rateLimitTimeout?: Duration.Input | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
   readonly investigate?:
     | {
@@ -186,6 +188,7 @@ export function fromRunner(
       modelSelection: input.modelSelection,
       attachments: input.attachments,
       responseTimeout: input.responseTimeout,
+      rateLimitTimeout: input.rateLimitTimeout,
       ...buildBranchNamePrompt({
         message: input.message,
         attachments: input.attachments,

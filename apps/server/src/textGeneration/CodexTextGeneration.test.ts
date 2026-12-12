@@ -303,6 +303,97 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
+  it.effect("gives a branch name stuck on a rate limit to another instance mid-deadline", () =>
+    Effect.gen(function* () {
+      const probe = yield* makeProcessProbe;
+      yield* withFakeCodexEnv(
+        {
+          output: "",
+          events: [RATE_LIMIT_RETRY_EVENT],
+          lifecycle: { port: probe.port, command: "exec" },
+        },
+        (codex) =>
+          Effect.gen(function* () {
+            const instance = (
+              id: string,
+              driverName: string,
+              textGeneration: ProviderInstance["textGeneration"],
+            ): ProviderInstance => {
+              const instanceId = ProviderInstanceId.make(id);
+              const driver = ProviderDriverKind.make(driverName);
+              const snapshot: ServerProvider = {
+                instanceId,
+                driver,
+                enabled: true,
+                installed: true,
+                status: "ready",
+                auth: { status: "authenticated" },
+                version: null,
+                checkedAt: "1970-01-01T00:00:00Z",
+                models: [],
+                slashCommands: [],
+                skills: [],
+              };
+              return {
+                instanceId,
+                driverKind: driver,
+                continuationIdentity: { driverKind: driver, continuationKey: instanceId },
+                displayName: undefined,
+                enabled: true,
+                snapshot: { getSnapshot: Effect.succeed(snapshot) } as ProviderInstance["snapshot"],
+                orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+                textGeneration,
+              };
+            };
+            const instances = [
+              instance(DEFAULT_TEST_MODEL_SELECTION.instanceId, "codex", codex),
+              instance("claude_work", "claudeAgent", {
+                ...codex,
+                generateBranchName: () => Effect.succeed({ branch: "fix/parser" }),
+              }),
+            ];
+            const service = yield* TextGeneration.make.pipe(
+              Effect.provide(
+                Layer.mergeAll(
+                  Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                    listInstances: Effect.succeed(instances),
+                    getInstance: (id) =>
+                      Effect.succeed(instances.find((candidate) => candidate.instanceId === id)),
+                  }),
+                  ServerSettings.layerTest({
+                    providerInstances: {
+                      [ProviderInstanceId.make("claude_work")]: {
+                        driver: ProviderDriverKind.make("claudeAgent"),
+                        config: {},
+                      },
+                    },
+                  }),
+                  Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+                  Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+                    resolveLink: () => Effect.die("unused"),
+                  }),
+                  ProviderInstallationGate.layer,
+                ),
+              ),
+            );
+            const fiber = yield* service
+              .generateBranchName({
+                cwd: process.cwd(),
+                message: "Fix the parser",
+                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+                // ThreadLaunchService's BRANCH_NAME_TIMEOUT.
+                responseTimeout: "20 seconds",
+              })
+              .pipe(Effect.forkScoped);
+            yield* probe.started;
+            yield* TestClock.adjust("10 seconds");
+            expect(yield* Fiber.join(fiber)).toEqual({ branch: "fix/parser" });
+            yield* probe.exited;
+          }),
+      );
+    }),
+  );
+
   it.effect("reports the limit when Codex is still waiting on one at the timeout", () =>
     Effect.gen(function* () {
       const probe = yield* makeProcessProbe;

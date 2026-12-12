@@ -1,11 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
@@ -144,7 +145,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   const readExecErrors = <E>(
     operation: string,
     stdout: Stream.Stream<Uint8Array, E>,
-    rateLimited: Ref.Ref<boolean>,
+    rateLimited: SubscriptionRef.SubscriptionRef<boolean>,
   ): Effect.Effect<string, TextGenerationError> =>
     stdout.pipe(
       Stream.decodeText(),
@@ -158,7 +159,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             : event.value.type === "error"
               ? event.value.message
               : event.value.error.message;
-          return Ref.set(
+          return SubscriptionRef.set(
             rateLimited,
             message !== undefined && CODEX_USAGE_LIMIT.test(message),
           ).pipe(Effect.as(message ?? lastError));
@@ -312,6 +313,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     modelSelection,
     attachments,
     investigate,
+    rateLimitTimeout,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
     S["Type"],
     TextGenerationError,
@@ -319,7 +321,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   > {
     // The two requests a new thread waits on; the others keep Codex's plain output.
     const naming = operation === "generateBranchName" || operation === "generateThreadTitle";
-    const rateLimited = yield* Ref.make(false);
+    const rateLimited = yield* SubscriptionRef.make(false);
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -511,12 +513,32 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     return yield* Effect.gen(function* () {
       yield* runCodexCommand().pipe(
         Effect.scoped,
+        // Codex does not say whether it is sleeping out a Retry-After or about to answer, so it
+        // is only cut short when the caller has another instance to give the rest of the time.
+        rateLimitTimeout === undefined
+          ? identity
+          : Effect.raceFirst(
+              Effect.sleep(rateLimitTimeout).pipe(
+                Effect.andThen(
+                  SubscriptionRef.changes(rateLimited).pipe(Stream.filter(Boolean), Stream.runHead),
+                ),
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation,
+                      reason: "usage_limit",
+                      detail: "Codex is still waiting on a rate limit.",
+                    }),
+                  ),
+                ),
+              ),
+            ),
         Effect.timeoutOption(investigate?.timeoutMs ?? CODEX_TIMEOUT_MS),
         Effect.flatMap(
           Option.match({
             // Still waiting on a rate limit Codex reported: sending the request again cannot help.
             onNone: () =>
-              Ref.get(rateLimited).pipe(
+              SubscriptionRef.get(rateLimited).pipe(
                 Effect.flatMap((limited) =>
                   Effect.fail(
                     new TextGenerationError({
