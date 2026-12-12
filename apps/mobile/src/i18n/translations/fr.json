@@ -11264,11 +11264,13 @@
   "98ea6718b81be04d": ["Les autorisations ont changé pour ", ["environment"]],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",
   "c3aeaa45820bf6e8": "Compris",
+  "4277ce3ad6fb4e5e": "Impossible de prendre le contrôle de l’appareil",
   "31951cb0a84889e1": "Accueil",
   "a24a6ab86b80bbe6": "Agrandir l’appareil",
   "fbe5b2ed4be9d1cc": "Masquer les contrôles de l’appareil",
   "027d07300132b7bb": "Fermer l’aperçu de l’appareil",
   "01c880e6e1bf6e64": "Afficher les contrôles de l’appareil",
+  "5c592e35fadf7c09": "un autre fil",
   "a373590cbd15c434": "Connexion à l’appareil...",
   "67f0f24add51966c": "Suivez et contrôlez les appareils ouverts dans ce fil",
   "de3efe0728808a78": {
@@ -11413,6 +11415,19 @@
   "39fa04dde0548693": "Modifier les assignés",
   "c8d9ad531533cb32": ["Pull request ", ["number"], " ", ["status"], ", ", ["title"]],
   "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
+  "3530f8f9c35d9746": "Prendre le contrôle",
+  "04a44a099c16d04e": ["Prendre le contrôle depuis ", ["title"]],
+  "a9208319460fd11f": [
+    "Occupé dans ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", qui est en cours."
+  ],
+  "cdc98d5ae92a9ce1": [
+    "Occupé dans ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", qui n'est pas en cours."
+  ],
+  "61fc49d9885103fb": ["Occupé dans ", { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "ccb1bd8c7385aa66": "Chargement du ticket",
   "dd9fcfe87ea82d44": [
     "Fermé il y a",

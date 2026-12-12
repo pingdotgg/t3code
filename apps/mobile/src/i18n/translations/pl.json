@@ -12190,11 +12190,13 @@
   "98ea6718b81be04d": ["Uprawnienia dla ", ["environment"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre akcje mogą już być niedostępne. Sparuj ponownie nowym łączem z potrzebnymi Ci uprawnieniami.",
   "c3aeaa45820bf6e8": "Rozumiem",
+  "4277ce3ad6fb4e5e": "Nie udało się przejąć urządzenia",
   "31951cb0a84889e1": "Ekran główny",
   "a24a6ab86b80bbe6": "Zmaksymalizuj urządzenie",
   "fbe5b2ed4be9d1cc": "Ukryj sterowanie urządzeniem",
   "027d07300132b7bb": "Zamknij podgląd urządzenia",
   "01c880e6e1bf6e64": "Pokaż sterowanie urządzeniem",
+  "5c592e35fadf7c09": "inny wątek",
   "a373590cbd15c434": "Łączenie z urządzeniem...",
   "67f0f24add51966c": "Oglądaj i kontroluj urządzenia otwarte w tym wątku",
   "de3efe0728808a78": {
@@ -12341,6 +12343,23 @@
   "39fa04dde0548693": "Edytuj przydzielonych",
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Otwórz wątek ", ["title"]],
+  "3530f8f9c35d9746": "Przejmij",
+  "04a44a099c16d04e": ["Przejmij od: ", ["title"]],
+  "a9208319460fd11f": [
+    "Zajęte przez: ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", wątek działa."
+  ],
+  "cdc98d5ae92a9ce1": [
+    "Zajęte przez: ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", wątek nie działa."
+  ],
+  "61fc49d9885103fb": [
+    "Zajęte przez: ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    "."
+  ],
   "ccb1bd8c7385aa66": "Wczytywanie zgłoszenia",
   "dd9fcfe87ea82d44": [
     "Zamknięte",

@@ -11017,11 +11017,13 @@
   "98ea6718b81be04d": ["Permissions have changed for ", ["environment"]],
   "84e3d9146dd3e79f": "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
   "c3aeaa45820bf6e8": "Got it",
+  "4277ce3ad6fb4e5e": "Could not take over device",
   "31951cb0a84889e1": "Home",
   "a24a6ab86b80bbe6": "Maximize device",
   "fbe5b2ed4be9d1cc": "Hide device controls",
   "027d07300132b7bb": "Close device preview",
   "01c880e6e1bf6e64": "Show device controls",
+  "5c592e35fadf7c09": "another thread",
   "a373590cbd15c434": "Connecting to device...",
   "67f0f24add51966c": "Watch and control devices open in this thread",
   "de3efe0728808a78": {
@@ -11166,6 +11168,21 @@
   "39fa04dde0548693": "Edit assignees",
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Open thread ", ["title"]],
+  "3530f8f9c35d9746": "Take over",
+  "04a44a099c16d04e": ["Take over from ", ["title"]],
+  "a9208319460fd11f": [
+    "Busy in",
+    " ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", which is running."
+  ],
+  "cdc98d5ae92a9ce1": [
+    "Busy in",
+    " ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", which isn't running."
+  ],
+  "61fc49d9885103fb": ["Busy in", " ", { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "ccb1bd8c7385aa66": "Loading issue",
   "dd9fcfe87ea82d44": [
     "Closed",

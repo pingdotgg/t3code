@@ -11214,11 +11214,13 @@
   "98ea6718b81be04d": ["Los permisos de ", ["environment"], " han cambiado"],
   "84e3d9146dd3e79f": "Esta conexión aún usa los permisos anteriores, así que puede que algunas acciones ya no estén disponibles. Vuelve a emparejar con un enlace nuevo que tenga los permisos que necesitas.",
   "c3aeaa45820bf6e8": "Entendido",
+  "4277ce3ad6fb4e5e": "No se pudo tomar el control del dispositivo",
   "31951cb0a84889e1": "Inicio",
   "a24a6ab86b80bbe6": "Maximizar dispositivo",
   "fbe5b2ed4be9d1cc": "Ocultar controles del dispositivo",
   "027d07300132b7bb": "Cerrar vista previa del dispositivo",
   "01c880e6e1bf6e64": "Mostrar controles del dispositivo",
+  "5c592e35fadf7c09": "otro hilo",
   "a373590cbd15c434": "Conectando con el dispositivo...",
   "67f0f24add51966c": "Mira y controla los dispositivos abiertos en este hilo",
   "de3efe0728808a78": {
@@ -11363,6 +11365,19 @@
   "39fa04dde0548693": "Editar asignados",
   "c8d9ad531533cb32": ["Pull request ", ["number"], " ", ["status"], ", ", ["title"]],
   "ef739f0494c3851b": ["Abrir el hilo ", ["title"]],
+  "3530f8f9c35d9746": "Tomar control",
+  "04a44a099c16d04e": ["Tomar control de ", ["title"]],
+  "a9208319460fd11f": [
+    "En uso en ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", que está en ejecución."
+  ],
+  "cdc98d5ae92a9ce1": [
+    "En uso en ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", que no está en ejecución."
+  ],
+  "61fc49d9885103fb": ["En uso en ", { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "ccb1bd8c7385aa66": "Cargando issue",
   "dd9fcfe87ea82d44": [
     "Cerrada hace",

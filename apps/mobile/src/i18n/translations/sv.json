@@ -11123,11 +11123,13 @@
   "98ea6718b81be04d": ["Behörigheterna har ändrats för ", ["environment"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",
   "c3aeaa45820bf6e8": "Uppfattat",
+  "4277ce3ad6fb4e5e": "Kunde inte ta över enheten",
   "31951cb0a84889e1": "Hem",
   "a24a6ab86b80bbe6": "Maximera enheten",
   "fbe5b2ed4be9d1cc": "Dölj enhetskontroller",
   "027d07300132b7bb": "Stäng enhetsförhandsvisningen",
   "01c880e6e1bf6e64": "Visa enhetskontroller",
+  "5c592e35fadf7c09": "en annan tråd",
   "a373590cbd15c434": "Ansluter till enheten...",
   "67f0f24add51966c": "Följ och styr enheter som är öppna i den här tråden",
   "de3efe0728808a78": {
@@ -11272,6 +11274,19 @@
   "39fa04dde0548693": "Redigera tilldelade",
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
+  "3530f8f9c35d9746": "Ta över",
+  "04a44a099c16d04e": ["Ta över från ", ["title"]],
+  "a9208319460fd11f": [
+    "Upptagen i ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", som körs."
+  ],
+  "cdc98d5ae92a9ce1": [
+    "Upptagen i ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", som inte körs."
+  ],
+  "61fc49d9885103fb": ["Upptagen i ", { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "ccb1bd8c7385aa66": "Läser in ärende",
   "dd9fcfe87ea82d44": [
     "Stängdes för",

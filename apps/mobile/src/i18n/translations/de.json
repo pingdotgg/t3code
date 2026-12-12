@@ -11243,11 +11243,13 @@
   "98ea6718b81be04d": ["Die Berechtigungen für ", ["environment"], " haben sich geändert"],
   "84e3d9146dd3e79f": "Diese Verbindung verwendet noch die alten Berechtigungen, daher sind einige Aktionen möglicherweise nicht mehr verfügbar. Kopple erneut über einen neuen Link mit den benötigten Berechtigungen.",
   "c3aeaa45820bf6e8": "Verstanden",
+  "4277ce3ad6fb4e5e": "Gerät konnte nicht übernommen werden",
   "31951cb0a84889e1": "Home",
   "a24a6ab86b80bbe6": "Gerät maximieren",
   "fbe5b2ed4be9d1cc": "Gerätesteuerung ausblenden",
   "027d07300132b7bb": "Gerätevorschau schließen",
   "01c880e6e1bf6e64": "Gerätesteuerung anzeigen",
+  "5c592e35fadf7c09": "einem anderen Thread",
   "a373590cbd15c434": "Verbindung zum Gerät wird hergestellt...",
   "67f0f24add51966c": "In diesem Thread geöffnete Geräte ansehen und steuern",
   "de3efe0728808a78": {
@@ -11392,6 +11394,19 @@
   "39fa04dde0548693": "Zugewiesene Personen bearbeiten",
   "c8d9ad531533cb32": [["status"], " Pull Request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Thread ", ["title"], " öffnen"],
+  "3530f8f9c35d9746": "Übernehmen",
+  "04a44a099c16d04e": ["Von ", ["title"], " übernehmen"],
+  "a9208319460fd11f": [
+    "Belegt durch ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", läuft gerade."
+  ],
+  "cdc98d5ae92a9ce1": [
+    "Belegt durch ",
+    { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } },
+    ", läuft gerade nicht."
+  ],
+  "61fc49d9885103fb": ["Belegt durch ", { "t": "AppText", "i": 1, "c": { "i": 2, "v": "v" } }, "."],
   "ccb1bd8c7385aa66": "Issue wird geladen",
   "dd9fcfe87ea82d44": [
     "Vor",
