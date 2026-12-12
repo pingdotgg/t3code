@@ -1,4 +1,6 @@
 import {
+  GitCommandFailureReason,
+  GitManagerFailureReason,
   McpCapabilityUnavailableError,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -148,11 +150,67 @@ const FORGE_FAILURE_CODES = {
   invalid: "PullRequestForgeInvalid",
 } as const satisfies Record<SourceControlFailureReason, string>;
 
+/** Why a call failed on this machine, not at the host: from this toolkit, GitManager, or Git. */
+export const PullRequestLocalFailure = Schema.Union([
+  Schema.Literals([
+    "project-unreadable",
+    "several-repositories",
+    "unknown-host",
+    "push-hooks-declined",
+    "push-hooks-unconfirmed",
+    "push-hooks-changing",
+    "push-hooks-unapproved",
+    "git-failed",
+  ]),
+  GitManagerFailureReason,
+  GitCommandFailureReason,
+]);
+export type PullRequestLocalFailure = typeof PullRequestLocalFailure.Type;
+
+/** The codes analytics reports for a call that failed on this machine rather than at the host. */
+const LOCAL_FAILURE_CODES = {
+  "project-unreadable": "PullRequestProjectUnreadable",
+  "several-repositories": "PullRequestSeveralRepositories",
+  "unknown-host": "PullRequestUnknownHost",
+  "push-hooks-declined": "PullRequestPushHooksDeclined",
+  "push-hooks-unconfirmed": "PullRequestPushHooksUnconfirmed",
+  "push-hooks-changing": "PullRequestPushHooksChanging",
+  "push-hooks-unapproved": "PullRequestPushHooksUnapproved",
+  "git-failed": "PullRequestGitFailed",
+  "branch-missing": "PullRequestBranchMissing",
+  "branch-not-checked-out": "PullRequestBranchNotCheckedOut",
+  "worktree-stale": "PullRequestWorktreeStale",
+  "head-moved": "PullRequestHeadMoved",
+  "detached-head": "PullRequestDetachedHead",
+  "head-is-base": "PullRequestHeadIsBase",
+  "not-pushed": "PullRequestNotPushed",
+  "unpushed-commits": "PullRequestUnpushedCommits",
+  "push-failed": "PullRequestPushFailed",
+  "upstream-not-recorded": "PullRequestUpstreamNotRecorded",
+  "push-hooks-unreadable": "PullRequestPushHooksUnreadable",
+  "private-unsupported": "PullRequestPrivateUnsupported",
+  "body-not-written": "PullRequestBodyNotWritten",
+  authentication_failed: "PullRequestGitAuthenticationFailed",
+  branch_already_exists: "PullRequestGitBranchAlreadyExists",
+  branch_checked_out_in_worktree: "PullRequestGitBranchCheckedOutInWorktree",
+  config_locked: "PullRequestGitConfigLocked",
+  host_key_unverified: "PullRequestGitHostKeyUnverified",
+  not_a_repository: "PullRequestGitNotARepository",
+  path_already_exists: "PullRequestGitPathAlreadyExists",
+  push_rejected_by_remote: "PullRequestGitPushRejectedByRemote",
+  push_rejected_non_fast_forward: "PullRequestGitPushRejectedNonFastForward",
+  ref_name_conflict: "PullRequestGitRefNameConflict",
+  ref_not_found: "PullRequestGitRefNotFound",
+  remote_unreachable: "PullRequestGitRemoteUnreachable",
+  tag_would_be_clobbered: "PullRequestGitTagWouldBeClobbered",
+} as const satisfies Record<PullRequestLocalFailure, string>;
+
 export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeError>()(
   "PullRequestForgeError",
   {
     detail: Schema.optional(Schema.String),
     reason: Schema.optional(SourceControlFailureReason),
+    local: Schema.optional(PullRequestLocalFailure),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -161,7 +219,8 @@ export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeEr
   }
 
   get [ToolFailures.FailureCode](): string {
-    return this.reason === undefined ? this._tag : FORGE_FAILURE_CODES[this.reason];
+    if (this.reason !== undefined) return FORGE_FAILURE_CODES[this.reason];
+    return this.local === undefined ? this._tag : LOCAL_FAILURE_CODES[this.local];
   }
 }
 
