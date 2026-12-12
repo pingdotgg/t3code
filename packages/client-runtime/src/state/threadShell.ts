@@ -1029,7 +1029,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
-    const settledCopies = get(movedCopyKeysAtom);
+    const liveDestinationCopies = get(movedCopyKeysAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
@@ -1039,8 +1039,8 @@ export function createEnvironmentThreadShellAtoms(input: {
           thread.archivedAt !== null ||
           isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
           (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id }))) ||
-          (settledCopies.size > 0 &&
-            settledCopies.has(threadKey({ environmentId, threadId: thread.id })))
+          (liveDestinationCopies.size > 0 &&
+            liveDestinationCopies.has(threadKey({ environmentId, threadId: thread.id })))
         ) {
           continue;
         }
