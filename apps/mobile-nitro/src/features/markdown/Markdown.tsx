@@ -1,6 +1,16 @@
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
+import {
+  createContext,
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -18,6 +28,15 @@ import {
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
+
+/** A scroll container can remeasure after an image changes the markdown height. */
+export const MarkdownLayoutContext = createContext<(() => void) | undefined>(undefined);
+
+// Standalone images resolve their dimensions in React, outside the native markdown view.
+export function useMarkdownImageLayout() {
+  const onLayout = useContext(MarkdownLayoutContext);
+  useLayoutEffect(() => onLayout?.());
+}
 
 interface NativeMarkdownProps extends SharedViewProps {
   markdown?: string;
@@ -149,13 +168,12 @@ export interface MarkdownProps {
   readonly blockSlotsJson?: string;
   readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
-  readonly renderImage?: (image: MarkdownImage, index: number) => ReactNode;
+  readonly renderImage?: (image: MarkdownImage) => ReactNode;
 }
 
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
 const IMAGE_PART_LAYOUT = { alignItems: "flex-start" } as const;
 
-/** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 /**
  * What the text parts of one split message share for Cite. One object for the
  * life of the message, read when the user cites, so a new delta or a new `onCite`
@@ -167,19 +185,21 @@ interface CitationGroup {
   cite: MarkdownProps["onCite"];
 }
 
+/** Markdown drawn by the enriched-markdown renderer, the one the React Native app uses. */
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
-  const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
+  const [views] = useState(() => new Map<number, T3MarkdownView>());
+  const group = useRef<CitationGroup>({ views, parts: [], cite: undefined });
   const parts = props.renderImage ? markdownParts(props.text) : null;
   const cite = props.onCite;
   // A render that never commits must not change what the committed text views cite.
   useLayoutEffect(() => {
-    group.parts = parts ?? [];
-    group.cite = cite;
-  }, [group, parts, cite]);
+    group.current.parts = parts ?? [];
+    group.current.cite = cite;
+  }, [parts, cite]);
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
-      props.renderImage!(only.image, 0)
+      props.renderImage!(only.image)
     ) : (
       <MarkdownText
         text={props.text}
@@ -199,13 +219,12 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     );
   }
   const citationGroup = props.onCite ? group : undefined;
-  let imageIndex = 0;
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
-            {props.renderImage!(part.image, imageIndex++)}
+            {props.renderImage!(part.image)}
           </View>
         ) : (
           <MarkdownText
@@ -237,7 +256,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onLinkPress?: ((url: string) => void) | undefined;
   readonly linkMenusJson?: string | undefined;
   /** Set on the text parts of a split message, which cite across their siblings. */
-  readonly citationGroup?: CitationGroup | undefined;
+  readonly citationGroup?: RefObject<CitationGroup> | undefined;
   readonly citationIndex?: number | undefined;
   readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
@@ -253,6 +272,7 @@ const MarkdownText = memo(function MarkdownText(props: {
 }) {
   const theme = useTheme();
   const typography = useAppearanceTypography();
+  const onLayout = useContext(MarkdownLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
   const { preparedText, fileLinks } = preparedForRenderer(
@@ -276,21 +296,31 @@ const MarkdownText = memo(function MarkdownText(props: {
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
-      citationGroup?.views.set(citationIndex, view);
-      const cite = citationGroup
+      const group = citationGroup?.current;
+      group?.views.set(citationIndex, view);
+      const cite = group
         ? (text: string, start: number, end: number) => {
             const range = markdownCitationRange(
-              citationGroup.parts,
+              group.parts,
               citationIndex,
-              (i) =>
-                i === citationIndex ? text : (citationGroup.views.get(i)?.citationText() ?? ""),
+              (i) => (i === citationIndex ? text : (group.views.get(i)?.citationText() ?? "")),
               start,
               end,
             );
-            citationGroup.cite?.(range.text, range.start, range.end);
+            group.cite?.(range.text, range.start, range.end);
           }
         : onCite;
       if (cite) view.setOnCite(m(msg({ context: "verb, quote selected text" })`Cite`), cite);
+      let frame: number | undefined;
+      if (onLayout) {
+        view.setOnLayoutInvalidated(() => {
+          // Nitro can apply the new image height during the next frame. Read it one frame later.
+          if (frame !== undefined) cancelAnimationFrame(frame);
+          frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => onLayout());
+          });
+        });
+      }
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
       }
@@ -307,8 +337,12 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(onBlockSlotsLayout);
       }
       return () => {
-        citationGroup?.views.delete(citationIndex);
+        group?.views.delete(citationIndex);
         if (cite) view.setOnCite("", undefined);
+        if (onLayout) {
+          view.setOnLayoutInvalidated(undefined);
+          if (frame !== undefined) cancelAnimationFrame(frame);
+        }
         view.setOnLinkPress(undefined);
         view.setOnLinkMenuAction(undefined);
         view.setOnImagePress(undefined);
@@ -321,6 +355,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       citationIndex,
       m,
       onCite,
+      onLayout,
       onLinkPress,
       onLinkMenuAction,
       imagePress,

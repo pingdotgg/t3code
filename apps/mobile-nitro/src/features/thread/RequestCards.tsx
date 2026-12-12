@@ -19,7 +19,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 import type { ScrollViewContent as ScrollViewContentRef } from "nitro-ui-renderer/hybrids";
 
@@ -44,6 +44,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { MarkdownLayoutContext } from "../markdown/Markdown.tsx";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -345,18 +346,15 @@ export function PendingUserInputCard(props: {
   const count = request.questions.length;
   const contentRef = useRef<ScrollViewContentRef>(null);
   const [moreBelow, setMoreBelow] = useState(false);
-  const scroll = useRef({ limit: 0, offset: 0 });
-  const updateScroll = (offset: number) => {
-    scroll.current.offset = Math.max(0, Math.min(offset, scroll.current.limit));
-    setMoreBelow(scroll.current.limit - scroll.current.offset > 1);
-  };
-  const measureScroll = () => {
+  const offset = useRef(0);
+  const measureScroll = useCallback((y = offset.current) => {
     const content = contentRef.current;
     const viewport = content?.parent;
     if (!content || !viewport) return;
-    scroll.current.limit = Math.max(0, content.getFrame().height - viewport.getFrame().height);
-    updateScroll(scroll.current.offset);
-  };
+    const limit = Math.max(0, content.getFrame().height - viewport.getFrame().height);
+    offset.current = Math.max(0, Math.min(y, limit));
+    setMoreBelow(limit - offset.current > 1);
+  }, []);
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
   const stop = props.onStop ? (
@@ -411,7 +409,7 @@ export function PendingUserInputCard(props: {
               msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
             )}
             onPress={() => {
-              scroll.current.offset = 0;
+              offset.current = 0;
               setCollapsed(false);
             }}
           />
@@ -435,7 +433,7 @@ export function PendingUserInputCard(props: {
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
-        onScroll={count > 1 ? ({ contentOffset }) => updateScroll(contentOffset.y) : undefined}
+        onScroll={count > 1 ? ({ contentOffset }) => measureScroll(contentOffset.y) : undefined}
         layout={{ flex: undefined, flexShrink: 1 }}
       >
         <ScrollViewContent ref={contentRef} layout={{ gap: 10 }}>
@@ -623,7 +621,7 @@ function ScreenBoundCard(props: {
       layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}
       style={{ background: theme.cardAlt, cornerRadius: 20, borderColor: theme.border }}
     >
-      {props.children}
+      <MarkdownLayoutContext value={props.onLayout}>{props.children}</MarkdownLayoutContext>
     </View>
   );
 }
