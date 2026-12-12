@@ -173,6 +173,9 @@ export interface CreateWorktreeOptions {
   /** Null or omitted defers to the checkout's t3.json. */
   readonly submodules?: WorktreeSubmodules | null;
   readonly worktreesDirectory?: string;
+  readonly projectWorktreesDirectory?: string;
+  /** Record T3 worktree ownership even when an explicit `path` is given (e.g. task folders). */
+  readonly recordOwnership?: boolean;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
   /**

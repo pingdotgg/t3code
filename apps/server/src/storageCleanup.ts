@@ -63,6 +63,7 @@ import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
+import { makeWorktreeOwnershipReader } from "./worktreeOwnership.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
@@ -336,6 +337,7 @@ export class StorageCleanup extends Context.Service<
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const worktreeOwnership = yield* makeWorktreeOwnershipReader;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
@@ -1404,12 +1406,18 @@ const make = Effect.gen(function* () {
       const realParent = yield* fs.realPath(path.dirname(worktreePath));
       if (realPath !== path.join(realParent, path.basename(worktreePath)))
         return "worktree is a symbolic link";
-      if (!roots.some((root) => inside(root, realPath)))
+      const legacy = roots.some((root) => inside(root, realPath));
+      if (!legacy && (isWorktreeDevHome || (yield* worktreeOwnership.read(worktreePath)) === null))
         return "outside the managed worktree folder";
       const linked = yield* isLinkedWorktree(worktreePath).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       );
       if (!linked) return "not a linked worktree";
+      if (
+        !legacy &&
+        !(yield* worktreeOwnership.matches(worktreePath, yield* worktreeAdminDir(worktreePath)))
+      )
+        return "outside the managed worktree folder";
       return null;
     });
     // The project checkout passed the rule at `projectHead`; any other checkout's commits must

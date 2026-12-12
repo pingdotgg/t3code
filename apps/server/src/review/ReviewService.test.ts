@@ -21,6 +21,7 @@ function layer(input: {
   readonly detectCalls?: Array<{ readonly cwd: string }>;
   readonly worktreesDirectory?: string;
   readonly previousWorktreesDirectories?: ReadonlyArray<string>;
+  readonly projectWorktreesDirectory?: string;
   readonly projectRoots?: ReadonlyArray<string> | "unavailable";
   /** Tracked by the first project. */
   readonly trackedFolders?: ReadonlyArray<string>;
@@ -98,6 +99,15 @@ function layer(input: {
       ServerSettings.ServerSettingsService.layerTest({
         worktreesDirectory: input.worktreesDirectory ?? "",
         previousWorktreesDirectories: [...(input.previousWorktreesDirectories ?? [])],
+        ...(input.projectWorktreesDirectory === undefined
+          ? {}
+          : {
+              projectSettingsOverrides: {
+                [ProjectId.make("project-0")]: {
+                  worktreesDirectory: input.projectWorktreesDirectory,
+                },
+              },
+            }),
       }),
     ),
     Layer.provide(ServerConfig.layerTest(input.workspaceRoot, input.baseDir)),
@@ -256,7 +266,7 @@ describe("ReviewService", () => {
       const claimed = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-claimed-" });
       yield* fs.makeDirectory(`${bound}/sub`);
 
-      const review = (cwd: string) =>
+      const review = (cwd: string, projectWorktreesDirectory?: string) =>
         Effect.gen(function* () {
           const service = yield* ReviewService.ReviewService;
           return yield* service.getDiffPreview({ cwd });
@@ -267,6 +277,7 @@ describe("ReviewService", () => {
               baseDir,
               projectRoots: [project],
               gitWorktrees: [project, bound, deleted],
+              ...(projectWorktreesDirectory === undefined ? {} : { projectWorktreesDirectory }),
               threadWorktrees: [
                 { worktreePath: bound },
                 { worktreePath: claimed },
@@ -278,9 +289,13 @@ describe("ReviewService", () => {
           ),
         );
 
-      for (const cwd of [bound, `${bound}/sub`]) {
-        assert.strictEqual((yield* review(cwd)).cwd, cwd);
+      for (const location of [bound, unbound, undefined]) {
+        for (const cwd of [bound, `${bound}/sub`]) {
+          assert.strictEqual((yield* review(cwd, location)).cwd, cwd);
+        }
       }
+      const unboundError = yield* review(unbound, unbound).pipe(Effect.flip);
+      assert.strictEqual(unboundError._tag, "VcsRepositoryDetectionError");
       for (const cwd of [deleted, unbound, claimed, `${process.cwd()}/t3-review-relative`]) {
         const error = yield* review(cwd).pipe(Effect.flip);
         assert.strictEqual(error._tag, "VcsRepositoryDetectionError");

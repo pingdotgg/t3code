@@ -141,7 +141,7 @@ function resolveProjectOverrides(
     if (!Object.hasOwn(overrides, key)) continue;
     const value = overrides[key];
     // Forward-compatible decoding can leave a present undefined, which is not an override.
-    if (value === undefined) continue;
+    if (value === undefined || (key === "worktreesDirectory" && value === "")) continue;
     // Sparse per-name overrides: the project adds to and switches the
     // environment's entries instead of replacing the whole value, so a server
     // or skill added to the environment later still reaches the project.

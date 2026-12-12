@@ -16,6 +16,8 @@ import {
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -195,6 +197,59 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.equal(persisted.responseStreamingMode, "turn");
       assert.deepEqual(persisted.projectSettingsOverrides, settings.projectSettingsOverrides);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("validates and persists project worktree locations on the host", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const project = ProjectId.make("worktree-project");
+      const otherProject = ProjectId.make("other-project");
+      const setLocation = (location: string) =>
+        service.updateSettings({
+          projectSettingsOverrides: {
+            [project]: { worktreesDirectory: location, defaultAutoPull: true },
+          },
+        });
+      const machine = path.join(config.baseDir, "machine-worktrees");
+      yield* service.updateSettings({ worktreesDirectory: machine });
+
+      const file = path.join(config.baseDir, "not-a-directory");
+      yield* fs.writeFileString(file, "");
+      const invalid = ["relative/worktrees", "~other/worktrees", path.parse(machine).root, file];
+      for (const directory of invalid) {
+        const error = yield* setLocation(directory).pipe(Effect.flip);
+        assert.equal(error.operation, "validate-worktree-location");
+      }
+      const saved = yield* setLocation("~/project-worktrees").pipe(
+        Effect.provideService(HostProcess.HomeDirectory, config.baseDir),
+      );
+      const expected = path.join(config.baseDir, "project-worktrees");
+      const persisted = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.equal(persisted.projectSettingsOverrides[project]?.worktreesDirectory, expected);
+      assert.equal(resolveProjectSettings(saved, project).settings.worktreesDirectory, expected);
+      assert.equal(
+        resolveProjectSettings(saved, otherProject).settings.worktreesDirectory,
+        machine,
+      );
+
+      const cleared = yield* setLocation("");
+      assert.deepEqual(cleared.projectSettingsOverrides[project], { defaultAutoPull: true });
+      assert.equal(resolveProjectSettings(cleared, project).settings.worktreesDirectory, machine);
+
+      yield* service.updateSettings({
+        projectSettingsOverrides: { [otherProject]: { worktreesDirectory: expected } },
+      });
+      const clearedOnly = yield* service.updateSettings({
+        projectSettingsOverrides: { [otherProject]: { worktreesDirectory: "" } },
+      });
+      assert.equal(clearedOnly.projectSettingsOverrides[otherProject], undefined);
+      assert.equal(Object.hasOwn(clearedOnly.projectSettingsOverrides, otherProject), false);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

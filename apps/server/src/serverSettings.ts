@@ -52,6 +52,8 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isFilesystemRoot, resolveWorktreesDirectory } from "./worktreesDirectory.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
@@ -943,7 +945,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, worktreesDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -1506,6 +1508,55 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const normalizeProjectWorktreeLocations = Effect.fnUntraced(function* (
+    current: ServerSettings,
+    updated: ServerSettings,
+    patch: ServerSettingsPatch,
+  ) {
+    if (patch.projectSettingsOverrides === undefined) return updated;
+    const overrides = { ...updated.projectSettingsOverrides };
+    for (const id of Object.keys(patch.projectSettingsOverrides)) {
+      const projectId = ProjectId.make(id);
+      const entry = overrides[projectId];
+      if (entry === undefined || entry.worktreesDirectory === undefined) continue;
+      const location = entry.worktreesDirectory;
+      if (location === "") {
+        const { worktreesDirectory: _, ...rest } = entry;
+        if (Object.keys(rest).length === 0) delete overrides[projectId];
+        else overrides[projectId] = rest;
+        continue;
+      }
+      if (location === current.projectSettingsOverrides[projectId]?.worktreesDirectory) continue;
+      const resolved = resolveWorktreesDirectory(
+        location,
+        worktreesDir,
+        pathService,
+        yield* HostProcess.HomeDirectory,
+      );
+      const valid =
+        resolved !== null &&
+        (yield* fs.stat(resolved).pipe(
+          Effect.flatMap((info) =>
+            info.type === "Directory"
+              ? fs
+                  .realPath(resolved)
+                  .pipe(Effect.map((physical) => !isFilesystemRoot(physical, pathService)))
+              : Effect.succeed(false),
+          ),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(true)),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!valid) {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "validate-worktree-location",
+        });
+      }
+      overrides[projectId] = { ...entry, worktreesDirectory: resolved };
+    }
+    return { ...updated, projectSettingsOverrides: overrides };
+  });
+
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
@@ -1530,7 +1581,8 @@ const make = Effect.gen(function* () {
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
-        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
+        const normalized = yield* normalizeProjectWorktreeLocations(current, updated, patch);
+        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(normalized), patch);
         if (vetted._tag === "Locked") {
           return yield* new ServerSettingsError({
             settingsPath,

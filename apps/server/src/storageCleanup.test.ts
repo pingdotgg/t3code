@@ -26,12 +26,15 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import { makeIsManagedWorktreePath } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as ProjectService from "./project/ProjectService.ts";
+import * as WorktreeRestore from "./workspace/restoreMissingWorktree.ts";
 import * as Settings from "./serverSettings.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -2802,6 +2805,160 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.effect("only cleans up the checkout T3 created beside a bare repo's other worktrees", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const { fs, command } = fixture;
+        const path = yield* Path.Path;
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-custom-bare-repo-" }),
+        );
+        const bare = `${root}/repo.git`;
+        const primary = `${root}/primary`;
+        const manual = `${root}/manual`;
+        yield* command(root, ["clone", "--bare", "--", fixture.repo, bare]);
+        yield* command(root, [`--git-dir=${bare}`, "worktree", "add", primary, "main"]);
+        yield* command(primary, ["worktree", "add", "-b", "manual", manual, "main"]);
+        fixture.setProjectRoots([primary]);
+
+        const { worktree } = yield* git.createWorktree(
+          { cwd: primary, refName: "main", newRefName: "t3-owned", path: null },
+          { projectWorktreesDirectory: root },
+        );
+        expect(path.dirname(worktree.path)).toBe(root);
+        const owned = shell({ branch: "t3-owned", worktreePath: worktree.path });
+        const others = [
+          shell({ id: ThreadId.make("manual-thread"), branch: "manual", worktreePath: manual }),
+          shell({ id: ThreadId.make("primary-thread"), branch: "main", worktreePath: primary }),
+        ];
+        fixture.setSettings({
+          projectSettingsOverrides: {
+            [owned.projectId]: { worktreesDirectory: root },
+          },
+        });
+        fixture.setThreads(others);
+        const whileConfigured = yield* fixture.service.runNow;
+        expect(whileConfigured.entries.find((entry) => entry.path === manual)?.outcome).toBe(
+          "kept",
+        );
+        expect(whileConfigured.entries.find((entry) => entry.path === primary)?.outcome).toBe(
+          "kept",
+        );
+
+        // Clearing the override leaves existing paths subject to their original ownership checks.
+        fixture.setSettings({ projectSettingsOverrides: {} });
+        fixture.setThreads([owned, ...others]);
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.find((entry) => entry.path === worktree.path)?.outcome).toBe(
+          "removed",
+        );
+        expect(yield* fs.exists(worktree.path)).toBe(false);
+        expect(yield* fs.exists(manual)).toBe(true);
+        expect(yield* fs.exists(primary)).toBe(true);
+
+        const canRestore = yield* makeIsManagedWorktreePath.pipe(
+          Effect.provide(Settings.ServerSettingsService.layerTest()),
+        );
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        expect(yield* canRestore(worktree.path, { repositoryPath: bare })).toBe(true);
+        // A different clone's repository identity must not reuse an earlier clone's host record.
+        const otherClone = `${root}/other-clone`;
+        yield* command(root, ["clone", "--", fixture.repo, otherClone]);
+        expect(yield* canRestore(worktree.path, { repositoryPath: otherClone })).toBe(false);
+        const otherBare = `${root}/other.git`;
+        yield* command(root, ["clone", "--bare", "--", fixture.repo, otherBare]);
+        expect(yield* canRestore(worktree.path, { repositoryPath: otherBare })).toBe(false);
+
+        // Windows pnpm junctions can leave node_modules behind without .git; user files are still rejected.
+        yield* fs.makeDirectory(path.join(worktree.path, "node_modules"), { recursive: true });
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        yield* fs.writeFileString(path.join(worktree.path, "keep.txt"), "user file\n");
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(false);
+        yield* fs.remove(worktree.path, { recursive: true });
+
+        const restoreCheckout = (interruptAfterCreate: boolean) =>
+          WorktreeRestore.ThreadWorktreeRestore.use((service) => service.restore(owned)).pipe(
+            Effect.provide(
+              WorktreeRestore.layerThreadWorktreeRestore.pipe(
+                Layer.provide(Settings.ServerSettingsService.layerTest()),
+              ),
+            ),
+            Effect.provideService(TaskFolders.TaskFolders, {
+              find: () => Effect.succeed(null),
+            } as unknown as TaskFolders.TaskFolders["Service"]),
+            Effect.provideService(ProjectService.ProjectService, {
+              getById: () => Effect.succeedSome({ workspaceRoot: primary } as never),
+            } as unknown as ProjectService.ProjectService["Service"]),
+            Effect.provideService(GitWorkflowService.GitWorkflowService, {
+              pruneWorktrees: git.pruneWorktrees,
+              listLocalBranchNames: () => Effect.succeed(["t3-owned"]),
+              createWorktree: (
+                input: Parameters<GitVcsDriver.GitVcsDriver["Service"]["createWorktree"]>[0],
+                options?: Parameters<GitVcsDriver.GitVcsDriver["Service"]["createWorktree"]>[1],
+              ) =>
+                interruptAfterCreate
+                  ? git.createWorktree(input, options).pipe(Effect.andThen(Effect.interrupt))
+                  : git.createWorktree(input, options),
+              updateWorktreeSubmodules: ({ worktreePath }: { readonly worktreePath: string }) =>
+                git.updateWorktreeSubmodules(worktreePath),
+            } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
+          );
+        const restore = restoreCheckout(true);
+        expect((yield* Effect.exit(restore))._tag).toBe("Failure");
+        expect(yield* fs.exists(`${worktree.path}/tracked.txt`)).toBe(true);
+        const adminDir = (yield* command(worktree.path, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        const pendingSubmodules = path.join(adminDir, "t3-submodules-pending");
+        expect(yield* fs.exists(pendingSubmodules)).toBe(true);
+        yield* restore;
+        expect(yield* fs.exists(pendingSubmodules)).toBe(false);
+
+        // A failing post-checkout hook keeps Git's checkout; recording ownership lets retry finish it.
+        yield* command(primary, ["worktree", "remove", worktree.path]);
+        const hooksDir = path.join(bare, "hooks");
+        yield* command(primary, ["config", "core.hooksPath", hooksDir]);
+        const hookPath = path.join(hooksDir, "post-checkout");
+        yield* fs.writeFileString(hookPath, "#!/bin/sh\nexit 1\n");
+        yield* fs.chmod(hookPath, 0o755);
+        const restoreWithHook = restoreCheckout(false);
+        expect((yield* Effect.exit(restoreWithHook))._tag).toBe("Failure");
+        const hookAdminDir = (yield* command(worktree.path, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        const hookPending = path.join(hookAdminDir, "t3-submodules-pending");
+        expect(yield* fs.exists(hookPending)).toBe(true);
+        expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(true);
+        yield* fs.remove(hookPath, { force: true });
+        yield* restoreWithHook;
+        expect(yield* fs.exists(hookPending)).toBe(false);
+
+        // Git assigns a fresh admin directory even when the manual checkout uses the old path and branch.
+        yield* command(primary, ["worktree", "remove", worktree.path]);
+        yield* command(primary, ["worktree", "add", worktree.path, "t3-owned"]);
+        expect(yield* canRestore(worktree.path)).toBe(false);
+        const replacementAdminDir = (yield* command(worktree.path, [
+          "rev-parse",
+          "--absolute-git-dir",
+        ])).stdout.trim();
+        const replacementPending = path.join(replacementAdminDir, "t3-submodules-pending");
+        yield* fs.writeFileString(replacementPending, "");
+        yield* restore;
+        expect(yield* fs.exists(replacementPending)).toBe(true);
+        const replacement = yield* fixture.service.runNow;
+        expect(replacement.entries.find((entry) => entry.path === worktree.path)?.outcome).toBe(
+          "kept",
+        );
+        expect(yield* fs.exists(worktree.path)).toBe(true);
+      }),
+    ),
+  );
+
   it.effect.each([
     [
       "another thread starts using it",

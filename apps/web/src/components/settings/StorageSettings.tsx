@@ -46,6 +46,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   useClearScopedSettings,
+  useScopedSettingSource,
   useScopedSettings,
   useScopedSettingsMixed,
   useUpdateScopedSettings,
@@ -56,29 +57,53 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { connectedEnvironments, targets } = useSettingsScope();
+  const { connectedEnvironments, scope, targets } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const clearSettings = useClearScopedSettings();
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
+  const source = useScopedSettingSource(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
+  const [reset, setReset] = useState(0);
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   if (
-    connectedEnvironments.some(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.worktreesDirectory !== true,
+    connectedEnvironments.some((environment) =>
+      isProjectScope
+        ? environment.serverConfig?.defaultWorktreesDirectory === undefined
+        : environment.serverConfig?.environment.capabilities.worktreesDirectory !== true,
     )
   )
     return null;
-  const scopeKey = targets.map((target) => target.environmentId).join(",");
-
+  const scopeKey = targets
+    .map(({ environmentId, projectId }) => `${environmentId}:${projectId}`)
+    .join(",");
+  const mixedInput = mixed || (isProjectScope && source === "mixed");
+  const value =
+    mixedInput || (isProjectScope && source !== "project") ? "" : settings.worktreesDirectory;
+  const locations = new Set(
+    targets.map(
+      ({ settings, environmentId }) =>
+        settings.worktreesDirectory ||
+        connectedEnvironments.find((environment) => environment.environmentId === environmentId)
+          ?.serverConfig?.defaultWorktreesDirectory ||
+        gt`T3 home folder`,
+    ),
+  );
+  const location = locations.size > 1 ? gt`Mixed` : [...locations][0];
   return (
     <SettingsRow
       {...setting("storage-worktrees-location")}
-      description={gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`}
+      description={
+        isProjectScope
+          ? gt`Absolute folder on the host for new worktrees. Leave empty to use the environment’s location.`
+          : gt`Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.`
+      }
       serverScoped
       settingKeys={["worktreesDirectory"]}
+      mixed={mixedInput}
       resetAction={
-        mixed || settings.worktreesDirectory !== "" ? (
+        !isProjectScope && (mixedInput || value !== "") ? (
           <SettingResetButton
             ariaLabel={gt`Reset worktree location to default`}
             onClick={() => updateSettings({ worktreesDirectory: "" })}
@@ -86,28 +111,44 @@ export function WorktreesDirectoryRow() {
         ) : null
       }
       control={
-        <Input
-          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
-          aria-label={gt`Worktree location`}
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder={mixed ? gt`Mixed` : gt`Default`}
-          defaultValue={mixed ? "" : settings.worktreesDirectory}
-          onFocus={(event) => {
-            draft.current = event.target.value;
-          }}
-          onChange={(event) => {
-            edited.current = true;
-            draft.current = resolvePastedPath(draft.current, event.target.value);
-            event.target.value = draft.current;
-          }}
-          onBlur={(event) => {
-            const value = event.target.value.trim();
-            if (edited.current && (mixed || value !== settings.worktreesDirectory))
-              updateSettings({ worktreesDirectory: value });
-            edited.current = false;
-          }}
-        />
+        <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-72">
+          <Input
+            key={`${scopeKey}:${mixedInput}:${value}:${reset}`}
+            aria-label={gt`Worktree location`}
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder={mixedInput ? gt`Mixed` : isProjectScope ? gt`Inherit` : gt`Default`}
+            defaultValue={value}
+            onFocus={(event) => {
+              draft.current = event.target.value;
+            }}
+            onChange={(event) => {
+              edited.current = true;
+              draft.current = resolvePastedPath(draft.current, event.target.value);
+              event.target.value = draft.current;
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+            }}
+            onBlur={(event) => {
+              if (!edited.current) return;
+              edited.current = false;
+              const directory = event.target.value.trim();
+              if (directory === value && !mixedInput) return;
+              if (directory === "" && isProjectScope) clearSettings(["worktreesDirectory"]);
+              else
+                updateSettings(
+                  { worktreesDirectory: directory },
+                  { onFailed: () => setReset((count) => count + 1) },
+                );
+            }}
+          />
+          {location !== undefined && (
+            <span className="text-muted-foreground break-all text-xs">
+              {gt`Effective folder: ${{ location }}`}
+            </span>
+          )}
+        </div>
       }
     />
   );

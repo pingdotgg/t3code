@@ -586,14 +586,31 @@ export function planProjectOverridesClear(
   };
 }
 
-function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
+function writeWasDropped(
+  value: unknown,
+  before: unknown,
+  saved: unknown,
+  fieldKey?: string,
+): boolean {
   if (value === null) return before != null && Equal.equals(saved, before);
   if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
     const field = (source: unknown, key: string) =>
       isPlainObject(source) ? source[key] : undefined;
     return Object.entries(value).some(([key, next]) =>
-      writeWasDropped(next, field(before, key), field(saved, key)),
+      writeWasDropped(next, field(before, key), field(saved, key), key),
     );
+  }
+  // The server expands `~/` and normalizes host paths for project worktree overrides; a saved
+  // non-empty string shows the server recognized the key and normalized it to the existing path.
+  if (
+    fieldKey === "worktreesDirectory" &&
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    typeof before === "string" &&
+    before !== "" &&
+    saved === before
+  ) {
+    return false;
   }
   const unchanged =
     typeof value === "string" && typeof before === "string"

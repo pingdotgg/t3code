@@ -964,6 +964,13 @@ export const make = Effect.gen(function* () {
       threadProjectId ??
       input.projectId ??
       (yield* projects.findActiveByWorkspaceRoot(input.cwd).pipe(
+        Effect.filterOrElse(Option.isSome, () =>
+          Effect.gen(function* () {
+            const cwd = yield* fileSystem.realPath(input.cwd);
+            if (cwd === input.cwd) return Option.none();
+            return yield* projects.findActiveByWorkspaceRoot(cwd);
+          }),
+        ),
         Effect.map((project) => Option.getOrNull(project)?.projectId ?? null),
         Effect.orElseSucceed(() => null),
       ));
@@ -1110,13 +1117,22 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     return target?.viaPushRemote === true;
   });
-  const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
-    Effect.map((settings) => ({
-      worktreesDirectory: settings.worktreesDirectory,
-      fastCheckout: settings.fastWorktreeCheckout,
-    })),
-    Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),
-  );
+  const readWorktreeCreationSettings = (input: { cwd: string; threadId?: ThreadId | undefined }) =>
+    projectSettingsFor(input).pipe(
+      Effect.map(({ settings, projectId }) => {
+        const override =
+          projectId === null
+            ? undefined
+            : settings.projectSettingsOverrides[projectId]?.worktreesDirectory;
+        return {
+          worktreesDirectory: settings.worktreesDirectory,
+          ...(override ? { projectWorktreesDirectory: override } : {}),
+          fastCheckout: settings.fastWorktreeCheckout,
+          submodules: settings.worktreeSubmodules,
+        };
+      }),
+      Effect.orElseSucceed(() => ({ worktreesDirectory: "", submodules: null })),
+    );
   // Turning fast checkout off deletes its cache right away, not at the next worktree.
   yield* serverSettingsService.streamChanges.pipe(
     Stream.map((settings) => settings.fastWorktreeCheckout),
@@ -1128,17 +1144,9 @@ export const make = Effect.gen(function* () {
   const createWorktree: GitManager["Service"]["createWorktree"] = Effect.fn(
     "GitManager.createWorktree",
   )(function* (input, options) {
-    const submodules =
-      options?.submodules !== undefined
-        ? options.submodules
-        : yield* projectSettingsFor(input).pipe(
-            Effect.map(({ settings }) => settings.worktreeSubmodules),
-            Effect.orElseSucceed(() => null),
-          );
     const result = yield* gitCore.createWorktree(input, {
-      ...(yield* readWorktreeCreationSettings),
+      ...(yield* readWorktreeCreationSettings(input)),
       ...options,
-      submodules,
     });
     if (input.newRefName && input.baseRefName) {
       yield* shareBranchBase(input.cwd, input.newRefName);
@@ -4571,11 +4579,7 @@ export const make = Effect.gen(function* () {
           },
           {
             ...(onWorktreeClaimed ? { progress: { onWorktreeClaimed } } : {}),
-            ...(yield* readWorktreeCreationSettings),
-            submodules: yield* projectSettingsFor(input).pipe(
-              Effect.map(({ settings }) => settings.worktreeSubmodules),
-              Effect.orElseSucceed(() => null),
-            ),
+            ...(yield* readWorktreeCreationSettings(input)),
           },
         );
       });
