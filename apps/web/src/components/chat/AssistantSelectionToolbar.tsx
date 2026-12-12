@@ -66,22 +66,17 @@ export function AssistantSelectionToolbar({
   const portalContainer = usePortalContainer();
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
-    if (
-      !toolbar ||
-      event.isComposing ||
-      event.defaultPrevented ||
-      toolbar.contains(event.target as Node)
-    ) {
-      return;
-    }
+    if (!toolbar || event.isComposing || event.defaultPrevented) return;
     const citeButton = citeButtonRef.current;
     if (citeButton && !citeButton.disabled) {
       const context = getShortcutContext?.(event.target) ?? {
         editableFocus: isEditableFocused(event.target),
       };
       if (
-        !context.editableFocus &&
-        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection"
+        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection" &&
+        // Screen readers can select reply text while focus stays in the composer.
+        (!context.editableFocus ||
+          (viewport !== null && captureAssistantTextSelection(viewport, view.getSelection())))
       ) {
         event.preventDefault();
         event.stopPropagation();
@@ -91,6 +86,7 @@ export function AssistantSelectionToolbar({
     }
     if (
       backgroundThread ||
+      toolbar.contains(event.target as Node) ||
       event.key !== "Tab" ||
       event.shiftKey ||
       event.altKey ||

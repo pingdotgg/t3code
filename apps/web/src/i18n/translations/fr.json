@@ -55,6 +55,11 @@
     ["organization"],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
+  "7f077a6f7a5a8548": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
+  ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",
@@ -8440,6 +8445,7 @@
   "0f1b6a056664b5d9": "Impossible d’ouvrir le chemin",
   "6a3e1703658aff72": "Impossible d’initialiser libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Fermez et rouvrez le terminal pour réessayer."],
+  "75564189a4660dd1": "Rechercher dans le terminal",
   "7ddf4a6c388df5f9": "Unique",
   "8439849a7c713585": "Empilés",
   "bceed73aed25e9b6": "Côte à côte",
@@ -11189,6 +11195,7 @@
     }
   ],
   "55b936e3014e16c8": "Ouvrir le diff",
+  "0a669d9783403000": "Ouvrir le diff",
   "61ec59d311a6d89f": "En file d’attente",
   "faafe7a671300409": "En cours",
   "38d6f9a6c39ef905": "En attente",
@@ -11217,6 +11224,7 @@
   ],
   "0832a03c4dc5eac4": "Fil créé",
   "34a2e814d1437969": "Micro bloqué",
+  "e7f7a1847aaf1a15": "Aucun micro trouvé",
   "fd863349018b1913": "Brouillon indisponible",
   "d5bb0dc2473a1317": "Enregistrement déjà en cours",
   "ed7434ecdbb51112": "Saisie vocale indisponible",
@@ -17557,6 +17565,7 @@
   "bb45f1f3e73b1a88": "Mixte",
   "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
+  "bfe8496c33b2169d": "Compactage en arrière-plan",
   "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
   "a9a30551ce8c448f": "Hôtes d’appareils Simlock",
@@ -21238,6 +21247,7 @@
   "88a0f175a2ee5030": "bêta partager invité invitation lien coéquipier regarder t3 connect tunnel",
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
+  "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
   "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
   "68cb5aca87d53d1d": "bêta mcp serveur passerelle gateway connexion oauth jeton claude codex connecteur proxy",
@@ -23465,5 +23475,22 @@
     ]
   ],
   "41c31c6ea26aba37": "Organiser",
-  "cdba86ce40c29852": "Transférer"
+  "cdba86ce40c29852": "Transférer",
+  "1957ad8996a70911": [
+    "En file d’attente (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "verrouillée",
+        "mergeable": "prête à fusionner",
+        "other": "en attente des vérifications",
+        "queued": "en attente",
+        "unmergeable": "fusion impossible"
+      }
+    ],
+    ")"
+  ]
 }

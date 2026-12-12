@@ -134,6 +134,7 @@ describe("attachment preview classification", () => {
     ["Thread-0123456789abcdef.jsonl", "application/x-ndjson", "text"],
     ["build.bat", "application/x-bat", "text"],
     ["episode.srt", "application/x-subrip", "text"],
+    ["episode.srt", "", "text"],
     ["episode.sami", "application/x-sami", "text"],
     ["app.coffee", "application/vnd.coffeescript", "text"],
     ["renovate.json5", "application/json5", "text"],
