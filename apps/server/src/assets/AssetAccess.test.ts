@@ -811,6 +811,7 @@ describe("AssetAccess", () => {
         _tag: "media-file" as const,
         threadId: ThreadId.make("thread-1"),
         path: filePath,
+        embedded: true as const,
       };
       const resolveUrl = (relativeUrl: string) => {
         const suffix = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
@@ -845,6 +846,10 @@ describe("AssetAccess", () => {
         resource: { ...resource, disposition: "attachment" as const },
       }).pipe(Effect.flip);
       expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      // A file preview of the same path reports the missing file rather than an old copy.
+      const { embedded: _embedded, ...preview } = resource;
+      const previewError = yield* issueAssetUrl({ resource: preview }).pipe(Effect.flip);
+      expect(previewError._tag).toBe("AssetWorkspaceAssetNotFoundError");
       const otherThread = yield* issueAssetUrl({
         resource: { ...resource, threadId: ThreadId.make("thread-2") },
       }).pipe(Effect.flip);

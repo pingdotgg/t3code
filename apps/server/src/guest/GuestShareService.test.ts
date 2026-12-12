@@ -37,6 +37,7 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
+import { captureMarkdownMediaSnapshot } from "../assets/MarkdownMediaSnapshot.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
@@ -1370,6 +1371,24 @@ it.effect(
         path: shot,
         mimeType: "image/png",
       });
+      assert.equal(
+        (yield* Effect.flip(guestShares.media(session, olderShot))).reason,
+        "unavailable",
+      );
+
+      // Once the owner's view has kept a copy, the guest still sees the image after the file
+      // is deleted; an image the owner never showed stays unavailable.
+      yield* captureMarkdownMediaSnapshot({
+        threadId,
+        requestedPath: shot,
+        canonicalFile: yield* fileSystem.realPath(shot),
+      });
+      yield* fileSystem.remove(shot);
+      const copy = yield* guestShares.media(session, shot);
+      assert.notStrictEqual(copy.path, shot);
+      assert.deepStrictEqual(new Uint8Array(yield* fileSystem.readFile(copy.path)), PNG);
+      assert.strictEqual(copy.mimeType, "image/png");
+      yield* fileSystem.remove(olderShot);
       assert.equal(
         (yield* Effect.flip(guestShares.media(session, olderShot))).reason,
         "unavailable",

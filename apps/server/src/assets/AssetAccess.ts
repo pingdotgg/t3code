@@ -76,7 +76,7 @@ import {
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import {
   captureMarkdownMediaSnapshot,
-  markdownMediaSnapshotKey,
+  findMarkdownMediaSnapshot,
   markdownMediaSnapshotPath,
 } from "./MarkdownMediaSnapshot.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -657,17 +657,6 @@ const finalizeWorkspaceFileAsset = Effect.fn("AssetAccess.finalizeWorkspaceFileA
   },
 );
 
-const markdownMediaSnapshotFile = Effect.fn("AssetAccess.markdownMediaSnapshotFile")(function* (
-  threadId: ThreadId,
-  key: string,
-) {
-  const snapshotPath = yield* markdownMediaSnapshotPath(threadId, key);
-  if (snapshotPath === null) return null;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const info = yield* ProjectFaviconResolver.optionOnNotFound(fileSystem.stat(snapshotPath));
-  return Option.isSome(info) && info.value.type === "File" ? snapshotPath : null;
-});
-
 /** The copy taken when the file was last shown, for when the file itself is gone. */
 const markdownMediaSnapshotAsset = Effect.fn("AssetAccess.markdownMediaSnapshotAsset")(
   function* (input: {
@@ -675,14 +664,9 @@ const markdownMediaSnapshotAsset = Effect.fn("AssetAccess.markdownMediaSnapshotA
     readonly requestedPath: string;
     readonly expiresAt: number;
   }) {
-    const key = yield* markdownMediaSnapshotKey(input.requestedPath);
-    const snapshotPath =
-      key === null
-        ? null
-        : yield* markdownMediaSnapshotFile(input.threadId, key).pipe(
-            Effect.orElseSucceed(() => null),
-          );
-    if (key === null || snapshotPath === null) return null;
+    const snapshot = yield* findMarkdownMediaSnapshot(input.threadId, input.requestedPath);
+    if (snapshot === null) return null;
+    const { key, path: snapshotPath } = snapshot;
     const path = yield* Path.Path;
     return {
       claims: {
@@ -739,7 +723,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         requestedPath = path.resolve(workspaceRoot, requestedPath);
       }
       const resource = input.resource;
-      const embedded = resource.disposition !== "attachment";
+      const embedded = resource.embedded === true && resource.disposition !== "attachment";
       const finalized = yield* finalizeAbsoluteMediaFileAsset({
         requestedPath,
         workspaceRoot: input.workspaceRoot,
@@ -1165,15 +1149,13 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
 
   if (claims.kind === "markdown-media-snapshot") {
-    const snapshotPath = yield* markdownMediaSnapshotFile(claims.threadId, claims.key).pipe(
-      Effect.tapError((cause) =>
-        Effect.logError("Failed to inspect embedded media snapshot.", { cause }),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
+    const snapshotPath = yield* markdownMediaSnapshotPath(claims.threadId, claims.key);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const info =
+      snapshotPath === null ? null : yield* fileSystem.stat(snapshotPath).pipe(Effect.option);
     const path = yield* Path.Path;
     const mimeType = hostPreviewMimeTypeFromExtension(path.extname(claims.key));
-    return snapshotPath && mimeType
+    return snapshotPath && info && Option.isSome(info) && info.value.type === "File" && mimeType
       ? ({ kind: "file", path: snapshotPath, mimeType } satisfies ResolvedAsset)
       : null;
   }

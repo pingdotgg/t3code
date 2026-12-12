@@ -107,6 +107,7 @@ export function resolveMediaSource(
       threadId: input.threadId,
       path,
       ...(classified.relative ? { hostOnly: true as const } : {}),
+      embedded: true,
     },
   };
 }

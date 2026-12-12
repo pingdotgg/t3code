@@ -27,7 +27,7 @@ const threadSnapshotDirectory = Effect.fn("MarkdownMediaSnapshot.threadDirectory
 });
 
 /** Null for anything but an image, which is all a snapshot is taken of. */
-export const markdownMediaSnapshotKey = Effect.fn("MarkdownMediaSnapshot.key")(function* (
+const markdownMediaSnapshotKey = Effect.fn("MarkdownMediaSnapshot.key")(function* (
   requestedPath: string,
 ) {
   const path = yield* Path.Path;
@@ -44,6 +44,19 @@ export const markdownMediaSnapshotPath = Effect.fn("MarkdownMediaSnapshot.path")
   if (!SNAPSHOT_KEY_PATTERN.test(key)) return null;
   const path = yield* Path.Path;
   return path.join(yield* threadSnapshotDirectory(threadId), key);
+});
+
+/** The thread's copy of the image a message showed at `requestedPath`, when one was taken. */
+export const findMarkdownMediaSnapshot = Effect.fn("MarkdownMediaSnapshot.find")(function* (
+  threadId: ThreadId,
+  requestedPath: string,
+) {
+  const key = yield* markdownMediaSnapshotKey(requestedPath);
+  const snapshotPath = key === null ? null : yield* markdownMediaSnapshotPath(threadId, key);
+  if (key === null || snapshotPath === null) return null;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const info = yield* fileSystem.stat(snapshotPath).pipe(Effect.option);
+  return Option.isSome(info) && info.value.type === "File" ? { key, path: snapshotPath } : null;
 });
 
 /** Copies the file unless the copy already matches its size and modification time. */

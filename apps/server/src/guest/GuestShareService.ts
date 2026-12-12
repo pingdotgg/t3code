@@ -30,6 +30,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -43,6 +44,7 @@ import {
   resolveAttachmentPathById,
   threadHtmlRenderAttachmentIds,
 } from "../attachmentStore.ts";
+import { findMarkdownMediaSnapshot } from "../assets/MarkdownMediaSnapshot.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
@@ -241,8 +243,10 @@ const make = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const managedEndpoint = yield* CloudManagedEndpointRuntime;
-  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const config = yield* ServerConfig.ServerConfig;
+  const { attachmentsDir } = config;
   const fileSystem = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const analytics = yield* AnalyticsService.AnalyticsService;
   const documents = yield* DocumentText.DocumentText;
@@ -804,7 +808,7 @@ const make = Effect.gen(function* () {
   });
 
   const media = Effect.fn("GuestShareService.media")(function* (session: string, path: string) {
-    const { share } = yield* authorize(session, "session");
+    const { thread, share } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
     const sent = sentImageReplies.get(share.id)?.replies.values() ?? [];
@@ -818,16 +822,32 @@ const make = Effect.gen(function* () {
     ) {
       return yield* unavailable;
     }
+    const readHeader = (filePath: string) =>
+      fileSystem.open(filePath, { flag: "r" }).pipe(
+        Effect.flatMap((file) => file.readAlloc(GUEST_UPLOAD_HEADER_BYTES)),
+        Effect.scoped,
+        Effect.option,
+      );
+    let servedPath = path;
+    let header = yield* readHeader(path);
+    if (Option.isNone(header)) {
+      // The owner's view keeps a copy of a reply's image, for when the file itself is gone.
+      const snapshot = yield* findMarkdownMediaSnapshot(thread.id, pathService.resolve(path)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, pathService),
+        Effect.provideService(ServerConfig.ServerConfig, config),
+        Effect.orElseSucceed(() => null),
+      );
+      if (snapshot === null) return yield* unavailable;
+      servedPath = snapshot.path;
+      header = yield* readHeader(snapshot.path);
+    }
     // The bytes must be the image the name says, as for a guest's own upload.
-    const header = yield* fileSystem.open(path, { flag: "r" }).pipe(
-      Effect.flatMap((file) => file.readAlloc(GUEST_UPLOAD_HEADER_BYTES)),
-      Effect.scoped,
-      Effect.mapError(() => unavailable),
-    );
-    if (Option.isNone(header) || !matchesImageSignature(mimeType, header.value)) {
+    const bytes = Option.flatten(header);
+    if (Option.isNone(bytes) || !matchesImageSignature(mimeType, bytes.value)) {
       return yield* unavailable;
     }
-    return { path, mimeType };
+    return { path: servedPath, mimeType };
   });
 
   return GuestShareService.of({

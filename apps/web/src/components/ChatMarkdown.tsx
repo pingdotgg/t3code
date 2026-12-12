@@ -1983,6 +1983,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             threadId: threadRef.threadId,
             path: imageSource.path,
             ...(imageSource.relative ? { hostOnly: true as const } : {}),
+            embedded: true,
           }}
           alt={altText}
           kind={kind}

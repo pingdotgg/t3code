@@ -61,7 +61,7 @@ describe("resolveMediaSource", () => {
           reference: { kind: "file", path },
           srcFragment: "",
           access: "environment",
-          resource: { _tag: "media-file", threadId, path },
+          resource: { _tag: "media-file", threadId, path, embedded: true },
         });
       },
     );
@@ -80,7 +80,13 @@ describe("resolveMediaSource", () => {
         },
         srcFragment: "#mark",
         access: "environment",
-        resource: { _tag: "media-file", threadId, path: "/repo/screens/logo.svg", hostOnly: true },
+        resource: {
+          _tag: "media-file",
+          threadId,
+          path: "/repo/screens/logo.svg",
+          hostOnly: true,
+          embedded: true,
+        },
       });
     });
   });
