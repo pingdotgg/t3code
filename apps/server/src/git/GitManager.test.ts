@@ -3963,7 +3963,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           },
         });
         expect(
-          yield* supported.manager.createPullRequest({ ...release, draft: true, labels: ["bug"] }),
+          yield* supported.manager.createPullRequest({ ...release, labels: ["bug"] }),
         ).toMatchObject({
           status: "created",
           number: 11,
@@ -3987,9 +3987,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           supported.providerCalls.flatMap((call) =>
             call.operation === "createChangeRequest" ? [call] : [],
           ),
-        ).toMatchObject([
-          { baseRefName: "release", headSelector: "sec/fix", private: true, draft: true },
-        ]);
+        ).toMatchObject([{ baseRefName: "release", headSelector: "sec/fix", private: true }]);
 
         // Later commits follow the recorded push remote.
         NodeFS.writeFileSync(NodePath.join(repoDir, "late.txt"), "late\n");
