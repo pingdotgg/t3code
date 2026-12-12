@@ -11,6 +11,7 @@ import type {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import * as ForgejoCli from "./ForgejoCli.ts";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
+import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import {
   PullRequestProviderError,
   type ProviderChangeRequestDetail,
@@ -262,14 +263,11 @@ export const make = Effect.gen(function* () {
     );
     return permissions(repo, pr, viewer);
   });
-  const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
-    input: ProviderRepositoryRef,
-    pr: typeof ForgejoPullRequest.Type,
-  ) {
-    const branch = read(
+  const readStatusPolicy = (input: ProviderRepositoryRef, baseRef: string) =>
+    read(
       {
         ...input,
-        path: `${repoPath(input)}/branches/${pr.base.ref.split("/").map(encodeURIComponent).join("/")}`,
+        path: `${repoPath(input)}/branches/${baseRef.split("/").map(encodeURIComponent).join("/")}`,
       },
       ForgejoBranchStatusChecks,
     ).pipe(
@@ -285,6 +283,11 @@ export const make = Effect.gen(function* () {
         },
       }),
     );
+  const readChecks = Effect.fn("ForgejoPullRequestProvider.readChecks")(function* (
+    input: ProviderRepositoryRef,
+    pr: typeof ForgejoPullRequest.Type,
+    branch: ReturnType<typeof readStatusPolicy> = readStatusPolicy(input, pr.base.ref),
+  ) {
     const [statuses, policy] = yield* Effect.all(
       [
         page(
@@ -300,6 +303,16 @@ export const make = Effect.gen(function* () {
     );
     return markRequiredForgejoChecks(forgejoChecks(statuses.items, pr.html_url), policy);
   });
+  // Undefined keeps the last known state; null would claim no checks exist.
+  const readChecksState = (
+    input: ProviderRepositoryRef,
+    pr: typeof ForgejoPullRequest.Type,
+    branch?: ReturnType<typeof readStatusPolicy>,
+  ) =>
+    readChecks(input, pr, branch).pipe(
+      Effect.map((checks) => rollupCheckStatuses(checks.map((check) => check.status))),
+      Effect.orElseSucceed(() => undefined),
+    );
   /** Undefined when the timeline is too long to reach its end, or the server has none to read. */
   const readAutoMerge = Effect.fn("ForgejoPullRequestProvider.readAutoMerge")(
     function* (input: ProviderRepositoryRef & { readonly number: number }) {
@@ -380,7 +393,7 @@ export const make = Effect.gen(function* () {
     listChangeRequests: Effect.fn("ForgejoPullRequestProvider.listChangeRequests")(
       function* (input) {
         const offset = input.cursor?.delivered ?? 0;
-        const items: ReturnType<typeof forgejoChangeRequest>[] = [];
+        const items: (typeof ForgejoPullRequest.Type)[] = [];
         const state = input.state === "merged" ? "closed" : input.state;
         const params = new URLSearchParams({ state, sort: "recentupdate" });
         const filters = input.filters;
@@ -438,17 +451,42 @@ export const make = Effect.gen(function* () {
             if (items.length >= input.limit) break;
             consumed++;
             if (!row) continue;
-            const changeRequest = forgejoChangeRequest(row);
-            if (input.state !== "all" && changeRequest.state !== input.state) continue;
-            items.push(changeRequest);
+            if (input.state !== "all" && forgejoChangeRequest(row).state !== input.state) continue;
+            items.push(row);
           }
           more = result.more || rows.length - start > consumed - countBefore;
         }
-        return { items, truncated: more, continues: true, cursorAdvance: consumed };
+        // List rows carry no statuses. Read them for open rows only, the base protection once.
+        const policies = new Map<string, ReturnType<typeof readStatusPolicy>>();
+        for (const row of items) {
+          if (!policies.has(row.base.ref))
+            policies.set(row.base.ref, yield* Effect.cached(readStatusPolicy(input, row.base.ref)));
+        }
+        const checked = yield* Effect.forEach(
+          items,
+          (row) => {
+            const changeRequest = forgejoChangeRequest(row);
+            if (changeRequest.state !== "open") return Effect.succeed(changeRequest);
+            return readChecksState(input, row, policies.get(row.base.ref)).pipe(
+              Effect.map((checksState) =>
+                checksState === undefined ? changeRequest : { ...changeRequest, checksState },
+              ),
+            );
+          },
+          { concurrency: 8 },
+        );
+        return { items: checked, truncated: more, continues: true, cursorAdvance: consumed };
       },
     ),
     getChangeRequestPreview: (input) => getPull(input).pipe(Effect.map(forgejoChangeRequest)),
-    getChangeRequestSummary: (input) => getPull(input).pipe(Effect.map(forgejoChangeRequest)),
+    getChangeRequestSummary: Effect.fn("ForgejoPullRequestProvider.getChangeRequestSummary")(
+      function* (input) {
+        const pr = yield* getPull(input);
+        const summary = forgejoChangeRequest(pr);
+        const checksState = yield* readChecksState(input, pr);
+        return checksState === undefined ? summary : { ...summary, checksState };
+      },
+    ),
     getChangeRequestChecks: Effect.fn("ForgejoPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const pr = yield* getPull(input);
