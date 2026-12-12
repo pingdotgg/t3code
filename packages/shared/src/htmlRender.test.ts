@@ -5,6 +5,7 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderReference,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -26,6 +27,13 @@ describe("htmlRenderFrameHeight", () => {
     expect(
       [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
     ).toEqual([700, 250, 250, 250]);
+  });
+});
+
+describe("readHtmlRenderReference", () => {
+  it("never ends the title on half of an emoji at the length limit", () => {
+    const fits = "a".repeat(199);
+    expect(readHtmlRenderReference({ ...reference, title: `${fits}🚀 more` })?.title).toBe(fits);
   });
 });
 
