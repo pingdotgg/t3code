@@ -4560,6 +4560,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   const audioBudget = 50 * 1024 * 1024;
   const mp3 = Buffer.alloc(417);
   mp3.writeUInt32BE(0xfffb9000);
+  // The ID3v2.4 size covers the 12-byte title frame and excludes both 10-byte wrappers.
+  const taggedMp3 = Buffer.concat([
+    Buffer.from("ID3\x04\0\x10\0\0\0\x0c"),
+    Buffer.from("TIT2\0\0\0\x02\0\0\x03A"),
+    Buffer.from("3DI\x04\0\x10\0\0\0\x0c"),
+    mp3,
+  ]);
   const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
   const ogg = Buffer.alloc(28 + 19 + 27);
   ogg.write("OggS\0\x02");
@@ -4569,19 +4576,24 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   // A generic MP4 brand with the audio handler in moov/trak/mdia after the media.
   const box = (type: string, data = "") =>
     "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
-  const handler = box("hdlr", "\0".repeat(8) + "soun");
-  const m4a = Buffer.from(
-    box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", box("trak", box("mdia", handler))),
-  );
-  // EBML header and a streaming segment with one audio track, optionally followed by video.
+  const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+  const m4a = (tracks: string) =>
+    Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
+  // A Void pushes Tracks past byte 127 of the unknown-sized (0xff) streaming segment.
   const webm = (tracks: string) =>
-    Buffer.from("1a45dfa3874282847765626d18538067ff1654ae6b" + tracks, "hex");
+    Buffer.from(
+      "1a45dfa3874282847765626d18538067ffecfe" + "00".repeat(126) + "1654ae6b" + tracks,
+      "hex",
+    );
   it.effect.each([
     { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1 },
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0 },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 2 },
-    { name: "recording.m4a", bytes: m4a, wavSize: 46, native: 2 },
+    { name: "footer.mp3", bytes: taggedMp3, wavSize: 46, native: 2 },
+    { name: "chapters.m4a", bytes: m4a(track("soun") + track("text")), wavSize: 46, native: 2 },
+    { name: "video.m4a", bytes: m4a(track("soun") + track("vide")), wavSize: 46, native: 1 },
+    { name: "text.m4a", bytes: m4a(track("text")), wavSize: 46, native: 1 },
     { name: "voice.ogg", bytes: ogg, wavSize: 46, native: 2 },
     { name: "recording.webm", bytes: webm("85ae83838102"), wavSize: 46, native: 2 },
     { name: "video.webm", bytes: webm("8aae83838102ae83838101"), wavSize: 46, native: 1 },

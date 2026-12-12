@@ -57,8 +57,10 @@ const isAudioMp4 = Effect.fn("CodexAudio.isAudioMp4")(function* (
       movieEnd = at + length;
     }
     if (movieEnd !== undefined && type === "hdlr") {
-      if (length < 20 || bytes.toString("latin1", 16, 20) !== "soun") return false;
-      audio = true;
+      if (length < 20 || bytes.length < 20) return false;
+      const handler = bytes.toString("latin1", 16, 20);
+      if (handler === "vide") return false;
+      if (handler === "soun") audio = true;
     }
     at += type === "moov" || type === "trak" || type === "mdia" ? 8 : length;
   }
@@ -76,7 +78,9 @@ function webmElement(bytes: Buffer, at: number) {
   if (idLength > 4 || sizeLength > 8 || start > bytes.length) return;
   let size = bytes[sizeAt]! & (0xff >> sizeLength);
   for (let i = sizeAt + 1; i < start; i++) size = size * 256 + bytes[i]!;
-  return { id: bytes.readUIntBE(at, idLength), start, end: start + size };
+  // All data bits set means unknown size. Streaming segments can use a single 0xff.
+  const end = size === 2 ** (7 * sizeLength) - 1 ? Infinity : start + size;
+  return { id: bytes.readUIntBE(at, idLength), start, end };
 }
 
 function isAudioWebm(bytes: Buffer) {
@@ -132,7 +136,9 @@ export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
     case ".mp3": {
       if (bytes.toString("latin1", 0, 3) !== "ID3") return mp3FrameAt(bytes, 0)?.offset === 0;
       // ID3 artwork can be much larger than the first audio frame.
-      const start = 10 + ((bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!);
+      const tagSize = (bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!;
+      const footerSize = bytes[3] === 4 && (bytes[5]! & 0x10) !== 0 ? 10 : 0;
+      const start = 10 + tagSize + footerSize;
       if (start >= size) return false;
       const frame = yield* file.readAlloc(2048, { position: BigInt(start) });
       return Option.isSome(frame) && mp3FrameAt(frame.value, 0)?.offset === 0;
