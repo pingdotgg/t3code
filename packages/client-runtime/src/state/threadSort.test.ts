@@ -2,7 +2,6 @@ import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  activeSortKeys,
   activeThreadSortKey,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
@@ -187,77 +186,17 @@ describe("sortActiveThreadsByOrderKey", () => {
   it("places an arranged thread between unarranged ones without arranging them", () => {
     const newer = { id: "newer", createdAt: "2026-03-09T12:00:00.000Z" };
     const older = { id: "older", createdAt: "2026-03-09T10:00:00.000Z", unsettledAt: null };
-    const movedToTop = {
-      id: "moved-to-top",
-      createdAt: "2026-03-01T09:00:00.000Z",
-      activeOrderKey: "0n",
-      activeOrderAt: "2026-03-09T09:30:00.000Z",
-    };
     const arranged = {
       id: "arranged",
       createdAt: "2026-03-01T09:00:00.000Z",
       activeOrderKey: pinOrderKeyBetween(activeThreadSortKey(newer), activeThreadSortKey(older)),
-      activeOrderAt: "2026-03-09T13:00:00.000Z",
     };
     const brandNew = { id: "brand-new", createdAt: "2026-03-10T09:00:00.000Z" };
     const saved = { id: "saved", createdAt: "2026-03-11T09:00:00.000Z", activeOrderKey: "b" };
     expect(
-      sortActiveThreadsByOrderKey([saved, movedToTop, older, arranged, newer, brandNew]).map(
+      sortActiveThreadsByOrderKey([saved, older, arranged, newer, brandNew]).map(
         (thread) => thread.id,
       ),
-    ).toEqual(["brand-new", "newer", "arranged", "older", "moved-to-top", "saved"]);
-  });
-
-  it("lists a new thread above a group moved to the top before it", () => {
-    const group = { id: "group" };
-    const first = {
-      id: "first",
-      createdAt: "2026-03-01T09:00:00.000Z",
-      activeOrderKey: "0n",
-      activeOrderAt: "2026-03-09T09:30:00.000Z",
-      group,
-    };
-    const second = { id: "second", createdAt: "2026-03-02T09:00:00.000Z", group };
-    const brandNew = { id: "brand-new", createdAt: "2026-03-09T10:00:00.000Z" };
-    expect(
-      sortActiveThreadsByOrderKey([first, second, brandNew]).map((thread) => thread.id),
-    ).toEqual(["brand-new", "first", "second"]);
-  });
-
-  it("keeps the saved order of threads moved to the top by older clients", () => {
-    const c = { id: "c", createdAt: "2026-03-09T09:00:00.000Z" };
-    const a = {
-      id: "a",
-      createdAt: "2026-03-09T07:00:00.000Z",
-      activeOrderKey: "0n",
-      activeOrderAt: "2026-03-09T10:00:00.000Z",
-    };
-    const b = {
-      id: "b",
-      createdAt: "2026-03-09T08:00:00.000Z",
-      activeOrderKey: "0t",
-      activeOrderAt: "2026-03-09T11:00:00.000Z",
-    };
-    const d = { id: "d", createdAt: "2026-03-09T12:00:00.000Z" };
-    const sorted = sortActiveThreadsByOrderKey([c, b, a, d]);
-    expect(sorted.map((thread) => thread.id)).toEqual(["d", "a", "b", "c"]);
-
-    const keys = activeSortKeys(sorted);
-    const [assignment] = planPinnedReorder({
-      orderedIds: ["d", "a", "c", "b"],
-      keysById: new Map(sorted.map((thread) => [thread.id, keys.get(thread)])),
-      movedId: "c",
-    });
-    const moved = {
-      ...c,
-      activeOrderKey: assignment!.orderKey,
-      activeOrderAt: "2026-03-09T13:00:00.000Z",
-    };
-    expect(sortActiveThreadsByOrderKey([moved, b, a, d]).map((thread) => thread.id)).toEqual([
-      "d",
-      "a",
-      "c",
-      "b",
-    ]);
+    ).toEqual(["brand-new", "newer", "arranged", "older", "saved"]);
   });
 });

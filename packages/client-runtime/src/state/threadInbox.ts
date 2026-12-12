@@ -2,7 +2,6 @@
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import {
   activeOrderKeyAt,
-  ORDER_CLOCK_SKEW_MS,
   sortActiveThreadsByOrderKey,
   type ActiveOrder,
   toSortableTimestamp,
@@ -64,6 +63,8 @@ type InboxThreadInput = Pick<
   Partial<
     Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group">
   >;
+
+const ORDER_CLOCK_SKEW_MS = 60_000;
 
 function inboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: number): string {
   const returnedAt = Math.max(

@@ -387,7 +387,6 @@ function groupMemberKeys<T extends GroupedOrderRow>(
   return keys;
 }
 
-export const ORDER_CLOCK_SKEW_MS = 60_000;
 const IMPLIED_KEY_WIDTH = 10;
 const IMPLIED_KEY_MAX_MS = 26 ** IMPLIED_KEY_WIDTH - 1;
 
@@ -432,35 +431,10 @@ export interface ActiveOrder<T> {
   readonly originAt?: (thread: T, formedAt: number) => number;
 }
 
-/**
- * Active order with the Working section off. A midpoint above the first row can sort years into
- * the future, so a saved key above the top of the list when it was saved drops to that top, and a
- * later thread lists above it. Those keys keep their saved order among themselves: each drops to
- * the lowest top of the keys above it, with its saved key after that as the tiebreak.
- */
-function savedActiveOrder<T extends ActiveOrderRow>(rows: readonly T[]): ActiveOrder<T> {
-  const raised = rows
-    .flatMap((row) => {
-      const key = row.activeOrderKey;
-      const orderedAt = toSortableTimestamp(row.activeOrderAt ?? undefined);
-      if (key == null || orderedAt === null || row.archivedAt != null) return [];
-      // The margin keeps a drop above a fresh thread in place when the two servers' clocks differ.
-      const top = activeOrderKeyAt(orderedAt + ORDER_CLOCK_SKEW_MS);
-      return key < top ? [{ key, top }] : [];
-    })
-    .sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
-  const lowered = new Map<string, string>();
-  let floor = "";
-  for (const { key, top } of raised) {
-    if (top > floor) floor = top;
-    lowered.set(key, floor + key.slice(LEADING_ORDER_TIER.length));
-  }
-  const arrangedKey = (thread: T) =>
-    thread.activeOrderKey == null
-      ? null
-      : (lowered.get(thread.activeOrderKey) ?? thread.activeOrderKey);
-  return { key: (thread) => arrangedKey(thread) ?? activeThreadSortKey(thread), arrangedKey };
-}
+const ACTIVE_ORDER: ActiveOrder<ActiveOrderRow> = {
+  key: activeThreadSortKey,
+  arrangedKey: (thread) => thread.activeOrderKey ?? null,
+};
 
 /**
  * Sort keys for the Active section. A group sits at its first thread's place and does not follow
@@ -470,10 +444,9 @@ function savedActiveOrder<T extends ActiveOrderRow>(rows: readonly T[]): ActiveO
  */
 export function activeSortKeys<T extends ActiveOrderRow>(
   threads: readonly T[],
-  shelfOrder?: ActiveOrder<T>,
+  order: ActiveOrder<T> = ACTIVE_ORDER,
   context: readonly T[] = threads,
 ): Map<T, string> {
-  const order = shelfOrder ?? savedActiveOrder([...context, ...threads]);
   // A first thread's return before its group formed supersedes a move saved before that return.
   const placedAt = (thread: T, formedAt?: number) =>
     Math.max(
