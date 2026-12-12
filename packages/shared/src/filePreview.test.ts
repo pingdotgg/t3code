@@ -142,6 +142,7 @@ describe("attachment preview classification", () => {
     ["schema.dtd", "application/xml-dtd", "text"],
     ["chars.ent", "application/xml-external-parsed-entity", "text"],
     ["t3code.desktop", "application/x-desktop", "text"],
+    ["ax_check_compile_flag.m4", "application/x-m4", "text"],
     ["api.raml", "application/raml+yaml", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
