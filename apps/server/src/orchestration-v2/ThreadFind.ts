@@ -1,4 +1,5 @@
 import {
+  isCompactionCommandMessage,
   OrchestrationV2TurnItemJson,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2SearchThreadInput,
@@ -116,6 +117,19 @@ function parseText(key: TextKey): readonly string[] {
         key.skills,
         key.theme,
       ) ?? []);
+}
+
+// Mirrors what the client timeline hides (compaction dividers, `turnItemIsWithdrawnReply`).
+function isHiddenTimelineItem(item: OrchestrationV2TurnItem): boolean {
+  return (
+    (item.type === "user_message" &&
+      item.runId !== null &&
+      isCompactionCommandMessage({ role: "user", ...item })) ||
+    (item.type === "assistant_message" &&
+      item.status === "cancelled" &&
+      item.text.length === 0 &&
+      !item.attachments?.length)
+  );
 }
 
 function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): FindDocument {
@@ -512,9 +526,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
-              decoded.item.type === "assistant_message" &&
-              row.emptyText &&
-              embeddedResultRunIds.has(decoded.item.runId)
+              isHiddenTimelineItem(decoded.item) ||
+              (decoded.item.type === "assistant_message" &&
+                row.emptyText &&
+                embeddedResultRunIds.has(decoded.item.runId))
                 ? []
                 : yield* Cache.get(
                     key.text.length <= 32_768 ? textCache.text : textCache.largeText,

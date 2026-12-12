@@ -554,6 +554,98 @@ describe("V2 thread find", () => {
       assert.equal(historyError._tag, "ProjectionStoreThreadNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("skips hidden compaction commands while keeping visible /compact messages", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const userItem = (id: string, ordinal: number, text: string) => {
+        const entry = item(id, ordinal, text, "user_message");
+        if (entry.type !== "user_message") assert.fail(`expected user_message, got ${entry.type}`);
+        return entry;
+      };
+      yield* putItems([
+        userItem("compact-hidden", 1, "/compact"),
+        userItem("compact-upper", 2, "  /COMPACT "),
+      ]);
+      const hiddenSlash = yield* projection.searchThread({ threadId, query: "/compact" });
+      assert.equal(hiddenSlash.totalMatches, 0);
+      assert.isNull(hiddenSlash.match);
+      const hiddenWord = yield* projection.searchThread({ threadId, query: "compact" });
+      assert.equal(hiddenWord.totalMatches, 0);
+      assert.isNull(hiddenWord.match);
+
+      yield* putItems([
+        {
+          ...userItem("compact-attached", 3, "/compact"),
+          attachments: [
+            {
+              type: "image",
+              id: "attachment-1",
+              name: "shot.png",
+              mimeType: "image/png",
+              sizeBytes: 8,
+            },
+          ],
+        },
+        { ...userItem("compact-runless", 4, "/compact"), runId: null },
+      ]);
+      const first = yield* projection.searchThread({ threadId, query: "compact", index: 0 });
+      assert.equal(first.totalMatches, 2);
+      assert.equal(first.match?.entryId, "compact-attached");
+      const second = yield* projection.searchThread({ threadId, query: "compact", index: 1 });
+      assert.equal(second.match?.entryId, "compact-runless");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips withdrawn empty cancelled replies while keeping visible empty replies", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const assistantItem = (id: string, ordinal: number, text: string) => {
+        const entry = item(id, ordinal, text, "assistant_message");
+        if (entry.type !== "assistant_message")
+          assert.fail(`expected assistant_message, got ${entry.type}`);
+        return entry;
+      };
+      yield* putItems([{ ...assistantItem("withdrawn-empty", 1, ""), status: "cancelled" }]);
+      const hidden = yield* projection.searchThread({ threadId, query: "empty response" });
+      assert.equal(hidden.totalMatches, 0);
+      assert.isNull(hidden.match);
+
+      yield* putItems([
+        assistantItem("completed-empty", 2, ""),
+        {
+          ...assistantItem("cancelled-attached", 3, ""),
+          status: "cancelled",
+          attachments: [
+            {
+              type: "image",
+              id: "attachment-2",
+              name: "reply.png",
+              mimeType: "image/png",
+              sizeBytes: 8,
+            },
+          ],
+        },
+        { ...assistantItem("cancelled-partial", 4, "partial reply"), status: "cancelled" },
+      ]);
+      const first = yield* projection.searchThread({
+        threadId,
+        query: "empty response",
+        index: 0,
+      });
+      assert.equal(first.totalMatches, 2);
+      assert.equal(first.match?.entryId, "completed-empty");
+      const second = yield* projection.searchThread({
+        threadId,
+        query: "empty response",
+        index: 1,
+      });
+      assert.equal(second.match?.entryId, "cancelled-attached");
+      const partial = yield* projection.searchThread({ threadId, query: "partial reply" });
+      assert.equal(partial.totalMatches, 1);
+      assert.equal(partial.match?.entryId, "cancelled-partial");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("V2 history materialization", () => {
