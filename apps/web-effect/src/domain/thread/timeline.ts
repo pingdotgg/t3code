@@ -139,7 +139,7 @@ import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subage
 import {
   secretRequestDisplay,
   secretRequestInputs,
-  secretRequestLink,
+  secretRequestReasonParts,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -691,8 +691,12 @@ export const ThreadRow = UiSchema.TaggedEnum({
     id: TurnItemId,
     threadId: ThreadId,
     label: Schema.String,
-    reason: Schema.String,
+    /** The reason around its sign-in link, which shows once, inside it (secretRequestReasonParts). */
+    reasonBefore: Schema.String,
     link: Schema.NullOr(Schema.Struct({ href: Schema.String, host: Schema.String })),
+    reasonAfter: Schema.String,
+    /** How it settled: its status row's icon. */
+    outcome: Schema.Literals(["pending", "elsewhere", "saved", "declined", "ended"]),
     inputs: Schema.Array(
       Schema.Struct({
         key: Schema.String,
@@ -3251,13 +3255,21 @@ export function projectThreadSnapshot(
         continue;
       case "secret_request": {
         const display = secretRequestDisplay(item, visible.visibility, encode);
+        const reason = secretRequestReasonParts(item);
         card("standalone", display.kind, () =>
           ThreadRow.SecretRequest({
             id: item.id,
             threadId: item.threadId,
             label: item.label,
-            reason: item.reason,
-            link: secretRequestLink(item),
+            reasonBefore: reason.before,
+            link: reason.link,
+            reasonAfter: reason.after,
+            outcome:
+              display.kind === "answered"
+                ? display.outcome
+                : display.kind === "pending-elsewhere"
+                  ? "elsewhere"
+                  : "pending",
             inputs: secretRequestInputs(item, encode),
             privacyNote: secretRequestPrivacyNote(item, encode),
             pending: display.kind === "pending",
@@ -4298,7 +4310,7 @@ export function rowSearchText(row: ThreadRow): string {
     case "SentMessage":
       return row.text;
     case "SecretRequest":
-      return `${row.label}\n${row.reason}`;
+      return `${row.label}\n${row.reasonBefore}${row.link?.host ?? ""}${row.reasonAfter}`;
     case "FeedbackRequest":
       return row.fields.map((field) => field.value).join("\n");
     case "LinkRequest":

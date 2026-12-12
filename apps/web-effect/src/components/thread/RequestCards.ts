@@ -25,7 +25,19 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Check, ChevronDown, Link as LinkIcon, Lock, MessageSquare, Minus } from "lucide";
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link as LinkIcon,
+  Lock,
+  MessageSquare,
+  Minus,
+  ShieldCheck,
+} from "lucide";
 
 import {
   Alert,
@@ -33,10 +45,12 @@ import {
   Card,
   Collapsible,
   Input,
+  InputGroup,
   LucideIcon,
   type LucideIconNode,
   NativeSelect,
   Switch,
+  Tooltip,
 } from "../../ui/index.ts";
 import { ThreadIcons } from "./threadIcons.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
@@ -53,7 +67,7 @@ const emptySecret = Redacted.make("");
 
 const SecretCardMessage = UiSchema.TaggedEnum({
   UpdatedValue: { key: Schema.String, value: Secret },
-  ToggledReveal: {},
+  ToggledReveal: { key: Schema.String },
   PressedSave: {},
   PressedDecline: {},
   ...answerCases,
@@ -199,6 +213,7 @@ function answered<M>(
   title: string,
   statusLabel: string,
   icon: LucideIconNode = Check,
+  wrap = false,
 ) {
   return h.div
     .attr("data-timeline-row", "request")
@@ -211,7 +226,8 @@ function answered<M>(
             .class("flex size-6 shrink-0 items-center justify-center text-icon-muted")
             .children(LucideIcon(h, icon, { size: 14 })),
           h.div
-            .class("min-w-0 flex-1 truncate text-secondary-label")
+            // A wrapped label with no spaces still has to break, or the lane clips it unmarked.
+            .class("min-w-0 flex-1 text-secondary-label", wrap ? "wrap-anywhere" : "truncate")
             .children(statusLabel ? `${title} · ${m(statusLabel)}` : title),
         ),
     );
@@ -283,6 +299,31 @@ function answeredFeedback(
   });
 }
 
+/** A label written as an environment variable name, the only kind worth repeating as a prefix. */
+const VARIABLE_NAME = /^[A-Z_][A-Z0-9_]{0,47}$/;
+
+/** The host as a text link inside the reason; the full address shows on hover and focus. */
+const hostLink = <M>(h: Html.H<M>, link: { readonly href: string; readonly host: string }) =>
+  Tooltip.Trigger(h, {
+    key: "tooltip-secret-link",
+    label: link.href,
+    variant: "code",
+    side: "bottom",
+    render: (trigger) =>
+      trigger(
+        h.a
+          .attr("href", link.href)
+          .attr("target", "_blank")
+          .attr("rel", "noopener noreferrer")
+          .class(
+            "inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-4",
+          ),
+      ).children(
+        link.host,
+        LucideIcon(h, ArrowUpRight).attr("aria-hidden", "true").attr("class", "size-3.5 shrink-0"),
+      ),
+  });
+
 /**
  * An agent's request for a secret. The value goes to the server's secret store, never the chat.
  * The values are `Redacted`, so the Router never writes this card's state into history.
@@ -292,17 +333,23 @@ export const SecretRequestCard = Html.component({
   props: ThreadRow.cases.SecretRequest,
   model: Schema.Struct({
     values: SecretValues,
-    reveal: Schema.Boolean,
+    /** The fields shown as typed, each by its own eye button. */
+    revealed: Schema.Array(Schema.String),
     error: Schema.NullOr(Schema.String),
   }),
   message: SecretCardMessage,
   reads: { i18n: I18n },
 })
   .make({
-    init: () => ({ values: {}, reveal: false, error: null }),
+    init: () => ({ values: {}, revealed: [], error: null }),
     update: {
-      UpdatedValue: ($, { key, value }) => $.evolve({ values: (v) => ({ ...v, [key]: value }) }),
-      ToggledReveal: ($) => $.evolve({ reveal: (r) => !r }),
+      UpdatedValue: ($, { key, value }) =>
+        $.evolve({ values: (v) => ({ ...v, [key]: value }), error: null }),
+      ToggledReveal: ($, { key }) =>
+        $.evolve({
+          revealed: (keys) =>
+            keys.includes(key) ? keys.filter((revealed) => revealed !== key) : [...keys, key],
+        }),
       PressedSave: ($) => {
         const entries = $.props.inputs.map(
           (input) =>
@@ -332,82 +379,160 @@ export const SecretRequestCard = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
-      if (!row.pending) return answered(h, m, row.label, row.statusLabel || msg("Answered"));
+      if (!row.pending) {
+        return answered(
+          h,
+          m,
+          row.label,
+          row.statusLabel || msg("Answered"),
+          row.outcome === "elsewhere" ? Lock : row.outcome === "saved" ? Check : Minus,
+          true,
+        );
+      }
       const busy = h.isRunning(AnswerSecret);
-      return Card.Root(h)
+      const multiple = row.inputs.length > 1;
+      const inputId = (index: number) => `secret-request-${row.id}-${index}`;
+      const privacyId = `secret-request-${row.id}-privacy`;
+      const errorId = `secret-request-${row.id}-error`;
+      const describedBy = model.error === null ? privacyId : `${privacyId} ${errorId}`;
+      const valueOf = (key: string) => Redacted.value(model.values[key] ?? emptySecret);
+      const canSave = row.inputs.every((input) => valueOf(input.key).trim().length > 0);
+      // A label written as an environment variable name is worth repeating before the value.
+      const prefix = !multiple && VARIABLE_NAME.test(row.label) ? row.label : null;
+      const field = (input: (typeof row.inputs)[number], index: number) => {
+        const revealed = model.revealed.includes(input.key);
+        const control = InputGroup.Root(h)
+          .key(`field:${input.key || "value"}`)
+          .children(
+            prefix !== null &&
+              InputGroup.Addon(h)
+                .class("max-w-1/2 min-w-0 shrink-0")
+                .children(
+                  h.p
+                    .class(
+                      "min-w-0 truncate border-e border-border pe-3 font-mono text-sm text-muted-foreground",
+                    )
+                    .children(prefix),
+                ),
+            InputGroup.Input(h, {
+              value: valueOf(input.key),
+              disabled: busy,
+              invalid: model.error !== null,
+              onUpdate: (value) =>
+                SecretCardMessage.UpdatedValue({ key: input.key, value: Redacted.make(value) }),
+            })
+              .attr("id", inputId(index))
+              // A CSS-masked text field still exposes its value to screen readers.
+              .attr("type", input.secret && !revealed ? "password" : "text")
+              .attr("autocomplete", "off")
+              .attr("autocorrect", "off")
+              .attr("autocapitalize", "off")
+              .attr("spellcheck", "false")
+              .attr("data-1p-ignore", "")
+              .attr("data-lpignore", "true")
+              .attr("data-bwignore", "")
+              // Edge adds its own reveal button to password inputs; this field has its own toggle.
+              .class("[&::-ms-reveal]:hidden")
+              .attr("placeholder", m(input.placeholder))
+              .attr("aria-describedby", describedBy),
+            input.secret &&
+              InputGroup.Addon(h, { align: "end" }).children(
+                Button(h, {
+                  variant: "ghost",
+                  size: "icon-xs",
+                  disabled: busy,
+                  onPress: SecretCardMessage.ToggledReveal({ key: input.key }),
+                })
+                  .attr("aria-label", m(msg`Show ${{ label: input.label }}`))
+                  .attr("aria-pressed", revealed ? "true" : "false")
+                  // Keep focus, and the caret, in the input.
+                  .on("pointerdown", () => undefined, { preventDefault: "always" })
+                  .children(LucideIcon(h, revealed ? EyeOff : Eye).attr("aria-hidden", "true")),
+              ),
+          );
+        return multiple
+          ? h.div
+              .key(input.key || "value")
+              .class("flex min-w-0 flex-col gap-1")
+              .children(
+                h.label
+                  .attr("for", inputId(index))
+                  .class("px-1 text-xs font-medium wrap-anywhere text-muted-foreground")
+                  .children(input.label),
+                control,
+              )
+          : control;
+      };
+      const titleClass = "min-w-0 grow basis-36 text-sm font-medium wrap-anywhere text-foreground";
+      return h.div
+        .attr("role", "group")
         .attr("aria-label", m(msg`Secret request: ${{ label: row.label }}`))
-        .class("gap-3 p-4 text-xs")
+        .attr("data-v2-item-type", "secret_request")
+        .class("flex min-w-0 flex-col rounded-xl border border-border/60 bg-card p-1")
         .children(
           h.div
-            .class("flex items-center gap-2 text-sm font-medium text-foreground")
+            .class("flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5")
             .children(
-              h.span.class("text-muted-foreground").children(ThreadIcons.key(h, 13)),
-              h.span.children(row.label),
-            ),
-          row.reason.trim().length > 0 &&
-            h.p
-              .class("wrap-anywhere whitespace-pre-line text-muted-foreground")
-              .children(row.reason),
-          row.link !== null &&
-            h.a
-              .attr("href", row.link.href)
-              .attr("target", "_blank")
-              .attr("rel", "noopener noreferrer")
-              .class(
-                "inline-flex w-fit items-center gap-1 text-foreground underline-offset-4 hover:underline",
-              )
-              .children(ThreadIcons.externalLink(h, 11), m(msg`Open ${{ host: row.link.host }}`)),
-          h.div.class("flex flex-col gap-2").children(
-            row.inputs.map((input) =>
-              h.label
-                .key(input.key || "value")
-                .class("flex flex-col gap-1")
+              LucideIcon(h, KeyRound)
+                .attr("aria-hidden", "true")
+                .attr("class", "size-4 shrink-0 text-warning"),
+              multiple
+                ? h.p.class(titleClass).children(row.label)
+                : h.label.attr("for", inputId(0)).class(titleClass).children(row.label),
+              h.p
+                .attr("id", privacyId)
+                .class("ms-auto flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground")
                 .children(
-                  row.inputs.length > 1 &&
-                    h.span.class("text-muted-foreground").children(input.label),
-                  Input(h, {
-                    value: Redacted.value(model.values[input.key] ?? emptySecret),
-                    size: "sm",
-                    onUpdate: (value) =>
-                      SecretCardMessage.UpdatedValue({
-                        key: input.key,
-                        value: Redacted.make(value),
-                      }),
-                  })
-                    .attr("type", input.secret && !model.reveal ? "password" : "text")
-                    // Edge adds its own reveal button to password inputs; this card has its own.
-                    .class("[&::-ms-reveal]:hidden")
-                    .attr("autocomplete", "off")
-                    .attr("placeholder", m(input.placeholder))
-                    .attr("aria-label", input.label),
+                  LucideIcon(h, ShieldCheck)
+                    .attr("aria-hidden", "true")
+                    .attr("class", "size-3.5 shrink-0"),
+                  m(row.privacyNote),
                 ),
             ),
-          ),
-          h.p.class("text-muted-foreground").children(m(row.privacyNote)),
-          model.error !== null &&
-            Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
-          h.div.class("flex items-center justify-between gap-2").children(
-            row.inputs.some((input) => input.secret) &&
-              Button(h, {
-                variant: "ghost-muted",
-                size: "xs",
-                onPress: SecretCardMessage.ToggledReveal(),
-              }).children(model.reveal ? m(msg("Hide")) : m(msg("Show"))),
-            h.div.class("ml-auto flex gap-1.5").children(
-              Button(h, {
-                variant: "ghost-muted",
-                size: "xs",
-                disabled: busy,
-                onPress: SecretCardMessage.PressedDecline(),
-              }).children(m(msg("Decline"))),
-              Button(h, {
-                variant: "default",
-                size: "xs",
-                disabled: busy,
-                onPress: SecretCardMessage.PressedSave(),
-              }).children(m(msg("Save securely"))),
+          h.div
+            .class(
+              "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5",
+            )
+            .children(
+              (row.reasonBefore !== "" || row.link !== null) &&
+                h.p
+                  .class(
+                    "min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground",
+                  )
+                  .children(
+                    row.reasonBefore,
+                    row.link !== null && hostLink(h, row.link),
+                    row.reasonAfter,
+                  ),
+              multiple &&
+                h.div.class("flex min-w-0 flex-col gap-2").children(row.inputs.map(field)),
+              h.div.class("flex min-w-0 flex-wrap items-center gap-1.5").children(
+                !multiple &&
+                  h.div
+                    .class(prefix !== null ? "min-w-0 grow basis-72" : "min-w-40 flex-1")
+                    .children(row.inputs.map(field)),
+                // One group, so a narrow pane wraps both buttons together.
+                h.div
+                  .class("ms-auto flex max-w-full flex-wrap items-center justify-end gap-1")
+                  .children(
+                    Button(h, {
+                      disabled: busy || !canSave,
+                      onPress: SecretCardMessage.PressedSave(),
+                    }).children(m(msg("Save securely"))),
+                    Button(h, {
+                      variant: "ghost-muted",
+                      disabled: busy,
+                      onPress: SecretCardMessage.PressedDecline(),
+                    }).children(m(msg("Decline"))),
+                  ),
+              ),
+              model.error !== null &&
+                h.p
+                  .attr("id", errorId)
+                  .attr("role", "alert")
+                  .class("px-1 text-xs text-destructive")
+                  .children(m(model.error)),
             ),
-          ),
         );
     },
   })
