@@ -52,6 +52,7 @@ import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
@@ -539,6 +540,36 @@ export default function FileBrowserPanel({
     },
     resourceKey: `files:${environmentId}:${cwd}`,
   });
+  const browserRootRef = useRef<HTMLDivElement>(null);
+  const openSelectedMarkdownPreview = useEffectEvent(() => {
+    if (onOpenFilePreview === undefined) return false;
+    const selected =
+      model.getSelectedPaths().at(-1)?.replace(/\/$/, "") ?? selectedPath;
+    const path = selected?.replace(/\/$/, "") ?? null;
+    if (path === null || path.length === 0) return false;
+    if (entryKindsRef.current.get(path) !== "file" || !isMarkdownPreviewFile(path)) return false;
+    onOpenFilePreview(panelPath(path));
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the selected Markdown file as a preview on the toggle shortcut
+  useEffect(() => {
+    if (onOpenFilePreview === undefined) return;
+    return registerCommands(
+      {
+        "markdown.preview.toggle": (event) => {
+          // Hidden panel tabs stay mounted; only the visible tree answers.
+          if (browserRootRef.current?.getClientRects().length === 0) return false;
+          if (!openSelectedMarkdownPreview()) return false;
+          event.preventDefault();
+          event.stopPropagation();
+        },
+      },
+      {
+        context: () => ({ previewFocus: true }),
+        when: () => browserRootRef.current?.contains(document.activeElement) === true,
+      },
+    );
+  }, [onOpenFilePreview]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
@@ -644,6 +675,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
+      ref={browserRootRef}
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}

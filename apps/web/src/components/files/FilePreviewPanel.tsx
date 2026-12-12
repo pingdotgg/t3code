@@ -106,6 +106,7 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { registerCommands } from "~/shortcuts/dispatcher";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
@@ -1847,6 +1848,46 @@ function FilePreviewPanelContent({
       return next;
     });
   };
+  const panelRootRef = useRef<HTMLDivElement>(null);
+  const toggleMarkdownPreview = useEffectEvent(() => {
+    // The header eye button owns other rendered modes; the shortcut only flips Markdown.
+    if (!canToggleRendered || renderedMode !== "markdown") return false;
+    const pressed = !rendered;
+    setRenderedPreferred(pressed);
+    setHandledReveal(
+      pressed && relativePath !== null
+        ? { path: relativePath, requestId: revealRequestId }
+        : null,
+    );
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the Markdown toggle shortcut for this panel while it shows a Markdown file
+  useEffect(() => {
+    if (!canToggleRendered || renderedMode !== "markdown") return;
+    return registerCommands(
+      {
+        "markdown.preview.toggle": (event) => {
+          // Hidden panel tabs stay mounted; only the visible panel answers.
+          if (panelRootRef.current?.getClientRects().length === 0) return false;
+          if (!toggleMarkdownPreview()) return false;
+          event.preventDefault();
+          event.stopPropagation();
+        },
+      },
+      {
+        context: () => ({ previewFocus: true }),
+        // The Files tree beside the preview answers the same command by opening a preview.
+        when: () => {
+          const focused = document.activeElement;
+          const root = panelRootRef.current;
+          return (
+            root?.contains(focused) === true &&
+            focused?.closest("[data-file-browser-panel]") == null
+          );
+        },
+      },
+    );
+  }, [canToggleRendered, renderedMode]);
 
   const handleOpenInBrowser = () => {
     if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
@@ -1891,7 +1932,7 @@ function FilePreviewPanelContent({
 
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div ref={panelRootRef} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
           <ScrollArea
