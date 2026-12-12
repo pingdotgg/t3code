@@ -1590,6 +1590,22 @@ it.layer(
     }),
   );
 
+  it.effect.each(["appended", "capped"] as const)("keeps %s terminal history owner-only", (write) =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const { manager, ptyAdapter, logsDir } = yield* createManager(5, {
+        historyByteLimit: write === "capped" ? 10 : 1_000,
+      });
+      yield* manager.open(openInput());
+      ptyAdapter.processes[0]!.emitData(write === "capped" ? "a".repeat(32) : "secret\n");
+      yield* manager.close({ threadId: "thread-1" });
+
+      expect((yield* fs.stat(logsDir)).mode & 0o777).toBe(0o700);
+      expect((yield* fs.stat(yield* historyLogPath(logsDir))).mode & 0o777).toBe(0o600);
+    }),
+  );
+
   it.effect("clears a terminal that keeps printing while its history is saved", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
