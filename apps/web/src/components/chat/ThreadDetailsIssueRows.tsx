@@ -1,12 +1,24 @@
-import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@t3tools/contracts";
-import { useGT, useLocale, plural, part } from "gt-react";
-import { MessageSquareIcon } from "lucide-react";
-import type { MouseEvent } from "react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  AuthOrchestrationOperateScope,
+  threadIssueKeyOf,
+  type ScopedThreadRef,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
+import { T, useGT, useLocale, plural, part } from "gt-react";
+import { ArrowUpRightIcon, MessageSquareIcon } from "lucide-react";
+import type { ComponentProps, MouseEvent, ReactNode } from "react";
 
+import { useOpenLink } from "~/browser/useOpenLink";
+import { toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useQuietThreadShell, useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
@@ -24,6 +36,13 @@ import {
   PullRequestActorAvatar,
   PullRequestActorLabel,
 } from "../pullRequest/pullRequestPresentation";
+import {
+  CopyLinkMenuItem,
+  LinkedItemRowMenu,
+  useLinkedItemRowMenu,
+} from "../pullRequest/LinkedItemRowMenu";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { MenuItem } from "../ui/menu";
 import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import { preloadIssueDetailPanel } from "./rightPanelSurfacePreload";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -182,7 +201,12 @@ function LinkedIssueRow({
         {status}
       </div>
     </div>
+  ) : mountScope === "linked-items" ? (
+    <LinkedIssueListRow link={link} threadRef={threadRef} anchorProps={anchorProps}>
+      {lines}
+    </LinkedIssueListRow>
   ) : (
+    // Tooltip previews sit above menu popups, so their rows stay plain links.
     <a
       {...anchorProps}
       className={cn(
@@ -192,6 +216,75 @@ function LinkedIssueRow({
     >
       {lines}
     </a>
+  );
+}
+
+function LinkedIssueListRow({
+  link,
+  threadRef,
+  anchorProps,
+  children,
+}: {
+  link: ThreadIssueLink;
+  threadRef: ScopedThreadRef;
+  anchorProps: ComponentProps<"a"> & { onClick: (event: MouseEvent<HTMLElement>) => void };
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: true });
+  const openLink = useOpenLink(threadRef);
+  const menu = useLinkedItemRowMenu();
+  return (
+    <div
+      className={cn(PULL_REQUEST_ROW_CLASS, "relative px-2 hover:bg-accent/60")}
+      onContextMenu={menu.onContextMenu}
+    >
+      <a
+        {...anchorProps}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      >
+        {children}
+      </a>
+      <LinkedItemRowMenu menu={menu} label={gt`Actions for ${{ key: link.displayKey }}`}>
+        <CopyLinkMenuItem url={link.url} />
+        <MenuItem
+          onClick={(event) => {
+            anchorProps.onClick(event);
+            if (event.defaultPrevented) return;
+            void openLink(link.url, { event }).catch((error: unknown) =>
+              toastManager.add({
+                type: "error",
+                title: gt`Unable to open link`,
+                description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              }),
+            );
+          }}
+        >
+          <ArrowUpRightIcon className="size-3.5" />
+          <T context="verb, open a link">Open</T>
+        </MenuItem>
+        {canOperate ? (
+          <MenuItem
+            onClick={() =>
+              void unlink({
+                environmentId: threadRef.environmentId,
+                input: {
+                  threadId: threadRef.threadId,
+                  tracker: link.tracker,
+                  host: link.host,
+                  scope: link.scope,
+                  key: link.key,
+                },
+              })
+            }
+          >
+            <PullRequestGlyph.unlink className="size-3.5" />
+            {gt`Unlink from thread`}
+          </MenuItem>
+        ) : null}
+      </LinkedItemRowMenu>
+    </div>
   );
 }
 
