@@ -314,6 +314,7 @@ export async function pickComposerFiles(input: {
   readonly existingCount: number;
   readonly maxBytes?: number;
   readonly acceptSelection?: () => boolean;
+  readonly resizeImages?: boolean;
 }): Promise<{
   readonly files: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
@@ -382,7 +383,12 @@ export async function pickComposerFiles(input: {
         await assertDecodableImage({ uri: fileUri, base64: original }).catch(() => {
           throw new Error(m(msg("''{name}'' is empty or could not be read.", { name })));
         });
-        const candidate = await fitComposerImage({ uri: fileUri, mimeType, base64: original });
+        const candidate = await fitComposerImage({
+          uri: fileUri,
+          mimeType,
+          base64: original,
+          resize: input.resizeImages,
+        });
         const fitted =
           candidate !== null &&
           estimateBase64ByteSize(candidate.base64) <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
@@ -440,6 +446,7 @@ export async function removeTemporaryPhoto(uri: string) {
 export async function pickComposerImages(input: {
   readonly existingCount: number;
   readonly source?: ComposerMediaSource;
+  readonly resizeImages?: boolean;
 }): Promise<{
   readonly images: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
@@ -456,6 +463,7 @@ export async function pickComposerMedia(input: {
   readonly existingCount: number;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
+  readonly resizeImages?: boolean;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
@@ -506,7 +514,12 @@ export async function pickComposerMedia(input: {
   if (!result || result.canceled) return { attachments: [], error: null };
   try {
     if (input.acceptSelection?.() === false) return { attachments: [], error: null };
-    return await prepareComposerMedia(result.assets, remainingSlots, input.maxVideoBytes);
+    return await prepareComposerMedia(
+      result.assets,
+      remainingSlots,
+      input.maxVideoBytes,
+      input.resizeImages,
+    );
   } finally {
     if (source !== "library") {
       for (const asset of result.assets) await removeTemporaryPhoto(asset.uri);
@@ -518,6 +531,7 @@ async function prepareComposerMedia(
   assets: NonNullable<ImagePickerResult["assets"]>,
   remainingSlots: number,
   maxVideoBytes: number | undefined,
+  resizeImages: boolean | undefined,
 ) {
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
@@ -589,6 +603,7 @@ async function prepareComposerMedia(
           uri: asset.uri,
           mimeType: originalMimeType,
           base64,
+          resize: resizeImages,
         });
         image = {
           base64: fitted?.base64 ?? base64,
@@ -597,7 +612,9 @@ async function prepareComposerMedia(
           uri: fitted?.uri ?? asset.uri,
         };
       } else {
-        const rendered = await renderPhoto(asset.uri);
+        const rendered = await renderPhoto(asset.uri, "jpeg", {
+          resize: resizeImages,
+        });
         image = {
           base64: rendered.base64,
           mimeType: "image/jpeg",
@@ -673,6 +690,7 @@ function isOwnedPastedImageUri(uri: string): boolean {
 export async function convertPastedImagesToAttachments(input: {
   readonly uris: ReadonlyArray<string>;
   readonly existingCount?: number;
+  readonly resizeImages?: boolean;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
@@ -699,9 +717,19 @@ export async function convertPastedImagesToAttachments(input: {
       let mimeType = isProviderSendTurnSupportedImageMimeType(sourceMimeType)
         ? sourceMimeType
         : "image/jpeg";
-      const rendered = mimeType === sourceMimeType ? null : await renderPhoto(uri);
+      const rendered =
+        mimeType === sourceMimeType
+          ? null
+          : await renderPhoto(uri, "jpeg", { resize: input.resizeImages });
       const pastedBase64 = rendered?.base64 ?? (await file.base64());
-      const fitted = rendered ?? (await fitComposerImage({ uri, mimeType, base64: pastedBase64 }));
+      const fitted =
+        rendered ??
+        (await fitComposerImage({
+          uri,
+          mimeType,
+          base64: pastedBase64,
+          resize: input.resizeImages,
+        }));
       if (fitted !== null) {
         temporaryUris.push(fitted.uri);
       }
@@ -711,7 +739,7 @@ export async function convertPastedImagesToAttachments(input: {
         rendered === null &&
         estimateBase64ByteSize(base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
       ) {
-        const jpeg = await renderPhoto(uri);
+        const jpeg = await renderPhoto(uri, "jpeg", { resize: input.resizeImages });
         temporaryUris.push(jpeg.uri);
         mimeType = "image/jpeg";
         base64 = jpeg.base64;

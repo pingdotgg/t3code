@@ -29,6 +29,7 @@ import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import type { ThreadRouteTarget } from "../../threadRoutes";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
@@ -176,7 +177,9 @@ export async function deliverSnapShot(
   const { compressImageToByteLimit, dataUrlToFile, readFileAsDataUrl } =
     await import("../../lib/imageCompression");
   const original = dataUrlToFile(capture.dataUrl, capture.name, capture.mimeType);
-  const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES);
+  const compressed = await compressImageToByteLimit(original, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+    resize: readResizeImageAttachments(),
+  });
   if (!compressed.ok) {
     finishSnapShotAnimation(item.id);
     throw new Error(m(msg("The captured window is too large to attach.")));
@@ -209,12 +212,14 @@ export async function deliverSnapShot(
     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
   }
   const persisted: PersistedComposerImageAttachment = {
-    id: capture.id,
-    name: file.name,
-    mimeType: file.type,
-    sizeBytes: file.size,
-    dataUrl,
-    source,
+    id: image.id,
+    name: image.name,
+    mimeType: image.mimeType,
+    sizeBytes: image.sizeBytes,
+    dataUrl: image.previewUrl.startsWith("data:")
+      ? image.previewUrl
+      : await readFileAsDataUrl(image.file),
+    ...(image.source ? { source: image.source } : {}),
   };
   const confirmed = await store.appendPersistedAttachments(target, [image], [persisted]);
   if (

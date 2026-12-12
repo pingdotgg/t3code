@@ -24,6 +24,7 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { loadResizeImageAttachments } from "./preferences";
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
@@ -79,6 +80,7 @@ export function useComposerAttachmentActions(props: {
         source,
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -103,6 +105,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerFiles({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach file")),
@@ -117,7 +120,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({ uris });
+        const result = await convertPastedImagesToAttachments({
+          uris,
+          resizeImages: await loadResizeImageAttachments(),
+        });
         const rejected = await append(key, signal, result.attachments, insertion);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;

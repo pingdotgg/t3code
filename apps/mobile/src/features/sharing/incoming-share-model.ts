@@ -271,6 +271,7 @@ export async function buildIncomingShareDraft(input: {
   readonly fileReader: IncomingShareFileReader;
   readonly id: string;
   readonly createdAt: string;
+  readonly resizeImages?: boolean;
 }): Promise<IncomingShareDraft> {
   const attachments: DraftComposerAttachment[] = [];
   const warnings: string[] = [];
@@ -451,6 +452,7 @@ export async function buildIncomingShareDraft(input: {
         uri: `data:${supportedImageMimeType};base64,${sharedBase64}`,
         mimeType: supportedImageMimeType,
         base64: sharedBase64,
+        resize: input.resizeImages,
       });
       const base64 = fitted?.base64 ?? sharedBase64;
       const decodedSize = estimateBase64ByteSize(base64);

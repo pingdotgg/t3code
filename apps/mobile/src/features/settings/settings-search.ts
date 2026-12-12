@@ -123,6 +123,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg("queue", { $context: "settings search keyword" }),
     msg("steer", { $context: "settings search keyword" }),
     msg("while the agent is running", { $context: "settings search keyword" }),
+    msg("attachments", { $context: "settings search keyword" }),
+    msg("resize image attachments", { $context: "settings search keyword" }),
+    msg("image resizing", { $context: "settings search keyword" }),
+    msg("downscale", { $context: "settings search keyword" }),
+    msg("2000px", { $context: "settings search keyword" }),
+    msg("full resolution", { $context: "settings search keyword" }),
+    msg("original size", { $context: "settings search keyword" }),
   ],
   SettingsArchive: [
     msg("archive", { $context: "settings search keyword" }),
