@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as PlatformError from "effect/PlatformError";
@@ -168,15 +169,31 @@ interface AcpOutgoingWriterState {
   readonly terminalError?: AcpError.AcpError;
 }
 
-// ACP v2 beta.1 added the `background` snapshot to every state update; alpha.3 omits it.
-const BackgroundWork = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("terminal"), terminalId: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("tool_call"), toolCallId: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("subagent"), sessionId: Schema.String }),
-  Schema.Struct({ type: Schema.String }),
-]);
-const background = Schema.optionalKey(Schema.NullOr(Schema.Array(BackgroundWork)));
-const decodeSessionUpdate = Schema.decodeUnknownEffect(
+// ACP v2 beta.1 added a `background` snapshot to every state update; alpha.3 omits it. The spec
+// defaults the field on error, so a bad value reads as "not reported" and never fails the update.
+const decodeBackgroundWork = Schema.decodeUnknownOption(
+  Schema.NullOr(
+    Schema.Array(
+      Schema.Union([
+        Schema.Struct({ type: Schema.Literal("terminal"), terminalId: Schema.String }),
+        Schema.Struct({ type: Schema.Literal("tool_call"), toolCallId: Schema.String }),
+        Schema.Struct({ type: Schema.Literal("subagent"), sessionId: Schema.String }),
+        Schema.Struct({ type: Schema.String }),
+      ]),
+    ),
+  ),
+);
+const withBackgroundWork = <A extends { readonly update: { readonly sessionUpdate: string } }>(
+  payload: unknown,
+  params: A,
+): A => {
+  if (params.update.sessionUpdate !== "state_update") return params;
+  const update = Predicate.hasProperty(payload, "update") ? payload.update : undefined;
+  if (!Predicate.hasProperty(update, "background")) return params;
+  const background = Option.getOrNull(decodeBackgroundWork(update.background));
+  return { ...params, update: { ...params.update, background } };
+};
+const decodeSessionUpdateParams = Schema.decodeUnknownEffect(
   Schema.Union([
     // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
     Schema.Struct({
@@ -187,16 +204,6 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
         stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
         usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
         error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
-        background,
-        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
-      }),
-    }),
-    Schema.Struct({
-      ...AcpSchema.UpdateSessionNotification.fields,
-      update: Schema.Struct({
-        sessionUpdate: Schema.Literal("state_update"),
-        state: Schema.Literals(["running", "requires_action"]),
-        background,
         _meta: AcpSchema.UpdateSessionNotification.fields._meta,
       }),
     }),
@@ -213,6 +220,10 @@ const decodeSessionUpdate = Schema.decodeUnknownEffect(
     AcpSchemaV1.SessionNotification,
   ]),
 );
+const decodeSessionUpdate = (payload: unknown) =>
+  decodeSessionUpdateParams(payload).pipe(
+    Effect.map((params) => withBackgroundWork(payload, params)),
+  );
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );

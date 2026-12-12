@@ -3709,115 +3709,129 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
   // regression: #54448 ACP v2 background terminal listed by the agent after foreground idle
-  it.effect("keeps an ACP v2 background terminal pending after the foreground turn ends", () =>
-    Effect.gen(function* () {
-      const gate = makeProviderReplayGate(["terminal-exit"]);
-      const sessionId = "local-v2-session";
-      const update = (sessionUpdate: Record<string, unknown>) =>
-        claudeFrames.update(sessionId, sessionUpdate);
-      const background = [{ type: "terminal", terminalId: "term-1" }];
-      const session = yield* openClaudeReplaySession(
-        [
-          {
-            type: "expect_outbound",
-            frame: { kind: "request", method: "initialize", params: "<any>" },
-          },
-          {
-            type: "emit_inbound",
-            frame: {
-              kind: "response",
-              method: "initialize",
-              result: {
-                protocolVersion: 2,
-                info: { name: "local-v2-agent", version: "1.0.0" },
-                capabilities: { session: {} },
-                authMethods: [],
+  // hermes-agent negotiates post-settle continuations; the exited terminal must still clear.
+  it.effect.each(["local-v2-agent", "hermes-agent"])(
+    "keeps an ACP v2 background terminal pending after the foreground turn ends (%s)",
+    (agentName) =>
+      Effect.gen(function* () {
+        const gate = makeProviderReplayGate(["terminal-exit"]);
+        const sessionId = "local-v2-session";
+        const update = (sessionUpdate: Record<string, unknown>) =>
+          claudeFrames.update(sessionId, sessionUpdate);
+        const background = [{ type: "terminal", terminalId: "term-1" }];
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 2,
+                  info: { name: agentName, version: "1.0.0" },
+                  capabilities: { session: {} },
+                  authMethods: [],
+                },
               },
             },
-          },
-          {
-            type: "expect_outbound",
-            frame: { kind: "request", method: "session/new", params: "<any>" },
-          },
-          {
-            type: "emit_inbound",
-            frame: { kind: "response", method: "session/new", result: { sessionId } },
-          },
-          {
-            type: "expect_outbound",
-            frame: { kind: "request", method: "session/prompt", params: "<any>" },
-          },
-          update({
-            sessionUpdate: "user_message",
-            messageId: "user-1",
-            content: [{ type: "text", text: "test prompt" }],
-          }),
-          {
-            type: "emit_inbound",
-            frame: { kind: "response", method: "session/prompt", result: { messageId: "user-1" } },
-          },
-          update({ sessionUpdate: "state_update", state: "running", background: [] }),
-          update({
-            sessionUpdate: "tool_call_update",
-            toolCallId: "call-1",
-            name: "Bash",
-            kind: "execute",
-            title: "Run sleep 60",
-            status: "in_progress",
-            rawInput: { command: "sleep 60", run_in_background: true },
-          }),
-          update({ sessionUpdate: "terminal_update", terminalId: "term-1", command: "sleep 60" }),
-          update({
-            sessionUpdate: "tool_call_update",
-            toolCallId: "call-1",
-            status: "completed",
-            content: [{ type: "terminal", terminalId: "term-1" }],
-          }),
-          update({ sessionUpdate: "state_update", state: "running", background }),
-          update({
-            sessionUpdate: "agent_message_chunk",
-            messageId: "reply-1",
-            content: { type: "text", text: "Launched." },
-          }),
-          update({
-            sessionUpdate: "state_update",
-            state: "idle",
-            stopReason: "end_turn",
-            background,
-          }),
-          {
-            ...update({
-              sessionUpdate: "terminal_update",
-              terminalId: "term-1",
-              exitStatus: { exitCode: 0 },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            update({
+              sessionUpdate: "user_message",
+              messageId: "user-1",
+              content: [{ type: "text", text: "test prompt" }],
             }),
-            label: "terminal-exit",
-          },
-          update({ sessionUpdate: "state_update", state: "idle", background: [] }),
-          update({ sessionUpdate: "session_info_update", title: "terminal exited" }),
-        ],
-        gate,
-        true,
-        { source: "local", commandPath: "local-v2-agent", commandArgs: ["acp"] },
-      );
-      yield* session.runtime.startTurn(session.turnInput(1));
-      const foreground = yield* session.until((event) => event.type === "turn.terminal");
-      const terminal = foreground.at(-1)!;
-      if (terminal.type !== "turn.terminal") throw new Error("Missing terminal");
-      assert.equal(terminal.status, "completed");
-      const pending = foreground.flatMap((event) =>
-        event.type === "provider_thread.updated"
-          ? [event.providerThread.pendingBackgroundTasks ?? []]
-          : [],
-      );
-      assert.isTrue(
-        pending.at(-1)?.some((task) => JSON.stringify(task).includes("term-1")) ?? false,
-        `the running terminal must stay listed: ${JSON.stringify(pending)}`,
-      );
-      assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
-      gate.release("terminal-exit");
-      yield* session.throughMarker("terminal exited");
-      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
-    }).pipe(Effect.provide(layerTest)),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { messageId: "user-1" },
+              },
+            },
+            update({ sessionUpdate: "state_update", state: "running", background: [] }),
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "call-1",
+              name: "Bash",
+              kind: "execute",
+              title: "Run sleep 60",
+              status: "in_progress",
+              rawInput: { command: "sleep 60", run_in_background: true },
+            }),
+            update({ sessionUpdate: "terminal_update", terminalId: "term-1", command: "sleep 60" }),
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "call-1",
+              status: "completed",
+              content: [{ type: "terminal", terminalId: "term-1" }],
+            }),
+            update({ sessionUpdate: "state_update", state: "running", background }),
+            update({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "reply-1",
+              content: { type: "text", text: "Launched." },
+            }),
+            update({
+              sessionUpdate: "state_update",
+              state: "idle",
+              stopReason: "end_turn",
+              background,
+            }),
+            {
+              ...update({
+                sessionUpdate: "terminal_update",
+                terminalId: "term-1",
+                exitStatus: { exitCode: 0 },
+              }),
+              label: "terminal-exit",
+            },
+            update({ sessionUpdate: "state_update", state: "idle", background: [] }),
+            update({ sessionUpdate: "session_info_update", title: "terminal exited" }),
+          ],
+          gate,
+          true,
+          { source: "local", commandPath: "local-v2-agent", commandArgs: ["acp"] },
+        );
+        yield* session.runtime.startTurn(session.turnInput(1));
+        const foreground = yield* session.until((event) => event.type === "turn.terminal");
+        const terminal = foreground.at(-1)!;
+        if (terminal.type !== "turn.terminal") throw new Error("Missing terminal");
+        assert.equal(terminal.status, "completed");
+        const pending = foreground.flatMap((event) =>
+          event.type === "provider_thread.updated"
+            ? [event.providerThread.pendingBackgroundTasks ?? []]
+            : [],
+        );
+        assert.isTrue(
+          pending.at(-1)?.some((task) => JSON.stringify(task).includes("term-1")) ?? false,
+          `the running terminal must stay listed: ${JSON.stringify(pending)}`,
+        );
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+        gate.release("terminal-exit");
+        const afterExit = yield* session.throughMarker("terminal exited");
+        assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+        const marker = afterExit.at(-1);
+        assert.deepEqual(
+          marker?.type === "provider_thread.updated"
+            ? (marker.providerThread.pendingBackgroundTasks ?? [])
+            : undefined,
+          [],
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 });

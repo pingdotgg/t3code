@@ -3511,11 +3511,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
         // ACP v2 `background` is the agent's complete snapshot of work outliving foreground work.
         // Subagents stay with subagent tracking; unknown items count only as pending work.
-        const pendingBackgroundTasksFor = Effect.fnUntraced(function* (
+        const withAgentBackgroundTasks = Effect.fnUntraced(function* (
           nativeThreadId: string,
+          held: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
           activeContext?: ActiveAcpTurn,
         ): Effect.fn.Return<ReadonlyArray<OrchestrationV2PendingBackgroundTask>> {
-          const tasks = [...(yield* pendingDetachedAwaitedTasks(nativeThreadId, activeContext))];
+          const tasks = [...held];
           if (!followsAgentWorkState || (yield* Ref.get(activeSessionId)) !== nativeThreadId) {
             return tasks;
           }
@@ -3546,10 +3547,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           return tasks;
         });
-        const refreshPendingBackgroundTasks = Effect.fnUntraced(function* (nativeThreadId: string) {
+        const pendingBackgroundTasksFor = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          activeContext?: ActiveAcpTurn,
+        ) {
+          return yield* withAgentBackgroundTasks(
+            nativeThreadId,
+            yield* pendingDetachedAwaitedTasks(nativeThreadId, activeContext),
+            activeContext,
+          );
+        });
+        /** `holdAwaited` keeps the published awaited entries; only the agent's snapshot is redone. */
+        const refreshPendingBackgroundTasks = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          holdAwaited = false,
+        ) {
           const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(nativeThreadId);
           if (previous === undefined) return;
-          const pendingBackgroundTasks = yield* pendingBackgroundTasksFor(nativeThreadId);
+          const pendingBackgroundTasks = holdAwaited
+            ? yield* withAgentBackgroundTasks(
+                nativeThreadId,
+                (previous.pendingBackgroundTasks ?? []).filter((task) => task.awaited === true),
+              )
+            : yield* pendingBackgroundTasksFor(nativeThreadId);
           const previousTasks = previous.pendingBackgroundTasks ?? [];
           if (
             previousTasks.length === pendingBackgroundTasks.length &&
@@ -8063,9 +8083,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             if (update.sessionUpdate === "state_update") {
               agentWork = update;
-              // With continuations, the wake turn's finalize refreshes the roster instead.
-              if ((context === null || context.finalized) && !postSettleContinuationEnabled) {
-                yield* refreshPendingBackgroundTasks(notification.sessionId);
+              // With continuations, awaited entries wait for the wake turn's finalize.
+              if (context === null || context.finalized) {
+                yield* refreshPendingBackgroundTasks(
+                  notification.sessionId,
+                  postSettleContinuationEnabled,
+                );
               }
             }
             if (

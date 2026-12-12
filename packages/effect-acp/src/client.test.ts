@@ -1252,12 +1252,50 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
             method: "session/update",
             params: {
               sessionId: "idle-error",
-              update: { sessionUpdate: "state_update", state: "idle", stopReason: "error", error },
+              // A malformed background snapshot must not cost the idle its error.
+              update: {
+                sessionUpdate: "state_update",
+                state: "idle",
+                stopReason: "error",
+                error,
+                background: [null],
+              },
             },
           }),
         ]),
       );
       assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "error", error });
+    }),
+  );
+
+  it.effect("decodes the ACP v2 background snapshot and drops a malformed one", () =>
+    Effect.gen(function* () {
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const acp = yield* AcpClient.make(stdio);
+      const updates = yield* Queue.unbounded<AcpSchema.SessionUpdate | unknown>();
+      yield* acp.handleSessionUpdate((notification) => Queue.offer(updates, notification.update));
+      const send = (update: unknown) =>
+        encodeJsonl(SessionUpdateNotification, {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "background", update },
+        });
+      yield* Queue.offer(
+        input,
+        concatBytes([
+          yield* send({ sessionUpdate: "state_update", state: "_custom", background: {} }),
+          yield* send({
+            sessionUpdate: "state_update",
+            state: "running",
+            background: [{ type: "terminal", terminalId: "term-1" }, { type: "_watch" }],
+          }),
+        ]),
+      );
+      assert.deepInclude(yield* Queue.take(updates), { state: "_custom", background: null });
+      assert.deepInclude(yield* Queue.take(updates), {
+        state: "running",
+        background: [{ type: "terminal", terminalId: "term-1" }, { type: "_watch" }],
+      });
     }),
   );
 
