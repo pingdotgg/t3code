@@ -1441,6 +1441,13 @@ function neutralizeInheritedHistory(history: string, maxLines: number, maxBytes:
     Math.max(0, maxBytes - resetBytes),
   ).value();
   if (!history.includes("\u001b")) return history;
+  // Readline enables bracketed paste before drawing its prompt and disables it once a
+  // line is accepted. If the history ends with it still on and the cursor on that line,
+  // it ends with an idle prompt the new shell will redraw.
+  const lineEditorStart = history.lastIndexOf("\u001b[?2004h");
+  if (lineEditorStart >= 0 && !/\u001b\[\?2004l|\n/u.test(history.slice(lineEditorStart))) {
+    history = history.slice(0, lineEditorStart);
+  }
   // An unconditional 1049 reset restores a stale saved cursor on the main
   // screen. The exit must match the inherited screen's cursor-save behavior.
   let alternateScreen: number | undefined;

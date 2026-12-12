@@ -1845,6 +1845,28 @@ it.layer(
     }),
   );
 
+  it.effect("drops bash's idle prompt from reopened history but keeps a running command", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      // Captured from bash 5.2 with Ubuntu's default prompt and no shell integration.
+      const prompt =
+        "\u001b[?2004h\u001b]0;user@host: ~\u0007\u001b[01;32muser@host\u001b[00m:\u001b[01;34m~\u001b[00m$ ";
+      const idle = `${prompt}echo HELLO\r\n\u001b[?2004l\rHELLO\r\n`;
+      const running = `${prompt}echo working; read answer\r\n\u001b[?2004l\rworking\r\n`;
+
+      yield* manager.open(openInput());
+      ptyAdapter.processes[0]!.emitData(`${idle}${prompt}`);
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history.startsWith(`${idle}\u001b[?1049h`)).toBe(
+        true,
+      );
+
+      ptyAdapter.processes[1]!.emitData(running);
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history).toContain(running);
+    }),
+  );
+
   it.effect("preserves large chunked OSC 52 and DCS strings across reopen", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter, logsDir } = yield* createManager();
