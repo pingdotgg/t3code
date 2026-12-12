@@ -436,7 +436,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     <Button
                       aria-label={contentsLabel}
                       aria-pressed={showingAccessibilityDetails}
-                      disabled={editing}
+                      disabled={preparing || editing}
                       onClick={() =>
                         setAccessibilityDetailsSrc(showingAccessibilityDetails ? null : item.src)
                       }
