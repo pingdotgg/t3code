@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { routineSpan } from "@t3tools/shared/observability";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as Effect from "effect/Effect";
@@ -622,7 +623,7 @@ const makeEventStore = Effect.gen(function* () {
           ),
         ),
       ),
-      Stream.withSpan("OrchestrationEventStore.readAgentEvents"),
+      Stream.withSpan("OrchestrationEventStore.readAgentEvents", { attributes: routineSpan }),
     );
   };
 
@@ -760,7 +761,7 @@ const makeEventStore = Effect.gen(function* () {
           ),
         ),
       ),
-      Stream.withSpan("OrchestrationEventStore.readApplicationEvents"),
+      Stream.withSpan("OrchestrationEventStore.readApplicationEvents", { attributes: routineSpan }),
     );
 
   const streamProjectedApplicationEvents: OrchestrationEventStore["Service"]["streamProjectedApplicationEvents"] =
