@@ -215,6 +215,8 @@ export function getProviderReinstallCommand(provider: ServerProvider | undefined
   const advisory = provider?.versionAdvisory;
   if (
     !provider?.installed ||
+    !provider.enabled ||
+    provider.auth.status !== "authenticated" ||
     provider.status !== "error" ||
     provider.version ||
     !provider.message?.includes(MISSING_PLATFORM_PACKAGE) ||
