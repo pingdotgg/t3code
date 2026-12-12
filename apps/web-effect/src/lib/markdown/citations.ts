@@ -107,7 +107,58 @@ export const splitCitations = (text: string) => {
   return segments;
 };
 
+interface CitationLocation {
+  readonly pathname: string;
+  readonly hash: string;
+}
+
+/**
+ * apps/web's pop-out citations: each thread pop-out, by its thread's path, with how to raise
+ * its window and the views that read its location. A pop-out leaves the main window's URL alone.
+ */
+const popoutRoutes = new Map<
+  string,
+  { readonly reveal: () => void; readonly readers: Set<(location: CitationLocation) => void> }
+>();
+
+/** The path of a thread's route, as its view compares locations with it. */
+export const threadPath = (environmentId: string, threadId: string) =>
+  `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`;
+
+/** Routes the thread's paths to its pop-out window until the returned function is called. */
+export const registerPopoutRoute = (pathname: string, reveal: () => void): (() => void) => {
+  const route = { reveal, readers: new Set<(location: CitationLocation) => void>() };
+  popoutRoutes.set(pathname, route);
+  return () => {
+    if (popoutRoutes.get(pathname) === route) popoutRoutes.delete(pathname);
+  };
+};
+
+/** A thread pop-out's own location, as its citation reveal reads it. */
+export const popoutCitationLocations = (pathname: string) =>
+  Stream.callback<CitationLocation>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const reader = (location: CitationLocation) => Queue.offerUnsafe(queue, location);
+        popoutRoutes.get(pathname)?.readers.add(reader);
+        return reader;
+      }),
+      (reader) => Effect.sync(() => popoutRoutes.get(pathname)?.readers.delete(reader)),
+    ),
+  );
+
+/** Shows `path` in its thread's pop-out window, if it has one. */
+export const routeToPopout = (path: string): boolean => {
+  const url = new URL(path, window.location.origin);
+  const route = popoutRoutes.get(url.pathname);
+  if (route === undefined) return false;
+  for (const reader of route.readers) reader({ pathname: url.pathname, hash: url.hash });
+  route.reveal();
+  return true;
+};
+
 export const navigateToPath = (path: string, options?: { readonly replace?: boolean }) => {
+  if (routeToPopout(path)) return;
   if (options?.replace === true) window.history.replaceState(null, "", path);
   else window.history.pushState(null, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));

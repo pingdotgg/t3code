@@ -750,8 +750,18 @@ export function AppView(
             return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "terminal" });
           case "RequestedOpenTerminal":
             return AppMessage.RequestedPopoutPanel({ thread: ref, panel: "terminal", open: true });
-          default:
-            return threadViewMessageOf(ref, event) ?? Component.noop;
+          // apps/web's pop-out router: a thread opens in its own window, or else the main one.
+          case "CreatedFork":
+            return AppMessage.SelectedThread({
+              thread: { environmentId: ref.environmentId, threadId: event.threadId },
+              fromPopout: true,
+            });
+          default: {
+            const message = threadViewMessageOf(ref, event);
+            return message?._tag === "SelectedThread"
+              ? AppMessage.SelectedThread({ ...message, fromPopout: true })
+              : (message ?? Component.noop);
+          }
         }
       }
     }

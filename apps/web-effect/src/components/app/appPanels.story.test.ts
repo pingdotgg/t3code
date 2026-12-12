@@ -279,6 +279,30 @@ describe("App thread pop-outs", () => {
     }),
   );
 
+  it.effect(
+    "a thread opened from a pop-out comes forward in its window, or else in the main one, as apps/web (#51939)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* appStory({ rightPanel, terminal });
+        s.send(AppMessage.RequestedThreadPopout({ thread, open: true }));
+        s.send(AppMessage.OpenedThreadPopout({ thread, name: "t3-thread-popout:1" }));
+        const raise = RevealDesktopWindow.make({ name: "t3-thread-popout:1" });
+        s.send(AppMessage.SelectedThread({ thread, fromPopout: true }))
+          .expectExact(raise)
+          .resolve(raise, Component.noop);
+        const other = { ...thread, threadId: ThreadId.make("thread-other") };
+        s.send(AppMessage.SelectedThread({ thread: other, fromPopout: true }));
+        const pushed = s.pending.find(({ command }) => command.name === "effect/ui/Router/Push");
+        assert.deepStrictEqual(pushed?.command.args, {
+          route: AppRoute.EnvironmentThread({ params: other }),
+        });
+        s.resolve(Router.Push, "navigated").resolve(
+          RevealDesktopWindow.make({ name: null }),
+          Component.noop,
+        );
+      }),
+  );
+
   it.effect("a pop-out opens its own right panel and terminal, as apps/web (#51939)", () =>
     Effect.gen(function* () {
       const s = yield* appStory({

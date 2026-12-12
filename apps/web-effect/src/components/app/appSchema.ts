@@ -213,6 +213,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedThread: {
     thread: ScopedThreadRef,
     find: Schema.optional(MessageFind),
+    /** Asked from a thread pop-out: the thread's own window, or else the main one, comes forward. */
+    fromPopout: Schema.optional(Schema.Boolean),
   },
   /** A response fork of `source` finished; it opens only while `source` is still on screen. */
   CreatedFork: { source: ScopedThreadRef, thread: ScopedThreadRef },

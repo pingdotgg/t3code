@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { registerPopoutRoute, routeToPopout, threadPath } from "../../lib/markdown/citations.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
@@ -134,9 +135,10 @@ const stylesLoaded = (child: Document) =>
 
 /**
  * The Router listens for link clicks on this page's document, so a link in the pop-out would load
- * the app in the pop-out instead. An app link there navigates this page, as apps/web's links do.
+ * the app in the pop-out instead. As apps/web's pop-out router, an app link there shows in the
+ * window of the thread it names, or else navigates this page, which comes to the front.
  */
-const followAppLinks = (child: Document, router: Router.Router) => {
+const followAppLinks = (child: Document, router: Router.Router, revealMain: () => void) => {
   const onClick = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -157,7 +159,10 @@ const followAppLinks = (child: Document, router: Router.Router) => {
     const url = new URL(anchor.getAttribute("href") ?? "", document.baseURI);
     if (url.origin !== window.location.origin) return;
     event.preventDefault();
-    Effect.runFork(router.navigate(`${url.pathname}${url.search}${url.hash}`));
+    const path = `${url.pathname}${url.search}${url.hash}`;
+    if (routeToPopout(path)) return;
+    Effect.runFork(router.navigate(path));
+    revealMain();
   };
   child.addEventListener("click", onClick);
   return () => child.removeEventListener("click", onClick);
@@ -173,6 +178,7 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
     Effect.gen(function* () {
       const shell = yield* DesktopShell.DesktopShell;
       const router = yield* Router.Router;
+      const runFork = Effect.runForkWith(yield* Effect.context<never>());
       openedPopouts += 1;
       const name = `t3-thread-popout:${openedPopouts}`;
       yield* shell.allowThreadPopout(name);
@@ -188,11 +194,21 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
         (unregister) => Effect.sync(unregister),
       );
       yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          registerPopoutRoute(threadPath(args.view.environmentId, args.view.threadId), () =>
+            runFork(shell.revealThreadPopout(name)),
+          ),
+        ),
+        (unregister) => Effect.sync(unregister),
+      );
+      yield* Effect.acquireRelease(
         Effect.sync(() => mirrorDocumentStyles(child.document)),
         (stop) => Effect.sync(stop),
       );
       yield* Effect.acquireRelease(
-        Effect.sync(() => followAppLinks(child.document, router)),
+        Effect.sync(() =>
+          followAppLinks(child.document, router, () => runFork(shell.revealWindow)),
+        ),
         (stop) => Effect.sync(stop),
       );
       // The user closing the window returns the thread to the main window.

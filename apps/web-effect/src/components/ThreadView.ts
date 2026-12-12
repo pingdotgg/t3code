@@ -188,6 +188,8 @@ import {
   citationLocations,
   citationPath,
   OpenCitationSource,
+  popoutCitationLocations,
+  threadPath,
 } from "../lib/markdown/citations.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
@@ -2349,12 +2351,7 @@ const ThreadViewBase = Html.component({
       ReceivedSnapshot: ($) => {
         const snapshot = snapshotOf($.queries.thread);
         if (snapshot === null) return $;
-        const step = revealCitation(
-          $,
-          snapshot,
-          $.props.threadId,
-          messagesFor($.reads.i18n.locale),
-        );
+        const step = revealCitation($, snapshot, $.props, messagesFor($.reads.i18n.locale));
         // The server's match lands with its loaded turns; reveal it then.
         const landed = landedFindPatch(step.model, snapshot);
         return anchorStep(landed === null ? step : step.evolve(landed), snapshot);
@@ -3051,23 +3048,19 @@ const ThreadViewBase = Html.component({
             : revealCitation(
                 $.evolve({ citationReveal: { ...$.model.citationReveal, state: "paged" } }),
                 snapshotOf($.queries.thread),
-                $.props.threadId,
+                $.props,
                 messagesFor($.reads.i18n.locale),
               ),
       ReceivedCitationLocation: ($, { pathname, hash }) => {
         const citation = citationFromHash(hash);
-        const ownPath = `/${encodeURIComponent($.props.environmentId)}/${encodeURIComponent($.props.threadId)}`;
+        const ownPath = threadPath($.props.environmentId, $.props.threadId);
         if (citation === null || citation.environmentId !== $.props.environmentId) {
           return $.model.citationReveal === null ? $ : $.evolve({ citationReveal: null });
         }
         if (pathname !== ownPath) return $;
         // Only a side chat's redirect lands here with another thread's quote: open it in its tab.
         if (citation.threadId !== $.props.threadId) {
-          return askPanel(
-            $.evolve({ citationReveal: null }),
-            PanelAsk.OpenSideChat({ threadId: citation.threadId }),
-            $.props.diffPanelOpen,
-          );
+          return askSideChat($.evolve({ citationReveal: null }), citation.threadId, $.props);
         }
         return revealCitation(
           $.evolve({
@@ -3081,7 +3074,7 @@ const ThreadViewBase = Html.component({
             },
           }),
           snapshotOf($.queries.thread),
-          $.props.threadId,
+          $.props,
           messagesFor($.reads.i18n.locale),
         );
       },
@@ -3584,9 +3577,10 @@ const ThreadViewBase = Html.component({
           })(),
         onScreen &&
           Subscription.make("citation-location", props.threadId, () =>
-            citationLocations.pipe(
-              Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
-            ),
+            (props.inPopout === true
+              ? popoutCitationLocations(threadPath(props.environmentId, props.threadId))
+              : citationLocations
+            ).pipe(Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location))),
           ),
         // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
         onScreen &&
@@ -5731,15 +5725,22 @@ function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
 function revealCitation<R, L>(
   step: ThreadViewStep<R, L>,
   snapshot: ThreadSnapshot | null,
-  threadId: ThreadId,
+  props: Pick<ThreadViewProps, "threadId" | "poppedOutThreads">,
   m: M,
 ) {
+  const { threadId } = props;
   const request = step.model.citationReveal;
   if (request === null || request.state === "revealed" || request.state === "shown") return step;
   if (snapshot === null) return step;
   const { parentLink, parentThreadId } = snapshot.meta;
   const citation = parseAssistantCitationHref(request.href);
-  if (citation !== null && parentLink === "sideChat" && parentThreadId !== null) {
+  // A parent in its own window shows no side chat tab, so the quote stays on this route.
+  if (
+    citation !== null &&
+    parentLink === "sideChat" &&
+    parentThreadId !== null &&
+    props.poppedOutThreads?.includes(parentThreadId) !== true
+  ) {
     return step
       .evolve({ citationReveal: null })
       .run(

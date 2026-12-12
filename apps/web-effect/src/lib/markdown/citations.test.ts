@@ -9,8 +9,19 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { vi } from "vite-plus/test";
 
-import { citationFromHash, citationPath } from "./citations.ts";
+import {
+  citationFromHash,
+  citationPath,
+  navigateToPath,
+  popoutCitationLocations,
+  registerPopoutRoute,
+  threadPath,
+} from "./citations.ts";
 
 it("Go to source works for the longest Chinese, Japanese and Korean quotes, as apps/web (#51730)", () => {
   // Each CJK character percent-encodes to nine href characters before base64url.
@@ -30,3 +41,32 @@ it("Go to source works for the longest Chinese, Japanese and Korean quotes, as a
   const path = citationPath(longest);
   assert.deepStrictEqual(citationFromHash(path.slice(path.indexOf("#"))), longest);
 });
+
+it.effect(
+  "a quote of a thread in its own window shows there and leaves the main window's URL alone, as apps/web (#51939)",
+  () =>
+    Effect.gen(function* () {
+      const pushState = vi.fn();
+      vi.stubGlobal("window", { location: { origin: "http://localhost" }, history: { pushState } });
+      const reveal = vi.fn();
+      const pathname = threadPath("env-1", "thread-1");
+      const unregister = registerPopoutRoute(pathname, reveal);
+      try {
+        const reader = yield* popoutCitationLocations(pathname).pipe(
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        navigateToPath(`${pathname}#assistant-citation=abc`);
+        assert.deepStrictEqual(yield* Fiber.join(reader), [
+          { pathname, hash: "#assistant-citation=abc" },
+        ]);
+        assert.strictEqual(reveal.mock.calls.length, 1);
+        assert.strictEqual(pushState.mock.calls.length, 0);
+      } finally {
+        unregister();
+        vi.unstubAllGlobals();
+      }
+    }),
+);

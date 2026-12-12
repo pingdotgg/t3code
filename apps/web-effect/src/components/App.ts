@@ -970,8 +970,14 @@ export const AppNoDeps = Html.component({
           ? $.model
           : $.run(leaveThreadRoute(state));
       },
-      SelectedThread: ($, { thread, find }) =>
-        $.evolve({
+      SelectedThread: ($, { thread, find, fromPopout }) => {
+        const popout = fromPopout === true ? threadPopoutOf($.model, thread) : undefined;
+        if (popout !== undefined) {
+          return popout.name === null
+            ? $.model
+            : $.run(RevealDesktopWindow.make({ name: popout.name }));
+        }
+        return $.evolve({
           error: null,
           lastActiveThread: thread,
           ...($.model.narrow === true ? { overlayOpen: false } : {}),
@@ -984,7 +990,11 @@ export const AppNoDeps = Html.component({
                   ask: ThreadAsk.FindText(find),
                 }),
               )),
-        }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
+        }).run(
+          Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
+          ...(fromPopout === true ? [RevealDesktopWindow.make({ name: null })] : []),
+        );
+      },
       // A slow fork must not pull the user out of the chat they opened meanwhile.
       CreatedFork: ($, { source, thread }) => {
         const active = activeThreadOf($.model);
