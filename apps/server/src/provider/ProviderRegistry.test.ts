@@ -756,6 +756,15 @@ it.layer(
         );
       }),
     );
+
+    it.effect("does not report a problem before the first probe finishes", () =>
+      Effect.gen(function* () {
+        const status = yield* makePendingCodexProvider(defaultCodexSettings);
+
+        assert.notStrictEqual(status.status, "warning");
+        assert.notStrictEqual(status.installed, false);
+      }),
+    );
   });
 
   describe("ProviderRegistry.layer", () => {
