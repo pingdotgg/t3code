@@ -390,7 +390,7 @@ const make = Effect.gen(function* () {
     signal = lifetime.signal,
     requestedAcceleration = "auto",
     vadPath?: string,
-    prewarm = false,
+    prewarmTimeout?: SpeechModelUnloadTimeout,
   ) => {
     const acceleration =
       requestedAcceleration === "auto" && autoCpuModel === definition.id
@@ -398,7 +398,10 @@ const make = Effect.gen(function* () {
         : requestedAcceleration;
     const scheduleAfterLoad = () =>
       scheduleUnload(
-        prewarm && unloadTimeout === "immediately" && !activeOperation && !activeTranscriptions
+        prewarmTimeout === "immediately" &&
+          unloadTimeout === "immediately" &&
+          !activeOperation &&
+          !activeTranscriptions
           ? PREPARED_MODEL_IDLE_MS
           : 0,
       );
@@ -410,7 +413,7 @@ const make = Effect.gen(function* () {
       return model;
     }
     // A prewarm holds no busy slot, so it must not replace the worker a recording is using.
-    if (prewarm && (closing || activeOperation))
+    if (prewarmTimeout !== undefined && (closing || activeOperation))
       throw new SpeechBusyError({ operation: "model preparation" });
     // No await before `loading = pending`: a caller that arrives during disposal joins this load.
     const pending = disposeModel()
@@ -627,7 +630,7 @@ const make = Effect.gen(function* () {
         AbortSignal.any([stall.signal, signal]),
         settings.speechAcceleration,
         vadPath,
-        true,
+        settings.speechModelUnloadTimeout,
       ),
     ).pipe(
       Effect.timeoutOrElse({
