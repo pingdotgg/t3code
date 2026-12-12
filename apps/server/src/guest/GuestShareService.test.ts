@@ -33,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import {
   createAttachmentId,
+  replyImageSnapshotId,
   resolveAttachmentPath,
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
@@ -604,6 +605,18 @@ it.effect("pages the guest back through turns older than the stream's snapshot",
     assert.includeMembers(older, ["item:old-image", "item:old-edit"]);
     assert.deepStrictEqual(yield* guestShares.media(session, shot), {
       path: shot,
+      mimeType: "image/png",
+    });
+
+    // Once the file is deleted, the guest gets the copy kept when the reply was recorded.
+    const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+    yield* fileSystem.remove(shot);
+    assert.equal((yield* Effect.flip(guestShares.media(session, shot))).reason, "unavailable");
+    const copy = `${attachmentsDir}/${replyImageSnapshotId(base.threadId, shot)}.png`;
+    yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+    yield* fileSystem.writeFile(copy, PNG);
+    assert.deepStrictEqual(yield* guestShares.media(session, shot), {
+      path: copy,
       mimeType: "image/png",
     });
   }).pipe(Effect.scoped, Effect.provide(layerTest)),

@@ -3,7 +3,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ChatAttachment } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ChatAttachment } from "@t3tools/contracts";
+import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
+import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
@@ -145,6 +147,56 @@ export function threadHtmlRenderAttachmentIds(
       ? [attachmentId]
       : [];
   });
+}
+
+/**
+ * The images a reply embeds by absolute host path, as clients ask for them. A copy of each is
+ * kept, so the reply still shows it once the file is gone. Workspace-relative and network paths
+ * are left out.
+ */
+export function replyImageSnapshotPaths(text: string): Array<string> {
+  // Parsing is the slow part; a reply with no image syntax shows no image.
+  if (!text.includes("![") && !/<img/i.test(text)) return [];
+  const paths = new Set<string>();
+  for (const source of chatMarkdownImageSources(text)) {
+    const image = classifyMarkdownImageSource(source);
+    if (
+      image._tag === "WorkspaceFile" &&
+      SAFE_IMAGE_FILE_EXTENSIONS.has(NodePath.extname(image.path).toLowerCase())
+    ) {
+      paths.add(image.path);
+    }
+  }
+  return [...paths].slice(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+}
+
+/** Keyed by path, not bytes: a reply shows the file as it is now, so its copy is the latest too. */
+export function replyImageSnapshotId(threadId: string, path: string): string | null {
+  return createDeterministicAttachmentId(threadId, `reply-image:${path}`);
+}
+
+/** The copy kept of the image at `path` for the first of `threadIds` that has one, or null. */
+export function findReplyImageSnapshot(input: {
+  readonly attachmentsDir: string;
+  readonly threadIds: Iterable<string>;
+  readonly path: string;
+}): { readonly attachmentId: string; readonly path: string } | null {
+  for (const threadId of input.threadIds) {
+    const attachmentId = replyImageSnapshotId(threadId, input.path);
+    const path =
+      attachmentId === null
+        ? null
+        : resolveAttachmentPathById({ attachmentsDir: input.attachmentsDir, attachmentId });
+    if (attachmentId !== null && path !== null) return { attachmentId, path };
+  }
+  return null;
+}
+
+/** Found from the text alone, so thread deletion can remove copies no record names. */
+export function threadReplyImageSnapshotIds(threadId: string, texts: Iterable<string>) {
+  return Array.from(texts).flatMap((text) =>
+    replyImageSnapshotPaths(text).flatMap((path) => replyImageSnapshotId(threadId, path) ?? []),
+  );
 }
 
 export function attachmentRelativePath(attachment: ChatAttachment): string | null {
