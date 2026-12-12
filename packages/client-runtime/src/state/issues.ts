@@ -332,6 +332,16 @@ export function createIssueEnvironmentAtoms<R, E>(
       environmentId,
       input: input.labels === undefined ? input : { ...input, labels: [...input.labels].sort() },
     });
+  const candidates = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issues:candidates",
+    tag: WS_METHODS.issuesCandidates,
+    staleTimeMs: 60_000,
+  });
+  const labelSuggestions = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:issues:label-suggestions",
+    tag: WS_METHODS.issuesCandidates,
+    idleTtlMs: 0,
+  });
   return {
     /** The threads an issue is linked to, reread when the server signals a link changed. */
     linkedThreads: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -384,11 +394,10 @@ export function createIssueEnvironmentAtoms<R, E>(
       staleTimeMs: 5 * 60_000,
     }),
     /** Read when a label or assignee picker opens, not with every issue. */
-    candidates: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:issues:candidates",
-      tag: WS_METHODS.issuesCandidates,
-      staleTimeMs: 60_000,
-    }),
+    candidates: (target: IssueCandidatesTarget, mountScope?: string) =>
+      target.input.labelQuery === undefined
+        ? candidates(target, mountScope)
+        : labelSuggestions(target, mountScope),
     create: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:create",
       tag: WS_METHODS.issuesCreate,
@@ -538,6 +547,9 @@ export interface MergedIssueCandidates {
   readonly error: string | null;
   readonly isPending: boolean;
   readonly truncated: boolean;
+  /** A listed scope has more labels and offers no remote label search. */
+  readonly localOnlyLabelsTruncated: boolean;
+  readonly labelSearch: ReadonlyArray<IssueCandidatesTarget>;
   /** The scopes whose tracker can search people past the listed ones, such as by email. */
   readonly assigneeSearch: ReadonlyArray<IssueCandidatesTarget>;
 }
@@ -548,6 +560,8 @@ const NO_ISSUE_CANDIDATES: MergedIssueCandidates = {
   error: null,
   isPending: false,
   truncated: false,
+  localOnlyLabelsTruncated: false,
+  labelSearch: [],
   assigneeSearch: [],
 };
 
@@ -569,6 +583,8 @@ export function createMergedIssueCandidatesAtoms<E>(
       let error: string | null = null;
       let isPending = false;
       let truncated = false;
+      let localOnlyLabelsTruncated = false;
+      const labelSearch: Array<IssueCandidatesTarget> = [];
       const assigneeSearch: Array<IssueCandidatesTarget> = [];
       for (const target of JSON.parse(key) as ReadonlyArray<IssueCandidatesTarget>) {
         const result = get(candidates(target));
@@ -577,6 +593,8 @@ export function createMergedIssueCandidatesAtoms<E>(
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value === null) continue;
         truncated ||= value.truncated;
+        localOnlyLabelsTruncated ||= value.labelSearch === undefined && value.truncated;
+        if (value.labelSearch === true) labelSearch.push(target);
         if (value.assigneeSearch === true) assigneeSearch.push(target);
         for (const label of value.labels)
           if (!labels.has(label.name)) labels.set(label.name, label);
@@ -589,6 +607,8 @@ export function createMergedIssueCandidatesAtoms<E>(
         error,
         isPending,
         truncated,
+        localOnlyLabelsTruncated,
+        labelSearch,
         assigneeSearch,
       };
     }).pipe(Atom.withLabel(`issues:candidates:${key}`)),

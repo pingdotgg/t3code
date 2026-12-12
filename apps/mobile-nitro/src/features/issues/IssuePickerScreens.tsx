@@ -2,7 +2,7 @@ import {
   issueAssigneeHeld,
   issueAssigneesAfterPicks,
   issueLabelsAfterPicks,
-  matchingIssueLabels,
+  retainedIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -19,6 +19,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { labelColor } from "../forge/ForgeUI.tsx";
 import { issueAssigneePicksFamily, issueLabelPicksFamily, issueParamsKey } from "./issueAccess.ts";
 import { IssueCandidatesScreen } from "./IssueCandidatesScreen.tsx";
+import { useIssueLabelSearch } from "./useIssueLabelSearch.ts";
 import { useIssuePicker } from "./useIssuePicker.ts";
 
 export function LabelDot(props: { readonly color: string | null }) {
@@ -47,8 +48,20 @@ export function IssueLabelsScreen() {
   const { detail, access, draft } = picker;
   const allowed = access?.labels === true;
   const applied = new Set(detail?.labels.map((label) => label.name));
-  // Host order, not applied-first: re-sorting on toggle would move the row out from under a tap.
-  const candidates = matchingIssueLabels(picker.candidates?.labels ?? [], query);
+  const search = useIssueLabelSearch({
+    query,
+    labels: picker.candidates?.labels ?? [],
+    retained: retainedIssueLabels(detail, draft),
+    scopes: picker.candidates?.labelSearch === true ? [picker.target] : [],
+    localOnlyLabelsTruncated:
+      picker.candidates?.labelSearch === undefined && picker.candidates?.truncated === true,
+  });
+  const { candidates } = search;
+  const error = search.error ?? picker.candidatesError;
+  const blocked =
+    detail && !allowed
+      ? (access?.blocked ?? m(msg("Changing labels needs triage access on this tracker.")))
+      : null;
   return (
     <IssueCandidatesScreen
       title={m(msg("Labels"))}
@@ -64,15 +77,11 @@ export function IssueLabelsScreen() {
         selected: isSelected(draft, label.name, applied.has(label.name)),
       }))}
       allowed={allowed}
-      notice={
-        detail && !allowed
-          ? (access?.blocked ?? m(msg("Changing labels needs triage access on this tracker.")))
-          : null
-      }
-      pending={picker.candidatesPending && picker.candidates === null}
-      loadError={picker.candidates ? null : picker.candidatesError}
-      onRetry={picker.retry}
-      truncated={picker.candidates?.truncated === true}
+      notice={candidates.length > 0 && error ? error : blocked}
+      pending={(picker.candidatesPending && picker.candidates === null) || search.pending}
+      loadError={error}
+      onRetry={search.error ? search.retry : picker.retry}
+      truncated={search.truncated}
       onToggle={(name) => {
         const label = candidates.find((entry) => entry.name === name);
         if (label) picker.setDraft(toggleSelection(draft, name, label, applied.has(name)));

@@ -546,14 +546,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       listCandidates: (input) =>
         Effect.all(
           [
-            // A person search does not need the label catalogue.
-            input.query === undefined
-              ? jira.labels
-              : Effect.succeed({ names: [], truncated: false }),
-            jira.assignable(
-              projectKey(input.scope),
-              input.query === undefined ? undefined : { query: input.query },
-            ),
+            input.labelQuery !== undefined
+              ? jira.searchLabels(input.labelQuery)
+              : input.query === undefined
+                ? jira.labels
+                : Effect.succeed({ names: [], truncated: false }),
+            input.labelQuery === undefined || input.query !== undefined
+              ? jira.assignable(
+                  projectKey(input.scope),
+                  input.query === undefined ? undefined : { query: input.query },
+                )
+              : Effect.succeed({ users: [], truncated: false }),
           ],
           { concurrency: 2 },
         ).pipe(
@@ -562,6 +565,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
               name.trim() ? [{ name, color: null, description: null }] : [],
             ),
             assignees: people.users.map((user) => ({ ...toActor(user), id: user.accountId })),
+            labelSearch: input.labelQuery === undefined && labels.truncated,
             // Jira filters each assignable page after reading it, so no page shows the list ended.
             assigneeSearch: true,
             truncated: labels.truncated || people.truncated,
