@@ -1,6 +1,7 @@
 import {
   resolveDefaultBranchActionDialogCopy,
   type DefaultBranchConfirmableAction,
+  type GitActionRequestInput,
 } from "@t3tools/client-runtime/state/vcs";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
@@ -12,7 +13,10 @@ import { View } from "react-native";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetIntro } from "../../../components/ui/SheetIntro";
-import { useSelectedThreadGitActions } from "../../../state/use-selected-thread-git-actions";
+import {
+  useSelectedThreadGitActions,
+  withChosenPushRemote,
+} from "../../../state/use-selected-thread-git-actions";
 import { useSelectedThreadWorktree } from "../../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -101,10 +105,16 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
 
   const movePendingActionToFeatureBranch = useCallback(async () => {
     if (!canCreateFeatureBranch || !confirmAction || !copy) return;
+    // Asked before the branch exists, so cancelling leaves the checkout as it was.
+    const chosen = await withChosenPushRemote<GitActionRequestInput>(
+      { action: confirmAction, featureBranch: true },
+      gitStatus.data,
+    );
+    if (chosen === null) return;
     returnToThread({ environmentId, threadId });
 
     if (includesCommit) {
-      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+      await gitActions.onRunSelectedThreadGitAction(chosen);
       return;
     }
 
@@ -113,12 +123,19 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     const newBranchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
     const created = await gitActions.onCreateSelectedThreadBranch(newBranchName);
     if (created === null) return;
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      // The status this sheet read still describes the branch the new one was cut from.
+      ...(chosen.pushRemote
+        ? { pushRemote: chosen.pushRemote, expectedBranch: newBranchName }
+        : {}),
+    });
   }, [
     canCreateFeatureBranch,
     confirmAction,
     copy,
     gitActions,
+    gitStatus.data,
     includesCommit,
     returnToThread,
     environmentId,

@@ -42,7 +42,7 @@ export type DefaultBranchConfirmableAction =
 
 export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
-  "action" | "commitMessage" | "featureBranch" | "expectedBranch" | "filePaths"
+  "action" | "commitMessage" | "featureBranch" | "expectedBranch" | "filePaths" | "pushRemote"
 >;
 
 export function changeRequestTerminologyFor(
@@ -444,6 +444,19 @@ export function requiresDefaultBranchConfirmation(
     action === "commit_push" ||
     action === "commit_push_pr"
   );
+}
+
+/**
+ * The remotes to ask between before running `input`, or null when it pushes nothing, already
+ * names a remote, or the branch already has somewhere to push.
+ */
+export function pushRemoteChoicesFor(
+  input: Pick<GitActionRequestInput, "action" | "featureBranch" | "pushRemote">,
+  gitStatus: Pick<VcsStatusResult, "pushRemote" | "pushRemoteChoices"> | null | undefined,
+): ReadonlyArray<string> | null {
+  if (input.action === "commit" || input.pushRemote || !gitStatus?.pushRemoteChoices) return null;
+  // A new feature branch does not inherit the current branch's push remote.
+  return input.featureBranch || !gitStatus.pushRemote ? gitStatus.pushRemoteChoices : null;
 }
 
 export function resolveDefaultBranchActionDialogCopy(

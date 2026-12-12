@@ -100,6 +100,8 @@ export interface GitStatusDetails {
   isRepo: boolean;
   sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
   hasOriginRemote: boolean;
+  /** The checkout's remotes in Git's order, when the read listed them. */
+  remoteNames?: ReadonlyArray<string>;
   isDefaultBranch: boolean;
   branch: string | null;
   upstreamRef: string | null;
@@ -474,15 +476,44 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        /** The user's answer from `resolvePushRemoteChoices`; fails when the branch pushes elsewhere. */
+        readonly chosenRemoteName?: string | undefined;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
     readonly pushHooks: (cwd: string) => Effect.Effect<PushHooks | null, GitCommandError>;
-    /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
+    /**
+     * Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git
+     * picks. Fails when several remotes could take the branch and none was chosen.
+     */
     readonly resolvePushTarget: (
       cwd: string,
-      current: { readonly branch: string; readonly hasUpstream: boolean },
+      current: {
+        readonly branch: string;
+        readonly hasUpstream: boolean;
+        readonly chosenRemoteName?: string | undefined;
+      },
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
+    /**
+     * The remotes to ask between before publishing a branch: null unless there are several, none
+     * is `origin`, and `remote.pushDefault` is unset. `currentRemoteName` is where `branch` already
+     * pushes, or null when its push needs the answer.
+     */
+    readonly resolvePushRemoteChoices: (
+      cwd: string,
+      current: {
+        readonly branch: string | null;
+        readonly hasUpstream: boolean;
+        /** The checkout's remotes when the caller already listed them. */
+        readonly remoteNames?: ReadonlyArray<string> | undefined;
+      },
+    ) => Effect.Effect<
+      {
+        readonly remoteNames: ReadonlyArray<string>;
+        readonly currentRemoteName: string | null;
+      } | null,
+      GitCommandError
+    >;
     readonly readRangeContext: (
       cwd: string,
       baseRef: string,

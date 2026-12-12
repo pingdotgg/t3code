@@ -9373,6 +9373,58 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("asks for a remote instead of publishing to the first of several", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const fork = yield* makeTmpDir("git-fork-");
+        const mirror = yield* makeTmpDir("git-mirror-");
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(fork, ["init", "--bare"]);
+        yield* git(mirror, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "fork", fork]);
+        yield* git(cwd, ["remote", "add", "mirror", mirror]);
+        yield* driver.createRef({ cwd, refName: "feature/push" });
+        yield* driver.switchRef({ cwd, refName: "feature/push" });
+        const current = { branch: "feature/push", hasUpstream: false };
+
+        assert.deepEqual(yield* driver.resolvePushRemoteChoices(cwd, current), {
+          remoteNames: ["fork", "mirror"],
+          currentRemoteName: null,
+        });
+        const refused = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+        assert.include(refused.detail, "several remotes");
+        // A URL is a valid `git push` destination, but it is not one of the choices.
+        const unknown = yield* driver
+          .pushCurrentBranch(cwd, null, { chosenRemoteName: mirror })
+          .pipe(Effect.flip);
+        assert.include(unknown.detail, "is not a remote of this repository");
+        assert.equal(yield* git(fork, ["--git-dir=.", "for-each-ref", "refs/heads"]), "");
+        assert.equal(yield* git(mirror, ["--git-dir=.", "for-each-ref", "refs/heads"]), "");
+
+        const pushed = yield* driver.pushCurrentBranch(cwd, null, { chosenRemoteName: "mirror" });
+        assert.deepInclude(pushed, {
+          status: "pushed",
+          upstreamBranch: "mirror/feature/push",
+          setUpstream: true,
+        });
+        assert.equal(yield* git(fork, ["--git-dir=.", "for-each-ref", "refs/heads"]), "");
+        assert.deepEqual(
+          yield* driver.resolvePushRemoteChoices(cwd, { ...current, hasUpstream: true }),
+          { remoteNames: ["fork", "mirror"], currentRemoteName: "mirror" },
+        );
+
+        // An answer given before the branch got its own remote must not redirect the push.
+        const stale = yield* driver
+          .pushCurrentBranch(cwd, null, { chosenRemoteName: "fork" })
+          .pipe(Effect.flip);
+        assert.include(stale.detail, "now pushes to mirror, not fork");
+
+        yield* git(cwd, ["config", "remote.pushDefault", "fork"]);
+        assert.isNull(yield* driver.resolvePushRemoteChoices(cwd, current));
+      }),
+    );
+
     it.effect(
       "pushes upstream branches to the remote branch name, not the upstream shorthand",
       () =>

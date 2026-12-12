@@ -6,6 +6,7 @@ import {
   createVcsStatusRevalidationAtomFamily,
   type DefaultBranchConfirmableAction,
   type GitActionRequestInput,
+  pushRemoteChoicesFor,
   requiresDefaultBranchConfirmation,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
@@ -48,7 +49,7 @@ import {
   threadEnvironment,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
-import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+import { chooseOption, hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -347,6 +348,29 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
   });
 }
 
+/**
+ * Asks where a push goes when the branch has no remote to push to and the repository has several;
+ * resolves to the action to run, or null when the user cancels.
+ */
+export async function withChosenPushRemote<Input extends GitActionRequestInput>(
+  input: Input,
+  status: VcsStatusResult | null,
+): Promise<Input | null> {
+  const choices = pushRemoteChoicesFor(input, status);
+  if (!choices) return input;
+  const index = await chooseOption(
+    m(msg("Push to which remote?")),
+    choices.map((title) => ({ title, selected: false })),
+  );
+  const pushRemote = choices[index];
+  if (pushRemote === undefined) return null;
+  // The answer waited on the user, so the push stays on the branch they started from.
+  const expectedBranch =
+    input.expectedBranch ?? (input.featureBranch ? undefined : (status?.refName ?? undefined));
+  return { ...input, pushRemote, ...(expectedBranch ? { expectedBranch } : {}) };
+}
+
+/** Runs `input` as given: callers ask for the push remote first, while their screen is still up. */
 export function runThreadGitAction(
   target: ThreadGitTarget,
   input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
@@ -370,6 +394,7 @@ export function runThreadGitAction(
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(input.pushRemote ? { pushRemote: input.pushRemote } : {}),
           threadId: target.threadId,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         },
@@ -525,8 +550,10 @@ export async function runThreadGitActionWithPrompt(
     });
     return;
   }
+  const chosen = await withChosenPushRemote(input, git.status);
+  if (chosen === null) return;
   returnToThread(navigation, git.target);
-  await runThreadGitAction(git.target, input, navigation);
+  await runThreadGitAction(git.target, chosen, navigation);
 }
 
 /**
@@ -541,25 +568,31 @@ export async function continueDefaultBranchAction(
   expectedBranch?: string,
 ) {
   if (featureBranch ? !git.canChangeBranch : !git.canWrite) return;
+  // Asked while GitConfirm is still up and before a feature branch exists, so cancelling
+  // leaves both the sheet and the checkout as they were.
+  const chosen = await withChosenPushRemote<GitActionRequestInput>(
+    featureBranch
+      ? { action, featureBranch: true }
+      : { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
+    git.status,
+  );
+  if (chosen === null) return;
   returnToThread(navigation, git.target);
-  if (!featureBranch) {
-    await runThreadGitAction(
-      git.target,
-      { action, ...(expectedBranch !== undefined ? { expectedBranch } : {}) },
-      navigation,
-    );
-    return;
-  }
-  if (action === "commit_push" || action === "commit_push_pr") {
-    await runThreadGitAction(git.target, { action, featureBranch: true }, navigation);
+  if (!featureBranch || action === "commit_push" || action === "commit_push_pr") {
+    await runThreadGitAction(git.target, chosen, navigation);
     return;
   }
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
-  const created = await createThreadBranch(
-    git.target,
-    resolveAutoFeatureBranchName(branches.map((branch) => branch.name)),
-  );
+  const branchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
+  const created = await createThreadBranch(git.target, branchName);
   if (created === null) return;
-  await runThreadGitAction(git.target, { action }, navigation);
+  await runThreadGitAction(
+    git.target,
+    {
+      action,
+      ...(chosen.pushRemote ? { pushRemote: chosen.pushRemote, expectedBranch: branchName } : {}),
+    },
+    navigation,
+  );
 }

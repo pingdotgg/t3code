@@ -624,6 +624,7 @@ function runStackedAction(
     featureBranch?: boolean;
     expectedBranch?: string;
     filePaths?: readonly string[];
+    pushRemote?: string;
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
 ) {
@@ -851,6 +852,76 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         state: "open",
         updatedAt: null,
       });
+    }),
+  );
+
+  it.effect("offers a linked checkout's own remotes when the main checkout has none", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const worktreeDir = NodePath.join(yield* makeTempDir("t3code-git-worktree-"), "topic");
+      yield* runGit(repoDir, ["config", "extensions.worktreeConfig", "true"]);
+      yield* runGit(repoDir, ["worktree", "add", "-b", "topic", worktreeDir]);
+      yield* runGit(worktreeDir, ["commit", "--allow-empty", "-m", "Unpushed"]);
+      yield* runGit(worktreeDir, [
+        "config",
+        "--worktree",
+        "remote.fork.url",
+        yield* createBareRemote(),
+      ]);
+      const { manager } = yield* makeManager();
+
+      const single = yield* manager.localStatus({ cwd: worktreeDir });
+      expect(single.hasPrimaryRemote).toBe(true);
+      expect(single.pushRemoteChoices).toBeUndefined();
+
+      // Added outside T3 Code, as a terminal would.
+      runGitSyncForFakeCheckout(worktreeDir, [
+        "config",
+        "--worktree",
+        "remote.mirror.url",
+        yield* createBareRemote(),
+      ]);
+      yield* manager.invalidateLocalStatus(worktreeDir);
+      const several = yield* manager.localStatus({ cwd: worktreeDir });
+      expect(several).toMatchObject({
+        hasPrimaryRemote: true,
+        pushRemoteChoices: ["fork", "mirror"],
+      });
+      expect(several.pushRemote).toBeUndefined();
+      expect((yield* manager.localStatus({ cwd: repoDir })).hasPrimaryRemote).toBe(false);
+
+      const result = yield* runStackedAction(manager, {
+        cwd: worktreeDir,
+        action: "push",
+        expectedBranch: "topic",
+        pushRemote: "mirror",
+      });
+      expect(result.push).toMatchObject({ status: "pushed", upstreamBranch: "mirror/topic" });
+      yield* manager.invalidateLocalStatus(worktreeDir);
+      expect((yield* manager.localStatus({ cwd: worktreeDir })).pushRemote).toBe("mirror");
+    }),
+  );
+
+  it.effect("commits nothing when a push still needs its remote chosen", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "fork", yield* createBareRemote()]);
+      yield* runGit(repoDir, ["remote", "add", "mirror", yield* createBareRemote()]);
+      yield* runGit(repoDir, ["switch", "-c", "topic"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\ntopic\n");
+      const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout;
+      const { manager } = yield* makeManager();
+
+      const error = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit_push",
+        commitMessage: "Add topic",
+      }).pipe(Effect.flip);
+
+      expect(error.message).toContain("several remotes");
+      expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout).toBe(head);
     }),
   );
 
