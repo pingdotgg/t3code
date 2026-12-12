@@ -589,11 +589,12 @@ export async function continueDefaultBranchAction(
     git.status,
   );
   if (chosen === null) return;
-  returnToThread(navigation, git.target);
   if (!featureBranch || action === "commit_push" || action === "commit_push_pr") {
+    returnToThread(navigation, git.target);
     await runThreadGitAction(git.target, chosen, navigation);
     return;
   }
+  // GitConfirm stays up through this check, so a refusal shows over it and the user can retry.
   const branches = await readLocalBranches(git.target);
   if (branches === null) return;
   // Another client may have switched branches while the remote chooser was open.
@@ -602,6 +603,7 @@ export async function continueDefaultBranchAction(
     showFailure(m(msg("The branch changed")));
     return;
   }
+  returnToThread(navigation, git.target);
   const branchName = resolveAutoFeatureBranchName(branches.map((branch) => branch.name));
   const created = await createThreadBranch(git.target, branchName, startBranch);
   if (created === null) return;
