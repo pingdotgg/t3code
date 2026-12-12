@@ -8274,6 +8274,13 @@ describe("AcpAdapterV2", () => {
         >();
       const callbacks = yield* Queue.unbounded<void>();
       let reportForegroundWork: AcpAdapterV2ExtensionContext["reportForegroundWork"] | undefined;
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+      let createTerminal: Parameters<RuntimeService["handleCreateTerminal"]>[0] | undefined;
+      let killTerminal: Parameters<RuntimeService["handleTerminalKill"]>[0] | undefined;
+      let waitForTerminalExit:
+        | Parameters<RuntimeService["handleTerminalWaitForExit"]>[0]
+        | undefined;
       const instanceId = ProviderInstanceId.make("acp-test-wire-retention");
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
@@ -8299,9 +8306,26 @@ describe("AcpAdapterV2", () => {
                   yield* Queue.offer(prompts, response);
                   return yield* Deferred.await(response);
                 }),
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdate = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              handleCreateTerminal: (handler) =>
+                Effect.sync(() => {
+                  createTerminal = handler;
+                }).pipe(Effect.andThen(runtime.handleCreateTerminal(handler))),
+              handleTerminalKill: (handler) =>
+                Effect.sync(() => {
+                  killTerminal = handler;
+                }).pipe(Effect.andThen(runtime.handleTerminalKill(handler))),
+              handleTerminalWaitForExit: (handler) =>
+                Effect.sync(() => {
+                  waitForTerminalExit = handler;
+                }).pipe(Effect.andThen(runtime.handleTerminalWaitForExit(handler))),
             }),
           }),
         },
+        clientTerminals: {},
         testHooks: {
           afterPromptCallback: () => Queue.offer(callbacks, undefined).pipe(Effect.asVoid),
         },
@@ -8334,14 +8358,65 @@ describe("AcpAdapterV2", () => {
       );
       assert.isDefined(runtime.hasPendingBackgroundWork);
       const pendingWork = runtime.hasPendingBackgroundWork!;
+      // What a worktree handoff called from the open turn asks before it releases the session.
+      const blocksHandoff = runtime.hasPendingBackgroundWorkBesidesOpenTurn!;
       assert.isFalse(yield* pendingWork);
       yield* runtime.startTurn(turnInput(1));
       const firstPrompt = yield* Queue.take(prompts);
+      assert.isTrue(yield* pendingWork, "an open prompt still blocks every other release");
+      assert.isFalse(yield* blocksHandoff, "the open turn's own prompt must not block its handoff");
+
+      const sessionRef = { sessionId: "mock-session-1" };
+      const toolCall = (update: {
+        readonly toolCallId: string;
+        readonly status: "in_progress" | "completed";
+        readonly rawInput?: unknown;
+        readonly _meta?: { readonly is_mcp_tool_call: boolean };
+      }) =>
+        sessionUpdate!({
+          ...sessionRef,
+          update: { sessionUpdate: "tool_call", kind: "execute", title: "Run", ...update },
+        });
+      // Agents may report an MCP call as an execute call; the handoff call cannot wait on itself.
+      const handoffCall = {
+        toolCallId: "call-handoff",
+        rawInput: { server: "t3-code", tool: "t3_worktree_handoff" },
+        _meta: { is_mcp_tool_call: true },
+      };
+      yield* toolCall({ ...handoffCall, status: "in_progress" });
+      assert.isFalse(yield* blocksHandoff, "the handoff call itself must not block its handoff");
+      // The agent's own child process: no client terminal, and it dies with the agent's scope.
+      yield* toolCall({ toolCallId: "call-build", status: "in_progress" });
+      assert.isTrue(yield* blocksHandoff, "a handoff must not cut a running command short");
+      yield* toolCall({ toolCallId: "call-build", status: "completed" });
+      assert.isFalse(yield* blocksHandoff, "a finished command no longer blocks handoff");
+
+      const { terminalId } = yield* createTerminal!(
+        { ...sessionRef, command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] },
+        { requestId: "wire-retention-terminal-create", method: "terminal/create" },
+      );
+      assert.isTrue(yield* blocksHandoff, "a handoff must not kill a running client terminal");
+      yield* killTerminal!(
+        { ...sessionRef, terminalId },
+        { requestId: "wire-retention-terminal-kill", method: "terminal/kill" },
+      );
+      yield* waitForTerminalExit!(
+        { ...sessionRef, terminalId },
+        { requestId: "wire-retention-terminal-wait", method: "terminal/wait_for_exit" },
+      );
+      assert.isFalse(yield* blocksHandoff, "an exited terminal no longer blocks handoff");
+      yield* toolCall({ ...handoffCall, status: "completed" });
+
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
+      assert.isFalse(yield* blocksHandoff, "the open turn's reported work is not background work");
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });
       assert.equal((yield* terminal).status, "completed");
       assert.isTrue(yield* pendingWork, "foreground idle must retain the outstanding wire call");
+      assert.isTrue(
+        yield* blocksHandoff,
+        "a prompt that outlives its turn is no longer the caller",
+      );
       assert.isTrue(
         yield* runtime.hasPendingBackgroundWorkForThread!(providerThread, {
           includeSubagents: true,
@@ -8350,6 +8425,7 @@ describe("AcpAdapterV2", () => {
 
       yield* runtime.startTurn(turnInput(2));
       const secondPrompt = yield* Queue.take(prompts);
+      assert.isTrue(yield* blocksHandoff, "an earlier turn's open prompt blocks a later handoff");
       yield* Deferred.fail(
         secondPrompt,
         new EffectAcpErrors.AcpRequestError({ code: -32603, errorMessage: "Prompt rejected" }),

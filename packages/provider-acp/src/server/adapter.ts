@@ -2991,7 +2991,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        const pendingWirePrompts = new Set<object>();
+        const pendingWirePrompts = new Set<{ context: ActiveAcpTurn; sequence: number }>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -11825,7 +11825,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           };
           return Effect.acquireUseRelease(
             Effect.sync(() => {
-              const pending = {};
+              const pending = { context, sequence };
               pendingWirePrompts.add(pending);
               return pending;
             }),
@@ -12995,9 +12995,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }),
         );
 
-        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;
-          if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
+        const isWorktreeHandoffCall = (tool: AcpToolCallState) => {
+          const identity = extractMcpToolCallIdentity(tool);
+          return (
+            identity !== undefined &&
+            resolveT3McpToolId(`${identity.server}.${identity.tool}`) === "t3_worktree_handoff"
+          );
+        };
+        // `releasedByOpenTurn`: the open turn asked for the release (worktree handoff), so its
+        // own prompt and that call are not work to wait for. What else it runs still is.
+        const pendingBackgroundWork = Effect.fnUntraced(function* (releasedByOpenTurn: boolean) {
+          const active = yield* Ref.get(activeTurn);
+          const caller = releasedByOpenTurn && active !== null && !active.finalized ? active : null;
+          if (caller === null) {
+            if (pendingWirePrompts.size > 0) return true;
+            if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
+          } else {
+            for (const pending of pendingWirePrompts) {
+              if (pending.context !== caller || pending.sequence !== caller.promptSequence)
+                return true;
+            }
+            // Closing the session kills T3's terminals and the agent's process scope, and with
+            // them any command still running, whether or not the flavor tracks it past the prompt.
+            if (clientTerminals?.hasLiveTerminals() === true) return true;
+            for (const tool of caller.tools.values()) {
+              if (
+                toolStatus(tool.status) === "running" &&
+                (tool.kind === "execute" || flavor.toolOutlivesPrompt?.(tool) === true) &&
+                !isWorktreeHandoffCall(tool)
+              )
+                return true;
+            }
+          }
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
             followsAgentWorkState &&
@@ -13007,9 +13036,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return true;
           if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" ||
-              agentWork?.state === "requires_action" ||
-              agentRequests.size > 0)
+            (agentRequests.size > 0 ||
+              (caller === null &&
+                (agentWork?.state === "running" || agentWork?.state === "requires_action")))
           )
             return true;
           if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
@@ -13017,7 +13046,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
           if (yield* hasRunningDetachedOutlivingCommands(rootSessionId)) return true;
-          const active = yield* Ref.get(activeTurn);
           if (
             active !== null &&
             [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
@@ -13030,6 +13058,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           return false;
         });
+        const sessionHasPendingBackgroundWork = pendingBackgroundWork(false);
         const sessionRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: options.instanceId,
           driver,
@@ -13050,6 +13079,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 },
               }),
           hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
+          hasPendingBackgroundWorkBesidesOpenTurn: pendingBackgroundWork(true),
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),

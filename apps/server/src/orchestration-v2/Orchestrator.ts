@@ -1999,16 +1999,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    releasedByOpenTurn = false,
   ) {
     const session = yield* providerSessions
       .get(detaching.id)
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(session)) return false;
     const runtime = session.value;
+    const sessionProbe =
+      (releasedByOpenTurn ? runtime.hasPendingBackgroundWorkBesidesOpenTurn : undefined) ??
+      runtime.hasPendingBackgroundWork;
     const probes =
       !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-      runtime.hasPendingBackgroundWork !== undefined
-        ? [runtime.hasPendingBackgroundWork]
+      sessionProbe !== undefined
+        ? [sessionProbe]
         : providerThreads.flatMap((providerThread) =>
             providerThread.providerSessionId === detaching.id &&
             runtime.hasPendingBackgroundWorkForThread !== undefined
@@ -5334,10 +5338,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
+      const isHandoff =
+        command.type === "thread.metadata.update" &&
+        (command.expectedWorktreePath !== undefined || command.continuation !== undefined);
       if (
         command.type === "thread.metadata.update" &&
-        command.expectedWorktreePath === undefined &&
-        command.continuation === undefined &&
+        !isHandoff &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
           (run) => run.status === "starting" || run.status === "running",
         )
@@ -5356,7 +5362,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (yield* sessionHasBackgroundWork(session, providerThreads, isHandoff)) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,

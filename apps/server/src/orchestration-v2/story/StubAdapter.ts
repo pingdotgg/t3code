@@ -32,6 +32,8 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  /** The session probe counts its open turn's prompt as background work, as ACP sessions do. */
+  readonly openTurnIsBackgroundWork?: boolean;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
@@ -179,6 +181,12 @@ export const make = (input: {
           lastError: null,
         },
         events: Stream.fromQueue(events),
+        ...(input.config.openTurnIsBackgroundWork
+          ? {
+              hasPendingBackgroundWork: Effect.succeed(true),
+              hasPendingBackgroundWorkBesidesOpenTurn: Effect.succeed(false),
+            }
+          : {}),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {

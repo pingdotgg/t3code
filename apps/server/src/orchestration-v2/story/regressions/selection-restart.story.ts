@@ -12,7 +12,7 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
   };
 
   it.effect.each(["pooled", "exclusive"] as const)(
-    "[#22971] [#39410] a workspace handoff on a %s session completes its run and starts the queued continuation",
+    "[#22971] [#39410] [#54236] a workspace handoff on a %s session completes its run and starts the queued continuation",
     (mode) =>
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace(`story-handoff-${mode}`);
@@ -24,6 +24,8 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
           providers: {
             codex: {
               driver: "codex",
+              // An ACP session counts the handoff caller's own open prompt.
+              openTurnIsBackgroundWork: exclusive,
               capabilities: exclusive
                 ? {
                     sessions: {

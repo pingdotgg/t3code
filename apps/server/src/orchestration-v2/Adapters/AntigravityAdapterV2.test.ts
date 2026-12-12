@@ -2812,6 +2812,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           event.type === "turn_item.updated" &&
           event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
       );
+      assert.isTrue(
+        yield* session.hasPendingBackgroundWorkBesidesOpenTurn!,
+        "a worktree handoff must not end the open prompt's running command",
+      );
       const providerTurnId = started.flatMap((event) =>
         event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
       )[0]!;
