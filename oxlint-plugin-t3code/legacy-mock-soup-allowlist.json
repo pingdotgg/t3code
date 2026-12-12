@@ -149,7 +149,7 @@
   "apps/mobile/src/native/NativeHeaderToolbar.test.tsx",
   "apps/mobile/src/native/V5StackHeader.ios.test.tsx",
   "apps/mobile/src/native/createV5StackNavigator.ios.test.tsx",
-  "apps/mobile/src/native/nativeWebSocket.ios.test.ts",
+  "apps/mobile/src/native/nativeWebSocket.test.ts",
   "apps/mobile/src/native/voiceTranscription.android.test.ts",
   "apps/mobile/src/native/voiceTranscription.ios.test.ts",
   "apps/mobile/src/persistence/mobile-database.test.ts",
