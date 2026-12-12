@@ -36,6 +36,8 @@ const oauthServer = (
     readonly discovery?: "standard" | "oidc-appended" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
+    /** Resource metadata only at the root well-known, naming the origin as the resource. */
+    readonly originResource?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -68,9 +70,12 @@ const oauthServer = (
               const issuer =
                 options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
               const resourceDocument = {
-                resource: `${base}/mcp`,
+                resource: options.originResource ? base : `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
               };
+              if (options.originResource && path === "/.well-known/oauth-protected-resource/mcp") {
+                return json(404, {});
+              }
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
               }
@@ -460,6 +465,18 @@ it.effect("finds metadata under an issuer's path and in a sign-in challenge", ()
       };
       assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
     }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("signs in to a server whose resource metadata names its origin", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ originResource: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "origin-resource",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.strictEqual(yield* oauth.status(server), "signedOut");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
