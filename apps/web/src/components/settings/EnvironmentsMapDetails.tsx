@@ -21,9 +21,11 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { MachineLoadGauges, useMachineLoad } from "../chat/ThreadDetailsMachineLoad";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
+import { EnvironmentMachineLoad } from "./EnvironmentMachineLoad";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   type FleetEnvironmentNode,
@@ -235,7 +237,7 @@ export function FleetDetails(props: FleetDetailsProps) {
       ) : node ? (
         <NodeDetails {...props} key={node.id} node={node} links={links} onSelect={selectWithin} />
       ) : (
-        <FleetSummary graph={graph} links={links} />
+        <FleetSummary graph={graph} links={links} onSelect={selectWithin} />
       )}
     </div>
   );
@@ -250,17 +252,47 @@ function Heading({ children, detail }: { children: ReactNode; detail?: ReactNode
   );
 }
 
+/** A connected machine's load in the fleet summary; its name opens the machine's details. */
+function FleetMachineLoadRow({
+  node,
+  onSelect,
+}: {
+  readonly node: FleetEnvironmentNode;
+  readonly onSelect: (focus: FleetFocus) => void;
+}) {
+  const load = useMachineLoad(node.environmentId, true);
+  if (load === null) return null;
+  return (
+    <li className="col-span-full grid grid-cols-subgrid items-center not-first:pt-2 @min-[44rem]/fleet-load:not-first:pt-0">
+      <button
+        type="button"
+        className="col-span-3 min-w-0 cursor-pointer truncate rounded-sm px-2.5 text-start font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @min-[44rem]/fleet-load:col-span-1"
+        onClick={() => onSelect({ kind: "node", id: node.id })}
+      >
+        {node.label}
+      </button>
+      <MachineLoadGauges load={load} tooltipSide="top" />
+    </li>
+  );
+}
+
 function FleetSummary({
   graph,
   links,
+  onSelect,
 }: {
   readonly graph: FleetGraph;
   readonly links: ReadonlyArray<FleetLinkEdge>;
+  readonly onSelect: (focus: FleetFocus) => void;
 }) {
   const gt = useGT();
   const summary = fleetSummary(graph);
   const attention = links.filter((edge) => linkNeedsAttention(edge.health)).length;
   const { machines } = summary;
+  const connected = graph.nodes.filter(
+    (node): node is FleetEnvironmentNode =>
+      node.kind === "environment" && node.enabled && node.phase === "connected",
+  );
   return (
     <div className={SECTION}>
       <Heading
@@ -303,6 +335,18 @@ function FleetSummary({
               },
             )}`}
       </Heading>
+      {connected.length > 0 ? (
+        <div className="@container/fleet-load">
+          <ul
+            aria-label={gt`Machine load`}
+            className="-mx-2.5 grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 gap-y-1 empty:hidden @min-[44rem]/fleet-load:grid-cols-[minmax(6rem,10rem)_repeat(3,auto_minmax(1.5rem,1fr)_auto)]"
+          >
+            {connected.map((node) => (
+              <FleetMachineLoadRow key={node.id} node={node} onSelect={onSelect} />
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -806,6 +850,12 @@ function NodeDetails({
                   ? ` · ${environment.serverConfig.environment.serverVersion}`
                   : ""}
               </>
+            }
+            detail={
+              <EnvironmentMachineLoad
+                environmentId={environment.environmentId}
+                active={environment.entry.enabled}
+              />
             }
           />
         ) : null)}

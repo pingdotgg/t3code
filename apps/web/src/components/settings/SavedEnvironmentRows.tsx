@@ -81,6 +81,7 @@ import {
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
+import { EnvironmentMachineLoad } from "./EnvironmentMachineLoad";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 
 type SavedBackendListRowProps = {
@@ -374,6 +375,7 @@ export function SavedBackendListRow({
       }
       detail={
         <>
+          <EnvironmentMachineLoad environmentId={environmentId} active={enabled} />
           {diagnosis && diagnosisOpen ? (
             <ConnectionDiagnosisPanel
               hostLabel={environment.label}
