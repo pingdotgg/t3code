@@ -583,3 +583,62 @@ it("comes back at the diff scroll position it left when remounted", async () => 
   await expect.element(screen.getByText(/\.ts$/).first()).toBeInTheDocument();
   await vi.waitFor(() => expect(surface().scrollTop).toBe(600));
 });
+
+it("offers more comments once a refresh reports a reply past the first page", async () => {
+  const { environmentId } = setup({ paged: false });
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, diffFilesCollapsed: false });
+  using _preferences = {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    },
+  };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  const firstPage = Array.from({ length: 10 }, (_, index) => ({
+    id: `comment-${index}`,
+    author: { login: "reviewer", name: null, avatarUrl: null },
+    body: `Note ${index}`,
+    createdAt: "2026-09-01T00:00:00Z",
+    url: null,
+  }));
+  const withThread = (commentCount: number, nextCommentsCursor?: string) => (
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={detail}
+      detail={{
+        ...detail,
+        reviewThreads: [
+          {
+            id: "thread",
+            path: "a.ts",
+            line: 3,
+            side: "right",
+            isResolved: false,
+            isOutdated: false,
+            comments: firstPage,
+            commentCount,
+            ...(nextCommentsCursor === undefined ? {} : { nextCommentsCursor }),
+          },
+        ],
+      }}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />
+  );
+  await using screen = await render(withThread(10), { container });
+  await expect.element(screen.getByRole("button", { name: "Open · 10 comments" })).toBeVisible();
+
+  await screen.rerender(withThread(11));
+  await expect.element(screen.getByRole("button", { name: "Open · 11 comments" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
+    .not.toBeInTheDocument();
+
+  await screen.rerender(withThread(11, "page-2"));
+
+  await expect
+    .element(screen.getByRole("button", { name: "Load more comments", exact: true }))
+    .toBeVisible();
+});
