@@ -8,7 +8,7 @@ import { isPreviewError, PreviewError } from "./previewFailure";
 
 export interface ByteSource {
   readonly size: number;
-  read(offset: number, length: number): Promise<Uint8Array<ArrayBuffer>>;
+  read(offset: number, length: number, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>>;
 }
 
 const SECTOR = 512;
@@ -24,24 +24,42 @@ const MAX_PATH_LENGTH = 4096;
 const DISK_IMAGE_MAX_ENTRIES = 100_000;
 
 const damaged = () => new PreviewError({ code: "disk-image-damaged" });
+const combineSignals = (first?: AbortSignal, second?: AbortSignal) =>
+  first && second ? AbortSignal.any([first, second]) : (first ?? second);
 
 /** Reads a response body, cancelling it once it passes `limit` bytes. */
-async function readBody(response: Response, limit: number, tooLarge: () => PreviewError) {
+async function readBody(
+  response: Response,
+  limit: number,
+  tooLarge: () => PreviewError,
+  signal?: AbortSignal,
+  onChunk?: (bytes: number) => void,
+) {
+  signal?.throwIfAborted();
   const reader = response.body?.getReader();
   if (!reader) throw new PreviewError({ code: "file-unavailable" });
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
+  const abort = () => {
+    void reader.cancel(signal?.reason).catch(() => undefined);
+  };
+  signal?.addEventListener("abort", abort, { once: true });
   try {
     while (true) {
+      signal?.throwIfAborted();
       const { value, done } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       size += value.length;
+      onChunk?.(value.length);
       if (size > limit) throw tooLarge();
       chunks.push(value);
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     await reader.cancel().catch(() => undefined);
   }
+  signal?.throwIfAborted();
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
@@ -52,39 +70,50 @@ export async function httpByteSource(
   signal?: AbortSignal,
 ): Promise<ByteSource> {
   let fetched = 0;
-  const get = async (range: string) => {
+  const get = async (range: string, requestSignal?: AbortSignal) => {
+    requestSignal?.throwIfAborted();
     const response = await fetch(src, {
       headers: { Range: range },
       cache: "no-store",
-      signal: signal ?? null,
+      signal: requestSignal ?? null,
     });
     if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
     if (!response.ok) throw new PreviewError({ code: "document-unavailable" });
     return response;
   };
-  const probe = await get("bytes=-512");
+  const probe = await get("bytes=-512", signal);
   if (probe.status === 206) {
     const size = Number(probe.headers.get("content-range")?.split("/")[1]);
     if (!Number.isSafeInteger(size) || size < SECTOR) throw damaged();
-    const tail = await readBody(probe, SECTOR, damaged);
+    const tail = await readBody(probe, SECTOR, damaged, signal);
     return {
       size,
-      async read(offset, length) {
+      async read(offset, length, readSignal) {
+        const requestSignal = combineSignals(signal, readSignal);
+        requestSignal?.throwIfAborted();
         if (offset < 0 || length < 0 || offset + length > size) throw damaged();
         if (length === 0) return new Uint8Array(0);
         if (offset === size - tail.length && length <= tail.length) return tail.slice(0, length);
-        fetched += length;
-        if (fetched > DISK_IMAGE_MAX_FETCH_BYTES)
+        if (fetched + length > DISK_IMAGE_MAX_FETCH_BYTES)
           throw new PreviewError({ code: "disk-image-too-large" });
-        const response = await get(`bytes=${offset}-${offset + length - 1}`);
-        const failed = () => new PreviewError({ code: "file-load-failed" });
-        if (response.status !== 206) {
-          await response.body?.cancel();
-          throw failed();
+        fetched += length;
+        let received = 0;
+        try {
+          const response = await get(`bytes=${offset}-${offset + length - 1}`, requestSignal);
+          const failed = () => new PreviewError({ code: "file-load-failed" });
+          if (response.status !== 206) {
+            await response.body?.cancel();
+            throw failed();
+          }
+          const bytes = await readBody(response, length, failed, requestSignal, (count) => {
+            received += count;
+          });
+          if (bytes.length !== length) throw failed();
+          return bytes;
+        } catch (cause) {
+          fetched -= Math.max(0, length - received);
+          throw cause;
         }
-        const bytes = await readBody(response, length, failed);
-        if (bytes.length !== length) throw failed();
-        return bytes;
       },
     };
   }
@@ -99,14 +128,17 @@ export async function httpByteSource(
       probe,
       fullDownloadLimit,
       () => new PreviewError({ code: "document-too-large" }),
+      signal,
     ),
+    signal,
   );
 }
 
-export function bytesSource(bytes: Uint8Array<ArrayBuffer>): ByteSource {
+export function bytesSource(bytes: Uint8Array<ArrayBuffer>, signal?: AbortSignal): ByteSource {
   return {
     size: bytes.length,
-    read: async (offset, length) => {
+    read: async (offset, length, readSignal) => {
+      combineSignals(signal, readSignal)?.throwIfAborted();
       if (offset < 0 || length < 0 || offset + length > bytes.length) throw damaged();
       return bytes.slice(offset, offset + length);
     },
@@ -182,7 +214,8 @@ function decompressAdc(input: Uint8Array, outputLength: number) {
   return output;
 }
 
-async function inflate(input: Uint8Array<ArrayBuffer>, outputLength: number) {
+async function inflate(input: Uint8Array<ArrayBuffer>, outputLength: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const reader = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
       controller.enqueue(input);
@@ -195,13 +228,16 @@ async function inflate(input: Uint8Array<ArrayBuffer>, outputLength: number) {
   let written = 0;
   try {
     while (true) {
+      signal?.throwIfAborted();
       const { value, done } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       if (written + value.length > outputLength) throw damaged();
       output.set(value, written);
       written += value.length;
     }
   } catch (cause) {
+    if (signal?.aborted) throw cause;
     throw isPreviewError(cause) ? cause : damaged();
   } finally {
     await reader.cancel().catch(() => undefined);
@@ -303,7 +339,12 @@ class PartitionReader {
     this.size = last ? last.start + last.length : 0;
   }
 
-  async read(offset: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
+  async read(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    signal?.throwIfAborted();
     if (offset < 0 || length < 0 || offset + length > this.size) throw damaged();
     const output = new Uint8Array(length);
     const end = offset + length;
@@ -319,6 +360,7 @@ class PartitionReader {
     await this.load(
       chunks.filter((chunk) => !held.has(chunk)),
       held,
+      signal,
     );
     for (const chunk of chunks) {
       const from = Math.max(offset, chunk.start);
@@ -330,7 +372,11 @@ class PartitionReader {
     return output;
   }
 
-  private async load(chunks: readonly Chunk[], into: Map<Chunk, Uint8Array<ArrayBuffer>>) {
+  private async load(
+    chunks: readonly Chunk[],
+    into: Map<Chunk, Uint8Array<ArrayBuffer>>,
+    signal?: AbortSignal,
+  ) {
     const stored = chunks.filter(
       (chunk) => chunk.type !== CHUNK_ZERO && chunk.type !== CHUNK_IGNORE,
     );
@@ -354,15 +400,18 @@ class PartitionReader {
       else groups.push([chunk]);
     }
     for (const group of groups) {
+      signal?.throwIfAborted();
       const first = group[0]!;
       const last = group.at(-1)!;
       const base = first.compressedOffset;
       const bytes = await this.source.read(
         base,
         last.compressedOffset + last.compressedLength - base,
+        signal,
       );
       // One chunk at a time, so only one decompressed buffer is allocated at once.
       for (const chunk of group) {
+        signal?.throwIfAborted();
         const input = bytes.subarray(
           chunk.compressedOffset - base,
           chunk.compressedOffset - base + chunk.compressedLength,
@@ -373,7 +422,8 @@ class PartitionReader {
             ? input.slice()
             : chunk.type === CHUNK_ADC
               ? decompressAdc(input, chunk.length)
-              : await inflate(input.slice(), chunk.length);
+              : await inflate(input.slice(), chunk.length, signal);
+        signal?.throwIfAborted();
         into.set(chunk, output);
         this.remember(chunk, output);
       }
@@ -381,6 +431,8 @@ class PartitionReader {
   }
 
   private remember(chunk: Chunk, bytes: Uint8Array<ArrayBuffer>) {
+    const previous = this.cache.get(chunk);
+    if (previous) this.cached -= previous.length;
     this.cache.set(chunk, bytes);
     this.cached += bytes.length;
     for (const [key, value] of this.cache) {
@@ -452,7 +504,11 @@ export interface DiskImageListing {
   readonly volume: string;
   readonly entries: ArchiveEntry[];
   /** Reads a listed file's contents. */
-  readonly readFile: (path: string, limit: number) => Promise<Uint8Array<ArrayBuffer>>;
+  readonly readFile: (
+    path: string,
+    limit: number,
+    signal?: AbortSignal,
+  ) => Promise<Uint8Array<ArrayBuffer>>;
 }
 
 class HfsVolume {
@@ -498,13 +554,15 @@ class HfsVolume {
     return extents;
   }
 
-  async readFork(fileId: number, fork: Fork, length = fork.size) {
+  async readFork(fileId: number, fork: Fork, length = fork.size, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const output = new Uint8Array(length);
     let written = 0;
     for (const extent of this.extentsOf(fileId, fork)) {
+      signal?.throwIfAborted();
       if (written >= length) break;
       const take = Math.min(extent.count * this.blockSize, length - written);
-      output.set(await this.disk.read(extent.start * this.blockSize, take), written);
+      output.set(await this.disk.read(extent.start * this.blockSize, take, signal), written);
       written += take;
     }
     if (written < length) throw damaged();
@@ -713,12 +771,13 @@ async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageL
   return {
     volume: volumeName,
     entries,
-    readFile: async (path, limit) => {
+    readFile: async (path, limit, signal) => {
+      signal?.throwIfAborted();
       const file = contents.get(path);
       if (!file) throw new PreviewError({ code: "archive-entry-unavailable" });
       if (file.compressed) throw new PreviewError({ code: "disk-image-entry-compressed" });
       if (file.fork.size > limit) throw new PreviewError({ code: "archive-entry-too-large" });
-      return volume.readFork(file.fileId, file.fork);
+      return volume.readFork(file.fileId, file.fork, file.fork.size, signal);
     },
   };
 }

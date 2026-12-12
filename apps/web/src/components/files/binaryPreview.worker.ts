@@ -12,7 +12,7 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { isPreviewError, PreviewError } from "./previewFailure";
+import { isPreviewError, previewFailure, PreviewError } from "./previewFailure";
 import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
@@ -20,7 +20,8 @@ let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 let diskImage: DiskImageListing | null = null;
-let diskImageEntries: Promise<unknown> = Promise.resolve();
+let activeEntry: { readonly id: number | undefined; readonly controller: AbortController } | null =
+  null;
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -241,21 +242,43 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
-  if (input.type === "entry" && diskImage) {
-    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
-    const image = diskImage;
-    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
-    diskImageEntries = read.catch(() => undefined);
-    const bytes = await read;
-    reply({ type: "entry", path: input.path, bytes });
+  if (input.type === "cancel-entry") {
+    if (activeEntry && (input.id === undefined || activeEntry.id === input.id)) {
+      activeEntry.controller.abort();
+      activeEntry = null;
+    }
     return;
   }
   if (input.type === "entry") {
-    const bytes = files.get(input.path);
-    if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
-    if (typeof bytes === "number" || bytes.length > ARCHIVE_ENTRY_MAX_BYTES)
-      throw new PreviewError({ code: "archive-entry-too-large" });
-    reply({ type: "entry", path: input.path, bytes });
+    activeEntry?.controller.abort();
+    activeEntry = null;
+    const id = input.id === undefined ? {} : { id: input.id };
+    const image = diskImage;
+    const current = image ? { id: input.id, controller: new AbortController() } : null;
+    if (current) activeEntry = current;
+    try {
+      let bytes: Uint8Array<ArrayBuffer>;
+      if (image && current) {
+        bytes = await image.readFile(
+          input.path,
+          ARCHIVE_ENTRY_MAX_BYTES,
+          current.controller.signal,
+        );
+      } else {
+        const stored = files.get(input.path);
+        if (stored === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
+        if (typeof stored === "number" || stored.length > ARCHIVE_ENTRY_MAX_BYTES)
+          throw new PreviewError({ code: "archive-entry-too-large" });
+        bytes = stored;
+      }
+      if (current?.controller.signal.aborted) return;
+      reply({ type: "entry", path: input.path, bytes, ...id });
+    } catch (cause) {
+      if (current?.controller.signal.aborted) return;
+      reply({ type: "error", ...previewFailure(cause, "preview-failed"), ...id });
+    } finally {
+      if (current && activeEntry === current) activeEntry = null;
+    }
     return;
   }
   if (input.type === "rows") {
