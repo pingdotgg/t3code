@@ -4089,7 +4089,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.indexPath",
         cwd,
-        ["rev-parse", ...args],
+        ["-c", "core.warnAmbiguousRefs=false", "rev-parse", ...args],
         { allowNonZeroExit: true },
       ).pipe(
         Effect.catchTags({
@@ -4103,12 +4103,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "index",
       "--git-common-dir",
       "--show-toplevel",
+      // Reftable has no loose marker file. Ask for the full name too so a branch
+      // or tag called MOBILE_REVIEW_HEAD cannot stand in for the worktree ref.
+      "--revs-only",
+      "MOBILE_REVIEW_HEAD",
+      "--symbolic-full-name",
+      "MOBILE_REVIEW_HEAD",
     );
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
     // Older Git may echo the flag. Newlines in paths also require the separate lookups.
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
+    const reviewHead = fields.at(-1) === "MOBILE_REVIEW_HEAD" ? fields.splice(-2)[0] : undefined;
     const [index, commonDir, root] =
       paths.exitCode === 0 && fields.length === 3 && fields.every(path.isAbsolute) ? fields : [];
     const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
@@ -4413,15 +4420,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
 
-    const held =
-      headOid &&
-      indexPath &&
-      (yield* fileSystem
-        .readFileString(path.join(path.dirname(path.resolve(cwd, indexPath)), "MOBILE_REVIEW_HEAD"))
-        .pipe(
-          Effect.map((value) => value.trim() === headOid),
-          Effect.orElseSucceed(() => false),
-        ));
+    let held = !!headOid && headOid === reviewHead;
+    if (held && headOid && refName) {
+      // A terminal push updates the tracking ref without moving HEAD. Only the push
+      // destination can settle this warning, which can differ from the pull upstream.
+      const destination = yield* resolvePushDestination(cwd, refName, upstreamRef !== null).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (
+        destination &&
+        (yield* remoteRefContainsHead(
+          cwd,
+          `${destination.remoteName}/${destination.branchName}`,
+          headOid,
+        )) &&
+        (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName))
+      ) {
+        held = false;
+      }
+    }
 
     return {
       isRepo: true,
