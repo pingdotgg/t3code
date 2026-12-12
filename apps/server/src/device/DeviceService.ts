@@ -825,11 +825,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const configure: DeviceService["Service"]["configure"] = Effect.fn("DeviceService.configure")(
     function* (input) {
-      const currentSettings = yield* readDeviceSettings;
-      const nextEnabled = input.enabled ?? currentSettings.enabled;
-      const nextAgentAccess = input.agentAccessEnabled ?? currentSettings.agentAccessEnabled;
-      yield* lifecycleLock.withPermit(
+      const { nextEnabled, nextAgentAccess } = yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
+          const currentSettings = yield* readDeviceSettings;
+          const nextEnabled = input.enabled ?? currentSettings.enabled;
+          const nextAgentAccess = input.agentAccessEnabled ?? currentSettings.agentAccessEnabled;
           yield* settings
             .updateSettings({
               ...(input.enabled === undefined ? {} : { enableDeviceSupport: input.enabled }),
@@ -868,6 +868,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             agentAccessEnabled: nextAgentAccess,
             onboardingCompleted: input.onboardingCompleted ?? state.onboardingCompleted,
           }));
+          return { nextEnabled, nextAgentAccess };
         }),
       );
       if (nextEnabled && nextAgentAccess && input.agentAccessEnabled === true) {

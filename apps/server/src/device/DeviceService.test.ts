@@ -151,6 +151,7 @@ const fixture = Effect.fn("fixture")(function* (
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
     readonly onPlatformAvailability?: Effect.Effect<void>;
+    readonly beforeDisable?: Effect.Effect<void>;
   } = {},
 ) {
   const settings = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
@@ -405,14 +406,21 @@ const fixture = Effect.fn("fixture")(function* (
         ready: Effect.void,
         getSettings: Ref.get(settings),
         updateSettings: (patch) =>
-          Ref.updateAndGet(settings, (current) => ({
-            ...current,
-            enableDeviceSupport: patch.enableDeviceSupport ?? current.enableDeviceSupport,
-            enableAgentDeviceAccess:
-              patch.enableAgentDeviceAccess ?? current.enableAgentDeviceAccess,
-            deviceOnboardingCompleted:
-              patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
-          })),
+          (patch.enableDeviceSupport === false
+            ? (options.beforeDisable ?? Effect.void)
+            : Effect.void
+          ).pipe(
+            Effect.andThen(
+              Ref.updateAndGet(settings, (current) => ({
+                ...current,
+                enableDeviceSupport: patch.enableDeviceSupport ?? current.enableDeviceSupport,
+                enableAgentDeviceAccess:
+                  patch.enableAgentDeviceAccess ?? current.enableAgentDeviceAccess,
+                deviceOnboardingCompleted:
+                  patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
+              })),
+            ),
+          ),
         streamChanges: Stream.empty,
         subscribeChanges: Effect.succeed(Stream.empty),
       }),
@@ -475,6 +483,40 @@ describe("device setup consent", () => {
         expect(yield* service.readinessIfSupported()).toBeNull();
         expect(starts).toEqual(["start", "stop"]);
       }),
+  );
+
+  it.effect("keeps device support off when onboarding finishes during a disable", () =>
+    Effect.gen(function* () {
+      const disabling = yield* Deferred.make<void>();
+      const finishDisable = yield* Deferred.make<void>();
+      const { service, settings } = yield* fixture(
+        undefined,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          beforeDisable: Deferred.succeed(disabling, undefined).pipe(
+            Effect.andThen(Deferred.await(finishDisable)),
+          ),
+        },
+      );
+      yield* service.configure({ enabled: true });
+      const disable = yield* Effect.forkChild(
+        service.configure({ enabled: false, agentAccessEnabled: false }),
+      );
+      yield* Deferred.await(disabling);
+      const complete = yield* service
+        .configure({ onboardingCompleted: true })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(finishDisable, undefined);
+      yield* Fiber.join(disable);
+      const state = yield* Fiber.join(complete);
+      expect((yield* Ref.get(settings)).enableDeviceSupport).toBe(false);
+      expect(state.onboardingCompleted).toBe(true);
+      expect(state.hostStatus).toBe("disabled");
+    }),
   );
 
   it.effect("boots a stopped Android AVD and uses its emulator serial without duplicating it", () =>
