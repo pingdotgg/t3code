@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
+  isDispatchingInput,
   type PointerRoute,
   routeKeysToFrame,
   routeMouseToFrame,
@@ -28,10 +29,7 @@ import {
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
-const AGENT_INPUT_COMMAND =
-  /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
-/** The same commands as above, by method, for the relay's sends. */
-const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
+const AGENT_PAGE_METHODS = new Set(["Page.navigate", "Runtime.evaluate", "Runtime.callFunctionOn"]);
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
@@ -147,11 +145,14 @@ interface AttachedTab {
     held: boolean;
   }>;
   downloadDirectory: string | null;
-  pendingDownloadGuid: string | null;
+  pendingDownload: { readonly guid: string; readonly human: boolean } | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
-  agentInputAt: number;
-  /** When the agent last drove the page with no person's input through a viewer since. */
+  /** When the agent last drove the page, cleared by local presses or viewer input. */
   agentLedAt: number;
+  readonly onLocalInput: (
+    event: Electron.Event,
+    input: Electron.Input | Electron.MouseInputEvent,
+  ) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -223,13 +224,12 @@ export class DesktopBrowserHost extends Context.Service<
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
-    readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
-      copy?: DownloadCopy,
+      copy: DownloadCopy,
     ) => boolean;
     readonly pointers: Stream.Stream<{
       readonly key: DesktopBrowserTabKey;
@@ -580,6 +580,9 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const agentLed = (tab: AttachedTab) =>
+    performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
@@ -604,6 +607,7 @@ export const make = Effect.gen(function* () {
     const send = async (
       method: string,
       params: Record<string, unknown>,
+      agent: boolean,
       sessionId?: string,
       received?: () => void,
     ) => {
@@ -630,6 +634,12 @@ export const make = Effect.gen(function* () {
         }
         if (LEAVE_METHODS.has(method)) tab.leave = { method, params, state: "sent" };
       }
+      const beforeDispatch = () => {
+        refuseAnnotated();
+        if (!method.startsWith("Input.")) return;
+        if (agent) tab.agentLedAt = performance.now();
+        else if (!POINTER_TRAVEL.has(params["type"])) tab.agentLedAt = Number.NEGATIVE_INFINITY;
+      };
       const result = await (method === "Page.getFrameTree" && received !== undefined
         ? debuggee.sendCommand(method, params, sessionId).then((result) => {
             received();
@@ -642,7 +652,7 @@ export const make = Effect.gen(function* () {
             params,
             sessionId,
             routeMouse,
-            refuseAnnotated,
+            beforeDispatch,
             routeKeys,
           ));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
@@ -670,14 +680,12 @@ export const make = Effect.gen(function* () {
             if (tab.screencasts.size > 0) return Promise.resolve({});
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-          // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
-          if (AGENT_INPUT_METHOD.test(method)) {
-            if (owner === undefined || !streamingOwners.has(owner)) {
-              tab.agentUsed = true;
-              tab.agentLedAt = performance.now();
-            } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
-              tab.agentLedAt = Number.NEGATIVE_INFINITY;
-            }
+          const agent = owner === undefined || !streamingOwners.has(owner);
+          // Hold focus as soon as the agent acts. Queued input takes ownership at dispatch.
+          const input = method.startsWith("Input.");
+          if (agent && (input || AGENT_PAGE_METHODS.has(method))) {
+            tab.agentUsed = true;
+            if (!input) tab.agentLedAt = performance.now();
           }
           // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
           const forward = (current?: () => boolean) => {
@@ -686,7 +694,7 @@ export const make = Effect.gen(function* () {
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId, received);
+                : send(method, params, agent, sessionId, received);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
@@ -789,16 +797,16 @@ export const make = Effect.gen(function* () {
   const placeDownload = (
     source: Electron.WebContents,
     item: Electron.DownloadItem,
-    copy?: DownloadCopy,
+    copy: DownloadCopy,
   ) => {
     const tab = [...tabs.values()].find(
       (candidate) => candidate.debuggee.webContents === source && candidate.downloadDirectory,
     );
-    const guid = tab?.pendingDownloadGuid;
-    if (!tab?.downloadDirectory || !guid) return false;
+    if (!tab?.downloadDirectory || !tab.pendingDownload) return false;
+    const { guid, human } = tab.pendingDownload;
     item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
-    tab.pendingDownloadGuid = null;
-    if (copy) {
+    tab.pendingDownload = null;
+    if (human) {
       tab.downloadCompletions.set(guid, null);
       const release = () => {
         const forward = tab.downloadCompletions.get(guid);
@@ -831,6 +839,8 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
+    tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
@@ -856,10 +866,13 @@ export const make = Effect.gen(function* () {
       screenshotTurn: null,
       waitingScreenshots: [],
       downloadDirectory: null,
-      pendingDownloadGuid: null,
+      pendingDownload: null,
       downloadCompletions: new Map(),
-      agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
+      onLocalInput: (_event, input) => {
+        if (input.type !== "mouseDown" && input.type !== "keyDown") return;
+        if (!isDispatchingInput(debuggee.webContents)) tab.agentLedAt = Number.NEGATIVE_INFINITY;
+      },
       focusEmulated: false,
       focusChange: null,
       viewerSize: null,
@@ -878,7 +891,8 @@ export const make = Effect.gen(function* () {
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
-          tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
+          tab.pendingDownload =
+            typeof guid === "string" && guid ? { guid, human: !agentLed(tab) } : null;
         }
         if (method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
           const { guid, state } = (params ?? {}) as { guid?: string; state?: string };
@@ -935,6 +949,8 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
+    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+    debuggee.webContents.on("before-input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
@@ -1032,18 +1048,12 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 
-  const humanStartedDownload = (source: Electron.WebContents) => {
-    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
-  };
-
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+    return tab !== undefined && agentLed(tab);
   };
 
   const announceAll = Effect.suspend(() => {
@@ -1096,7 +1106,6 @@ export const make = Effect.gen(function* () {
     setShown,
     setCaptureDrawn,
     placeDownload,
-    humanStartedDownload,
     agentLedPage,
   });
 });
