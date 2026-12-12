@@ -67,18 +67,29 @@ function exhaustedResetTimestamps(
   return timestamps;
 }
 
+export function activeCodexUsageLimit(
+  snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
+) {
+  if (!snapshot) return undefined;
+  const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  let resetAt: string | undefined;
+  for (const resetsAt of exhaustedResetTimestamps(snapshot)) {
+    // All exhausted windows must reset before a continuation can run.
+    if (!resetsAt) return { resetAt: null };
+    if (nowMs !== undefined && Date.parse(resetsAt) <= nowMs) continue;
+    if (resetAt === undefined || Date.parse(resetsAt) > Date.parse(resetAt)) {
+      resetAt = resetsAt;
+    }
+  }
+  return resetAt === undefined ? undefined : { resetAt };
+}
+
 /** All exhausted windows must reset before a continuation can run. */
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
 ): string | null {
-  if (!snapshot) return null;
-  const resets = exhaustedResetTimestamps(snapshot);
-  if (resets.length === 0 || resets.some((reset) => !reset)) return null;
-  return resets.reduce<string | null>(
-    (latest, reset) =>
-      latest === null || Date.parse(reset!) > Date.parse(latest) ? reset! : latest,
-    null,
-  );
+  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
 }
 
 const CODEX_RESET_TEXT =
