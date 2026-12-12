@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Filter filenames before queuing or statting unrelated entries.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Use native directory watches with a shared file descriptor limit.
 import * as NodeFS from "node:fs";
 
 import * as Cause from "effect/Cause";
@@ -35,6 +35,7 @@ import type {
 } from "@t3tools/contracts";
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -50,8 +51,8 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
-const STAGED_WATCHES_PER_CHECKOUT = 64;
-const MAX_STAGED_WATCHES = 256;
+const WORKTREE_WATCHES_PER_CHECKOUT = 64;
+const MAX_WORKTREE_WATCHES = 256;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
 const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -1524,35 +1525,50 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // A shell can restore a staged path on disk without writing HEAD or the index. Editors also
-  // replace files by rename, so share one nonrecursive parent watch across the paths in each folder.
-  let stagedWatches = 0;
-  const watchStagedPaths = (cwd: string, root: string, paths: readonly string[]) =>
+  // macOS and Windows watch the tree with one native handle. Elsewhere Node's
+  // recursive mode walks the checkout and opens a watch in every folder.
+  const host = yield* HostProcess.Platform;
+  const recursive = host === "darwin" || host === "win32";
+  const worktreeFolders = (cwd: string, tree: Tree) => {
+    const root = tree.rootPath ?? (tree.stagedDigest ? cwd : undefined);
+    if (!root || !path.isAbsolute(root) || root === path.dirname(root) || isNetworkPath(root))
+      return [];
+    if (recursive) return [root];
+
+    const folders = new Set([root]);
+    const add = (folder: string) => {
+      const relative = path.relative(root, folder);
+      if (
+        !path.isAbsolute(relative) &&
+        !relative.split(path.sep).some((part) => part === ".." || part === ".git")
+      ) {
+        folders.add(folder);
+      }
+    };
+    add(cwd);
+    // Spend the limited watches on staged copies first. Keep one extra
+    // directory as the signal to enable foreground refreshes.
+    for (const staged of [true, false]) {
+      for (const file of tree.files) {
+        if (Boolean(file.staging || file.indexOnly) !== staged) continue;
+        add(path.dirname(path.join(root, file.path)));
+        if (folders.size > WORKTREE_WATCHES_PER_CHECKOUT) return [...folders];
+      }
+    }
+    return [...folders];
+  };
+
+  let worktreeWatches = 0;
+  const watchWorktree = (cwd: string, folders: readonly string[]) =>
     Stream.callback<void>(
       (events) =>
         Effect.gen(function* () {
-          const folders = new Map<string, Set<string>>();
           const fallback = yield* Deferred.make<void>();
           const useRefresh = () => Deferred.doneUnsafe(fallback, Exit.void);
-          for (const name of paths) {
-            const folder = path.dirname(path.join(root, name));
-            const relative = path.relative(root, folder);
-            if (
-              path.isAbsolute(relative) ||
-              relative.split(path.sep).some((part) => part === ".." || part === ".git")
-            )
-              continue;
-            if (!folders.has(folder) && folders.size >= STAGED_WATCHES_PER_CHECKOUT) {
-              useRefresh();
-              continue;
-            }
-            const entries = folders.get(folder) ?? new Set<string>();
-            entries.add(path.basename(name));
-            folders.set(folder, entries);
-          }
+          if (folders.length > WORKTREE_WATCHES_PER_CHECKOUT) useRefresh();
           yield* Effect.forEach(
-            folders,
-            ([folder, entries]) =>
+            folders.slice(0, WORKTREE_WATCHES_PER_CHECKOUT),
+            (folder) =>
               Effect.gen(function* () {
                 if ((yield* fs.realPath(folder)) !== folder) {
                   useRefresh();
@@ -1561,15 +1577,16 @@ export const make = Effect.gen(function* () {
                 yield* Effect.acquireRelease(
                   Effect.try({
                     try: () => {
-                      if (stagedWatches >= MAX_STAGED_WATCHES) {
+                      if (worktreeWatches >= MAX_WORKTREE_WATCHES) {
                         useRefresh();
                         return;
                       }
-                      const watcher = NodeFS.watch(folder, (_, entry) => {
-                        if (entry === null || entries.has(entry))
-                          Queue.offerUnsafe(events, undefined);
+                      const watcher = NodeFS.watch(folder, { recursive }, (_, entry) => {
+                        // Git's own lock and cache files must never trigger a status loop.
+                        if (entry?.split(path.sep).includes(".git")) return;
+                        Queue.offerUnsafe(events, undefined);
                       });
-                      stagedWatches++;
+                      worktreeWatches++;
                       watcher.on("error", () => {
                         useRefresh();
                         watcher.close();
@@ -1582,7 +1599,7 @@ export const make = Effect.gen(function* () {
                     Effect.sync(() => {
                       if (watcher) {
                         watcher.close();
-                        stagedWatches--;
+                        worktreeWatches--;
                       }
                     }),
                 );
@@ -1591,7 +1608,7 @@ export const make = Effect.gen(function* () {
           );
           // A file could have changed between the status read and opening the watches.
           Queue.offerUnsafe(events, undefined);
-          // Large staged trees and unavailable watches fall back to a foreground-only local read.
+          // Large trees and unavailable watches fall back to a foreground-only local read.
           yield* Deferred.await(fallback);
           return yield* Effect.forever(
             Effect.gen(function* () {
@@ -1616,22 +1633,18 @@ export const make = Effect.gen(function* () {
           ),
       );
       yield* Stream.fromQueue(updates).pipe(
-        Stream.map((tree) => ({
-          root: tree.rootPath ?? cwd,
-          paths: tree.stagedDigest
-            ? tree.files.filter((file) => file.indexOnly || file.staging).map((file) => file.path)
-            : [],
-        })),
+        Stream.map((tree) => worktreeFolders(cwd, tree)),
         Stream.changesWith(
-          (a, b) =>
-            a.root === b.root &&
-            a.paths.length === b.paths.length &&
-            a.paths.every((p, i) => p === b.paths[i]),
+          (a, b) => a.length === b.length && a.every((folder, i) => folder === b[i]),
         ),
-        Stream.switchMap(({ root, paths }) =>
-          paths.length && !isNetworkPath(root) ? watchStagedPaths(cwd, root, paths) : Stream.empty,
+        Stream.switchMap((folders) =>
+          folders.length ? watchWorktree(cwd, folders) : Stream.empty,
         ),
-        Stream.debounce("100 millis"),
+        // A build may never leave a quiet interval. Coalesce its writes and keep only
+        // the most recent request if Git is slower than the writer.
+        Stream.groupedWithin(1024, "120 millis"),
+        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        Stream.throttle({ cost: () => 1, units: 1, duration: "600 millis" }),
         Stream.runForEach(() => refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }))),
         Effect.forkScoped,
       );
