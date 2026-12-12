@@ -105,8 +105,9 @@ function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string
 export function recallableComposerPrompt(
   messageText: string,
   keptContextIds: ReadonlySet<string> = new Set(),
+  options?: { readonly preserveWhitespace?: boolean },
 ): string {
-  let prompt = trimMessageText(messageText);
+  let prompt = options?.preserveWhitespace ? messageText : trimMessageText(messageText);
   if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
     prompt = prompt.slice(CLAUDE_ULTRATHINK_PREFIX.length);
   }
@@ -143,14 +144,14 @@ export function recallableComposerPrompt(
     prompt = prompt.slice(0, start) + prompt.slice(end);
   }
 
-  const trimmed = trimMessageText(prompt);
+  const trimmed = options?.preserveWhitespace ? prompt.trim() : trimMessageText(prompt);
   if (
     trimmed === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ||
     trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
   ) {
     return "";
   }
-  return trimmed;
+  return options?.preserveWhitespace && trimmed.length > 0 ? prompt : trimmed;
 }
 
 /**
@@ -160,6 +161,7 @@ export function recallableComposerPrompt(
 export function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
+  options?: { readonly preserveWhitespace?: boolean },
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
@@ -172,6 +174,7 @@ export function recallComposerMessage(
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
         ]),
+        options,
       ),
       (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),
