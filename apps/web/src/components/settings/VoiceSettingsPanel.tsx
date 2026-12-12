@@ -1998,6 +1998,7 @@ export function VoiceSettingsPanel() {
                   <div className="mt-3 pb-2">
                     <Textarea
                       aria-label={gt`Custom cleanup instructions`}
+                      dir="auto"
                       maxLength={10_000}
                       value={settings.speechPostProcessingPrompt.customInstructions}
                       onChange={(event) =>
@@ -2024,6 +2025,7 @@ export function VoiceSettingsPanel() {
                     maxLength={50}
                     placeholder="sorry"
                     aria-label={gt`Correction cue`}
+                    dir="auto"
                     className="@min-[32rem]/settings-row:w-40"
                     onBlur={(event) => {
                       const next = event.target.value.trim();
