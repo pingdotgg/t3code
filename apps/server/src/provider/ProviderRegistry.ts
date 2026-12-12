@@ -73,7 +73,15 @@ export class ProviderRegistry extends Context.Service<
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
-    /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
+    /**
+     * A refresh the user asked for: also retries instances that failed to start, so a fixed cause
+     * applies without a restart. Background probes use `refresh`/`refreshInstance` instead.
+     */
+    readonly retryFailedAndRefresh: (
+      instanceId?: ProviderInstanceId,
+    ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
+    /** `retryFailedAndRefresh` after re-reading secret-backed environments, so a fixed secret applies too. */
     readonly reloadSecretsAndRefresh: (
       instanceId?: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
@@ -958,11 +966,18 @@ export const layer = Layer.effect(
       return yield* refreshOneSource(instance);
     });
 
+    const retryFailedAndRefresh = Effect.fn("retryFailedAndRefresh")(function* (
+      instanceId?: ProviderInstanceId,
+    ) {
+      yield* instanceRegistryMutator.retryFailed(instanceId);
+      return yield* instanceId === undefined ? refresh() : refreshInstance(instanceId);
+    });
+
     const reloadSecretsAndRefresh = Effect.fn("reloadSecretsAndRefresh")(function* (
       instanceId?: ProviderInstanceId,
     ) {
       yield* instanceRegistryMutator.reloadSecrets(instanceId);
-      return yield* instanceId === undefined ? refresh() : refreshInstance(instanceId);
+      return yield* retryFailedAndRefresh(instanceId);
     });
 
     // Only instances whose CLI was not found are rebuilt; installed ones may have live sessions.
@@ -1626,6 +1641,8 @@ export const layer = Layer.effect(
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
         refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      retryFailedAndRefresh: (instanceId?: ProviderInstanceId) =>
+        retryFailedAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
         reloadSecretsAndRefresh(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
       rebuildMissingAndRefresh: rebuildMissingAndRefresh().pipe(
@@ -1663,6 +1680,9 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     getProviders: Effect.succeed([]),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
+    retryFailedAndRefresh: Effect.fn("ProviderRegistry.retryFailedAndRefresh")(() =>
+      Effect.succeed([]),
+    ),
     reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>
       Effect.succeed([]),
     ),

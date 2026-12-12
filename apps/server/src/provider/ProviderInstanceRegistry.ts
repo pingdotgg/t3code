@@ -446,9 +446,16 @@ const makeReconcile = <R>(input: {
   rebuild?: ReadonlySet<ProviderInstanceId>,
   deferSecrets?: boolean,
   carried?: ReadonlyMap<ProviderInstanceId, InstanceSecrets>,
+  keepUnavailable?: boolean,
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
-  return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
+  return (
+    configMap,
+    rebuild = new Set(),
+    deferSecrets = false,
+    carried = new Map(),
+    keepUnavailable = false,
+  ) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
       const previousUnavailable = yield* Ref.get(state.unavailable);
@@ -487,9 +494,12 @@ const makeReconcile = <R>(input: {
         }
       }
 
+      // With `keepUnavailable`, only unavailable instances named in `rebuild` are built again.
       const parkedSnapshot = (instanceId: ProviderInstanceId, entry: ProviderInstanceConfig) => {
+        if (rebuild.has(instanceId)) return undefined;
+        if (keepUnavailable) return previousUnavailable.get(instanceId);
         const parked = previousSecretsUnreadable.get(instanceId);
-        return !rebuild.has(instanceId) && parked !== undefined && entryEqual(parked, entry)
+        return parked !== undefined && entryEqual(parked, entry)
           ? previousUnavailable.get(instanceId)
           : undefined;
       };
@@ -545,7 +555,9 @@ const makeReconcile = <R>(input: {
         const parked = parkedSnapshot(instanceId, entry);
         if (parked !== undefined) {
           builtUnavailable.set(instanceId, parked);
-          builtSecretsUnreadable.set(instanceId, entry);
+          if (previousSecretsUnreadable.has(instanceId)) {
+            builtSecretsUnreadable.set(instanceId, entry);
+          }
           continue;
         }
 
@@ -737,6 +749,21 @@ export const makeProviderInstanceRegistry = Effect.fn(
         Effect.provideContext(driverContext),
       ),
     );
+  const retryFailed: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["retryFailed"] =
+    (instanceId) =>
+      semaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const failed = yield* Ref.get(unavailable);
+          const parked = yield* Ref.get(secretsUnreadable);
+          const retry = new Set(
+            [...failed.keys()].filter(
+              (id) => !parked.has(id) && (instanceId === undefined || id === instanceId),
+            ),
+          );
+          if (retry.size === 0) return;
+          yield* reconcileWithR(yield* Ref.get(configMapRef), retry, false, new Map(), true);
+        }).pipe(Effect.provideContext(driverContext)),
+      );
   const applySecret: ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutatorShape["applySecret"] =
     (reference, value) =>
       reloadWhere(
@@ -797,6 +824,7 @@ export const makeProviderInstanceRegistry = Effect.fn(
     reconcile,
     reloadSecrets,
     rebuild,
+    retryFailed,
     applySecret,
   };
 

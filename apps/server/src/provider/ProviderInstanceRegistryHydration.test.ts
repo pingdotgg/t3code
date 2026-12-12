@@ -77,6 +77,7 @@ describe("layerSettingsWatcher", () => {
         reconcile: () => Queue.offer(reconciled, undefined),
         reloadSecrets: () => Effect.sync(() => void reloads++),
         rebuild: () => Effect.void,
+        retryFailed: () => Effect.void,
         applySecret: () => Effect.succeed([]),
       });
       yield* Layer.build(

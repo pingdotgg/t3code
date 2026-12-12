@@ -1599,6 +1599,120 @@ it.layer(
       ),
     );
 
+    // A failed create must not wait for a settings write to be retried.
+    const failedCreateId = ProviderInstanceId.make("failed-create");
+    const manualRefreshes = [
+      ["Settings refreshes providers", (registry) => registry.reloadSecretsAndRefresh()],
+      ["every provider is refreshed", (registry) => registry.retryFailedAndRefresh()],
+      ["that provider is refreshed", (registry) => registry.retryFailedAndRefresh(failedCreateId)],
+    ] as const satisfies ReadonlyArray<
+      readonly [
+        string,
+        (
+          registry: ProviderRegistry.ProviderRegistry["Service"],
+        ) => Effect.Effect<ReadonlyArray<ServerProvider>>,
+      ]
+    >;
+    it.effect.each(manualRefreshes)(
+      "retries a non-secret instance whose create failed when %s",
+      ([, manualRefresh]) =>
+        Effect.gen(function* () {
+          const driverKind = ProviderDriverKind.make("pi");
+          const instanceId = failedCreateId;
+          let creates = 0;
+          const driver: AnyProviderDriver = {
+            driverKind,
+            metadata: { displayName: "Failed create fixture" },
+            configSchema: Schema.Unknown,
+            defaultConfig: () => ({}),
+            create: (input) =>
+              Effect.gen(function* () {
+                creates += 1;
+                if (creates === 1) {
+                  return yield* new ProviderDriverError({
+                    driver: driverKind,
+                    instanceId,
+                    detail: "shadow home entry conflict",
+                  });
+                }
+                const snapshot: ServerProvider = {
+                  instanceId,
+                  driver: driverKind,
+                  enabled: true,
+                  installed: true,
+                  status: "ready",
+                  auth: { status: "unknown" },
+                  version: "1.0.0",
+                  checkedAt: "2026-10-03T00:00:00.000Z",
+                  models: [],
+                  slashCommands: [],
+                  skills: [],
+                };
+                return {
+                  instanceId: input.instanceId,
+                  driverKind,
+                  enabled: true,
+                  displayName: undefined,
+                  continuationIdentity: { driverKind, continuationKey: `${driverKind}:retry` },
+                  snapshot: {
+                    resolveMaintenance: () =>
+                      Effect.succeed(
+                        makeManualOnlyProviderMaintenanceCapabilities({
+                          provider: driverKind,
+                          packageName: null,
+                        }),
+                      ),
+                    getSnapshot: Effect.succeed(snapshot),
+                    refresh: Effect.succeed(snapshot),
+                    streamChanges: Stream.empty,
+                    applyUsageLimits: () => Effect.void,
+                  },
+                  orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+                  textGeneration: {} as ProviderInstance["textGeneration"],
+                } satisfies ProviderInstance;
+              }),
+          };
+          const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
+            drivers: [driver],
+            configMap: { [instanceId]: { driver: driverKind, enabled: true } },
+          }).pipe(Effect.provide(Layer.mock(SecretResolver.SecretResolver)({})));
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            expect(creates).toBe(1);
+            yield* registry.refresh();
+            yield* registry.refreshInstance(instanceId);
+            expect(creates).toBe(1);
+            yield* manualRefresh(registry);
+            expect(creates).toBe(2);
+            const row = (yield* registry.getProviders).find(
+              (provider) => provider.instanceId === instanceId,
+            );
+            expect(row?.status).toBe("ready");
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, built.registry),
+                ),
+                Layer.provide(
+                  Layer.succeed(
+                    ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+                    built.mutator,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-failed-create-" }).pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        ),
+    );
+
     describe("Codex model inventories", () => {
       const cachedProvider = {
         instanceId: ProviderInstanceId.make("codex-personal"),

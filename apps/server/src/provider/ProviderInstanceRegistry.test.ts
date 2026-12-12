@@ -945,7 +945,8 @@ describe("ProviderInstanceRegistry secret environment", () => {
       expect(unavailable?.instanceId).toBe(instanceId);
       expect(unavailable?.unavailableReason).toContain("OPENAI_API_KEY");
 
-      // A settings save that leaves it alone does not read the vault again.
+      // Neither a manual retry nor a settings save that leaves it alone reads the vault again.
+      yield* mutator.retryFailed();
       yield* mutator.reconcile({ ...fixture.configMap });
       expect(fixture.reads).toHaveLength(readsAtStartup);
       expect(yield* registry.listUnavailable).toHaveLength(1);
