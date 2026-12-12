@@ -2505,8 +2505,12 @@ code {
   font-style: normal;
 }
 
+/* Words draws glyphs at font-size 1000 and scales them down through the viewBox. Under a
+   citation's ::highlight, Chromium then drops the ink of glyphs such as 𝜆, 𝛽 and 𝑦;
+   geometricPrecision keeps them. */
 .chat-markdown [data-markdown-math] > svg {
   font-size: 1.21em;
+  text-rendering: geometricPrecision;
 }
 
 /* Formula cells keep their natural width and scroll with the table. */
