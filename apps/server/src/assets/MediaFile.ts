@@ -4,8 +4,11 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+
+import { windowsHandleMatchesPath } from "./WindowsMediaPath.ts";
 
 class MediaFileOpenError extends Schema.TaggedError<MediaFileOpenError>()("MediaFileOpenError", {
   path: Schema.String,
@@ -48,19 +51,25 @@ const realpathLikeFileSystem = (filePath: string) =>
 export const realPathWithoutNativeResolver = (filePath: string) =>
   Effect.promise(() => realpathLikeFileSystem(filePath).catch(() => null));
 
+const sameFileIdentity = (left: NodeFS.BigIntStats, right: NodeFS.BigIntStats) =>
+  left.dev === right.dev && left.ino === right.ino;
+
+const matchesClaimedIdentity = (
+  stat: NodeFS.BigIntStats,
+  identity: { readonly device: string; readonly inode: string },
+) => stat.dev.toString() === identity.device && stat.ino.toString() === identity.inode;
+
 export const openMediaFile = Effect.fn("openMediaFile")(function* (
   filePath: string,
   identity?: { readonly device: string; readonly inode: string },
 ) {
+  const isWindows = yield* HostProcess.isWindows;
   return yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
         const before = await NodeFSP.lstat(filePath, { bigint: true });
         if (!before.isFile() || before.ino === 0n) return null;
-        if (
-          identity &&
-          (before.dev.toString() !== identity.device || before.ino.toString() !== identity.inode)
-        ) {
+        if (!isWindows && identity && !matchesClaimedIdentity(before, identity)) {
           return null;
         }
 
@@ -74,17 +83,20 @@ export const openMediaFile = Effect.fn("openMediaFile")(function* (
         let accepted = false;
         try {
           const info = await handle.stat({ bigint: true });
-          if (!info.isFile() || info.dev !== before.dev || info.ino !== before.ino) return null;
-          if (
-            identity &&
-            (info.dev.toString() !== identity.device || info.ino.toString() !== identity.inode)
-          ) {
+          if (!info.isFile() || info.ino === 0n) return null;
+          if (identity && !matchesClaimedIdentity(info, identity)) {
             return null;
           }
           // Match FileSystem.realPath's JS behavior; native realpath expands Windows 8.3 names too.
           if ((await realpathLikeFileSystem(filePath)) !== filePath) return null;
+          if (!sameFileIdentity(info, before)) {
+            if (!isWindows || before.birthtimeNs !== info.birthtimeNs) return null;
+            // FSLogix can split path and descriptor IDs. Prove the path on the
+            // descriptor we will read, not on another open of the same name.
+            if (!windowsHandleMatchesPath(handle.fd, filePath)) return null;
+          }
           const after = await NodeFSP.lstat(filePath, { bigint: true });
-          if (!after.isFile() || info.dev !== after.dev || info.ino !== after.ino) return null;
+          if (!after.isFile() || !sameFileIdentity(before, after)) return null;
           accepted = true;
           return { handle, info } satisfies OpenMediaFile;
         } finally {

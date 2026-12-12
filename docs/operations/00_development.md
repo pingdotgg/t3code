@@ -112,4 +112,17 @@ Install Rust, Python 3, and Visual Studio Build Tools (**Desktop development wit
 rustup target add x86_64-pc-windows-msvc   # or aarch64-pc-windows-msvc
 ```
 
+Before packaging a Windows installer or CLI archive locally, build the media
+path add-on for the same target:
+
+```powershell
+cargo build --locked --release --manifest-path native/windows-media-path/Cargo.toml --target x86_64-pc-windows-msvc
+```
+
+For source-mode tests on FSLogix, copy the resulting
+`t3_windows_media_path.dll` to `apps/server/src/assets/windows-media-path.node`.
+Windows media reads with differing path and handle IDs are rejected if the
+add-on is unavailable. Release CI builds and packages the add-on for both
+Windows architectures.
+
 WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see [release runbook](./03_release.md#windows-payload-topology-and-update-validation). For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).

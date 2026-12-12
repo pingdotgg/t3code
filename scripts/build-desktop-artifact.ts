@@ -595,8 +595,10 @@ const BUNDLE_SELF_CONTAINED_SENTINEL = "effect";
 const BUNDLE_SELF_CHECK_TIMEOUT = Duration.seconds(120);
 const WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT = Duration.seconds(30);
 
-const WINDOWS_PRIMARY_FFF_PROBE_SOURCE = `
-const { join } = await import("node:path");
+const WINDOWS_PRIMARY_NATIVE_PROBE_SOURCE = `
+const { closeSync, openSync, realpathSync } = await import("node:fs");
+const { createRequire } = await import("node:module");
+const { join, toNamespacedPath } = await import("node:path");
 const { pathToFileURL } = await import("node:url");
 const { FileFinder } = await import(pathToFileURL(process.argv[1]).href);
 const probeRoot = process.argv[2];
@@ -610,6 +612,16 @@ const result = FileFinder.create({
 });
 if (!result.ok) throw new Error(result.error);
 result.value.destroy();
+const { windowsHandleMatchesPath } = createRequire(process.argv[3])(process.argv[3]);
+const canonicalPath = realpathSync.native(process.execPath);
+const fd = openSync(canonicalPath, "r");
+try {
+  if (!windowsHandleMatchesPath(fd, toNamespacedPath(canonicalPath))) {
+    throw new Error("Windows media path add-on did not verify the open file.");
+  }
+} finally {
+  closeSync(fd);
+}
 `;
 
 export class ExternalizedBundleError extends Schema.TaggedError<ExternalizedBundleError>()(
@@ -740,7 +752,7 @@ export class WindowsPrimaryNativeProbeError extends Schema.TaggedError<WindowsPr
   },
 ) {
   override get message(): string {
-    return `The packaged Windows primary could not load fff from server.asar (exit ${this.exitCode}). Output:\n${this.output}`;
+    return `The packaged Windows primary failed the native-load probe (exit ${this.exitCode}). Output:\n${this.output}`;
   }
 }
 
@@ -1029,6 +1041,12 @@ export function resolveMacFileExclusions(arch?: typeof BuildArch.Type) {
 }
 // Large ASAR sidecars avoid NSIS extracting thousands of loose files during installs and updates.
 export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
+export const WINDOWS_MEDIA_PATH_ADDON = "windows-media-path.node";
+export function windowsMediaPathAddonSource(arch: typeof BuildArch.Type): string {
+  const [target] = resolveResourceMonitorRustTargets("win", arch);
+  return `native/windows-media-path/target/${target}/release/t3_windows_media_path.dll`;
+}
+
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
@@ -3203,7 +3221,12 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
 
   const serverStageDir = path.join(input.stageRoot, "server");
   yield* fs.makeDirectory(path.join(serverStageDir, "apps/server"), { recursive: true });
-  yield* fs.copy(input.serverDistDir, path.join(serverStageDir, "apps/server/dist"));
+  const serverDistDir = path.join(serverStageDir, "apps/server/dist");
+  yield* fs.copy(input.serverDistDir, serverDistDir);
+  yield* fs.copyFile(
+    path.join(input.repoRoot, windowsMediaPathAddonSource(input.arch)),
+    path.join(serverDistDir, WINDOWS_MEDIA_PATH_ADDON),
+  );
 
   const sidecarDependencies = {
     ...input.runtimeExternalDependencies,
@@ -3309,8 +3332,8 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
   return count;
 });
 
-export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
-  "desktopArtifact.verifyWindowsPrimaryFffNativeLoad",
+export const verifyWindowsPrimaryNativeLoad = Effect.fn(
+  "desktopArtifact.verifyWindowsPrimaryNativeLoad",
 )(function* (input: {
   readonly packagedAppDir: string;
   readonly asarPath: string;
@@ -3337,6 +3360,7 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
     prefix: "t3code-windows-primary-native-probe-",
   });
   const fffEntryPath = path.join(input.asarPath, "node_modules/@ff-labs/fff-node/dist/index.js");
+  const mediaAddonPath = path.join(input.asarPath, "apps/server/dist", WINDOWS_MEDIA_PATH_ADDON);
   const probeEnv = { ...process.env };
   delete probeEnv.ELECTRON_NO_ASAR;
   delete probeEnv.NODE_OPTIONS;
@@ -3348,9 +3372,10 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
         "--no-global-search-paths",
         "--input-type=module",
         "--eval",
-        WINDOWS_PRIMARY_FFF_PROBE_SOURCE,
+        WINDOWS_PRIMARY_NATIVE_PROBE_SOURCE,
         fffEntryPath,
         probeRoot,
+        mediaAddonPath,
       ],
       {
         cwd: input.packagedAppDir,
@@ -3364,7 +3389,7 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
       },
     ),
     {
-      label: "Windows primary fff native-load probe",
+      label: "Windows primary native-load probe",
       verbose: input.verbose,
     },
   ).pipe(
@@ -3391,7 +3416,7 @@ export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
 });
 
 /**
- * The fff probe needs a host of the target's platform and architecture; the
+ * The native probe needs a host of the target's platform and architecture; the
  * bundle self-check needs a Windows host. A cross build defers both to
  * scripts/verify-windows-desktop-artifact.ts.
  */
@@ -3405,7 +3430,7 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
 }) {
   const path = yield* Path.Path;
   const asarPath = path.join(input.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE);
-  yield* verifyWindowsPrimaryFffNativeLoad({ ...input, asarPath });
+  yield* verifyWindowsPrimaryNativeLoad({ ...input, asarPath });
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform !== "win32") {
     yield* Effect.log(

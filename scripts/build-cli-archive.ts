@@ -27,6 +27,8 @@ import {
   pruneOnnxBindings,
   resolveFffNativeDependencies,
   STAGE_INSTALL_ARGS,
+  WINDOWS_MEDIA_PATH_ADDON,
+  windowsMediaPathAddonSource,
 } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
@@ -666,6 +668,11 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       notarySubmissionFile: input.notarySubmissionFile,
     });
   } else if (input.platform === "win") {
+    const addonSource = path.join(repoRoot, windowsMediaPathAddonSource(input.arch));
+    const addon = path.join(contentDir, WINDOWS_MEDIA_PATH_ADDON);
+    yield* requireInput(addonSource, "Build the Windows media path add-on first.");
+    yield* fs.copyFile(addonSource, addon);
+    yield* signWindowsExecutable(addon);
     yield* signWindowsExecutable(executablePath);
   }
   if (input.platform !== "win") {
