@@ -2197,6 +2197,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:fork-updater:live",
       tag: WS_METHODS.forkUpdaterSubscribe,
     }),
+    goalWatchdogLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:goal-watchdog:live",
+      tag: WS_METHODS.goalWatchdogSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2571,6 +2575,12 @@ export function createServerEnvironmentAtoms<R, E>(
     restartForkUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:fork-updater:restart",
       tag: WS_METHODS.forkUpdaterRestart,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    setGoalWatchdog: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:goal-watchdog:set",
+      tag: WS_METHODS.goalWatchdogSet,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
