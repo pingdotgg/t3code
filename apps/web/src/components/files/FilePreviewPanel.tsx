@@ -133,6 +133,7 @@ import {
 } from "./fileSurfaceChrome";
 import SourceFilePreview from "./ReadOnlySourcePreview";
 import LargeFilePreview from "./LargeFilePreview";
+import { CodeshapeToggleButton } from "../chat/CodeshapeToggleButton";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
@@ -1775,6 +1776,9 @@ function FilePreviewPanelContent({
             >
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
+          ) : null}
+          {renderedMode === "markdown" && rendered ? (
+            <CodeshapeToggleButton scope="markdown" />
           ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
