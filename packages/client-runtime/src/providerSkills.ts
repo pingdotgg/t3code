@@ -57,15 +57,34 @@ export function getProviderSkillsForSlashMenu(
     : [];
 }
 
-/** Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are. */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
   skills: ReadonlyArray<ServerProviderSkill>,
-): ServerProviderSlashCommand[] {
+  driver: ServerProvider["driver"],
+  showSkillsInSlashMenu = true,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  if (driver === "antigravity" && showSkillsInSlashMenu) return slashCommands;
+
   const skillNames = new Set(
     skills.filter(isProviderSkillUserInvocable).map((skill) => skill.name.trim().toLowerCase()),
   );
   return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
+}
+
+export function dedupeSlashMenuItems<
+  T extends {
+    readonly type: string;
+    readonly command?: string | ServerProviderSlashCommand;
+    readonly skill?: ServerProviderSkill;
+  },
+>(items: T[]): T[] {
+  const commands = new Set<string>();
+  for (const item of items) {
+    if (item.type === "provider-slash-command" && typeof item.command === "object") {
+      commands.add(item.command.name.trim().toLowerCase());
+    }
+  }
+  return items.filter((item) => !item.skill || !commands.has(item.skill.name.trim().toLowerCase()));
 }
 
 export function resolveProviderSkillSourceKind(
