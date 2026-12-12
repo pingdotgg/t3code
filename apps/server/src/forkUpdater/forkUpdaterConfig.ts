@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ForkUpdaterConfig = Schema.Struct({
+  stagedUpdaterVersion: Schema.optional(Schema.Number),
+  stagedUpdaterPath: Schema.optional(Schema.String),
   repoDir: Schema.String,
   rebuildCommand: Schema.String,
   upstreamRebuildCommand: Schema.optional(Schema.String),

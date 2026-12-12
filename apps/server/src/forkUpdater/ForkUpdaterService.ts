@@ -2,6 +2,7 @@ import {
   ForkUpdaterError,
   NonNegativeInt,
   type ForkUpdaterPhase,
+  type ForkUpdaterRestartInput,
   type ForkUpdaterState,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -19,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import { forkParked } from "../serverActivation.ts";
 import * as Stream from "effect/Stream";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { sameStaged, stagedController } from "./stagedForkUpdater.ts";
 import { readForkUpdaterConfig, type ForkUpdaterConfig } from "./forkUpdaterConfig.ts";
 import {
   cancellableRunId,
@@ -72,9 +74,9 @@ export class ForkUpdaterService extends Context.Service<
     readonly subscribe: () => Stream.Stream<ForkUpdaterState, ForkUpdaterError>;
     readonly check: () => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
     readonly cancel: (runId: string) => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
-    readonly restart: (input?: {
-      readonly fetchUpstream?: boolean | undefined;
-    }) => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
+    readonly restart: (
+      input?: ForkUpdaterRestartInput,
+    ) => Effect.Effect<ForkUpdaterState, ForkUpdaterError>;
   }
 >()("t3/forkUpdater/ForkUpdaterService") {}
 
@@ -83,6 +85,9 @@ const make = Effect.gen(function* () {
   const spawnerOpt = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   const fileSystem = yield* FileSystem.FileSystem;
   const updates = yield* PubSub.unbounded<ForkUpdaterState>();
+  const staged = stagedController(fileSystem, spawnerOpt, (cwd, args) =>
+    runGit(spawnerOpt, cwd, args),
+  );
   const readConfig = () =>
     readForkUpdaterConfig().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
   const readStatus = () =>
@@ -137,7 +142,11 @@ const make = Effect.gen(function* () {
 
     return {
       enabled: true,
-      phase: aheadCount > 0 || upstreamCount > 0 ? "ready" : "idle",
+      phase:
+        config.stagedUpdaterVersion !== 1 && (aheadCount > 0 || upstreamCount > 0)
+          ? "ready"
+          : "idle",
+      ...(config.stagedUpdaterVersion === 1 ? { repoDir: repoRoot } : {}),
       branch: "fork/live",
       runningSha: config.builtSha,
       headSha,
@@ -201,6 +210,8 @@ const make = Effect.gen(function* () {
     current: ForkUpdaterState,
   ) {
     if (
+      next.repoDir !== current.repoDir ||
+      !sameStaged(next.staged ?? null, current.staged ?? null) ||
       next.enabled !== current.enabled ||
       next.phase !== current.phase ||
       next.headSha !== current.headSha ||
@@ -220,11 +231,28 @@ const make = Effect.gen(function* () {
     return next;
   });
 
+  const refreshUpstream = Effect.fnUntraced(function* (config: ForkUpdaterConfig, now: number) {
+    const lastFetchAttempt = yield* Ref.get(lastUpstreamFetchAttemptAtRef);
+    if (Option.isNone(lastFetchAttempt) || now - lastFetchAttempt.value >= 30 * 60 * 1000) {
+      yield* Ref.set(lastUpstreamFetchAttemptAtRef, Option.some(now));
+      yield* runGit(
+        spawnerOpt,
+        config.repoDir,
+        ["fetch", "-q", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"],
+        Duration.seconds(60),
+      );
+    }
+  });
+
   const check = Effect.fnUntraced(function* (observed?: ForkUpdateStatus) {
-    let status: ForkUpdateStatus | null = observed ?? (yield* readStatus());
     const config = yield* readConfig();
     const current = yield* Ref.get(stateRef);
     const now = yield* Clock.currentTimeMillis;
+    if (config?.stagedUpdaterVersion === 1) {
+      yield* refreshUpstream(config, now);
+      return yield* publishIfChanged(yield* staged(config, yield* stateForConfig(config)), current);
+    }
+    let status: ForkUpdateStatus | null = observed ?? (yield* readStatus());
     const rebuildSource = yield* Ref.get(rebuildSourceRef);
     const detachedStartedAt = yield* Ref.get(detachedRebuildStartedAtRef);
     if (
@@ -306,18 +334,7 @@ const make = Effect.gen(function* () {
       yield* Ref.set(detachedRebuildStartedAtRef, Option.none());
       yield* Ref.set(rebuildSourceRef, Option.none());
     }
-    if (config && current.phase !== "rebuilding") {
-      const lastFetchAttempt = yield* Ref.get(lastUpstreamFetchAttemptAtRef);
-      if (Option.isNone(lastFetchAttempt) || now - lastFetchAttempt.value >= 30 * 60 * 1000) {
-        yield* Ref.set(lastUpstreamFetchAttemptAtRef, Option.some(now));
-        yield* runGit(
-          spawnerOpt,
-          config.repoDir,
-          ["fetch", "-q", "--no-tags", "upstream", "+refs/heads/main:refs/remotes/upstream/main"],
-          Duration.seconds(60),
-        );
-      }
-    }
+    if (config && current.phase !== "rebuilding") yield* refreshUpstream(config, now);
     const override = parsePreviewOverride();
     if (override !== null) {
       return yield* publish({
@@ -367,6 +384,19 @@ const make = Effect.gen(function* () {
     input = {},
   ) {
     const current = yield* Ref.get(stateRef);
+    const config = yield* readConfig();
+    if (config?.stagedUpdaterVersion === 1) {
+      return yield* publishIfChanged(
+        yield* staged(config, yield* stateForConfig(config), input),
+        current,
+      );
+    }
+    if (input.stagedAction !== undefined || input.runId !== undefined) {
+      return yield* new ForkUpdaterError({
+        operation: "restart",
+        cause: "Staged updater is not configured",
+      });
+    }
     if (current.phase === "rebuilding") return current;
     const rebuilding: ForkUpdaterState = {
       ...current,
@@ -377,7 +407,6 @@ const make = Effect.gen(function* () {
     };
     yield* publish(rebuilding);
 
-    const config = yield* readConfig();
     if (config) {
       const configuredRepoRoot = yield* runGit(spawnerOpt, config.repoDir, [
         "rev-parse",
@@ -514,8 +543,8 @@ const make = Effect.gen(function* () {
     subscribe,
     check: Effect.fn("ForkUpdaterService.check")(() => lock(check())),
     cancel: Effect.fn("ForkUpdaterService.cancel")((runId: string) => lock(cancel(runId))),
-    restart: Effect.fn("ForkUpdaterService.restart")(
-      (input?: { readonly fetchUpstream?: boolean | undefined }) => lock(restart(input)),
+    restart: Effect.fn("ForkUpdaterService.restart")((input?: ForkUpdaterRestartInput) =>
+      lock(restart(input)),
     ),
   });
 });

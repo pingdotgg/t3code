@@ -146,11 +146,16 @@ function makeSuccessfulHandle() {
   });
 }
 
-const makeRecordingSpawner = Effect.fnUntraced(function* () {
+const makeRecordingSpawner = Effect.fnUntraced(function* (launcher?: string) {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const launches: Array<ChildProcess.StandardCommand> = [];
   const bashCommands: Array<ChildProcess.StandardCommand> = [];
   const gitCommands: Array<ChildProcess.StandardCommand> = [];
   const spawner = ChildProcessSpawner.make((command) => {
+    if (command._tag === "StandardCommand" && command.command === launcher) {
+      launches.push(command);
+      return Effect.succeed(makeSuccessfulHandle());
+    }
     if (command._tag === "StandardCommand" && command.command === "/bin/bash") {
       bashCommands.push(command);
       return Effect.succeed(makeSuccessfulHandle());
@@ -160,10 +165,187 @@ const makeRecordingSpawner = Effect.fnUntraced(function* () {
     }
     return native.spawn(command);
   });
-  return { bashCommands, gitCommands, spawner };
+  return { launches, bashCommands, gitCommands, spawner };
 });
 
 describe("ForkUpdaterService", () => {
+  it.effect(
+    "prepares changed inputs once, exposes trusted progress, and only acts on the current run",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeGitRepoFixture();
+        const fs = yield* FileSystem.FileSystem;
+        const launcher = `${fixture.root}/launcher with spaces`;
+        const path = `${fixture.root}/snapshot.json`;
+        yield* fs.writeFileString(launcher, "");
+        yield* fs.makeDirectory(`${fixture.root}/logs`);
+        yield* fs.writeFileString(
+          fixture.configPath,
+          JSON.stringify({
+            repoDir: fixture.root,
+            builtSha: fixture.initialSha,
+            branches: { main: fixture.initialSha },
+            rebuildCommand: "never",
+            stagedUpdaterVersion: 1,
+            stagedUpdaterPath: launcher,
+          }),
+        );
+        yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+        yield* setEnvScoped("T3_FORK_UPDATE_STAGED", path);
+        yield* setEnvScoped("T3_FORK_UPDATE_STATUS", `${fixture.root}/legacy.json`);
+        yield* writeUpdateStatus({ path: `${fixture.root}/legacy.json`, result: "failed" });
+        const recording = yield* makeRecordingSpawner(launcher);
+        const layer = ForkUpdaterService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              schedulerLayer,
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, recording.spawner),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ForkUpdaterService.ForkUpdaterService;
+          assert.equal((yield* service.check()).phase, "idle");
+          assert.lengthOf(recording.launches, 0);
+          yield* fixture.git(["branch", "fork/z"]);
+          yield* fixture.git(["branch", "fork/A"]);
+          yield* service.check();
+          yield* service.check();
+          assert.lengthOf(recording.launches, 1);
+          const first = recording.launches[0]!;
+          assert.deepEqual(first.args, ["--prepare", "--local"]);
+          assert.equal(first.options.detached, true);
+          assert.equal(first.options.shell, false);
+          const candidate = Buffer.from(
+            yield* Effect.promise(() =>
+              crypto.subtle.digest(
+                "SHA-256",
+                new TextEncoder().encode(
+                  `main ${fixture.initialSha}\nfork/A ${fixture.initialSha}\nfork/z ${fixture.initialSha}\n`,
+                ),
+              ),
+            ),
+          ).toString("hex");
+          assert.equal(first.options.env?.T3_FORK_EXPECTED_CANDIDATE, candidate);
+          const runId = "run-1";
+          const logPath = `${fixture.root}/logs/${runId}.log`;
+          const base = {
+            runId,
+            candidate,
+            status: "preparing",
+            stage: "build",
+            startedAt: 1,
+            stageStartedAt: 2,
+            logPath,
+          };
+          const snapshot = (fields: Record<string, unknown>) =>
+            fs.writeFileString(path, JSON.stringify({ ...base, ...fields }));
+          yield* fs.writeFileString(logPath, "not-in-tail" + "x".repeat(10_000) + "end");
+          yield* snapshot({});
+          const progress = yield* service.check();
+          assert.equal(progress.repoDir, fixture.root);
+          assert.equal(progress.staged?.logTail?.length, 8192);
+          assert.isTrue(progress.staged?.logTail?.endsWith("end"));
+          yield* snapshot({
+            status: "failed",
+            logPath: `${fixture.root}/file.txt`,
+            logTail: "forged tail",
+          });
+          const failed = yield* service.check();
+          assert.equal(failed.staged?.status, "failed");
+          assert.isUndefined(failed.staged?.logTail);
+          yield* Effect.flip(service.restart({ stagedAction: "retry", runId: "previous" }));
+          yield* Effect.flip(service.restart({ stagedAction: "install", runId }));
+          yield* Effect.flip(service.restart());
+          assert.lengthOf(recording.launches, 1);
+          yield* service.restart({ stagedAction: "retry", runId });
+          yield* service.restart({ stagedAction: "retry", runId });
+          assert.lengthOf(recording.launches, 2);
+          assert.deepEqual(recording.launches.at(-1)?.args, ["--prepare", "--local", "--retry"]);
+          assert.equal(recording.launches.at(-1)?.options.env?.T3_FORK_RETRY_RUN_ID, runId);
+          yield* snapshot({ status: "ready" });
+          yield* fs.remove(logPath);
+          yield* fs.symlink(`${fixture.root}/file.txt`, logPath);
+          assert.isUndefined((yield* service.check()).staged?.logTail);
+          yield* fs.remove(logPath);
+          yield* fs.rename(`${fixture.root}/logs`, `${fixture.root}/other`);
+          yield* fs.symlink(`${fixture.root}/other`, `${fixture.root}/logs`);
+          yield* fs.writeFileString(`${fixture.root}/other/${runId}.log`, "outside");
+          assert.isUndefined((yield* service.check()).staged?.logTail);
+          yield* service.restart({ stagedAction: "install", runId });
+          assert.deepEqual(recording.launches.at(-1)?.args, ["--install-staged", runId]);
+          yield* fixture.git(["branch", "-D", "fork/A"]);
+          yield* Effect.flip(service.restart({ stagedAction: "install", runId }));
+          const changed = yield* service.check();
+          assert.isUndefined(changed.staged);
+          assert.deepEqual(recording.launches.at(-1)?.args, ["--prepare", "--local"]);
+          assert.notEqual(
+            recording.launches.at(-1)?.options.env?.T3_FORK_EXPECTED_CANDIDATE,
+            candidate,
+          );
+          const count = recording.launches.length;
+          yield* snapshot({ status: "failed", stage: "fetch", candidate: "0".repeat(64) });
+          assert.equal((yield* service.check()).staged?.runId, runId);
+          yield* service.check();
+          assert.lengthOf(recording.launches, count);
+          yield* snapshot({ status: "ready", runId: "../../elsewhere" });
+          assert.equal((yield* service.check()).phase, "error");
+          yield* service.restart({ stagedAction: "install", runId: "../../elsewhere" });
+          assert.lengthOf(recording.launches, count);
+          assert.lengthOf(recording.bashCommands, 0);
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("publishes externally staged progress on scheduler ticks without a client check", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeGitRepoFixture();
+      const fs = yield* FileSystem.FileSystem;
+      const path = `${fixture.root}/snapshot.json`;
+      yield* setEnvScoped("T3_FORK_UPDATER_CONFIG", fixture.configPath);
+      yield* setEnvScoped("T3_FORK_UPDATE_STAGED", path);
+      yield* fs.writeFileString(
+        fixture.configPath,
+        JSON.stringify({
+          repoDir: fixture.root,
+          builtSha: fixture.initialSha,
+          branches: { main: fixture.initialSha },
+          rebuildCommand: "never",
+          stagedUpdaterVersion: 1,
+          stagedUpdaterPath: `${fixture.root}/unused`,
+        }),
+      );
+      const state = {
+        runId: "scheduled",
+        candidate: "0".repeat(64),
+        status: "failed",
+        stage: "fetch",
+        startedAt: 1,
+        stageStartedAt: 1,
+        logPath: "/not/read",
+        error: "upstream unavailable",
+      };
+      yield* fs.writeFileString(path, JSON.stringify(state));
+      yield* Effect.gen(function* () {
+        const service = yield* ForkUpdaterService.ForkUpdaterService;
+        const first = yield* service.subscribe().pipe(
+          Stream.filter((s) => s.staged?.runId === "scheduled"),
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        assert.equal(first[0]?.staged?.error, "upstream unavailable");
+        yield* fs.writeFileString(path, JSON.stringify({ ...state, error: "network changed" }));
+        yield* TestClock.adjust("5 seconds");
+        const next = yield* service.subscribe().pipe(
+          Stream.filter((s) => s.staged?.error === "network changed"),
+          Stream.take(1),
+          Stream.runCollect,
+        );
+        assert.equal(next[0]?.staged?.runId, "scheduled");
+      }).pipe(Effect.provide(ForkUpdaterService.layer.pipe(Layer.provide(Scheduler.layer))));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("transitions from ready to rebuilding on restart when preview override is set", () =>
     Effect.gen(function* () {
       const previous = setEnv("T3_FORK_UPDATE_PREVIEW", "ready");

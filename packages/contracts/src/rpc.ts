@@ -61,7 +61,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { ForkUpdaterError, ForkUpdaterState } from "./forkUpdater.ts";
+import { ForkUpdaterError, ForkUpdaterRestartInput, ForkUpdaterState } from "./forkUpdater.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -2634,7 +2634,7 @@ const WsForkUpdaterCancelRpc = Rpc.make(WS_METHODS.forkUpdaterCancel, {
 });
 
 const WsForkUpdaterRestartRpc = Rpc.make(WS_METHODS.forkUpdaterRestart, {
-  payload: Schema.Struct({ fetchUpstream: Schema.optional(Schema.Boolean) }),
+  payload: ForkUpdaterRestartInput,
   success: ForkUpdaterState,
   error: Schema.Union([ForkUpdaterError, EnvironmentAuthorizationError]),
 });
