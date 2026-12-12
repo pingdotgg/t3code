@@ -118,6 +118,7 @@ export function useVoiceInputController(input: {
     start,
     stop: global.stop,
     cancel: global.cancel,
+    discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
     sendPending:
       global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey,
     /** Finishes dictation and calls `send` once the transcript is in the draft. */
