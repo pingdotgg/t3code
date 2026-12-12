@@ -218,6 +218,9 @@ const mocks = vi.hoisted(() => ({
     readonly accessibilityLabel?: string;
     readonly style: Record<string, unknown>;
   }>,
+  renderedFabs: [] as Array<{
+    readonly contentDescription?: string;
+  }>,
 }));
 
 function flattenStyle(style: unknown): Record<string, unknown> {
@@ -244,9 +247,22 @@ vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
 vi.mock("@expo/ui/jetpack-compose", () => {
   const Slot = ({ children }: { readonly children?: ReactNode }) =>
     createElement("div", null, children);
+  const ExtendedFloatingActionButton = Object.assign(
+    (props: {
+      readonly modifiers?: ReadonlyArray<{ readonly contentDescription?: string } | null>;
+      readonly children?: ReactNode;
+    }) => {
+      const contentDescription = props.modifiers?.find(
+        (modifier) => typeof modifier?.contentDescription === "string",
+      )?.contentDescription;
+      mocks.renderedFabs.push({ contentDescription });
+      return createElement("div", null, props.children);
+    },
+    { Icon: Slot, Text: Slot },
+  );
   return {
     Box: Slot,
-    ExtendedFloatingActionButton: Object.assign(Slot, { Icon: Slot, Text: Slot }),
+    ExtendedFloatingActionButton,
     Icon: () => null,
     Text: Slot,
   };
@@ -256,6 +272,9 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
   fillMaxWidth: () => null,
   height: () => null,
   onSizeChanged: () => null,
+  semantics: (props: { readonly contentDescription?: string }) => ({
+    contentDescription: props.contentDescription,
+  }),
   size: () => null,
 }));
 vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
@@ -390,6 +409,7 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.backListeners.clear();
   mocks.renderedViews.length = 0;
   mocks.renderedPressables.length = 0;
+  mocks.renderedFabs.length = 0;
   const nodeRequire = NodeModule.createRequire(import.meta.url);
   const previousXmlExtension = nodeRequire.extensions[".xml"];
   nodeRequire.extensions[".xml"] = (module) => {
@@ -463,6 +483,7 @@ it("hides the Android compose FAB while the soft keyboard is visible without dro
 
   expect(mocks.renderedViews.find((view) => view.className === "absolute")).toBeUndefined();
   expect(mocks.renderedPressables).toHaveLength(0);
+  expect(mocks.renderedFabs).toHaveLength(0);
   expect(observedClearance).toBe(expectedClearance);
   expect(observedBottomInset).toBe(24);
 });
@@ -474,16 +495,17 @@ it("renders the Android compose FAB only on the threads workspace tab", async ()
   using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
   await act(async () => root.render(createElement(WorkspaceRootScreen)));
 
-  expect(mocks.renderedPressables).toContainEqual(
-    expect.objectContaining({ accessibilityLabel: "New thread" }),
+  expect(mocks.renderedFabs).toContainEqual(
+    expect.objectContaining({ contentDescription: "New thread" }),
   );
+  expect(mocks.renderedPressables).toHaveLength(0);
 
-  mocks.renderedPressables.length = 0;
+  mocks.renderedFabs.length = 0;
   mocks.state = selected("pullRequests");
   await act(async () => root.render(createElement(WorkspaceRootScreen)));
-  expect(mocks.renderedPressables).toHaveLength(0);
+  expect(mocks.renderedFabs).toHaveLength(0);
 
   mocks.state = selected("usage");
   await act(async () => root.render(createElement(WorkspaceRootScreen)));
-  expect(mocks.renderedPressables).toHaveLength(0);
+  expect(mocks.renderedFabs).toHaveLength(0);
 });
