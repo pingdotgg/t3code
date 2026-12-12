@@ -1506,6 +1506,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
   private lazy var horizontalPanGesture: UIPanGestureRecognizer = {
     let gesture = UIPanGestureRecognizer(target: self, action: #selector(handleHorizontalPan(_:)))
+    gesture.allowedScrollTypesMask = .continuous
     gesture.delegate = self
     gesture.cancelsTouchesInView = false
     return gesture
