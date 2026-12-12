@@ -2017,10 +2017,12 @@ export const make = Effect.gen(function* () {
             instance.environment,
             hostEnvironment,
           ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
-          homePath = resolvePiSessionsDir(
+          homePath = yield* resolvePiSessionsDir(
             environment,
             piHome(environment, homeDir, platform),
-            path,
+          ).pipe(
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
           );
         } else if (source === "claudeAgent") {
           const config = decodeClaudeSettings(instance.config ?? {});
