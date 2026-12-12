@@ -119,9 +119,9 @@ it("stores oversized file quotes and notes within the draft limits", () => {
 it("keeps a quote added while editing a queued message on that edit", async () => {
   const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("queued-edit") };
   const pending = () => appAtomRegistry.get(pendingReviewCommentsAtom(ref));
-  const open = () =>
+  const open = (runId = "run") =>
     beginQueuedRunEdit(ref, {
-      runId: RunId.make("run"),
+      runId: RunId.make(runId),
       messageId: MessageId.make("message"),
       originalText: "Queued",
       existingAttachments: [],
@@ -135,7 +135,7 @@ it("keeps a quote added while editing a queued message on that edit", async () =
     for (const { record } of held) removeReviewComment(ref, record.contextId);
     expect(pending()).toEqual(held);
     saves.settle.pop()!();
-    expect(await saving).toBeNull();
+    expect(await saving).toEqual({ failure: null, closed: true });
     return saves.inputs.pop()!;
   };
 
@@ -159,6 +159,13 @@ it("keeps a quote added while editing a queued message on that edit", async () =
   expect(saved.text).toBe(`Reworded\n\n${editComment!.reference}`);
   expect(saved.edit?.context?.records).toEqual([editComment!.record]);
   expect(pending()).toEqual([draftComment]);
+
+  open();
+  const superseded = saveQueuedRunEdit(ref, "Reworded", [], []);
+  open("other-run");
+  saves.settle.pop()!();
+  expect(await superseded).toEqual({ failure: null, closed: false });
+  endQueuedRunEdit(ref);
 });
 
 it("sends at most one message's worth of comments and keeps the rest pending", () => {

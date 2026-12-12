@@ -219,28 +219,32 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 
 /**
  * Saves the composer's text over the queued message, its kept attachments followed by `added`,
- * with the mentions the composer sent and the comments added while editing; resolves an error to
- * show, or null.
+ * with the mentions the composer sent and the comments added while editing. Resolves an error to
+ * show, or null, and whether this save closed the edit: false when the edit was ended or another
+ * was opened meanwhile, so the composer's text is no longer this edit's to clear.
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
   added: ReadonlyArray<ChatAttachment>,
   addedRecords: ReadonlyArray<ComposerContextRecord>,
-): Promise<string | null> {
+): Promise<{ readonly failure: string | null; readonly closed: boolean }> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
-  if (edit === null) return null;
+  if (edit === null) return { failure: null, closed: false };
   const attachments = [...edit.existingAttachments, ...added];
   const body = appendReviewCommentReferences(trimMessageText(text), edit.reviewComments);
   const records = [...addedRecords, ...edit.reviewComments.map((comment) => comment.record)];
   if (body.length === 0 && attachments.length === 0) {
-    return mNow(msg("A queued message cannot be left empty."));
+    return { failure: mNow(msg("A queued message cannot be left empty.")), closed: false };
   }
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-    return mNow(
-      msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
-    );
+    return {
+      failure: mNow(
+        msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
+      ),
+      closed: false,
+    };
   }
   // The composer draft holds only the chips added while editing; the message keeps its own.
   const keptRecords = (edit.context?.records ?? []).filter(
@@ -249,7 +253,7 @@ export async function saveQueuedRunEdit(
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const finish = queuedRunEdits.startSave(key);
-  if (finish === null) return null;
+  if (finish === null) return { failure: null, closed: false };
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
@@ -277,11 +281,11 @@ export async function saveQueuedRunEdit(
       },
     },
   });
-  if (result._tag === "Success") {
-    finish(true);
-    return null;
-  }
-  return finish(false)
-    ? mNow(msg("It may have already started. Your edit is still in the composer."))
-    : null;
+  if (result._tag === "Success") return { failure: null, closed: finish(true) };
+  return {
+    failure: finish(false)
+      ? mNow(msg("It may have already started. Your edit is still in the composer."))
+      : null,
+    closed: false,
+  };
 }
