@@ -16,6 +16,7 @@ import {
   waitingOnSubagentsLabel,
 } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
+import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
@@ -309,6 +310,10 @@ export function workEntryRowLabel(
   resolve: M = mFallback,
 ): string {
   if (entry.itemType === "fork") return entry.label;
+  if (entry.questionAnswer) {
+    const heading = getQuestionTextPreview(entry.questionAnswer);
+    if (heading) return compactWorkEntryText(heading);
+  }
   if (expanded && entry.itemType === "reasoning")
     return entry.toolLifecycleStatus === "inProgress"
       ? resolve(msg("Thinking"))
@@ -912,7 +917,16 @@ function toWorkLogEntry(
 export function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
+  resolve: M = mFallback,
 ): string {
+  if (item.type === "user_input_request" && item.questionAnswer) {
+    return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
+      .entries.map(({ question, text, attachments }) =>
+        [question, text, ...attachments.map((file) => file.name)].filter(Boolean).join("\n"),
+      )
+      .filter(Boolean)
+      .join("\n\n");
+  }
   return JSON.stringify(
     {
       visibility: row.visibility,
@@ -933,6 +947,9 @@ export function formatItemCopyText(
 ): string {
   if (item.type === "proposed_plan") {
     return `${item.markdown.trimEnd()}\n`;
+  }
+  if (item.type === "user_input_request" && item.questionAnswer) {
+    return formatItemFullDetail(row, item, resolve);
   }
   const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve);
@@ -1113,18 +1130,18 @@ function toFeedActivity(
         ? readPaths.join("\n") || null
         : item.type === "notification"
           ? item.detail?.trim() || null
-          : formatItemFullDetail(row, item),
+          : formatItemFullDetail(row, item, resolve),
   );
-  const getCopyText = memoizeValue(() =>
-    item.type === "proposed_plan"
-      ? `${item.markdown.trimEnd()}\n`
-      : [summary, detail, getFullDetail()]
-          .filter(
-            (value, index, values): value is string =>
-              Boolean(value) && values.indexOf(value) === index,
-          )
-          .join("\n"),
-  );
+  const getCopyText = memoizeValue(() => {
+    if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
+    if (workEntry.questionAnswer) return getFullDetail() ?? "";
+    return [summary, detail, getFullDetail()]
+      .filter(
+        (value, index, values): value is string =>
+          Boolean(value) && values.indexOf(value) === index,
+      )
+      .join("\n");
+  });
   return {
     id: `${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
     createdAt,

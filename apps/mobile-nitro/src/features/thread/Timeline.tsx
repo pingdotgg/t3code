@@ -38,6 +38,10 @@ import {
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
+  getQuestionAnswerHistory,
+  userInputRequestQuestions,
+} from "@t3tools/client-runtime/work-log/user-input";
+import {
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
@@ -926,6 +930,35 @@ function WorkRowDetail(props: {
   const { row } = props;
   const m = useMessages();
   const { threadRef } = useActions();
+  const theme = useTheme();
+  const answer = row.workEntry.questionAnswer;
+  if (answer) {
+    const questions = userInputRequestQuestions(row.projectedItem.item);
+    const { entries } = getQuestionAnswerHistory(answer, questions, m);
+    return (
+      <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
+        {entries.map(({ id, question, text, attachments }) => (
+          <View key={id} layout={{ gap: 4 }}>
+            {question ? (
+              <Text fontSize={14} color={theme.muted}>
+                {question}
+              </Text>
+            ) : null}
+            {text ? (
+              <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
+                {text}
+              </Text>
+            ) : null}
+            {attachments.map((attachment) => (
+              <Text key={attachment.id} fontSize={14} color={theme.foreground}>
+                {attachment.name}
+              </Text>
+            ))}
+          </View>
+        ))}
+      </View>
+    );
+  }
   const fetched = props.fetched ?? AsyncResult.initial();
   const fetchedItem =
     AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
@@ -961,7 +994,7 @@ function WorkRowDetail(props: {
             ? toolCallLines({ args: { query: shown.patterns?.join(", ") } })
             : null;
   const fullDetail =
-    !call && !row.workEntry.questionAnswer && !(shown.type === "notification" && row.fetchesDetail)
+    !call && !(shown.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
@@ -1138,6 +1171,10 @@ const WorkRow = memo(function WorkRow(props: {
   // A finished agent's notice opens that agent's thread instead of expanding.
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  const answer = row.workEntry.questionAnswer;
+  const answerPreview = answer
+    ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
+    : null;
   const label =
     readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
   const usageLimit =
@@ -1208,14 +1245,30 @@ const WorkRow = memo(function WorkRow(props: {
               color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
             />
           </View>
-          <Text
-            fontSize={14}
-            color={tone ?? theme.muted}
-            numberOfLines={expanded ? 0 : 1}
-            layout={FLEX_ONE}
-          >
-            {label}
-          </Text>
+          {answerPreview ? (
+            <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
+                {label}
+              </Text>
+              <Text
+                fontSize={14}
+                color={expanded ? theme.muted : theme.foreground}
+                numberOfLines={1}
+                layout={{ maxWidth: "50%" }}
+              >
+                {answerPreview}
+              </Text>
+            </View>
+          ) : (
+            <Text
+              fontSize={14}
+              color={tone ?? theme.muted}
+              numberOfLines={expanded ? 0 : 1}
+              layout={FLEX_ONE}
+            >
+              {label}
+            </Text>
+          )}
         </>
       )}
       {copied ? (
