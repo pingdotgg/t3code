@@ -171,7 +171,15 @@ function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDe
   return descriptor.type === "select"
     ? {
         ...descriptor,
-        options: [...descriptor.options],
+        // Older Codex servers use the raw effort id as its display name.
+        options:
+          descriptor.id === "reasoningEffort"
+            ? descriptor.options.map((option) =>
+                option.id === "persistent" && option.label === option.id
+                  ? { ...option, label: "Persistent" }
+                  : option,
+              )
+            : [...descriptor.options],
         ...(descriptor.promptInjectedValues
           ? { promptInjectedValues: [...descriptor.promptInjectedValues] }
           : {}),

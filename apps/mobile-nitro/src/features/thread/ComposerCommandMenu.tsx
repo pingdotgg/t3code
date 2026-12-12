@@ -61,6 +61,7 @@ import {
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
+import { persistentModeDescription } from "@t3tools/client-runtime/model-traits";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -112,7 +113,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command: "side" | "btw" | "clear" | "usage" | "persistent";
       readonly label: string;
       readonly description: string;
     }
@@ -169,7 +170,11 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
-export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+export type ComposerMenuEdit = (
+  trigger: ComposerTrigger,
+  replacement: string,
+  togglePersistent?: boolean,
+) => void;
 
 const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
@@ -262,6 +267,7 @@ function slashItems(input: {
   readonly provider: ServerProvider | null;
   readonly cwd: string | null;
   readonly hasThread: boolean;
+  readonly persistentActive: boolean | null;
   readonly local: LocalCommands;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
@@ -279,7 +285,10 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (
+    command: Extract<CommandItem, { type: "command" }>["command"],
+    description: string,
+  ) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -294,6 +303,9 @@ function slashItems(input: {
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
+  }
+  if (input.atPromptStart && input.persistentActive !== null) {
+    local("persistent", persistentModeDescription(input.persistentActive, resolve));
   }
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
@@ -703,6 +715,7 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
+  readonly persistentActive: boolean | null;
   readonly onEdit: ComposerMenuEdit;
 }) {
   const theme = useTheme();
@@ -769,6 +782,7 @@ function MenuPopover(props: {
           provider: props.provider,
           cwd: props.cwd,
           hasThread: props.hasThread,
+          persistentActive: props.persistentActive,
           local: props.local,
           resolve: m,
         })
@@ -880,7 +894,11 @@ function MenuPopover(props: {
       default:
         break;
     }
-    props.onEdit(trigger, replacementFor(item));
+    props.onEdit(
+      trigger,
+      replacementFor(item),
+      item.type === "command" && item.command === "persistent",
+    );
     if (item.type === "model-picker") openModelPicker(props.threadRef);
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);
@@ -980,6 +998,7 @@ export const ComposerCommandMenu = memo(
     readonly atPromptStart: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
+    readonly persistentActive: boolean | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
   }) {
@@ -1007,6 +1026,7 @@ export const ComposerCommandMenu = memo(
         options={picks.options}
         cwd={cwd}
         hasThread={props.hasThread}
+        persistentActive={props.persistentActive}
         local={local}
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}

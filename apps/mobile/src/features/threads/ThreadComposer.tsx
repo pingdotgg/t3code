@@ -1,4 +1,12 @@
 import { Button } from "../../components/ui/Button";
+import {
+  getPersistentMode,
+  parsePersistentCommand,
+  pickPersistentMode,
+  persistentUnavailable,
+  type PreviousEffort,
+} from "@t3tools/client-runtime/model-traits";
+import { selectThreadModel } from "../../state/thread-model-selection";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -47,6 +55,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   getComposerDraftSnapshot,
   setComposerDraftText,
+  updateComposerDraftSettings,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
@@ -357,6 +366,32 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) ?? null
     );
   })();
+  const previousEffort = useRef<PreviousEffort>(null);
+  const persistentMode =
+    queuedEdit === null && !props.redirectsApproval
+      ? getPersistentMode(
+          selectedProviderStatus,
+          currentModelSelection,
+          props.reportedModelSelection,
+        )
+      : null;
+  const applyPersistentMode = (hasTask: boolean) => {
+    if (!persistentMode) return;
+    const modelSelection = pickPersistentMode(
+      persistentMode,
+      composerDraftKey,
+      previousEffort,
+      hasTask,
+    );
+    if (props.isDraft || hasTask) {
+      updateComposerDraftSettings(composerDraftKey, { modelSelection });
+    } else {
+      selectThreadModel(
+        { environmentId: props.environmentId, threadId: props.selectedThread.id },
+        modelSelection,
+      );
+    }
+  };
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -449,6 +484,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hasThread: !props.isDraft,
     hasCompactableConversation: props.hasCompactableConversation,
     onChangeDraftMessage: props.onChangeDraftMessage,
+    persistentActive: persistentMode?.active ?? null,
+    onPersistent: () => applyPersistentMode(false),
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
@@ -600,6 +637,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
+    const command =
+      selectedProviderStatus?.driver === "codex" && !props.redirectsApproval
+        ? parsePersistentCommand(getComposerDraftSnapshot(composerDraftKey).text)
+        : null;
+    if (command) {
+      if (!persistentMode) {
+        inFlightThreadIdsRef.current.delete(threadKey);
+        Dialog.alert(messages(persistentUnavailable));
+        return;
+      }
+      onChangeDraftMessage(command.prompt);
+      applyPersistentMode(command.prompt.length > 0);
+      if (!command.prompt) {
+        inFlightThreadIdsRef.current.delete(threadKey);
+        return;
+      }
+    }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);

@@ -47,6 +47,8 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 
 ## Features and options
 
+On supported models, choose **Persistent** in the model picker or type `/persistent` to toggle it for the current thread. Send `/persistent <task>` to turn it on and start work in one step. Codex can keep working through several stages in one turn, which can use up your limits faster. To turn it off, type `/persistent` again or pick a regular reasoning level.
+
 - **Image generation**: Supported when your Codex version, model, and account allow it. If disabled in Codex config, add `-c features.image_generation=true` to the instance's **Launch arguments** (applies to new sessions).
 - **Async questions**: Codex can ask a question while continuing to work; answer in the question panel (steers the active turn or starts a new one) or dismiss it without sending.
 - **App access approvals**: Respond to external app access requests directly in chat (one-time, session, or permanent depending on the tool).

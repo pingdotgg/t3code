@@ -3,7 +3,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -12,6 +12,7 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   dispatchedCommands,
   installFakeEnvironment,
@@ -47,7 +48,38 @@ it("a model picked for an existing thread reaches the server before any message 
     ...threadWithHistory("thread-model-alias", 1),
     modelSelection: { ...stored, model: "gpt-5-codex" },
   };
-  using _environment = installFakeEnvironment([thread, aliasThread], { acceptCommands: true });
+  const persistentThread = threadWithHistory("persistent", 1, { ...stored, model: "long-tasks" });
+  using _environment = installFakeEnvironment([thread, aliasThread, persistentThread], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        models: [
+          ...CODEX_PROVIDER.models,
+          {
+            slug: "long-tasks",
+            name: "Long tasks",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  type: "select",
+                  label: "Reasoning",
+                  currentValue: "medium",
+                  options: ["medium", "high", "persistent"].map((id) => ({
+                    id,
+                    label: id,
+                    isDefault: id === "medium",
+                  })),
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -85,6 +117,45 @@ it("a model picked for an existing thread reaches the server before any message 
   await vi.waitFor(() =>
     expect(modelSets().at(-1)).toEqual(
       expect.objectContaining({ threadId: aliasThread.id, modelSelection: stored }),
+    ),
+  );
+
+  await userEvent.keyboard("{Escape}");
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${persistentThread.id}` });
+  await expect.element(page.getByText("Answer 0 for persistent.")).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  const pick = (value: string) => ({
+    instanceId: stored.instanceId,
+    model: "long-tasks",
+    options: [{ id: "reasoningEffort", value }],
+  });
+  for (const [command, action, effort] of [
+    ["/per", "Enable Persistent mode", "persistent"],
+    ["/persistent", "Disable Persistent mode", "high"],
+  ] as const) {
+    await userEvent.click(editor);
+    await cdp().send("Input.insertText", { text: command });
+    await page.getByText(action).click();
+    await vi.waitFor(() =>
+      expect(modelSets().at(-1)).toMatchObject({
+        threadId: persistentThread.id,
+        modelSelection: pick(effort),
+      }),
+    );
+  }
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+
+  // The same submit must use the new effort, even though the previous render still showed High.
+  await userEvent.click(editor);
+  await cdp().send("Input.insertText", { text: "/persistent check the tests" });
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "check the tests",
+        modelSelection: pick("persistent"),
+      }),
     ),
   );
 });

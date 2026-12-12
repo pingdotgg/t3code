@@ -23506,5 +23506,9 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "95377cf241a5fea4": "Persistent-Modus deaktivieren",
+  "55f2deb56e535185": "Persistent-Modus aktivieren",
+  "386fd67faa16dcaa": "Der Persistent-Modus ist für dieses Modell nicht verfügbar.",
+  "c7bffee86239bed9": "Arbeitet über mehrere Schritte hinweg weiter. Deine Nutzungslimits können dadurch schneller erreicht werden."
 }

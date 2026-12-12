@@ -14162,5 +14162,8 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "95377cf241a5fea4": "Persistent-Modus deaktivieren",
+  "55f2deb56e535185": "Persistent-Modus aktivieren",
+  "386fd67faa16dcaa": "Der Persistent-Modus ist für dieses Modell nicht verfügbar."
 }

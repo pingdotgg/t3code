@@ -23543,5 +23543,9 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "95377cf241a5fea4": "Désactiver le mode Persistent",
+  "55f2deb56e535185": "Activer le mode Persistent",
+  "386fd67faa16dcaa": "Le mode Persistent est indisponible pour ce modèle.",
+  "c7bffee86239bed9": "Poursuit le travail sur plusieurs étapes. Vous risquez d’atteindre vos limites plus rapidement."
 }

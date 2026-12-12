@@ -23277,5 +23277,9 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "95377cf241a5fea4": "Stäng av Persistent-läget",
+  "55f2deb56e535185": "Aktivera Persistent-läget",
+  "386fd67faa16dcaa": "Persistent-läget är inte tillgängligt för den här modellen.",
+  "c7bffee86239bed9": "Fortsätter arbeta i flera steg. Du kan nå dina användningsgränser snabbare."
 }
