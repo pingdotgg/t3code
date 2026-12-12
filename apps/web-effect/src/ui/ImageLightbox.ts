@@ -595,7 +595,10 @@ export const ImageLightboxRelay = Html.component({
       FailedMedia: ($, { index }) =>
         $.model.failed.includes(index)
           ? $.model
-          : $.evolve({ failed: (failed) => [...failed, index] }),
+          : $.evolve({
+              failed: (failed) => [...failed, index],
+              drawing: (drawing) => (index === $.model.gallery.index ? null : drawing),
+            }),
       PressedDrawOnImage: ($) => {
         const drawing = $.model.drawing;
         if (drawing === null) {
@@ -940,11 +943,10 @@ export const ImageLightboxRelay = Html.component({
                             ),
                           item?.edit !== undefined &&
                             !video &&
-                            !failed &&
                             Button(h, {
                               size: "icon-micro",
                               variant: drawing !== null ? "default" : "overlay",
-                              disabled: drawing?.saving === true,
+                              disabled: failed || drawing?.saving === true,
                               onPress: Msg.PressedDrawOnImage(),
                             })
                               .ref(DrawButtonRef)

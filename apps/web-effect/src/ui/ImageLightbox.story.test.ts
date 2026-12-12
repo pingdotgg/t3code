@@ -87,6 +87,16 @@ describe("ImageLightbox drawing", () => {
     }),
   );
 
+  it.effect("the shown image failing to load ends the drawing, as apps/web (#53795)", () =>
+    Effect.gen(function* () {
+      const s = yield* drawing();
+      s.send(Msg.FailedMedia({ index: 1 }));
+      assert.isNotNull(s.model.drawing);
+      s.send(Msg.FailedMedia({ index: 0 }));
+      assert.isNull(s.model.drawing);
+    }),
+  );
+
   it.effect("picking a color swatch recolors the active text label", () =>
     Effect.gen(function* () {
       const s = yield* drawing();
