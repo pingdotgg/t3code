@@ -10,7 +10,11 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import {
+  ScrollToEndButton,
+  TimelineRewindStatus,
+  WorkspaceFileDropOverlay,
+} from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -899,6 +903,7 @@ export default function ChatView(props: ChatViewProps) {
   const isRevertingCheckpoint = useComposerDraftStore((store) =>
     store.rewindingThreadKeys.has(routeThreadKey),
   );
+  const rewindStatusLabel = gt`Rewinding conversation`;
 
   const workspaceFileDragRouteKey = `${routeThreadKey}:${draftId ?? ""}`;
   const [workspaceFileDragRoute, setWorkspaceFileDragRoute] = useState(workspaceFileDragRouteKey);
@@ -4222,7 +4227,11 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {showScrollToBottom && !isThreadFindActive && (
+              <TimelineRewindStatus
+                label={isRevertingCheckpoint ? rewindStatusLabel : null}
+                bottom={composerTimelineInset + 4}
+              />
+              {showScrollToBottom && !isThreadFindActive && !isRevertingCheckpoint && (
                 <ScrollToEndButton
                   bottom={scrollToEndClearance + 4}
                   summary={scrollToEndSummary}
@@ -4366,7 +4375,7 @@ export default function ChatView(props: ChatViewProps) {
                                       (isEnvironmentChanging
                                         ? gt`Preparing machine`
                                         : isRevertingCheckpoint
-                                          ? gt`Rewinding conversation`
+                                          ? rewindStatusLabel
                                           : feedbackUploading
                                             ? gt`Sending feedback`
                                             : threadDetailLoading

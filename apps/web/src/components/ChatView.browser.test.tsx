@@ -1,8 +1,22 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+  WS_METHODS,
+  type OrchestrationV2ProviderThread,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -17,6 +31,7 @@ import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/compo
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import stylesheet from "~/index.css?inline";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -25,6 +40,7 @@ import {
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
+  emitThreadEvent,
   installFakeEnvironment,
   rejectPendingCommand,
   threadWithHistory,
@@ -933,4 +949,107 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+});
+
+it("shows rewind progress until the original message returns to the composer", async () => {
+  await page.viewport(1400, 900);
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const history = threadWithHistory("rewind-progress", 1);
+  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("provider-thread-rewind"),
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerSessionId: ProviderSessionId.make("provider-session-rewind"),
+    appThreadId: history.id,
+    ownerNodeId: null,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 1,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    contextUsage: null,
+    nativeMetadata: null,
+    goal: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  const thread = {
+    ...history,
+    providerThreads: [providerThread],
+    checkpoints: [
+      {
+        id: CheckpointId.make("rewind-start"),
+        threadId: history.id,
+        scopeId: CheckpointScopeId.make("rewind-scope"),
+        runId: null,
+        nodeId: NodeId.make("rewind-start"),
+        parentCheckpointId: null,
+        ordinalWithinScope: 0,
+        appRunOrdinal: null,
+        ref: CheckpointRef.make("rewind-start"),
+        status: "ready" as const,
+        files: [],
+        capturedAt: at,
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const question = `${thread.id}: question 0`;
+  await page.getByText(question, { exact: true }).hover();
+  await page.getByRole("button", { name: "Edit from here", exact: true }).click();
+  const confirmation = page.getByRole("alertdialog", { name: "Edit from here?" });
+  await confirmation.getByRole("button", { name: "Revert and keep changes" }).click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "checkpoint.rollback",
+        checkpointId: "rewind-start",
+        restoreFiles: false,
+      }),
+    ),
+  );
+
+  const editor = screen.getByTestId("composer-editor");
+  expect(editor.element().closest("[inert]")).not.toBeNull();
+  const progress = page.getByRole("status").filter({ hasText: "Rewinding conversation" });
+  await expect.element(progress).toBeVisible();
+
+  await act(async () => {
+    await emitThreadEvent(thread.id, {
+      type: "provider-thread.updated",
+      payload: { ...providerThread, lastRunOrdinal: null },
+    });
+    await emitThreadEvent(thread.id, {
+      type: "run.updated",
+      payload: { ...history.runs[0]!, status: "rolled_back" },
+    });
+  });
+  await expect.element(progress).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent(question);
+  await editor.click();
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await insertText("Revised prompt");
+  await expect.element(editor).toHaveTextContent("Revised prompt");
 });
