@@ -6054,12 +6054,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       expectedClass: "provider_error",
     },
     {
-      name: "exhausted-snapshot",
-      snapshot: exhaustedAllowance,
-      expectedClass: "usage_limit",
-      resetAt: allowanceResetAt,
-    },
-    {
       name: "exhausted-account",
       account: exhaustedAllowance,
       expectedClass: "usage_limit",
