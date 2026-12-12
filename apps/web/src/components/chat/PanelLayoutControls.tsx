@@ -2,7 +2,7 @@ import { t } from "~/i18n";
 import {
   PanelBottomIcon,
   PanelRightIcon,
-  SquareMenuIcon,
+  ListTreeIcon,
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
@@ -12,7 +12,6 @@ import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 import { cn } from "~/lib/utils";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
-import { ReleaseNotesButton } from "../ReleaseNotesButton";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -21,7 +20,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 /** Names a header toggle once the window is wide enough; narrower windows keep the icon alone. */
 function ToggleLabel({ children }: { children: ReactNode }) {
   return (
-    <span aria-hidden className="hidden xl:inline">
+    <span aria-hidden className="hidden lg:inline">
       {children}
     </span>
   );
@@ -78,7 +77,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       variant="ghost"
       size="sm"
     >
-      <SquareMenuIcon className="size-4" />
+      <ListTreeIcon className="size-4" />
       <ToggleLabel>{t("Details")}</ToggleLabel>
     </Toggle>
   );
@@ -105,12 +104,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
-      {showThreadPanelControl ? (
-        <>
-          {threadPanelControl}
-          <ReleaseNotesButton />
-        </>
-      ) : null}
+      {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}

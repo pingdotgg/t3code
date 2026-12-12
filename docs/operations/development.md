@@ -423,7 +423,7 @@ not download.
   If the emulator is shut down under you (`SESSION_NOT_FOUND`), `device_open` again.
 - **The mark.**
   The Angleboat geometry lives only in `packages/shared/src/brandMark.ts` (one path per cut on a 32 grid).
-  Both `CodeShipMark.tsx` files import it, and the exporters generate `assets/prod/logo.svg`, each `app-icon.icon/Assets/text.svg` and `apps/mobile/assets/widget/T3Mark.svg` from it, centring the mark by its computed bounds.
+  Both `CodeShipMark.tsx` files import it, and the exporters generate `assets/prod/logo.svg`, each `app-icon.icon/Assets/text.svg` and `apps/mobile/assets/widget/T3Mark.svg` from it, centring the mark by its area centroid.
   Bench a change with `vp run icons:bench` ([Brand icons](./brand-icons.md)), then run `vp run icons:export`, `icons:export:android` and `icons:check`;
   `scripts/lib/brand-mark.test.ts` fails when a generated SVG is stale or the path is copied elsewhere.
 

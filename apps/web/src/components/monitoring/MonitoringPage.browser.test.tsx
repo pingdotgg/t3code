@@ -377,6 +377,18 @@ it("keeps the environment notices live region mounted from loading to the loaded
   ).toBe(true);
 });
 
+it("keeps Fleet navigation and period controls in reach on a 320px window", async () => {
+  await page.viewport(320, 680);
+  using _monitoring = seedMonitoring();
+  await using _app = await openApp("/monitoring");
+  await expect.element(chatRow("approval_wait")).toBeVisible();
+  for (const name of ["Fleet pages", "Refresh monitoring", "7 days", "30 days", "90 days"]) {
+    const rect = page.getByRole("button", { name, exact: true }).element().getBoundingClientRect();
+    expect(rect.right, name).toBeLessThanOrEqual(320);
+    expect(rect.left, name).toBeGreaterThanOrEqual(0);
+  }
+});
+
 it("keeps analysis notes on a 390 wide window without scrolling sideways", async () => {
   await page.viewport(390, 800);
   using _monitoring = seedMonitoring(() => [{ projectId: PROJECT_ID, pending: 2, failed: 1 }]);

@@ -2006,7 +2006,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <MachineBadge
               environmentId={thread.environmentId}
               label={machineBadgeLabel}
-              className="size-3.5 text-4xs"
+              className="size-4 text-3xs"
             />
             {layout === "card" ? (
               <span className="min-w-0 truncate text-xs font-normal text-secondary-label">
@@ -2033,7 +2033,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             className={cn(
               "flex shrink-0 items-center transition-opacity",
               (!props.isActive || variantAction === "unsettle") &&
-                "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+                "opacity-75 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
             )}
           >
             <ProjectFavicon project={props.project} className="size-4" />
@@ -2403,7 +2403,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 {renderPrimaryMarker(renderedMarkerKind, "card")}
               </span>
             ) : (
-              <span className="flex-1" />
+              <span className="min-w-0 flex-1 truncate text-xs tabular-nums text-secondary-label">
+                {topStatus?.unseen ? (
+                  <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+                ) : null}
+              </span>
             )}
             {sortable?.isDragging ? (
               dragDestination

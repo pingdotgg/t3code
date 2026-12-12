@@ -100,6 +100,7 @@ export function PairingRouteSurface({
           </label>
           <Input
             id="pairing-token"
+            type="password"
             autoCapitalize="none"
             autoComplete="off"
             autoCorrect="off"

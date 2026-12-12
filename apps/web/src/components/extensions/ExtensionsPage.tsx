@@ -23,7 +23,7 @@ export function ExtensionsPage() {
   const search = useSearch({ from: "/_chat/extensions" });
   const navigate = useNavigate({ from: "/extensions" });
   const tab = search.tab ?? "skills";
-  // Each tab puts its machine picker, search, and filters here, on the header's right.
+  // Keep the tab's machine, search and filter controls with the extension types.
   const [controlsSlot, setControlsSlot] = useState<HTMLElement | null>(null);
 
   return (
@@ -39,6 +39,8 @@ export function ExtensionsPage() {
               <h1>{t("Extensions")}</h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
+        </WorkspacePageHeader>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 px-4 py-2">
           <ToggleGroup
             aria-label={t("Extension type")}
             className="min-w-0 overflow-x-auto"
@@ -60,8 +62,11 @@ export function ExtensionsPage() {
               </Toggle>
             ))}
           </ToggleGroup>
-          <div ref={setControlsSlot} className="ml-auto flex items-center gap-2" />
-        </WorkspacePageHeader>
+          <div
+            ref={setControlsSlot}
+            className="ms-auto flex min-w-0 flex-wrap items-center gap-2 empty:hidden"
+          />
+        </div>
         {tab === "skills" ? (
           <SkillsPanel controlsSlot={controlsSlot} />
         ) : tab === "plugins" ? (

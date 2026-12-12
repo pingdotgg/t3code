@@ -2,8 +2,10 @@
 
 Open **Usage** from the sidebar or the command palette, or press `mod+u` on web and
 desktop when the terminal is not focused. Press it again to close Usage. Customize **Usage: Toggle** in
-**Settings → Keybindings**. The sidebar's **Usage** button turns into a meter of your tightest
-limit only once that limit has 25% or less left.
+**Settings → Keybindings**. When several providers report limits, hover over or
+focus **Usage** to see the tightest current limit for each. Open the button to
+compare their windows. When only one provider reports a limit, the button shows
+a meter once that limit has 25% or less left.
 
 On mobile, choose **Usage** in the workspace navigation.
 

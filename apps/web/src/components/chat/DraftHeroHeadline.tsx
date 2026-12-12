@@ -1,4 +1,5 @@
 import { t, tx } from "~/i18n";
+import nightSail from "~/assets/codeship-at-night.webp";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
@@ -76,6 +77,7 @@ export function DraftHeroHeadline({
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const projectTriggerRef = useRef<HTMLButtonElement>(null);
   const [pickerQuery, setPickerQuery] = useState("");
   const pickerFilter = useComboboxFilter();
   const highlightedPickerValueRef = useRef<string | null>(null);
@@ -222,6 +224,7 @@ export function DraftHeroHeadline({
         <TooltipTrigger
           render={
             <ComboboxTrigger
+              ref={projectTriggerRef}
               render={<InlineButton tone="picker" />}
               data-draft-project-trigger=""
               className="pointer-events-auto min-w-0 max-w-full align-baseline"
@@ -300,7 +303,7 @@ export function DraftHeroHeadline({
     <button
       type="button"
       onClick={openAddProject}
-      className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/60 border-b border-dotted text-muted-foreground transition-colors hover:border-foreground hover:text-foreground focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <DraftProjectName value={activeProjectTitle ?? t("Add a project")} singleLine />
     </button>
@@ -318,7 +321,7 @@ export function DraftHeroHeadline({
               onClick={() =>
                 void startScratch().then((started) => {
                   if (started) {
-                    document.querySelector<HTMLElement>("[data-draft-project-trigger]")?.focus();
+                    projectTriggerRef.current?.focus();
                   }
                 })
               }
@@ -344,7 +347,22 @@ export function DraftHeroHeadline({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+    <div className="relative mx-auto flex w-full flex-col items-center">
+      {/* Out of flow so the image can't move the measured composer or its dock transition. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-full isolate mb-1 w-full max-w-[calc(150dvh-33rem)] select-none bg-background [mask-image:linear-gradient(to_right,transparent,black_16%,black_84%,transparent)] [@media(max-height:36rem)]:hidden forced-colors:hidden"
+      >
+        <img
+          src={nightSail}
+          alt=""
+          width={2172}
+          height={724}
+          decoding="async"
+          draggable={false}
+          className="h-auto w-full opacity-75 mix-blend-multiply invert dark:opacity-95 dark:mix-blend-screen dark:invert-0"
+        />
+      </div>
       {hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={activeProjectTitle ?? t("Choose a project")}>
           {projectSelector}
@@ -361,7 +379,7 @@ export function DraftHeroHeadline({
         </h1>
       )}
       {scratchWorkspaceRoot === null ? null : (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
+        <p className="mt-2 flex min-h-6 w-full items-center justify-center text-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
       )}

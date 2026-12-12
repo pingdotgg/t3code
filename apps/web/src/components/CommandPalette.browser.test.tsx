@@ -189,6 +189,18 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByRole("option").nth(1)).not.toHaveAttribute("data-highlighted");
   });
 
+  it("opens release history from a changelog search without an active chat", async () => {
+    using _cleanup = setup();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "changelog" });
+    await page.getByRole("option", { name: "Release notes" }).click();
+    await expect
+      .element(page.getByRole("searchbox", { name: "Search release notes" }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("opens a search intent with its query in the focused input", async () => {
     using _cleanup = setup();
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

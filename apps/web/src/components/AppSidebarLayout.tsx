@@ -45,6 +45,7 @@ import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarNavRail } from "./sidebar/SidebarNavRail";
+import { ReleaseNotesButton } from "./ReleaseNotesButton";
 import { CollapsedSidebarUndoToast } from "./sidebar/SidebarThreadUndoNotice";
 import { isSidebarSectionPage, readMainAppHref, useSidebarPanel } from "./sidebar/mainAppLocation";
 import { NeedsYouSlotContext } from "./sidebar/needsYouColumn";
@@ -510,6 +511,11 @@ export function AppSidebarLayout({
               style={windowControlsInsetStyle}
             >
               <SidebarChromeHeader isElectron={isElectron} railOnly={railOnly} />
+              {railOnly ? (
+                <div className="relative flex justify-center border-b border-sidebar-border pb-1">
+                  <ReleaseNotesButton />
+                </div>
+              ) : null}
               <div className="flex min-h-0 flex-1">
                 <SidebarNavRail />
                 {sidebarPanel === "settings" ? (

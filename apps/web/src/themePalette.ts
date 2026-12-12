@@ -557,21 +557,28 @@ export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors
   if (appearance === "dark") {
     return (standardDarkThemeColors ??= decodeThemeColors({
       ...T3_CODE_DARK_THEME_COLORS,
-      canvas: "#000000",
+      canvas: "#101216",
+      chrome: "#101216",
+      toolbar: "#101216",
+      surface: "#191c22",
+      surfaceRaised: "#191c22",
+      surfaceOverlay: "#191c22",
+      textMuted: "#a3a3a3",
+      mutedForeground: "#a3a3a3",
+      placeholder: "#a3a3a3",
+      secondaryLabel: "#a3a3a3",
+      sidebar: "#0c0e12",
+      sidebarControlSurface: "#15181e",
+      messageSurface: "#232731",
     }));
   }
   return (standardLightThemeColors ??= decodeThemeColors(T3_CODE_LIGHT_THEME_COLORS));
 }
 
-// index.css paints the light bubble a step darker than the shared palette mobile uses.
-const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
-  light: { messageSurface: "#ebebed" },
-  dark: { canvas: "#000000", messageSurface: "#1e1e1e" },
-};
-
-/** The standard theme as index.css paints it, for solves that measure the page. */
+// The web bubble differs from the shared light palette.
 export function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
+  const colors = getStandardThemeColors(appearance);
+  return appearance === "light" ? { ...colors, messageSurface: "#ebebed" } : colors;
 }
 
 type ThemeRgbColor = {

@@ -1,3 +1,3 @@
 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M14 3v6l-6 6l6 3v4l-12 -6zM18 3l12 13l-12 6v-4l6 -3l-6 -6zM3 25h26l-4 4h-18z" fill="black"/>
+  <path d="M18 2L16 20H2ZM22 8L30 20H20ZM2 24H30L24 30H8Z" fill="black"/>
 </svg>

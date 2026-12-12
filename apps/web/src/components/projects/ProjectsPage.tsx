@@ -929,14 +929,14 @@ function ProjectCardView(props: { card: ProjectCard; handlers: ProjectCardHandle
       <section
         aria-labelledby={headingId}
         className={cn(
-          "flex min-w-0 flex-col rounded-xl border text-card-foreground",
-          archived ? "border-dashed" : "bg-card shadow-xs/5",
+          "flex min-w-0 flex-col rounded-xl border border-border/80 text-card-foreground focus-within:border-ring/60",
+          archived ? "border-dashed" : "bg-card",
         )}
       >
-        <div className="flex items-center gap-2 py-2 ps-3 pe-1.5">
+        <div className="flex items-center gap-3 py-3 ps-4 pe-2">
           <ProjectFavicon
             project={card.group}
-            className={cn("size-4 shrink-0", archived && "opacity-60")}
+            className={cn("size-6 shrink-0", archived && "opacity-60")}
           />
           <div className="min-w-0 flex-1">
             <h3

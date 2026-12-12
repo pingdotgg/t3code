@@ -7,8 +7,9 @@ app checks for new releases on its own, so the update button appears only when
 there is something to update. If a downloaded update's installer goes missing,
 the button offers **Check again** so the update can be downloaded again.
 
-Open **Release notes** beside **Details** to see what changed in your installed
-version. Search by date, title, or a word in a note to find older changes offline.
+Open **Release notes** at the top of the sidebar or search for **Release notes**
+in the command palette. The history covers your installed app version. Search by
+date, title, or a word in a note to find older changes offline.
 
 ## Update everything at once
 

@@ -4,6 +4,8 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
+import { t } from "~/i18n";
+import { CodeShipMark } from "../components/CodeShipMark";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -44,7 +46,17 @@ function WelcomeRouteView() {
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
-  if (waitingForCatalog) return null;
+  if (waitingForCatalog) {
+    return (
+      <div
+        role="status"
+        className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground"
+      >
+        <CodeShipMark className="size-8 text-foreground" />
+        {t("Loading…")}
+      </div>
+    );
+  }
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
     <WelcomePage

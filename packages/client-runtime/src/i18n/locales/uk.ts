@@ -15502,6 +15502,8 @@ const catalog: MessageCatalog = {
     "Увійдіть в обліковий запис T3, щоб налаштувати T3 Connect.",
   "Sign in via the CLI to authenticate again.":
     "Увійдіть через CLI, щоб пройти автентифікацію знову.",
+  "Sign in where needed, then choose how to handle each pending step. Reply in ThreadPage to have the machine check again.":
+    "Увійдіть у потрібні облікові записи, потім виберіть, як виконати кожен крок. Щоб машина перевірила ще раз, дайте відповідь у ThreadPage.",
   "Sign in with": "Увійти через",
   "Sign in with {command} on the server host, then rescan to choose accounts here.":
     "Увійдіть командою {command} на хості сервера, потім повторно скануйте, щоб вибрати облікові записи тут.",
@@ -16009,8 +16011,6 @@ const catalog: MessageCatalog = {
   "Step 2 of 2: connect video": "Крок 2 з 2: підключення відео",
   "Step of the workflow run": "Крок запуску робочого процесу",
   Steps: "Кроки",
-  "Steps only you can do. Sign-ins each machine notices itself come first; the rest are every machine's pending list in ThreadPage, each reviewed for whether it needs you, with ways to get it done. Choose a way, or write your own decision, and a chat carries it out. Replying in a step's ThreadPage thread tells that machine to check it again.":
-    "Кроки, які можете виконати лише ви. Спершу йдуть входи, які кожна машина помічає сама; решта це списки очікування кожної машини в ThreadPage, і кожен такий крок перевіряється: чи справді потрібні ви, і як його виконати. Виберіть спосіб або напишіть власне рішення, і чат його виконає. Відповідь у треді кроку в ThreadPage підкаже машині перевірити його ще раз.",
   "Steps so far": "Виконані та поточні кроки",
   "Still bringing attached context into this message.":
     "Прикріплений контекст ще додається до повідомлення.",

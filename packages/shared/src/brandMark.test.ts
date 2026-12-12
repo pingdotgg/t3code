@@ -5,10 +5,10 @@ import { BRAND_MARK_CUTS, measureBrandMark } from "./brandMark.ts";
 describe("measureBrandMark", () => {
   it("measures the shipped mark's bounds and area centroid", () => {
     const geometry = measureBrandMark(BRAND_MARK_CUTS.standard);
-    expect(geometry.bounds).toEqual({ x: 2, y: 3, width: 28, height: 26 });
-    expect(geometry.area).toBe(262);
-    expect(geometry.centroid.x).toBeCloseTo(16, 9);
-    expect(geometry.centroid.y).toBeCloseTo(18.0356, 4);
+    expect(geometry.bounds).toEqual({ x: 2, y: 2, width: 28, height: 28 });
+    expect(geometry.area).toBe(318);
+    expect(geometry.centroid.x).toBeCloseTo(15.9245, 4);
+    expect(geometry.centroid.y).toBeCloseTo(19.6604, 4);
   });
 
   it("weights disjoint pieces by area regardless of winding", () => {

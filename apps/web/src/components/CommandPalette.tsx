@@ -75,6 +75,7 @@ import {
   BellDotIcon,
   BlocksIcon,
   BugIcon,
+  NotebookTextIcon,
   CheckIcon,
   CircleAlertIcon,
   ChevronDownIcon,
@@ -312,6 +313,7 @@ import {
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Checkbox } from "./ui/checkbox";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
+import { openReleaseNotes, ReleaseNotesDialog } from "./ReleaseNotesButton";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -446,6 +448,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         />
       </CommandDialog>
       <ThreadRenameDialogHost />
+      <ReleaseNotesDialog />
     </ComposerHandleContext>
   );
 }
@@ -1614,6 +1617,15 @@ function OpenCommandPaletteDialog(props: {
       run: () => startScratchThread(scratchTargetEnvironmentId),
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:release-notes",
+    title: t("Release notes"),
+    searchTerms: ["release notes", "changelog", "what's new", "updates"],
+    icon: <NotebookTextIcon className={ITEM_ICON_CLASS} />,
+    run: async () => openReleaseNotes(),
+  });
 
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({

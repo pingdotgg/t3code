@@ -11,7 +11,11 @@ import {
   MessagesSquareIcon,
   SettingsIcon,
 } from "lucide-react";
-import { collectLimitPools, nearLimitWindow } from "@t3tools/shared/usageLimits";
+import {
+  collectLimitPools,
+  nearLimitWindow,
+  tightestLimitWindow,
+} from "@t3tools/shared/usageLimits";
 import { memo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
@@ -81,7 +85,7 @@ function SidebarNavRailItem({
 
 /**
  * A rail item whose click, tap or Enter opens a glance with the way to its pages. Hover and
- * keyboard focus show one line of text.
+ * keyboard focus summarize the readings without opening the panel.
  */
 function SidebarNavRailGlanceItem({
   destination,
@@ -96,7 +100,7 @@ function SidebarNavRailGlanceItem({
   destination: SidebarNavDestination;
   icon: ReactNode;
   label: string;
-  tooltip: string;
+  tooltip: ReactNode;
   isActive: boolean;
   title: string;
   renderActions: (close: () => void) => ReactNode;
@@ -143,10 +147,7 @@ function SidebarNavRailGlanceItem({
   );
 }
 
-/**
- * Rings the limit closest to running out once it nears its limit; its glance summarizes every
- * provider and opens Usage.
- */
+/** Providers have independent allowances. A single warning ring only represents one provider. */
 export function SidebarNavRailUsageItem({
   isActive,
   onOpenUsage,
@@ -158,22 +159,39 @@ export function SidebarNavRailUsageItem({
   const shortcut = shortcutLabelForCommand(keybindings, SIDEBAR_DESTINATIONS.usage.shortcutCommand);
   const accounts = useLimitAccounts();
   const now = useUsageLimitNow(undefined, false);
-  const tightest = nearLimitWindow(collectLimitPools(accounts, now), now);
-  const label = tightest
-    ? t("Usage: {pool} {window} {percent}% left", {
-        pool: limitPoolLabel(tightest.pool),
-        window: limitWindowLabel(tightest.pool, tightest.window),
-        percent: tightest.window.remainingPercent,
-      })
-    : t(SIDEBAR_DESTINATIONS.usage.label);
+  const pools = collectLimitPools(accounts, now);
+  const readings =
+    pools.length > 1
+      ? pools.map((pool) => tightestLimitWindow([pool], now)).filter((reading) => reading !== null)
+      : [];
+  const warning = readings.length < 2 ? nearLimitWindow(pools, now) : null;
+  const summary =
+    readings.length > 1
+      ? readings.map(({ pool, window }) =>
+          t("{label}: {left}% left", {
+            label: `${limitPoolLabel(pool)} ${limitWindowLabel(pool, window)}`,
+            left: window.remainingPercent,
+          }),
+        )
+      : [];
+  const label =
+    summary.length > 0
+      ? t("Usage: {metric}", { metric: summary.join(" · ") })
+      : warning
+        ? t("Usage: {pool} {window} {percent}% left", {
+            pool: limitPoolLabel(warning.pool),
+            window: limitWindowLabel(warning.pool, warning.window),
+            percent: warning.window.remainingPercent,
+          })
+        : t(SIDEBAR_DESTINATIONS.usage.label);
   return (
     <SidebarNavRailGlanceItem
       destination="usage"
       icon={
-        tightest ? (
+        warning ? (
           <ProgressRing
-            value={tightest.window.usedPercent}
-            tone={limitTone(tightest.window.remainingPercent)}
+            value={warning.window.usedPercent}
+            tone={limitTone(warning.window.remainingPercent)}
             className="size-4"
           />
         ) : (
@@ -181,7 +199,20 @@ export function SidebarNavRailUsageItem({
         )
       }
       label={label}
-      tooltip={!tightest && shortcut ? t("Usage ({shortcut})", { shortcut }) : label}
+      tooltip={
+        summary.length > 0 ? (
+          <span className="grid gap-1 text-start tabular-nums">
+            {shortcut ? t("Usage ({shortcut})", { shortcut }) : t("Usage")}
+            {summary.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+          </span>
+        ) : !warning && shortcut ? (
+          t("Usage ({shortcut})", { shortcut })
+        ) : (
+          label
+        )
+      }
       isActive={isActive}
       title={t("Usage limits")}
       renderActions={(close) => (
@@ -269,7 +300,7 @@ export const SidebarNavRail = memo(function SidebarNavRail() {
       data-ui-usage-area="nav-rail"
       aria-label={t("Sections")}
       data-slot="sidebar-nav-rail"
-      className="flex shrink-0 flex-col items-center justify-between border-r border-sidebar-border pt-2 pb-1"
+      className="flex shrink-0 flex-col items-center justify-between gap-3 overflow-y-auto scrollbar-gutter-both [scrollbar-width:none] border-r border-sidebar-border/65 bg-sidebar-row-hover/25 pt-2 pb-2"
       style={{ width: THREAD_SIDEBAR_NAV_RAIL_WIDTH }}
     >
       <SidebarMenu className="items-center">

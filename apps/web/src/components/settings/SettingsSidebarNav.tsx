@@ -29,6 +29,7 @@ import {
   SearchIcon,
   ServerIcon,
   Settings2Icon,
+  ScanLineIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -92,7 +93,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   Record<SettingsPath, ComponentType<{ className?: string }>>
 > = {
   "/settings/general": Settings2Icon,
-  "/settings/diagnostics": WrenchIcon,
+  "/settings/diagnostics": ScanLineIcon,
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/chat": MessageSquareTextIcon,

@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { ServerCogIcon } from "lucide-react";
 
 import { useSidebarMachines } from "../sidebar/useSidebarMachines";
 import { Button } from "../ui/button";
@@ -28,11 +29,14 @@ export function MachinesPage() {
         </WorkspaceBreadcrumb>
         <Button
           render={<Link to="/settings/connections" />}
+          aria-label={t("Machines & access")}
+          title={t("Machines & access")}
           variant="outline"
           size="xs"
           className="ml-auto"
         >
-          {t("Machines & access")}
+          <ServerCogIcon aria-hidden className="size-4 @min-[22rem]/page-header:hidden" />
+          <span className="hidden @min-[22rem]/page-header:inline">{t("Machines & access")}</span>
         </Button>
       </WorkspacePageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">

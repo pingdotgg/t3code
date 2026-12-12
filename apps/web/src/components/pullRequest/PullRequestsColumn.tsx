@@ -178,7 +178,7 @@ export function PullRequestsColumn({
         electron={isElectron}
         reserveNativeControls={!rightPanelOpen}
         railGroupTabs={false}
-        className="relative bg-background"
+        className="relative border-b bg-background"
       >
         {titlebarControls}
         {condensed ? (
@@ -213,11 +213,9 @@ export function PullRequestsColumn({
             <PullRequestRefreshControl compact refreshing={refreshing} onRefresh={onRefresh} />
           </div>
         ) : null}
+        <RailGroupTabs />
         {rightPanelControl}
       </WorkspacePageHeader>
-      <div className="flex shrink-0 border-b px-3 py-1">
-        <RailGroupTabs />
-      </div>
 
       <div
         ref={scrollRef}

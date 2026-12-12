@@ -232,15 +232,21 @@ export function MonitoringPage() {
     <SidebarInset
       {...workspaceAreaProps("monitoring-page", 1, t("Monitoring"))}
       role="main"
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      className="@container/monitoring h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        <WorkspaceBreadcrumb ariaLabel={t("Monitoring breadcrumb")} className="min-w-0">
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="border-b @max-[32rem]/monitoring:h-auto! @max-[32rem]/monitoring:max-h-none! @max-[32rem]/monitoring:flex-wrap @max-[32rem]/monitoring:gap-y-0"
+      >
+        <WorkspaceBreadcrumb
+          ariaLabel={t("Monitoring breadcrumb")}
+          className="flex min-h-(--workspace-topbar-height) min-w-0 items-center"
+        >
           <WorkspaceBreadcrumbItem current>
             <h1>{t("Monitoring")}</h1>
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
-        <div className="ms-auto flex shrink-0 items-center gap-2">
+        <div className="ms-auto flex shrink-0 items-center gap-2 @max-[32rem]/monitoring:order-last @max-[32rem]/monitoring:mb-2 @max-[32rem]/monitoring:w-full @max-[32rem]/monitoring:flex-wrap">
           <ToggleGroup
             aria-label={t("Monitoring period")}
             variant="segmented"

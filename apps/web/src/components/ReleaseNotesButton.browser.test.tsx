@@ -4,10 +4,15 @@ import { page, userEvent } from "vite-plus/test/browser";
 import releaseNotes from "virtual:release-notes";
 import { render } from "../../test/render";
 import "../index.css";
-import { ReleaseNotesButton } from "./ReleaseNotesButton";
+import { ReleaseNotesButton, ReleaseNotesDialog } from "./ReleaseNotesButton";
 
 it("opens the bundled history and returns keyboard focus when dismissed", async () => {
-  await using screen = await render(<ReleaseNotesButton />);
+  await using screen = await render(
+    <>
+      <ReleaseNotesDialog />
+      <ReleaseNotesButton />
+    </>,
+  );
   const trigger = screen.getByRole("button", { name: "Release notes", exact: true });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Release notes", exact: true });

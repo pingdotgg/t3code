@@ -67,6 +67,7 @@ function useDialogActionInitialFocus() {
 }
 
 const DialogPortal = DialogPrimitive.Portal;
+const DialogCreateHandle = DialogPrimitive.createHandle;
 
 function DialogTrigger(props: DialogPrimitive.Trigger.Props) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
@@ -265,6 +266,7 @@ export {
   renderRetainedPopup,
   Dialog,
   DialogTrigger,
+  DialogCreateHandle,
   DialogPortal,
   DialogClose,
   DialogAction,

@@ -68,7 +68,10 @@ export function ThreadDetailsSummary(props: {
               kind={machine?.machineKind ?? "server"}
               className={THREAD_DETAILS_PANEL_ICON_CLASS}
             />
-            <span className="min-w-0 flex-1 truncate">{machine?.label ?? t("This machine")}</span>
+            <MiddleTruncate
+              value={machine?.label ?? t("This machine")}
+              className="min-w-0 flex-1"
+            />
             {changes &&
             hasNonZeroStat({ additions: changes.insertions, deletions: changes.deletions }) ? (
               <DiffStatLabel

@@ -398,10 +398,10 @@ function ManualStepsPageBody(props: { readonly onStartSignInWalk: StartSignInWal
   const { view } = state;
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="max-w-2xl min-w-[min(100%,22rem)] flex-1 text-sm leading-relaxed text-muted-foreground">
           {t(
-            "Steps only you can do. Sign-ins each machine notices itself come first; the rest are every machine's pending list in ThreadPage, each reviewed for whether it needs you, with ways to get it done. Choose a way, or write your own decision, and a chat carries it out. Replying in a step's ThreadPage thread tells that machine to check it again.",
+            "Sign in where needed, then choose how to handle each pending step. Reply in ThreadPage to have the machine check again.",
           )}
         </p>
         <Button size="sm" variant="outline" disabled={state.refreshing} onClick={refresh}>

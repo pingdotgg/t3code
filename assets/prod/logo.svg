@@ -1,19 +1,4 @@
 <svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="surface" x1="16" y1="0" x2="112" y2="128" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#17283b"/>
-      <stop offset="1" stop-color="#090e19"/>
-    </linearGradient>
-    <linearGradient id="mark" x1="3" y1="4" x2="29" y2="28" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2dd4bf"/>
-      <stop offset="1" stop-color="#0d9488"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="64" cy="64" r="44" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2dd4bf" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#2dd4bf" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect x="1" y="1" width="126" height="126" rx="29" fill="url(#surface)" stroke="#304255" stroke-width="2"/>
-  <circle cx="64" cy="64" r="44" fill="url(#glow)"/>
-  <path d="M14 3v6l-6 6l6 3v4l-12 -6zM18 3l12 13l-12 6v-4l6 -3l-6 -6zM3 25h26l-4 4h-18z" transform="translate(20.8 20.8) scale(2.7)" fill="url(#mark)"/>
+  <rect width="128" height="128" rx="30" fill="#0b1321"/>
+  <path d="M18 2L16 20H2ZM22 8L30 20H20ZM2 24H30L24 30H8Z" transform="translate(21.004 10.917) scale(2.7)" fill="#2dd4bf"/>
 </svg>

@@ -20,13 +20,13 @@ export function MetricStrip({
   readonly className: string;
 }) {
   return (
-    <dl className={cn("grid gap-x-6 gap-y-4", className)}>
+    <dl className={cn("grid gap-x-5 gap-y-4", className)}>
       {metrics.map(({ label, value, hint, valueClassName }) => (
-        <div key={label} className="flex min-w-0 flex-col gap-0.5">
+        <div key={label} className="flex min-w-0 flex-col gap-1 border-s-2 border-border/80 ps-3">
           <dt className="text-xs text-muted-foreground">{label}</dt>
           <dd
             className={cn(
-              "break-words text-xl font-medium tabular-nums text-foreground",
+              "break-words text-xl font-semibold tracking-tight tabular-nums text-foreground",
               valueClassName,
             )}
           >

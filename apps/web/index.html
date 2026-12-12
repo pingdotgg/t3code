@@ -6,14 +6,14 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#101216" />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
-        const DARK_BACKGROUND = "#000000";
+        const DARK_BACKGROUND = "#101216";
         const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
         const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
@@ -27,7 +27,7 @@
             accent: "#4f46e5",
           },
           dark: {
-            background: "#000000",
+            background: "#101216",
             foreground: "#f5f5f5",
             accent: "#818cf8",
           },
@@ -478,7 +478,7 @@
       }
 
       html.dark body {
-        background: #000000;
+        background: #101216;
         color: #f5f5f5;
       }
 
@@ -496,7 +496,7 @@
 
       html.dark #boot-shell {
         --boot-mark-accent: #818cf8;
-        background: #000000;
+        background: #101216;
         color: #f5f5f5;
       }
 
@@ -586,7 +586,7 @@
 
       html.dark #boot-error {
         --boot-error-fg: #f5f5f5;
-        --boot-error-bg: #000000;
+        --boot-error-bg: #101216;
       }
 
       html[data-theme-selected="true"] #boot-error {
@@ -820,10 +820,7 @@
               <path d="M8 30h8M64 30h8" />
             </g>
             <g id="boot-shell-mark" transform="translate(27.2 17.2) scale(0.8)">
-              <path
-                d="M14 3v6l-6 6l6 3v4l-12 -6zM18 3l12 13l-12 6v-4l6 -3l-6 -6zM3 25h26l-4 4h-18z"
-                fill="currentColor"
-              />
+              <path d="M18 2L16 20H2ZM22 8L30 20H20ZM2 24H30L24 30H8Z" fill="currentColor" />
             </g>
           </svg>
           <p id="boot-shell-copy">T3.CodeShip</p>

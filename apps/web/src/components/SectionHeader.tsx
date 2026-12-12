@@ -31,15 +31,19 @@ export function SectionHeader({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-border pt-3",
+        "flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-border/70 pt-4",
         className,
       )}
     >
       <div className="min-w-0 grow">
-        <Heading id={id} tabIndex={tabIndex} className="text-sm font-semibold text-foreground">
+        <Heading
+          id={id}
+          tabIndex={tabIndex}
+          className="text-sm font-semibold tracking-tight text-foreground"
+        >
           {title}
         </Heading>
-        {meta ? <p className="text-xs text-muted-foreground">{meta}</p> : null}
+        {meta ? <p className="mt-1 text-xs text-muted-foreground">{meta}</p> : null}
       </div>
       {aside}
     </div>

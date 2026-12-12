@@ -7,6 +7,7 @@ import ChatMarkdown from "./ChatMarkdown";
 import { Button } from "./ui/button";
 import {
   Dialog,
+  DialogCreateHandle,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -87,27 +88,43 @@ function ReleaseNotesHistory() {
   );
 }
 
-export function ReleaseNotesButton() {
+const releaseNotesDialog = DialogCreateHandle();
+
+export function openReleaseNotes() {
+  releaseNotesDialog.open(null);
+}
+
+export function ReleaseNotesDialog() {
   return (
-    <Dialog>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <DialogTrigger
-              render={<Button variant="ghost" size="sm" aria-label={t("Release notes")} />}
-            />
-          }
-        >
-          <NotebookTextIcon aria-hidden className="size-4" />
-          <span aria-hidden className="hidden xl:inline">
-            {t("Release notes")}
-          </span>
-        </TooltipTrigger>
-        <TooltipPopup side="bottom">{t("Release notes")}</TooltipPopup>
-      </Tooltip>
+    <Dialog handle={releaseNotesDialog}>
       <DialogPopup className="max-w-2xl">
         <ReleaseNotesHistory />
       </DialogPopup>
     </Dialog>
+  );
+}
+
+export function ReleaseNotesButton({ onBackdrop = false }: { readonly onBackdrop?: boolean }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <DialogTrigger
+            handle={releaseNotesDialog}
+            render={
+              <Button
+                className="relative top-auto translate-y-0 [-webkit-app-region:no-drag]"
+                variant={onBackdrop ? "media-navigation" : "ghost-muted"}
+                size="icon-sm"
+                aria-label={t("Release notes")}
+              />
+            }
+          />
+        }
+      >
+        <NotebookTextIcon aria-hidden className="size-4" />
+      </TooltipTrigger>
+      <TooltipPopup side="bottom">{t("Release notes")}</TooltipPopup>
+    </Tooltip>
   );
 }

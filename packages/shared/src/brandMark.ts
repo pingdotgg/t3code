@@ -4,7 +4,7 @@ export const BRAND_MARK_GRID = 32;
 
 // Further cuts (micro, macro, one-piece) are added here as data, drawn on the same grid.
 export const BRAND_MARK_CUTS = {
-  standard: "M14 3v6l-6 6l6 3v4l-12 -6zM18 3l12 13l-12 6v-4l6 -3l-6 -6zM3 25h26l-4 4h-18z",
+  standard: "M18 2L16 20H2ZM22 8L30 20H20ZM2 24H30L24 30H8Z",
 } as const;
 
 export type BrandMarkCut = keyof typeof BRAND_MARK_CUTS;

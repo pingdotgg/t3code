@@ -1,6 +1,6 @@
 import { t } from "~/i18n";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
+import { Link, Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import { ResetPageButton } from "../components/settings/ResetPageButton";
@@ -9,6 +9,7 @@ import { resolveProvidersSettingsTab } from "../components/settings/providersSet
 
 import { isElectron } from "../env";
 import { SidebarInset } from "../components/ui/sidebar";
+import { Button } from "../components/ui/button";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
@@ -61,18 +62,22 @@ function useSettingsViewFilter(pathname: string) {
 function SettingsScopeBoundary({ children }: { children: ReactNode }) {
   const { scope, connectedEnvironments, viewFilter } = useSettingsScope();
   if (viewFilter === null) return children;
-  if (scope.kind === "unavailable")
-    return (
-      <SettingsPageContainer>
-        <p className="text-sm text-muted-foreground">{scope.message}</p>
-      </SettingsPageContainer>
-    );
-  if (scope.kind === "environment" && connectedEnvironments.length === 0) {
+  if (
+    scope.kind === "unavailable" ||
+    (scope.kind === "environment" && connectedEnvironments.length === 0)
+  ) {
     return (
       <SettingsPageContainer>
         <p className="text-sm text-muted-foreground">
-          {t("Reconnect {label} to change its settings.", { label: scope.label })}
+          {scope.kind === "unavailable"
+            ? scope.message
+            : t("Reconnect {label} to change its settings.", { label: scope.label })}
         </p>
+        <div>
+          <Button size="sm" variant="outline" render={<Link to="/settings/connections" />}>
+            {t("Machines & access")}
+          </Button>
+        </div>
       </SettingsPageContainer>
     );
   }

@@ -2,19 +2,26 @@ import { RegistryContext } from "@effect/atom-react";
 import { AtomRegistry } from "effect/reactivity";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { UsageLimitsSection } from "../usage/UsageLimits";
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { collectLimitAccounts, type LimitPresentations } from "@t3tools/shared/usageLimits";
 import { Profiler } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { resolveUsageTarget } from "~/uiFeedback/usageTarget";
 import { axeViolations } from "../../../test/axe";
 import { codexLimitPresentations } from "../../../test/limitPresentations";
 import { act, fakeTimers, render } from "../../../test/render";
 import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
 import { UsageLimitsGlance } from "../usage/UsageLimitsGlance";
 import { SidebarNavRail, SidebarNavRailUsageItem } from "./SidebarNavRail";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
 const state = vi.hoisted(() => ({ presentations: new Map() as LimitPresentations }));
 
@@ -82,6 +89,59 @@ it.each(["timer", "focus", "visibilitychange"] as const)(
     expect(rendered).toHaveBeenCalledTimes(1);
   },
 );
+
+it("keeps other providers visible when a Claude session is exhausted", async () => {
+  const checkedAt = "2026-11-21T12:00:00.000Z";
+  const desk = EnvironmentId.make("desk");
+  const codex = codexLimitPresentations(checkedAt, [
+    { id: "primary", kind: "session", label: "Session", usedPercent: 20 },
+  ]).get(desk)!;
+  const provider = codex.serverConfig!.providers[0]!;
+  state.presentations = new Map([
+    [
+      desk,
+      {
+        ...codex,
+        serverConfig: {
+          providers: [
+            provider,
+            {
+              ...provider,
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+              usageLimits: {
+                checkedAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  ]);
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <SidebarProvider>
+        <SidebarMenu>
+          <SidebarNavRailUsageItem isActive={false} onOpenUsage={() => {}} />
+        </SidebarMenu>
+      </SidebarProvider>
+    </RegistryContext>,
+    { router: "/projects" },
+  );
+  const trigger = screen.getByRole("button", { name: /^Usage/ });
+  await expect.element(trigger).toHaveAccessibleName(/Codex.*80% left/);
+  await expect.element(trigger).toHaveAccessibleName(/Claude.*0% left/);
+  await trigger.hover();
+  await expect.element(page.getByText("Codex Session: 80% left", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Claude Session: 0% left", { exact: true })).toBeVisible();
+  await trigger.click();
+  const glance = page.getByRole("dialog", { name: "Usage limits" });
+  await expect.element(glance.getByText("80% left", { exact: true })).toBeVisible();
+  await expect.element(glance.getByText("0% left", { exact: true })).toBeVisible();
+});
 
 it("the Usage rail item opens a focused popover that reaches Usage and closes on Escape", async () => {
   state.presentations = readings("2026-11-21T12:00:00.000Z");
@@ -164,6 +224,26 @@ it("an empty web Limits section displays its message without a minute subscripti
   );
   expect(screen.container.textContent).toMatch(/No provider/);
   expect(minute).not.toHaveBeenCalled();
+});
+
+it("keeps Work destinations available as the page header shrinks", async () => {
+  await using screen = await render(
+    <WorkspacePageHeader style={{ width: 1300 }}>Manual steps</WorkspacePageHeader>,
+    { router: "/manual-steps" },
+  );
+  const nav = screen.getByRole("navigation", { name: "Work pages" });
+  const tab = nav.getByRole("button", { name: "Manual steps" });
+  await expect.element(tab).toHaveAttribute("aria-current", "page");
+  await expect.element(tab).toBeVisible();
+  screen.container.querySelector("header")!.style.width = "320px";
+  await nav.getByRole("button", { name: "Work pages" }).click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Manual steps" }))
+    .toHaveAttribute("aria-current", "page");
+  const artifacts = page.getByRole("menuitem", { name: "Artifacts" });
+  expect(resolveUsageTarget(artifacts.element())).toBe("nav:artifacts");
+  await artifacts.click();
+  await expect.poll(() => screen.router?.state.location.pathname).toBe("/artifacts");
 });
 
 it("the rail keeps its six places and has no Problems or Manual steps item of its own", async () => {

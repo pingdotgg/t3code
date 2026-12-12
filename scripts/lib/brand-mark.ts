@@ -8,13 +8,13 @@ const ICON_MARK_SCALE = 2.7;
 
 const svgNumber = (value: number) => String(Number(value.toFixed(3)));
 
-// Centres a mark's bounding box on the icon canvas.
+// Balance the ink of the broad hull against the empty space around the mast.
 const iconMarkOffset = (path: string) => {
-  const bounds = measureBrandMark(path).bounds;
+  const { bounds, centroid } = measureBrandMark(path);
   return {
     bounds,
-    x: ICON_CANVAS_SIZE / 2 - (bounds.x + bounds.width / 2) * ICON_MARK_SCALE,
-    y: ICON_CANVAS_SIZE / 2 - (bounds.y + bounds.height / 2) * ICON_MARK_SCALE,
+    x: ICON_CANVAS_SIZE / 2 - centroid.x * ICON_MARK_SCALE,
+    y: ICON_CANVAS_SIZE / 2 - centroid.y * ICON_MARK_SCALE,
   };
 };
 
@@ -42,23 +42,8 @@ export const logoSvg = (
   colors: BrandColors,
   path: string = BRAND_MARK_PATH,
 ) => `<svg width="${ICON_CANVAS_SIZE}" height="${ICON_CANVAS_SIZE}" viewBox="0 0 ${ICON_CANVAS_SIZE} ${ICON_CANVAS_SIZE}" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="surface" x1="16" y1="0" x2="112" y2="128" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#17283b"/>
-      <stop offset="1" stop-color="#090e19"/>
-    </linearGradient>
-    <linearGradient id="mark" x1="3" y1="4" x2="29" y2="28" gradientUnits="userSpaceOnUse">
-      <stop stop-color="${colors.highlight}"/>
-      <stop offset="1" stop-color="${colors.base}"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="64" cy="64" r="44" gradientUnits="userSpaceOnUse">
-      <stop stop-color="${colors.highlight}" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="${colors.highlight}" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect x="1" y="1" width="126" height="126" rx="29" fill="url(#surface)" stroke="#304255" stroke-width="2"/>
-  <circle cx="64" cy="64" r="44" fill="url(#glow)"/>
-  ${iconMarkPath("url(#mark)", path)}
+  <rect width="128" height="128" rx="30" fill="#0b1321"/>
+  ${iconMarkPath(colors.highlight, path)}
 </svg>
 `;
 
