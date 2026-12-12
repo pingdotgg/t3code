@@ -643,6 +643,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("enter return command ctrl multiline prompt new line composer")],
   },
   {
+    id: "resize-image-attachments",
+    title: msg("Resize image attachments"),
+    to: "chat",
+    searchTerms: [
+      msg("downscale scale 2000px original full resolution photo screenshot upload composer"),
+    ],
+  },
+  {
     id: "follow-up-behavior",
     title: msg("Follow-up behavior"),
     to: "chat",

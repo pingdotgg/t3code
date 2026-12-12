@@ -15,9 +15,10 @@ import {
 import * as Equal from "effect/Equal";
 
 import type { CoreThemeState, CoreThemeStatePatch } from "../../domain/settings/CoreThemes.ts";
-import type {
-  CoreDevicePreferences,
-  CoreDevicePreferencesPatch,
+import {
+  DEFAULT_CORE_DEVICE_PREFERENCES,
+  type CoreDevicePreferences,
+  type CoreDevicePreferencesPatch,
 } from "../../domain/settings/CoreSettingsDomain.ts";
 import {
   isDefaultThreadDetailsOrder,
@@ -32,18 +33,22 @@ import { sameSnoozeChoices } from "./DataSnoozeEditor.ts";
 
 type Key = keyof UnifiedSettings;
 
-/** Whether a client setting, resolved as it shows, differs from its default. */
-type ShownDiffers = (client: ClientSettings) => boolean;
+/** Whether a setting, resolved as it shows, differs from its default. */
+type ShownDiffers = (sources: RestoreSources) => boolean;
 
-const sidebarRowsDiffer: ShownDiffers = (client) =>
-  !isDefaultSidebarRowLayout(resolveSidebarRowLayout(client.sidebarRowLayout));
-const threadDetailsDiffer: ShownDiffers = (client) =>
-  !isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(client)) ||
-  !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(client));
+const sidebarRowsDiffer: ShownDiffers = ({ client }) =>
+  client !== null && !isDefaultSidebarRowLayout(resolveSidebarRowLayout(client.sidebarRowLayout));
+const threadDetailsDiffer: ShownDiffers = ({ client }) =>
+  client !== null &&
+  (!isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(client)) ||
+    !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(client)));
+const resizeImagesDiffer: ShownDiffers = ({ device }) =>
+  device !== null &&
+  device.resizeImageAttachments !== DEFAULT_CORE_DEVICE_PREFERENCES.resizeImageAttachments;
 
 /**
  * Each label and the settings it covers; a label shows when any of them differs, or, for a
- * client setting with its own comparison, when that says so.
+ * setting with its own comparison, when that says so.
  */
 const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffers?]> = [
   [msg("Contrast"), ["appearanceContrast"]],
@@ -89,6 +94,7 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Show skills in slash menu"), ["showSkillsInSlashMenu"]],
   [msg("Rich text composer"), ["composerRichTextEnabled"]],
   [msg("Send shortcut"), ["sendShortcut"]],
+  [msg("Resize image attachments"), [], resizeImagesDiffer],
   [msg("Follow-up behavior"), ["followUpBehavior"]],
   [msg("Open subagents and side chats in"), ["sideThreadOpenTarget"]],
   [msg("Tool calls in chat"), ["toolCallVisibility"]],
@@ -170,7 +176,7 @@ export function changedDeviceSettingLabels(sources: RestoreSources): ReadonlyArr
     ...RESTORABLE.filter(([, keys, shownDiffers]) =>
       shownDiffers === undefined
         ? keys.some((key) => differs(sources, key))
-        : sources.client !== null && shownDiffers(sources.client),
+        : shownDiffers(sources),
     ).map(([label]) => label),
   ];
 }
@@ -189,7 +195,10 @@ export function deviceDefaultsPatches(): {
 } {
   return {
     theme: { preference: "system", appearanceMode: "system", halves: { light: null, dark: null } },
-    device: { hiddenNavigationEntries: [] },
+    device: {
+      hiddenNavigationEntries: [],
+      resizeImageAttachments: DEFAULT_CORE_DEVICE_PREFERENCES.resizeImageAttachments,
+    },
     client: defaultsFor(ALL_KEYS.filter(isClientKey)),
     server: defaultsFor(ALL_KEYS.filter((key) => !isClientKey(key))),
   };

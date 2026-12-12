@@ -56,6 +56,7 @@ import {
   errorMessage,
   HiddenNavigationEntries,
   type CoreDevicePreferences,
+  DEFAULT_CORE_DEVICE_PREFERENCES,
   type CoreDevicePreferencesPatch,
   type CoreLicenseEntry,
   type CoreMicrophone,
@@ -469,6 +470,7 @@ const storedHiddenNavigationEntries = storedJson(
   "t3code.hiddenNavigationEntries",
   HiddenNavigationEntries,
 );
+const storedResizeImageAttachments = storedJson("t3code.resizeImageAttachments", Schema.Boolean);
 const storedVoiceAudioGrant = storedJson(VOICE_AUDIO_GRANT_KEY, Schema.Unknown);
 const storedVoiceCleanupGrant = storedJson(VOICE_CLEANUP_GRANT_KEY, Schema.Unknown);
 const storedThemePreference = storedString(THEME_STORAGE_KEY, Schema.String);
@@ -533,6 +535,9 @@ function readDevicePreferences(): CoreDevicePreferences {
   return {
     hiddenNavigationEntries: storedHiddenNavigationEntries.readOr([]),
     typographyAdvanced: storedTypographyAdvanced.readOr(false),
+    resizeImageAttachments: storedResizeImageAttachments.readOr(
+      DEFAULT_CORE_DEVICE_PREFERENCES.resizeImageAttachments,
+    ),
     ...readVoicePreferences(),
   };
 }
@@ -580,6 +585,9 @@ function writeDevicePreferences(previous: CoreDevicePreferences, next: CoreDevic
   }
   if (previous.typographyAdvanced !== next.typographyAdvanced) {
     storedTypographyAdvanced.write(next.typographyAdvanced);
+  }
+  if (previous.resizeImageAttachments !== next.resizeImageAttachments) {
+    storedResizeImageAttachments.write(next.resizeImageAttachments);
   }
   if (
     previous.voiceDestination !== next.voiceDestination ||

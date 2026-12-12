@@ -17,6 +17,7 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1257,6 +1258,82 @@ it.effect("composer fits images to the provider's byte limit before uploading th
   }).pipe(
     Effect.provide(LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, TestFiles.layer)),
   ),
+);
+
+it.effect.each([true, false])(
+  "an image over 2000px is resized before upload only while resizing is on: %s, as apps/web (#52130)",
+  (resize) => {
+    const transferred: Array<Blob> = [];
+    const recordingUploads = AttachmentUploadsFixtures.makeMemory({
+      transfer: (_environmentId, _url, { file, onProgress }) =>
+        Effect.sync(() => {
+          transferred.push(file);
+          onProgress(1);
+        }),
+    });
+    const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+    // A PNG signature and IHDR for 3024x1964.
+    const header = [
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      ...u32(13),
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      ...u32(3024),
+      ...u32(1964),
+      8,
+      6,
+      0,
+      0,
+      0,
+    ];
+    const original = new File([new Uint8Array([...header, ...new Uint8Array(2048)])], "shot.png", {
+      type: "image/png",
+    });
+    return Effect.gen(function* () {
+      vi.stubGlobal("createImageBitmap", async () => ({
+        width: 3024,
+        height: 1964,
+        close: () => {},
+      }));
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { fillRect: () => {}, drawImage: () => {} };
+          }
+          async convertToBlob(options: { type: string }) {
+            return new Blob([new Uint8Array(1000)], { type: options.type });
+          }
+        },
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateDevicePreferences({ resizeImageAttachments: resize });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+      yield* TestFiles.choose([original]);
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
+      assert.strictEqual(transferred.length, 1);
+      assert.strictEqual(transferred[0] === original, !resize);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/threads/thread-1" },
+          Layer.mergeAll(TestFiles.layer, recordingUploads),
+        ),
+      ),
+    );
+  },
 );
 
 it.effect("a file dropped on the composer attaches, not as a folder", () =>

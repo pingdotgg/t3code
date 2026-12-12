@@ -9,10 +9,12 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 
+import { DEFAULT_CORE_DEVICE_PREFERENCES } from "../../domain/settings/CoreSettingsDomain.ts";
 import { currentPlatform } from "./CoreKeybindingsLogic.ts";
 import {
   makeCoreSettingsForm,
   setClient,
+  setDevice,
   toggleFold,
   type CoreFormContext,
   type CoreFormH,
@@ -56,7 +58,7 @@ function followUpDescription(m: M, sendShortcut: string, modifier: string): stri
   );
 }
 
-function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
+function ChatSettingsView(h: CoreFormH, { m, client, device, model }: CoreFormContext) {
   const modifier = isMacPlatform(currentPlatform()) ? "⌘" : "Ctrl";
   const sendShortcutOptions = [
     { value: "enter", label: "Enter" },
@@ -114,6 +116,29 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
               return option ? setClient({ sendShortcut: option.value }) : undefined;
             },
             width: "w-auto max-w-full",
+          }),
+        }),
+        Settings.Row(h, {
+          id: "resize-image-attachments",
+          title: settingTitle("resize-image-attachments", m),
+          description: m(
+            msg(
+              "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+            ),
+          ),
+          reset:
+            device.resizeImageAttachments !== DEFAULT_CORE_DEVICE_PREFERENCES.resizeImageAttachments
+              ? Settings.ResetButton(h, {
+                  label: m(msg("Reset image attachment resizing to default")),
+                  onPress: setDevice({
+                    resizeImageAttachments: DEFAULT_CORE_DEVICE_PREFERENCES.resizeImageAttachments,
+                  }),
+                })
+              : null,
+          control: Switch(h, {
+            checked: device.resizeImageAttachments,
+            label: m(msg("Resize image attachments")),
+            onToggle: setDevice({ resizeImageAttachments: !device.resizeImageAttachments }),
           }),
         }),
         Settings.AdvancedFold(h, {

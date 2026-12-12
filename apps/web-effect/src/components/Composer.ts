@@ -475,16 +475,27 @@ class SearchThreads extends Command.Service<SearchThreads>()("t3/ComposerSearchT
   );
 }
 
+/** Whether this device fits attached images to the provider's edge limit (on by default). */
+const resizesImageAttachments = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
+  Stream.runHead(core.devicePreferences).pipe(
+    Effect.map(
+      Option.match({ onNone: () => true, onSome: (device) => device.resizeImageAttachments }),
+    ),
+  );
+
 /** apps/web's attachment intake: an image becomes one providers accept (HEIC to JPEG, then size). */
-const fitImageForUpload = (file: File) => {
+const fitImageForUpload = (file: File, core: SettingsCoreApi.SettingsCoreApi["Service"]) => {
   const image = composerImageFile(file);
   return image === null
     ? Effect.succeed(file)
-    : Effect.promise(() =>
-        prepareImageForAttachment(image, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES).catch(
-          () => ({ ok: false, reason: "unreadable" }) as const,
+    : resizesImageAttachments(core).pipe(
+        Effect.flatMap((resize) =>
+          Effect.promise(() =>
+            prepareImageForAttachment(image, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
+              resize,
+            }).catch(() => ({ ok: false, reason: "unreadable" }) as const),
+          ),
         ),
-      ).pipe(
         Effect.flatMap((result) =>
           result.ok
             ? Effect.succeed(result.file)
@@ -518,6 +529,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const uploads = yield* AttachmentUploads.AttachmentUploads;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
       return ({ file: source, pendingId, snapShotId, previewUrl, environmentId, owner, retry }) => {
         const id = pendingId ?? snapShotId ?? "";
         // The queue runs the upload; this waits for it, so leaving the thread stops only the wait.
@@ -530,7 +542,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
               ? job.file
               : new File([job.file], job.name, { type: job.mimeType });
           }
-          const file = yield* fitImageForUpload(source);
+          const file = yield* fitImageForUpload(source, core);
           yield* uploads.start({
             id,
             owner,
@@ -815,14 +827,16 @@ class ReadDraftImage extends Command.Service<ReadDraftImage>()("t3/ComposerReadD
   success: Schema.Union([ComposerMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ id, file }) =>
-      fitImageForUpload(file).pipe(
-        Effect.flatMap((fitted) => HtmlFiles.readAsDataUrl(fitted)),
-        Effect.map((dataUrl) => ComposerMessage.ReadDraftImage({ id, dataUrl })),
-        // An unreadable image is refused by its upload; the draft just keeps no bytes for it.
-        Effect.orElseSucceed(() => Component.noop),
-      ),
-    ),
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ id, file }) =>
+        fitImageForUpload(file, core).pipe(
+          Effect.flatMap((fitted) => HtmlFiles.readAsDataUrl(fitted)),
+          Effect.map((dataUrl) => ComposerMessage.ReadDraftImage({ id, dataUrl })),
+          // An unreadable image is refused by its upload; the draft just keeps no bytes for it.
+          Effect.orElseSucceed(() => Component.noop),
+        );
+    }),
   );
 }
 

@@ -58,6 +58,8 @@ export const CoreDevicePreferences = Schema.Struct({
   voiceCloudProvider: Schema.NullOr(CloudSpeechProvider),
   voiceCloudModel: Schema.NullOr(Schema.String),
   voiceCleanupEnabled: Schema.Boolean,
+  /** Fit attached images to the provider's edge limit, as apps/web's useResizeImageAttachments. */
+  resizeImageAttachments: Schema.Boolean,
 });
 export type CoreDevicePreferences = typeof CoreDevicePreferences.Type;
 
@@ -69,6 +71,7 @@ export const CoreDevicePreferencesPatch = Schema.Struct({
   voiceCloudProvider: Schema.optionalKey(Schema.NullOr(CloudSpeechProvider)),
   voiceCloudModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   voiceCleanupEnabled: Schema.optionalKey(Schema.Boolean),
+  resizeImageAttachments: Schema.optionalKey(Schema.Boolean),
 });
 export type CoreDevicePreferencesPatch = typeof CoreDevicePreferencesPatch.Type;
 
@@ -80,6 +83,7 @@ export const DEFAULT_CORE_DEVICE_PREFERENCES: CoreDevicePreferences = {
   voiceCloudProvider: null,
   voiceCloudModel: null,
   voiceCleanupEnabled: false,
+  resizeImageAttachments: true,
 };
 
 export const CoreLicenseEntry = Schema.Struct({

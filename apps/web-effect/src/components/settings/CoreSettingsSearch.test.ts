@@ -39,6 +39,11 @@ describe("settings search", () => {
     }
   });
 
+  it("finds image attachment resizing by its search terms, as apps/web (#52130)", () => {
+    const ids = searchSettings("full resolution").map((item) => item.id);
+    assert.include(ids, "resize-image-attachments");
+  });
+
   it("opens commit and pull request writing targets from project and checkout scopes", () => {
     for (const id of ["source-control-writing-style", "follow-change-request-templates"]) {
       const scope = settingsSearchTargetScope(id)?.scope ?? null;
