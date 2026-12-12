@@ -14,6 +14,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -45,6 +46,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
+import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -193,9 +195,18 @@ interface AutoBootstrapWelcomeTargets {
   readonly bootstrapThreadCreated?: boolean;
 }
 
+export interface AutoPullFailureBackoff {
+  readonly interval: Duration.Duration;
+  readonly failures: Map<
+    string,
+    { readonly consecutiveFailures: number; readonly retryAtMs: number }
+  >;
+}
+
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
   settings = DEFAULT_SERVER_SETTINGS,
+  backoff?: AutoPullFailureBackoff,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
@@ -206,9 +217,14 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         .map((project) => project.workspaceRoot),
     ),
   ];
+  const startedAtMs = yield* Clock.currentTimeMillis;
+  // A failing root (often a Git timeout on a huge checkout) would otherwise be rescanned every pass.
+  const dueRoots = backoff
+    ? workspaceRoots.filter((cwd) => (backoff.failures.get(cwd)?.retryAtMs ?? 0) <= startedAtMs)
+    : workspaceRoots;
 
   yield* Effect.forEach(
-    workspaceRoots,
+    dueRoots,
     (cwd) =>
       Effect.gen(function* () {
         // Startup checks once, so it waits for the fetch rather than reading the old references.
@@ -233,10 +249,24 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           refName: result.refName,
         });
       }).pipe(
+        Effect.tap(() => Effect.sync(() => backoff?.failures.delete(cwd))),
         Effect.catch((cause) =>
-          Effect.logWarning("Automatic project pull failed", {
-            cwd,
-            cause,
+          Effect.gen(function* () {
+            if (!backoff) {
+              return yield* Effect.logWarning("Automatic project pull failed", { cwd, cause });
+            }
+            const consecutiveFailures = (backoff.failures.get(cwd)?.consecutiveFailures ?? 0) + 1;
+            const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, backoff.interval);
+            backoff.failures.set(cwd, {
+              consecutiveFailures,
+              retryAtMs: (yield* Clock.currentTimeMillis) + Duration.toMillis(nextDelay),
+            });
+            yield* Effect.logWarning("Automatic project pull failed", {
+              cwd,
+              cause,
+              consecutiveFailures,
+              nextDelayMs: Duration.toMillis(nextDelay),
+            });
           }),
         ),
       ),
@@ -580,10 +610,15 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const autoPullFailures: AutoPullFailureBackoff["failures"] = new Map();
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings);
+      const interval = yield* automaticFetchInterval;
+      yield* autoPullProjects(projects, settings, {
+        interval: Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
+        failures: autoPullFailures,
+      });
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
