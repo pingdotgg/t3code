@@ -1819,6 +1819,27 @@ it.layer(
     }),
   );
 
+  it.effect("does not leave an inherited idle prompt where the new shell draws its own", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const prompt = "\u001b[?2004h\u001b[01;32muser@host\u001b[00m:~$ ";
+      process.emitData(`${prompt}echo HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt}`);
+      yield* manager.close({ threadId: "thread-1" });
+
+      const reopened = yield* manager.open(openInput());
+      // Bash draws its first prompt at the cursor, so whatever is left visible on
+      // the cursor's line ends up glued in front of it.
+      const cursorLine = reopened.history
+        .slice(reopened.history.lastIndexOf("\n") + 1)
+        .split("\r")
+        .at(-1)!
+        .replace(/\u001b\[[0-9;?<=>]*[ -/]*[@-~]/gu, "");
+      expect(cursorLine).toBe("");
+    }),
+  );
+
   it.effect("handles CSI and DCS query sequences split across output chunks", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
