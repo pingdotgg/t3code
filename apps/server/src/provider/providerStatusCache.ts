@@ -3,7 +3,7 @@ import {
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
 } from "@t3tools/contracts";
-import { causeErrorTag } from "@t3tools/shared/observability";
+import { causeErrorTag, routineSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -94,15 +94,15 @@ export const hydrateCachedProvider = (input: {
 };
 
 /** Require matching instanceId and driver before hydration; filenames alone cannot authorize routing. */
-export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCachePath")(
-  function* (input: {
-    readonly cacheDir: string;
-    readonly instanceId: ProviderInstanceId;
-  }): Effect.fn.Return<string, never, Path.Path> {
-    const path = yield* Path.Path;
-    return path.join(input.cacheDir, `${input.instanceId}.json`);
-  },
-);
+export const resolveProviderStatusCachePath = Effect.fn("resolveProviderStatusCachePath", {
+  attributes: routineSpan,
+})(function* (input: {
+  readonly cacheDir: string;
+  readonly instanceId: ProviderInstanceId;
+}): Effect.fn.Return<string, never, Path.Path> {
+  const path = yield* Path.Path;
+  return path.join(input.cacheDir, `${input.instanceId}.json`);
+});
 
 export const readProviderStatusCache = Effect.fn("providerStatusCache.readProviderStatusCache")(
   function* (filePath: string) {
