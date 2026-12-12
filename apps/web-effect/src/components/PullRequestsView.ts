@@ -1917,7 +1917,12 @@ export const PullRequestsView = Html.component({
         const isSelected = key === selectedKey;
         const environmentLabel = environments.length > 1 ? environmentLabelOf(entry) : null;
         return h.div
-          .class("flex items-center rounded-md", isSelected ? "bg-accent" : "hover:bg-accent/60")
+          .class(
+            "flex items-center rounded-md",
+            isSelected
+              ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+              : "hover:bg-accent/60",
+          )
           .on("pointerenter", () =>
             model.sweep === null ? undefined : PullRequestsMessage.SweptToRow({ key }),
           )

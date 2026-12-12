@@ -912,7 +912,12 @@ export const IssuesView = Html.component({
         const isSelected = key === selectedKey;
         const environmentLabel = environmentLabelOf(issue);
         return h.div
-          .class("flex items-center rounded-md", isSelected ? "bg-accent" : "hover:bg-accent/60")
+          .class(
+            "flex items-center rounded-md",
+            isSelected
+              ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+              : "hover:bg-accent/60",
+          )
           .children(
             PlainButton(h, {
               onPress: IssuesMessage.SelectedIssue({ reference: entryRef(issue) }),
