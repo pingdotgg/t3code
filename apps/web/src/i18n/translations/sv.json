@@ -23267,8 +23267,12 @@
   "f33fe215ffde156c": "Du kan följa den här tråden. Ägaren har inte låtit dig skicka meddelanden.",
   "a1a69764bfe7768f": "Meddelanden går direkt till agenten",
   "20fef5bb07ea591b": "Agenten ber om godkännande",
+  "d72454d6d8c37c45": "Agenten ställer en fråga",
+  "1ff5ca2e6b23a6ef": ["Ditt svar på ", ["question"]],
+  "2809aeaf6482b9b8": "Ditt svar",
   "8b17add48e05904e": "Agenten ber om godkännande",
   "7800498c2a9d0972": "Bara ägaren kan svara på den här begäran.",
   "8938d69d147dbe3f": "Avböj",
-  "f26a0fc98ac9d7e7": "Godkänn"
+  "f26a0fc98ac9d7e7": "Godkänn",
+  "2ce25cbd97c6d683": "Svara"
 }

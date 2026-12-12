@@ -23496,8 +23496,12 @@
   "f33fe215ffde156c": "Du kannst diesen Thread ansehen. Der Besitzer hat dir das Senden von Nachrichten nicht erlaubt.",
   "a1a69764bfe7768f": "Nachrichten gehen direkt an den Agenten",
   "20fef5bb07ea591b": "Der Agent bittet um Genehmigung",
+  "d72454d6d8c37c45": "Der Agent stellt eine Frage",
+  "1ff5ca2e6b23a6ef": ["Deine Antwort auf ", ["question"]],
+  "2809aeaf6482b9b8": "Deine Antwort",
   "8b17add48e05904e": "Der Agent bittet um Genehmigung",
   "7800498c2a9d0972": "Nur der Besitzer kann diese Anfrage beantworten.",
   "8938d69d147dbe3f": "Ablehnen",
-  "f26a0fc98ac9d7e7": "Genehmigen"
+  "f26a0fc98ac9d7e7": "Genehmigen",
+  "2ce25cbd97c6d683": "Antworten"
 }

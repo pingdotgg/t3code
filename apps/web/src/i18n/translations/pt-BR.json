@@ -23434,8 +23434,12 @@
   "f33fe215ffde156c": "Você pode acompanhar esta thread. O dono não permitiu que você envie mensagens.",
   "a1a69764bfe7768f": "As mensagens vão direto para o agente",
   "20fef5bb07ea591b": "O agente pede aprovação",
+  "d72454d6d8c37c45": "O agente faz uma pergunta",
+  "1ff5ca2e6b23a6ef": ["Sua resposta para ", ["question"]],
+  "2809aeaf6482b9b8": "Sua resposta",
   "8b17add48e05904e": "O agente pede aprovação",
   "7800498c2a9d0972": "Só o dono pode responder a esta solicitação.",
   "8938d69d147dbe3f": "Recusar",
-  "f26a0fc98ac9d7e7": "Aprovar"
+  "f26a0fc98ac9d7e7": "Aprovar",
+  "2ce25cbd97c6d683": "Responder"
 }
