@@ -25,6 +25,7 @@ import * as WorkItems from "./WorkItemService.ts";
 import * as Mcm from "./McmReleaseService.ts";
 import { decideDelivery } from "./deliveryDecision.ts";
 import * as Settings from "../serverSettings.ts";
+import { routineSpan } from "@t3tools/shared/observability";
 
 export class DeliverySyncReactor extends Context.Service<
   DeliverySyncReactor,
@@ -283,7 +284,7 @@ export const layer = Layer.effect(
     >();
     let lastDrainedId: WorkItemId | undefined;
 
-    const drain = Effect.fn("DeliverySyncReactor.drain")(function* () {
+    const drain = Effect.fn("DeliverySyncReactor.drain", { attributes: routineSpan })(function* () {
       yield* drainSerial
         .withPermits(1)(
           Effect.gen(function* () {

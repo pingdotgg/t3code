@@ -26,6 +26,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { IDLE_COMPACTION_MESSAGE_ID_PREFIX, idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { routineSpan } from "@t3tools/shared/observability";
 
 /** Bot itself, or a top-level thread Bot supervises, so its lane should be flushed before compaction. */
 function isBotLaneTarget(
@@ -92,7 +93,9 @@ export const make = Effect.gen(function* () {
     return Number.isFinite(nextRunMs) ? nextRunMs : null;
   });
 
-  const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
+  const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue", {
+    attributes: routineSpan,
+  })(
     function* (
       threadId: ThreadId,
       completedRun: { readonly id: RunId; readonly userMessageId: MessageId },
