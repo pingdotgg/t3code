@@ -1880,9 +1880,10 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
       disallowed.has(session.subject) ||
-      // The startup link also pairs browsers on this machine; only a device elsewhere goes.
+      // Startup and MCP sessions can both belong to local clients.
       (!remoteAllowed &&
-        session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
+        (session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT ||
+          session.subject === MCP_CLIENT_SUBJECT) &&
         session.client.ipAddress !== undefined &&
         !isLocalLoopbackHost(session.client.ipAddress)),
   );

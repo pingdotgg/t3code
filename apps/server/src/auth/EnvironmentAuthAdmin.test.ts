@@ -70,7 +70,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth(undefined, desktopAndLocalOnly))),
     );
 
-    it.effect("revokes link-paired clients on startup under a policy without remote clients", () =>
+    it.effect("revokes remote pairings on startup under a policy without remote clients", () =>
       Effect.gen(function* () {
         const sessions = yield* SessionStore.SessionStore;
         const pairingLinks = yield* PairingGrantStore.PairingGrantStore;
@@ -84,6 +84,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           });
         const startupPhone = yield* startup("192.168.1.20");
         const startupBrowser = yield* startup("127.0.0.1");
+        const mcp = (ipAddress: string) =>
+          environmentAuth.issueMcpClientSession({
+            label: "MCP client",
+            access: "read-only",
+            peerLink: false,
+            client: { deviceType: "bot", ipAddress },
+          });
+        const remoteMcp = yield* mcp("192.168.1.50");
+        const localMcp = yield* mcp("127.0.0.1");
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
 
@@ -96,6 +105,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
         assert.notInclude(remaining, startupPhone.sessionId);
+        assert.notInclude(remaining, remoteMcp.sessionId);
+        assert.include(remaining, localMcp.sessionId);
         assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
         assert.lengthOf(yield* pairingLinks.listActive(), 0);
