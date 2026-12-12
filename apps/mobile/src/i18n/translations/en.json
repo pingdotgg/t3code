@@ -13342,7 +13342,6 @@
   "60886391b6fa0380": "This request's key does not match. Reject it.",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
-  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d8869422c5aa73ba": "boring sidebar",
   "389e6062b31e2e28": "group by project",
@@ -13898,5 +13897,47 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "e383e5fef833243b": "Rename group",
+  "016a8894ec3445da": "Ungroup threads",
+  "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "f5deed8066f7edd5": "Move to group",
+  "56b266bf0bdd0a1c": "Add to group",
+  "f5abe37d221769d7": "New group…",
+  "78b96e6088c4cb45": "Remove from group",
+  "a65290b28738cfdc": "Could not update group",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread could not be updated"],
+        "other": [["count"], " threads could not be updated"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "New group",
+  "2cec26b48868bb17": "Create",
+  "d58b8c8420804946": "Rename",
+  "24f4b84c739c460f": ["Ungroup ", ["name"], "?"],
+  "3399ff8d8652ca56": "Threads stay in their current lists.",
+  "af6b4f3907152a1f": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Create and edit groups on web or desktop.",
+  "4ae50f4e814f3569": "Keep a machine's related threads together in the thread list, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. Long press a thread to add it to a group, or a group's heading to rename or ungroup it.",
+  "47cd1f3aafc890ef": [
+    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread with a pull request"],
+        "other": [["shown"], " threads with a pull request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Shows the group's threads.",
+  "5de57696f3ecc2e5": "Hides the group's threads.",
+  "1055bdbfa8f7525f": "Threads in a group list together, also across projects and machines.",
+  "1d712cbfb1c36bc6": "Group name"
 }

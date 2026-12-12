@@ -13598,7 +13598,6 @@
   "60886391b6fa0380": "Der Schlüssel dieser Anfrage passt nicht. Lehne sie ab.",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
-  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d8869422c5aa73ba": "schlichte Seitenleiste",
   "389e6062b31e2e28": "nach Projekt gruppieren",
@@ -14162,5 +14161,47 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "e383e5fef833243b": "Gruppe umbenennen",
+  "016a8894ec3445da": "Gruppierung aufheben",
+  "0d3c18666db35887": ["Gruppenaktionen für ", ["name"]],
+  "f5deed8066f7edd5": "In Gruppe verschieben",
+  "56b266bf0bdd0a1c": "Zu Gruppe hinzufügen",
+  "f5abe37d221769d7": "Neue Gruppe…",
+  "78b96e6088c4cb45": "Aus Gruppe entfernen",
+  "a65290b28738cfdc": "Gruppe konnte nicht aktualisiert werden",
+  "fd27cb192580730f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread konnte nicht aktualisiert werden"],
+        "other": [["count"], " Threads konnten nicht aktualisiert werden"]
+      }
+    ]
+  ],
+  "c2cb29128044e0d2": "Neue Gruppe",
+  "2cec26b48868bb17": "Erstellen",
+  "d58b8c8420804946": "Umbenennen",
+  "24f4b84c739c460f": ["Gruppierung von ", ["name"], " aufheben?"],
+  "3399ff8d8652ca56": "Die Threads bleiben in ihren aktuellen Listen.",
+  "af6b4f3907152a1f": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Gruppen erstellst und bearbeitest du im Web oder auf dem Desktop.",
+  "4ae50f4e814f3569": "Hält zusammengehörige Threads eines Rechners in der Thread-Liste zusammen, auch mit Threads aus anderen Projekten und von anderen Rechnern. Seine Agenten können Gruppen lesen und ändern. Schalte es für jeden Rechner ein. Drücke lange auf einen Thread, um ihn einer Gruppe hinzuzufügen, oder auf die Überschrift einer Gruppe, um sie umzubenennen oder aufzulösen.",
+  "47cd1f3aafc890ef": [
+    ["count", "plural", { "one": [["shown"], " Thread"], "other": [["shown"], " Threads"] }]
+  ],
+  "079c938b15263152": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " Thread mit Pull Request"],
+        "other": [["shown"], " Threads mit Pull Request"]
+      }
+    ]
+  ],
+  "3e9a8eef15d24479": "Zeigt die Threads der Gruppe.",
+  "5de57696f3ecc2e5": "Blendet die Threads der Gruppe aus.",
+  "1055bdbfa8f7525f": "Threads einer Gruppe stehen zusammen, auch über Projekte und Rechner hinweg.",
+  "1d712cbfb1c36bc6": "Gruppenname"
 }

@@ -7,6 +7,7 @@ import {
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
 
@@ -179,4 +180,109 @@ export function threadGroupRows(
     }
   }
   return rows;
+}
+
+export function threadHasVisiblePullRequest(thread: GroupMember) {
+  return (
+    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
+    thread.linkedPullRequest != null ||
+    thread.branchPullRequest != null
+  );
+}
+
+// Snoozed and Settled hold threads set aside, so their groups start collapsed.
+const threadGroupStartsCollapsed = (section: ThreadListSection) =>
+  section === "snoozed" || section === "settled";
+
+// A saved key is a group toggled away from how its section starts. Pinned and Active cannot
+// list the same group together, so sharing the bare group id preserves the state across
+// pin/unpin. Parked shelves keep section-scoped keys so toggling there never collapses or
+// expands the same group above.
+function threadGroupCollapseKey(section: ThreadListSection, groupId: string) {
+  return threadGroupStartsCollapsed(section) ? `${section}:${groupId}` : groupId;
+}
+
+export function threadGroupCollapsed(
+  section: ThreadListSection,
+  groupId: string,
+  toggled: ReadonlySet<string> | undefined,
+) {
+  return (
+    (toggled?.has(threadGroupCollapseKey(section, groupId)) ?? false) !==
+    threadGroupStartsCollapsed(section)
+  );
+}
+
+const MAX_TOGGLED_THREAD_GROUPS = 200;
+
+/** Flips a group's saved toggle. Ids the list does not show stay saved; the cap bounds storage. */
+export function toggleThreadGroupCollapse(
+  toggled: readonly string[],
+  section: ThreadListSection,
+  groupId: string,
+): string[] {
+  const key = threadGroupCollapseKey(section, groupId);
+  return toggled.includes(key)
+    ? toggled.filter((id) => id !== key)
+    : [...toggled, key].slice(-MAX_TOGGLED_THREAD_GROUPS);
+}
+
+/** One group per id among `threads`, by name. */
+export function listedThreadGroups(threads: readonly Grouped[]): ThreadGroup[] {
+  return [...threadGroups(threads).values()]
+    .map((members) => members[0]!.group!)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * `listedThreadGroups` that returns the previous array while the groups and their names stay
+ * the same, so list rows that take it re-render only when a group changes.
+ */
+export function createListedThreadGroupsCache() {
+  let previous: ThreadGroup[] = [];
+  let previousKey = "";
+  return (threads: readonly (Grouped & { readonly archivedAt: string | null })[]) => {
+    const groups = listedThreadGroups(threads.filter((thread) => thread.archivedAt === null));
+    const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
+    if (key !== previousKey) {
+      previous = groups;
+      previousKey = key;
+    }
+    return previous;
+  };
+}
+
+/** Typing an existing name joins that group. Two groups with one name are hard to tell apart. */
+export function threadGroupNamed(groups: readonly ThreadGroup[], name: string) {
+  const folded = name.trim().toLowerCase();
+  return groups.find((group) => group.name.toLowerCase() === folded);
+}
+
+/** A rename or ungroup covers every member, including threads a filter hides. */
+export function threadGroupEditTargets<T extends Grouped & { readonly archivedAt: string | null }>(
+  threads: readonly T[],
+  groupId: string,
+): T[] {
+  return threads.filter((thread) => thread.group?.id === groupId && thread.archivedAt === null);
+}
+
+/**
+ * The `thread.group.set` input for moving a thread. A thread that changed group since the
+ * caller read it keeps its newer group.
+ */
+export function threadGroupChangeInput(
+  thread: Pick<EnvironmentThreadShell, "id" | "group">,
+  group: ThreadGroup | null,
+) {
+  return { threadId: thread.id, group, expectedGroup: thread.group ?? null };
+}
+
+/** A typed group name the contract accepts, or null when nothing is left. */
+export function threadGroupName(raw: string) {
+  const name = raw
+    .replace(/\p{Cc}/gu, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  return name.length > 0 ? name : null;
 }

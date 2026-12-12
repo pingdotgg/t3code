@@ -1,0 +1,156 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  listedThreadGroups,
+  threadGroupChangeInput,
+  threadGroupEditTargets,
+  threadGroupName,
+  threadGroupNamed,
+} from "@t3tools/client-runtime/state/thread-groups";
+import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { msg, part, plural } from "gt-react-native";
+
+import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
+import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { readEnvironmentScope } from "../../state/session";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+
+// Native menus and prompts call these outside React, as the web dialog's actions do.
+
+type Thread = EnvironmentThreadShell;
+type GroupChange = { readonly thread: Thread; readonly group: ThreadGroup | null };
+
+function liveThreads(): ReadonlyArray<Thread> {
+  return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
+}
+
+function liveThread(thread: Thread): Thread {
+  return (
+    liveThreads().find(
+      (row) => row.id === thread.id && row.environmentId === thread.environmentId,
+    ) ?? thread
+  );
+}
+
+function canChange(threads: ReadonlyArray<Thread>): boolean {
+  if (
+    threads.every((thread) =>
+      readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
+    )
+  )
+    return true;
+  Dialog.alert(m(msg("Could not update group")), m(msg("This connection cannot change threads.")));
+  return false;
+}
+
+function failureText(cause: Cause.Cause<unknown>): string {
+  const error = Cause.squash(cause);
+  return (
+    (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+    m(msg("Check the connection and try again."))
+  );
+}
+
+/**
+ * Moves threads into or out of groups, each on its own machine. A thread that changed group
+ * since it was read keeps its newer group.
+ */
+export async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
+  const results = await Promise.all(
+    changes.map(({ thread, group }) =>
+      runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.setGroup,
+        { environmentId: thread.environmentId, input: threadGroupChangeInput(thread, group) },
+        { reportFailure: false },
+      ),
+    ),
+  );
+  const failures = results.flatMap((result) => (result._tag === "Failure" ? [result] : []));
+  if (failures.length === 0) return;
+  const count = failures.length;
+  Dialog.alert(
+    count === results.length
+      ? m(msg("Could not update group"))
+      : m(
+          msg`${plural(
+            { count },
+            {
+              one: part`${{ count }} thread could not be updated`,
+              other: part`${{ count }} threads could not be updated`,
+            },
+          )}`,
+        ),
+    failureText(failures[0]!.cause),
+  );
+}
+
+/** The groups listed in the thread list, by name. */
+export function readListedThreadGroups(): ThreadGroup[] {
+  return listedThreadGroups(liveThreads().filter((thread) => thread.archivedAt === null));
+}
+
+export function joinThreadGroup(input: Thread, group: ThreadGroup) {
+  const thread = liveThread(input);
+  if (thread.group?.id === group.id || !canChange([thread])) return;
+  void setThreadGroups([{ thread, group }]);
+}
+
+export function removeThreadFromGroup(input: Thread) {
+  const thread = liveThread(input);
+  if (!thread.group || !canChange([thread])) return;
+  void setThreadGroups([{ thread, group: null }]);
+}
+
+/** Asks for a name. Typing the name of a listed group joins it. */
+export function addThreadToNewGroup(input: Thread) {
+  if (!canChange([input])) return;
+  Dialog.prompt({
+    title: m(msg("New group")),
+    message: m(msg("Threads in a group list together, also across projects and machines.")),
+    placeholder: m(msg("Group name")),
+    initialValue: "",
+    confirmText: m(msg({ context: "verb, creates a thread group" })`Create`),
+    onConfirm: (value) => {
+      const name = threadGroupName(value);
+      if (name === null) return;
+      const thread = liveThread(input);
+      const group = threadGroupNamed(readListedThreadGroups(), name) ?? { id: uuidv4(), name };
+      if (thread.group?.id === group.id) return;
+      void setThreadGroups([{ thread, group }]);
+    },
+  });
+}
+
+/** Renames the group on every thread in it, also threads a filter hides. */
+export function renameThreadGroup(group: ThreadGroup) {
+  if (!canChange(threadGroupEditTargets(liveThreads(), group.id))) return;
+  Dialog.prompt({
+    title: m(msg("Rename group")),
+    initialValue: group.name,
+    confirmText: m(msg({ context: "verb, confirms renaming a thread group" })`Rename`),
+    onConfirm: (value) => {
+      const name = threadGroupName(value);
+      if (name === null || name === group.name) return;
+      const targets = threadGroupEditTargets(liveThreads(), group.id);
+      void setThreadGroups(targets.map((thread) => ({ thread, group: { id: group.id, name } })));
+    },
+  });
+}
+
+export function ungroupThreadGroup(group: ThreadGroup) {
+  if (!canChange(threadGroupEditTargets(liveThreads(), group.id))) return;
+  Dialog.confirm({
+    title: m(msg`Ungroup ${{ name: group.name }}?`),
+    message: m(msg("Threads stay in their current lists.")),
+    confirmText: m(msg("Ungroup threads")),
+    onConfirm: () => {
+      const targets = threadGroupEditTargets(liveThreads(), group.id);
+      void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
+    },
+  });
+}

@@ -16,6 +16,8 @@ import { buildThreadListV2ListItems, threadListV2ListItemsAreEqual } from "./thr
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadListV2, useThreadListV2SnoozePresets } from "./useThreadListV2";
 
+const toggledGroupKeys = new Set<string>();
+
 vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
   threadFamilies: { mountRows: () => () => {} },
@@ -63,6 +65,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     workingShelfExpanded: false,
     snoozedShelfExpanded: false,
     settledShelfExpanded: true,
+    toggledGroupKeys,
     selectedThreadKey: null,
   };
   const seen: Array<ReturnType<typeof useThreadListV2>> = [];
@@ -343,6 +346,7 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       workingShelfExpanded: false,
       snoozedShelfExpanded: false,
       settledShelfExpanded: false,
+      toggledGroupKeys,
       selectedThreadKey: null,
     });
     useLayoutEffect(() => {
@@ -548,6 +552,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       workingShelfExpanded: false,
       snoozedShelfExpanded: true,
       settledShelfExpanded: true,
+      toggledGroupKeys,
       selectedThreadKey: null,
     });
     useLayoutEffect(() => {
