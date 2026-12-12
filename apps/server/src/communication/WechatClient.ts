@@ -38,6 +38,15 @@ const Updates = Schema.Struct({
 });
 type Account = { baseUrl: string; token: string };
 
+const safeCode = (value: unknown): number | string | undefined =>
+  value === undefined
+    ? undefined
+    : value === null
+      ? "null"
+      : typeof value === "number" && Number.isFinite(value)
+        ? value
+        : typeof value;
+
 export function wechatApiBase(value: string): string {
   const url = new URL(value);
   if (
@@ -86,6 +95,8 @@ const make = Effect.gen(function* () {
     body: Record<string, unknown> | undefined,
     token?: string,
   ) {
+    const endpoint = path.split("?")[0] ?? path;
+    yield* Effect.annotateCurrentSpan("wechat.endpoint", endpoint);
     if (path === "/getupdates") {
       yield* Effect.annotateCurrentSpan("t3.trace.long_poll", true);
     }
@@ -123,33 +134,58 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(() => new WechatError({ reason: "network" })),
       );
-    if (payload.ret === -14 || payload.errcode === -14)
-      return yield* new WechatError({ reason: "credentials" });
-    if (
-      (payload.ret !== undefined && payload.ret !== 0) ||
-      (payload.errcode !== undefined && payload.errcode !== 0)
-    )
-      return yield* new WechatError({ reason: "protocol" });
+    const reason =
+      payload.ret === -14 || payload.errcode === -14
+        ? ("credentials" as const)
+        : (payload.ret !== undefined && payload.ret !== 0) ||
+            (payload.errcode !== undefined && payload.errcode !== 0)
+          ? ("protocol" as const)
+          : undefined;
+    if (reason !== undefined) {
+      const ret = safeCode(payload.ret);
+      const errcode = safeCode(payload.errcode);
+      yield* Effect.annotateCurrentSpan({
+        ...(ret !== undefined ? { "wechat.ret": ret } : {}),
+        ...(errcode !== undefined ? { "wechat.errcode": errcode } : {}),
+      });
+      yield* Effect.logWarning("WeChat API returned non-zero status", {
+        endpoint,
+        ...(ret !== undefined ? { ret } : {}),
+        ...(errcode !== undefined ? { errcode } : {}),
+        reason,
+      });
+      return yield* new WechatError({ reason });
+    }
     return payload;
   });
   const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
+    endpoint: string,
     schema: S,
     value: unknown,
   ) =>
     Schema.decodeUnknownEffect(schema)(value).pipe(
+      Effect.tapError(() =>
+        Effect.annotateCurrentSpan({
+          "wechat.endpoint": endpoint,
+          "wechat.decode_failed": true,
+        }).pipe(
+          Effect.andThen(Effect.logWarning("WeChat API response decode failed", { endpoint })),
+        ),
+      ),
       Effect.mapError(() => new WechatError({ reason: "protocol" })),
     );
   const baseInfo = { channel_version: "1.0.0", bot_agent: "T3Code/1.0.0" };
   return WechatClient.of({
     begin: request(API_BASE, "/get_bot_qrcode?bot_type=3", { local_token_list: [] }).pipe(
-      Effect.flatMap((payload) => decode(Qr, payload)),
+      Effect.flatMap((payload) => decode("/get_bot_qrcode", Qr, payload)),
+      Effect.withSpan("WechatClient.begin"),
     ),
     login: Effect.fn("WechatClient.login")(function* (input) {
       return yield* request(
         input.baseUrl,
         `/get_qrcode_status?qrcode=${encodeURIComponent(input.qrcode)}${input.code ? `&verify_code=${encodeURIComponent(input.code)}` : ""}`,
         undefined,
-      ).pipe(Effect.flatMap((payload) => decode(Login, payload)));
+      ).pipe(Effect.flatMap((payload) => decode("/get_qrcode_status", Login, payload)));
     }),
     updates: Effect.fn("WechatClient.updates")(function* (account, cursor) {
       const result = yield* request(
@@ -158,7 +194,7 @@ const make = Effect.gen(function* () {
         { get_updates_buf: cursor, base_info: baseInfo },
         account.token,
       ).pipe(
-        Effect.flatMap((payload) => decode(Updates, payload)),
+        Effect.flatMap((payload) => decode("/getupdates", Updates, payload)),
         Effect.timeoutOption("65 seconds"),
       );
       if (Option.isNone(result)) return { messages: [], cursor };
