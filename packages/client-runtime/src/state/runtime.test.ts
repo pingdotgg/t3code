@@ -3,6 +3,7 @@ import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
+  type IssueListResult,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
@@ -38,6 +39,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { createIssueEnvironmentAtoms } from "./issues.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
@@ -238,6 +240,52 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
       expect(value?.sources[0]!.files).toHaveLength(2);
     }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
     expect((yield* readEnvironmentQuery(registry, atom)).sources[0]!.diffHash).toBe("2");
+  }),
+);
+
+it.effect("shows an Issues preview while the complete listing is still pending", () =>
+  Effect.gen(function* () {
+    const observed = yield* Deferred.make<void>();
+    const releaseComplete = yield* Deferred.make<void>();
+    const preview: IssueListResult = {
+      viewers: {},
+      trackers: [],
+      entries: [],
+      errors: [],
+      nextCursors: {},
+    };
+    const complete = { ...preview, nextCursors: { "linear.app/ENG": "next" } };
+    const rpcSession = {
+      initialConfig: Effect.succeed({
+        environment: { capabilities: { progressiveIssueList: true } },
+      }),
+      client: {
+        [WS_METHODS.issuesListProgress]: () =>
+          Stream.concat(
+            Stream.make({ _tag: "preview", list: preview }),
+            Stream.fromEffect(
+              Deferred.await(releaseComplete).pipe(Effect.as({ _tag: "complete", list: complete })),
+            ),
+          ),
+      },
+    } as unknown as RpcSession.RpcSession;
+    const { runtime } = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+    const atom = createIssueEnvironmentAtoms(runtime).list({
+      environmentId: QUERY_ENVIRONMENT.environmentId,
+      input: { state: "open" },
+    });
+    const registry = yield* mountEnvironmentQuery(atom);
+    const unsubscribe = registry.subscribe(atom, (result) => {
+      if (AsyncResult.isSuccess(result) && result.waiting) {
+        Deferred.doneUnsafe(observed, Exit.void);
+      }
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+
+    yield* Deferred.await(observed);
+    expect(AsyncResult.getOrElse(registry.get(atom), () => null)).toEqual(preview);
+    yield* Deferred.succeed(releaseComplete, undefined);
+    expect(yield* readEnvironmentQuery(registry, atom)).toEqual(complete);
   }),
 );
 
