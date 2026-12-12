@@ -262,7 +262,27 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
   };
 }
 
-// Fields still as opened take the live task's value, so saving keeps other clients' changes.
+// Fields that only make sense together rebase as one, so a remote move never splits project and thread.
+const REBASE_GROUPS: ReadonlyArray<ReadonlyArray<keyof ScheduledTaskDraft>> = [
+  [
+    "projectId",
+    "threadId",
+    "threadMode",
+    "workspace",
+    "baseRef",
+    "checkoutPath",
+    "startFromOrigin",
+  ],
+  ["modelSelection", "modelSelectionIsExplicit"],
+  ["title"],
+  ["prompt"],
+  ["schedule"],
+  ["enabled"],
+  ["runtimeMode"],
+  ["gateScript"],
+];
+
+// Groups still as opened take the live task's value, so saving keeps other clients' changes.
 export function rebaseDraftOnTask(
   draft: ScheduledTaskDraft,
   task: ScheduledTask,
@@ -272,9 +292,9 @@ export function rebaseDraftOnTask(
   const before = editDraft(opened);
   const after = editDraft(task);
   const rebased: Record<string, unknown> = { ...draft, task };
-  for (const key of Object.keys(after) as Array<keyof ScheduledTaskDraft>) {
-    if (key !== "task" && JSON.stringify(draft[key]) === JSON.stringify(before[key])) {
-      rebased[key] = after[key];
+  for (const group of REBASE_GROUPS) {
+    if (group.every((key) => JSON.stringify(draft[key]) === JSON.stringify(before[key]))) {
+      for (const key of group) rebased[key] = after[key];
     }
   }
   return rebased as ScheduledTaskDraft;

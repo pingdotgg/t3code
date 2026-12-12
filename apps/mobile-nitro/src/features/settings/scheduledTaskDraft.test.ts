@@ -149,6 +149,17 @@ describe("scheduledTaskDraft", () => {
       enabled: false,
       task: { prompt: "Remote prompt" },
     });
+
+    const otherThread = ThreadId.make("thread-2");
+    const pickedThread = {
+      ...editDraft(task),
+      threadId: otherThread,
+      threadMode: "continue",
+    } as const;
+    expect(rebaseDraftOnTask(pickedThread, { ...task, projectId: projectB })).toMatchObject({
+      projectId: projectA,
+      threadId: otherThread,
+    });
   });
 
   it("keeps a default model saved as the alias of the provider's default", () => {
