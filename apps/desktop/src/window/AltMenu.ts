@@ -34,11 +34,12 @@ function toContextMenuItems(menu: Menu, commands: Map<string, MenuItem>): Contex
 /**
  * Offers the application menu to the app page, which draws it in the app's theme. The native
  * popup stays the way back to the bundled frontend, so it opens whenever the page cannot draw
- * one: it lacks keyboard focus, has crashed, or does not answer in time (hung, or a frontend
- * that predates this channel).
+ * one: the tap came from an embedded Browser page, or the app page lacks keyboard focus, has
+ * crashed, or does not answer in time (hung, or a frontend that predates this channel).
  */
 export function openAltMenu(
   window: BrowserWindow,
+  inAppPage: boolean,
   y: number,
   after: (ms: number, run: () => void) => () => void,
 ) {
@@ -46,7 +47,9 @@ export function openAltMenu(
   if (!menu || window.isDestroyed()) return;
   const contents = window.webContents;
   const popupNative = () => menu.popup({ window, x: 0, y });
-  if (!contents.isFocused() || contents.isCrashed()) {
+  // The app page reports focus while an embedded Browser page holds the keyboard, so the tap's
+  // source decides: a menu drawn by the app page would pull focus and Edit commands out of the guest.
+  if (!inAppPage || !contents.isFocused() || contents.isCrashed()) {
     popupNative();
     return;
   }

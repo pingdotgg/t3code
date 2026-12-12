@@ -942,12 +942,14 @@ export const make = Effect.gen(function* () {
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
     window.webContents.on("did-navigate", closeThreadPopouts);
+    let altKeyInAppPage = true;
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
         : makeAltMenuTap(() =>
             openAltMenu(
               window,
+              altKeyInAppPage,
               environment.platform === "win32" ? WINDOWS_TITLEBAR_HEIGHT : WORKSPACE_TOPBAR_HEIGHT,
               (ms, run) => {
                 const fiber = runFork(Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(run))));
@@ -964,6 +966,7 @@ export const make = Effect.gen(function* () {
           if (window.isDestroyed() || !contents.isFocused() || contents.focusedFrame === null) {
             return;
           }
+          altKeyInAppPage = false;
           altMenuTap.onKey(input);
         });
         contents.on("input-event", (_inputEvent, input) => {
@@ -974,6 +977,7 @@ export const make = Effect.gen(function* () {
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
+      altKeyInAppPage = true;
       altMenuTap?.onKey(input);
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
