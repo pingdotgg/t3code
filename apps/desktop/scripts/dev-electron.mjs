@@ -94,6 +94,8 @@ let shuttingDown = false;
 let restartTimer = null;
 let currentApp = null;
 let quickExits = 0;
+// Bumped by each rebuild, so a crash recovery that started before it stands down.
+let rebuildGeneration = 0;
 let restartQueue = Promise.resolve();
 const expectedExits = new WeakSet();
 const watchers = [];
@@ -177,7 +179,12 @@ async function restartAfterUnexpectedExit(reason) {
   // The stable timer resets quickExits once an app has run quickExitWindowMs, so a nonzero count
   // here means this app died soon after starting.
   quickExits += 1;
+  const generation = rebuildGeneration;
   const holders = await findDevApps();
+  // A rebuild during discovery owns the restart now.
+  if (generation !== rebuildGeneration || shuttingDown) {
+    return;
+  }
   const holderNote =
     holders.length > 0
       ? `; T3 Code (Dev) pid ${holders.join(", ")} is still running and holds the single-instance lock`
@@ -254,6 +261,7 @@ function startWatchers() {
 
         // A rebuild may fix whatever made the app exit early, so it gets a fresh set of tries.
         quickExits = 0;
+        rebuildGeneration += 1;
         scheduleRestart();
       },
     );
