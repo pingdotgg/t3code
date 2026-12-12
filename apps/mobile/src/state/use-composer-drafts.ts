@@ -1564,8 +1564,15 @@ export function appendComposerDraftAttachments(
       }
       return { unique, accepted };
     };
+    // A recording inserts at the end of the selection and frees no attachment slots.
+    const recording = incoming.some((file) => file.type === "file" && file.nativeAudio);
     let planned = incoming.some(needsReference)
-      ? plan(draftWithoutInsertionSelection(draftKey, existing, options?.insertion), true)
+      ? plan(
+          recording
+            ? existing
+            : draftWithoutInsertionSelection(draftKey, existing, options?.insertion),
+          true,
+        )
       : undefined;
     if (!planned?.accepted.some(needsReference)) {
       planned = plan(existing, false);
@@ -1581,7 +1588,7 @@ export function appendComposerDraftAttachments(
     if (referenced.length > 0) {
       const records = referenced.map((attachment) => attachmentContextRecord(attachment));
       let insertion = options?.insertion;
-      if (referenced.some((file) => file.type === "file" && file.nativeAudio)) {
+      if (recording) {
         const { end } = contextInsertionRange(draftKey, draft, insertion);
         const { prompt, cursor } = contextInsertionPoint(draft.text, end);
         draft = { ...draft, text: prompt };
