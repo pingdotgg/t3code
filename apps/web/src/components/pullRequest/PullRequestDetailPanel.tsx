@@ -1654,7 +1654,7 @@ export function PullRequestDetailPanel({
   const showsMergeMethods =
     !queue &&
     detail?.state === "open" &&
-    can("merge") &&
+    (can("merge") || can("enable-auto-merge")) &&
     !detail.isDraft &&
     !conflicting &&
     allowedMergeMethods.length > 1;

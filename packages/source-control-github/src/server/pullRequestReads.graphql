@@ -138,6 +138,7 @@ query PullRequestCore(
         }
       }
       isInMergeQueue
+      isMergeQueueEnabled @include(if: $mergeQueue)
       mergeQueueEntry {
         state
         position

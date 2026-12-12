@@ -121,9 +121,8 @@ export function resolvePullRequestPrimaryControl(input: {
   if (!input.hasMergeMethod) return null;
   if (
     input.autoMergeEnabled === false &&
-    input.checksState !== null &&
-    input.checksState !== "passing" &&
-    input.canEnableAutoMerge
+    input.canEnableAutoMerge &&
+    (!input.canMerge || (input.checksState !== null && input.checksState !== "passing"))
   ) {
     return "enable-auto-merge";
   }
