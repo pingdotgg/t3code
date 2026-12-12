@@ -2612,6 +2612,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "app") {
+      if (trigger.kind !== "path") return;
+      const mention = /\s/u.test(item.appName) ? `@"${item.appName}" ` : `@${item.appName} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        mention,
+      );
+      const applied = applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, mention, {
+        expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+      });
+      if (applied) {
+        setComposerHighlightedItemId(null);
+      }
+      return;
+    }
     if (item.type === "environment") {
       if (trigger.kind !== "path") return;
       const record = environmentContextRecord(item.environmentId, item.label);

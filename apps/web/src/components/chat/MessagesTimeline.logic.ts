@@ -78,6 +78,10 @@ import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import {
+  recordingProofReferencesEqual,
+  type RecordingProofReference,
+} from "@t3tools/shared/recordingProof";
 import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
@@ -97,7 +101,12 @@ export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "proposed-plan") {
     return entry.proposedPlan.runId;
   }
-  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
+  if (
+    entry.kind === "html-render" ||
+    entry.kind === "recording-proof" ||
+    entry.kind === "mcp-app" ||
+    entry.kind === "sent-message"
+  ) {
     return entry.runId;
   }
   return entry.kind === "work" ? (entry.entry.runId ?? null) : null;
@@ -717,6 +726,12 @@ type MessagesTimelineRowContent =
       htmlRender: HtmlRenderReference;
     }
   | {
+      kind: "recording-proof";
+      id: string;
+      createdAt: string;
+      recordingProof: RecordingProofReference;
+    }
+  | {
       kind: "sent-message";
       id: string;
       createdAt: string;
@@ -908,6 +923,7 @@ function deriveSupersededAttemptFolds(
       (entry.kind === "message" && entry.message.role === "user") ||
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
       entry.kind === "html-render" ||
+      entry.kind === "recording-proof" ||
       entry.kind === "mcp-app" ||
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
@@ -1879,7 +1895,12 @@ export function deriveMessagesTimelineRows(
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
-    if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
+    if (
+      (entry.kind === "html-render" ||
+        entry.kind === "recording-proof" ||
+        entry.kind === "mcp-app") &&
+      entry.runId !== null
+    ) {
       embeddedResultRunIds.add(entry.runId);
     }
   }
@@ -2523,6 +2544,17 @@ export function deriveMessagesTimelineRows(
         historyEndOrdinal: timelineEntry.historyOrdinal,
         createdAt: timelineEntry.createdAt,
         htmlRender: timelineEntry.htmlRender,
+      });
+      continue;
+    }
+
+    if (timelineEntry.kind === "recording-proof") {
+      nextRows.push({
+        kind: "recording-proof",
+        id: timelineEntry.id,
+        historyEndOrdinal: timelineEntry.historyOrdinal,
+        createdAt: timelineEntry.createdAt,
+        recordingProof: timelineEntry.recordingProof,
       });
       continue;
     }
@@ -3173,6 +3205,14 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       // Tool updates rebuild entries; preserve frames for unchanged pages.
       const bh = b as typeof a;
       return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
+    }
+
+    case "recording-proof": {
+      const br = b as typeof a;
+      return (
+        a.createdAt === br.createdAt &&
+        recordingProofReferencesEqual(a.recordingProof, br.recordingProof)
+      );
     }
 
     case "sent-message": {

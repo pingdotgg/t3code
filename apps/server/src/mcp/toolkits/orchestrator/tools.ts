@@ -259,7 +259,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+    "Read messages (default) or all activity, newest first. Older: beforePosition=earlierPosition. From start: afterPosition=-1 then nextPosition. Continue cut text with itemId and textOffset=nextTextOffset. Reading a child result marks it delivered. Cite its exact link.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
   failure: OrchestratorMcpFailure,
@@ -274,7 +274,7 @@ const ThreadReadTool = Tool.make("t3_thread_read", {
 
 const ThreadUpdateTool = Tool.make("t3_thread_update", {
   description:
-    "Rename a thread (`action:'rename'` with `title`) or regenerate its title. Omit `threadId` for this thread. Workspace and branch cannot change here.",
+    "Rename with title or regenerate it. Defaults to this thread. Cannot move workspaces or branches.",
   // Keeps the input's action/field check, which rebuilding the struct would drop.
   parameters: ThreadMetadataMcpUpdateInput.mapFields(
     Struct.assign({ environmentId: OrchestratorMcpEnvironmentTarget }),
@@ -291,7 +291,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread whose modes are within yours; if `readOnly`, message its parent. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Message within your modes. For readOnly, message the parent. auto starts, steers or queues. queue adds a turn, steer delivers between calls, restart interrupts first. Sending to a finished child starts a new task (taskId). Cite its exact link.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
@@ -317,8 +317,7 @@ const ThreadWaitTool = Tool.make("t3_thread_wait", {
   .annotate(Tool.Idempotent, true);
 
 const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
-  description:
-    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.",
+  description: "Interrupt a top-level turn (latest by default). For delegates use task_cancel.",
   parameters: OrchestratorMcpThreadInterruptInput,
   success: OrchestratorMcpThreadInterruptResult,
   failure: OrchestratorMcpFailure,
@@ -343,7 +342,7 @@ const ThreadForceStopTool = Tool.make("t3_thread_force_stop", {
 
 const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   description:
-    "Move THIS thread with its code and edits. Call this even if the destination is unlinked or unknown: the move card handles linking. Stop at a safe point when the user is leaving. `environmentId` suggests a machine. Call this instead of asking in chat, then end your turn. Put remaining work in `continuationPrompt`.",
+    "Move THIS thread with code and edits. The card links even unknown machines. At a safe point pass environmentId if known and remaining work in continuationPrompt, then end your turn.",
   parameters: OrchestratorMcpThreadHandoffInput,
   success: OrchestratorMcpThreadHandoffResult,
   failure: OrchestratorMcpFailure,
@@ -357,7 +356,7 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
 
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+    "List linked machines and availability. Pass environmentId (delegate_task takes target.environmentId). Relink expired machines with t3_environment_link.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -371,7 +370,7 @@ const EnvironmentLinksTool = Tool.make("t3_environment_links", {
 
 const EnvironmentLinkTool = Tool.make("t3_environment_link", {
   description:
-    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+    "Link a named machine via card. Returns linked or pending. A message follows pending. Never wait, poll, retry or ask for pairing codes in chat.",
   parameters: OrchestratorMcpEnvironmentLinkInput,
   success: OrchestratorMcpEnvironmentLinkResult,
   failure: OrchestratorMcpFailure,
@@ -384,8 +383,7 @@ const EnvironmentLinkTool = Tool.make("t3_environment_link", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
 const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
-  description:
-    "Forget a linked environment. Its session on that machine ends too when the machine answers.",
+  description: "Forget a machine and end its session if reachable.",
   parameters: OrchestratorMcpEnvironmentUnlinkInput,
   success: OrchestratorMcpEnvironmentUnlinkResult,
   failure: OrchestratorMcpFailure,

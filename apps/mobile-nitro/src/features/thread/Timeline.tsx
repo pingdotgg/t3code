@@ -7,6 +7,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import {
+  formatRecordingProofDuration,
+  recordingProofFileName,
+  summarizeRecordingProofCheckpoints,
+  type RecordingProofReference,
+} from "@t3tools/shared/recordingProof";
+import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
@@ -1631,6 +1637,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
       return <HtmlRenderEntry entry={entry} />;
+    case "recording-proof":
+      return <RecordingProofEntry entry={entry} />;
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
@@ -1662,6 +1670,116 @@ function HtmlRenderEntry(props: {
       threadId={threadRef.threadId}
       render={props.entry.render}
     />
+  );
+}
+
+function RecordingProofEntry(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "recording-proof" }>;
+}) {
+  const { threadRef } = useActions();
+  const theme = useTheme();
+  const m = useMessages();
+  const [expanded, setExpanded] = useState(false);
+  const embedWidth = useTimelineEmbedWidth();
+  const proof: RecordingProofReference = props.entry.recordingProof;
+  const title =
+    proof.title ??
+    (proof.surface === "computer"
+      ? m(msg`Computer recording`)
+      : proof.surface === "device"
+        ? m(msg`Device recording`)
+        : m(msg`Browser recording`));
+  const { passedCount, failedCount } = summarizeRecordingProofCheckpoints(proof.checkpoints);
+  const durationLabel =
+    proof.durationMs !== undefined && proof.durationMs > 0
+      ? formatRecordingProofDuration(proof.durationMs / 1000)
+      : null;
+  const statusText =
+    failedCount > 0
+      ? m(msg`${{ failedCount }} failed`)
+      : passedCount > 0
+        ? m(msg`${{ passedCount }} passed`)
+        : null;
+  const meta = [statusText, durationLabel].filter(Boolean).join(" · ");
+  const attachment = {
+    type: "file" as const,
+    id: proof.attachmentId,
+    name: recordingProofFileName(proof.title, proof.mimeType),
+    mimeType: proof.mimeType,
+    sizeBytes: proof.sizeBytes ?? 0,
+  };
+
+  return (
+    <View
+      layout={{
+        marginBottom: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderWidth: 1,
+        gap: 8,
+      }}
+      style={{
+        cornerRadius: 12,
+        borderColor: theme.border,
+        background: theme.subtle,
+      }}
+    >
+      <Pressable onPress={() => setExpanded((current) => !current)}>
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Text fontSize={13} fontWeight="semibold" color={theme.foreground} numberOfLines={1}>
+            {title}
+          </Text>
+          {meta ? (
+            <Text fontSize={11} color={failedCount > 0 ? theme.danger : theme.muted}>
+              {meta}
+            </Text>
+          ) : null}
+        </View>
+      </Pressable>
+      {expanded ? (
+        <View layout={{ gap: 6 }}>
+          <AttachmentFileCard
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={Math.max(120, embedWidth - 24)}
+          />
+          {proof.checkpoints.map((cp) => (
+            <View key={`${cp.offsetMs}:${cp.title}`} layout={{ gap: 2 }}>
+              <View
+                layout={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <Text
+                  fontSize={12}
+                  color={cp.status === "failed" ? theme.danger : theme.foreground}
+                  numberOfLines={1}
+                >
+                  {`${cp.status === "failed" ? "✕" : "✓"} ${cp.title}`}
+                </Text>
+                <Text fontSize={11} color={theme.muted}>
+                  {formatRecordingProofDuration(cp.offsetMs / 1000)}
+                </Text>
+              </View>
+              {cp.status === "failed" && cp.detail ? (
+                <Text fontSize={11} color={theme.danger}>
+                  {cp.detail}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      ) : null}
+    </View>
   );
 }
 

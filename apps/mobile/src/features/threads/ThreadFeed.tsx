@@ -13,6 +13,12 @@ import {
 } from "../read-aloud/readAloudFollow";
 import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import {
+  formatRecordingProofDuration,
+  recordingProofFileName,
+  summarizeRecordingProofCheckpoints,
+  type RecordingProofReference,
+} from "@t3tools/shared/recordingProof";
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
@@ -2259,6 +2265,16 @@ function renderFeedEntry(
         render={entry.render}
         frameWidth={props.contentWidth}
         iconColor={iconSubtleColor}
+      />
+    );
+  }
+
+  if (entry.type === "recording-proof") {
+    return (
+      <ThreadRecordingProofCard
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        recordingProof={entry.recordingProof}
       />
     );
   }
@@ -5319,4 +5335,107 @@ function MessageImageGalleryScope(props: {
         ]
       : [];
   return <FilePreviewGallery value={images}>{props.children}</FilePreviewGallery>;
+}
+
+function ThreadRecordingProofCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly recordingProof: RecordingProofReference;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const [expanded, setExpanded] = useState(false);
+  const { recordingProof } = props;
+  const title =
+    recordingProof.title ??
+    (recordingProof.surface === "computer"
+      ? gt`Computer recording`
+      : recordingProof.surface === "device"
+        ? gt`Device recording`
+        : gt`Browser recording`);
+  const { passedCount, failedCount } = summarizeRecordingProofCheckpoints(
+    recordingProof.checkpoints,
+  );
+  const durationLabel =
+    recordingProof.durationMs !== undefined && recordingProof.durationMs > 0
+      ? formatRecordingProofDuration(recordingProof.durationMs / 1000)
+      : null;
+  const statusLabel =
+    failedCount > 0
+      ? gt`${{ failedCount }} failed`
+      : passedCount > 0
+        ? gt`${{ passedCount }} passed`
+        : null;
+  const summary = [statusLabel, durationLabel].filter(Boolean).join(" · ");
+  const fileName = recordingProofFileName(recordingProof.title, recordingProof.mimeType);
+
+  const openVideo = () => {
+    navigation.navigate("ThreadAttachment", {
+      environmentId: String(props.environmentId),
+      threadId: String(props.threadId),
+      attachmentId: recordingProof.attachmentId,
+      name: fileName,
+      mimeType: recordingProof.mimeType,
+      sizeBytes: String(recordingProof.sizeBytes ?? 0),
+    });
+  };
+
+  return (
+    <View className="mb-2 overflow-hidden rounded-xl border border-border/70 bg-card/70 px-3 py-2.5">
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setExpanded((current) => !current)}
+        className="flex-row items-center justify-between gap-2"
+      >
+        <Text className="flex-1 text-xs font-semibold text-foreground" numberOfLines={1}>
+          {title}
+        </Text>
+        {summary ? (
+          <Text
+            className={
+              failedCount > 0
+                ? "text-xs font-medium text-destructive"
+                : "text-xs text-muted-foreground"
+            }
+          >
+            {summary}
+          </Text>
+        ) : null}
+      </Pressable>
+      {expanded ? (
+        <View className="mt-2 gap-1.5 border-t border-border/60 pt-2">
+          {recordingProof.checkpoints.map((cp) => (
+            <View key={`${cp.offsetMs}:${cp.title}`} className="gap-0.5">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text
+                  className={
+                    cp.status === "failed"
+                      ? "flex-1 text-xs text-destructive"
+                      : "flex-1 text-xs text-foreground"
+                  }
+                  numberOfLines={1}
+                >
+                  {`${cp.status === "failed" ? "✕" : "✓"} ${cp.title}`}
+                </Text>
+                <Text className="font-mono text-xs text-muted-foreground">
+                  {formatRecordingProofDuration(cp.offsetMs / 1000)}
+                </Text>
+              </View>
+              {cp.status === "failed" && cp.detail ? (
+                <Text className="pl-3 text-xs text-destructive">{cp.detail}</Text>
+              ) : null}
+            </View>
+          ))}
+          <View className="mt-1 self-start">
+            <Button
+              label={gt`Watch video`}
+              tone="secondary"
+              accessibilityLabel={gt`Watch video`}
+              onPress={openVideo}
+            />
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
 }

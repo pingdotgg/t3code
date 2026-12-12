@@ -261,19 +261,13 @@ export function htmlRenderTheme(
 }
 
 export const HTML_RENDER_THEME_GUIDE = [
-  "Use theme CSS variables on :root, not fixed colors:",
-  "--background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background",
-  "(most have a matching -foreground; accent, destructive, and warning also have -surface),",
-  "--chart-1 to --chart-6, --radius, --font-sans, --font-mono.",
-  "The base sheet sets background, text, and font.",
+  "Use :root theme variables --background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background, --chart-1 to --chart-6, --radius, --font-sans, --font-mono.",
+  "Most colors pair with -foreground. Accent, destructive and warning also have -surface.",
 ].join(" ");
 
 export const HTML_RENDER_LAYOUT_GUIDE = [
-  `Frame width is reply width (${HTML_RENDER_COLUMN_WIDTH}px desktop, about 360px phones), on the thread background.`,
-  "Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background.",
-  "T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths within it.",
-  "A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights.",
-  "Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop.",
+  `Fluid width (${HTML_RENDER_COLUMN_WIDTH}px desktop, ~360px phone) inside the 8px gutter. Always keep html, body and wrapper transparent, without card, border, banner or side padding.`,
+  "Pad filled boxes 16px with var(--radius) corners. Fixed px chart heights. Let content set height, never vh or 100% on html/body.",
 ].join(" ");
 
 const HOST_CONTEXT_CHANGED_METHOD = "ui/notifications/host-context-changed";

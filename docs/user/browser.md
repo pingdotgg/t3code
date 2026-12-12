@@ -11,7 +11,7 @@ T3 Code includes a built-in preview browser beside your conversation so you and 
 
 ## Profiles, viewports, and settings
 
-Configure defaults in **Settings → Browser**:
+Configure defaults in **Settings → Control → Browser**:
 
 - **Browser profiles**: Maintain separate cookie/storage profiles and set a **Default browser profile**. Desktop users can copy signed-in cookies from Chrome, Safari, Firefox, Zen, or Helium ([Import browser sessions](./browser-import.md)).
 - **Viewport, zoom & appearance**: Set **Default browser viewport** (fill, freeform, or phone/tablet presets with portrait/landscape rotation), **Default browser zoom**, and **Default browser appearance** (system/light/dark).
@@ -20,12 +20,12 @@ Configure defaults in **Settings → Browser**:
 ## Pick elements, annotate, and record
 
 - **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
-- **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
+- **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Control → Browser**.
 
 ## Agent browser access
 
 Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using T3 Code's `preview_*` tools.
 
-- Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts).
-- **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
+- Toggle **Settings → Control → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts).
+- **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Control → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
 - **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.

@@ -21,6 +21,7 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  ComputerControlError,
   DeviceToolError,
   managedCapabilityDenial,
   OrchestratorMcpFailure,
@@ -120,6 +121,14 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as ComputerControlService from "../computer/ComputerControlService.ts";
+import * as ExternalBrowserGateway from "../preview/ExternalBrowserGateway.ts";
+import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
+import {
+  ComputerSnapshotTool,
+  ComputerSnapshotToolkit,
+  ComputerStandardToolkit,
+} from "./toolkits/computer/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
@@ -335,11 +344,13 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback: settings.agentFeedback.mode,
       workflows: settings.workflowsEnabled,
       threadGroups: settings.threadGroupsEnabled,
+      computerUse: settings.enableCua,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
       workflows: false,
       threadGroups: false,
+      computerUse: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -418,7 +429,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups } = yield* settingsFlags;
+    const { agentFeedback, workflows, threadGroups, computerUse } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -441,6 +452,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       agentFeedback,
       workflows,
       threadGroups,
+      computerUse,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -990,7 +1002,16 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
             onSuccess: ({ encodedResult }) => {
-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
+              const { screenshot, ...rest } = encodedResult as Partial<ImageToolResult>;
+              if (screenshot === undefined) {
+                return Effect.succeed(
+                  new McpSchema.CallToolResult({
+                    isError: false,
+                    structuredContent: rest,
+                    content: [{ type: "text", text: JSON.stringify(rest) }],
+                  }),
+                );
+              }
               const metadata = {
                 ...rest,
                 screenshot: {
@@ -1051,6 +1072,36 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
+const isComputerControlError = Schema.is(ComputerControlError);
+
+const registerComputerSnapshot = Effect.fn("McpHttpServer.registerComputerSnapshot")(function* () {
+  const computer = yield* ComputerControlService.ComputerControlService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const externalBrowser = yield* ExternalBrowserGateway.ExternalBrowserGateway;
+  const built = yield* decodeAsAdvertised(ComputerSnapshotToolkit);
+  yield* registerImageTool(
+    ComputerSnapshotTool,
+    (payload) =>
+      built
+        .handle("computer_snapshot", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(ComputerControlService.ComputerControlService, computer),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Effect.provideService(ServerSettings.ServerSettingsService, settings),
+        Effect.provideService(ExternalBrowserGateway.ExternalBrowserGateway, externalBrowser),
+      ),
+    "snapshot",
+    (error) => {
+      if (isComputerControlError(error)) return error.message;
+      return isOrchestratorMcpFailure(error)
+        ? error.message
+        : (parameterValidationMessage(error) ?? "Computer snapshot failed.");
+    },
+  );
+});
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
@@ -1636,6 +1687,21 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+const layerComputerStandardToolkitRegistration = toolkitRegistration(
+  ComputerStandardToolkit,
+  ComputerHandlers.layerStandard,
+);
+
+const layerComputerSnapshotRegistration = imageToolRegistration(
+  registerComputerSnapshot(),
+  ComputerHandlers.layerSnapshot,
+);
+
+const layerComputerToolkit = Layer.mergeAll(
+  layerComputerStandardToolkitRegistration,
+  layerComputerSnapshotRegistration,
+);
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1680,7 +1746,7 @@ export const layerTools = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
-  layerDeviceToolkit,
+  Layer.mergeAll(layerDeviceToolkit, layerComputerToolkit),
   layerHtmlToolkit,
   layerMessageToolkit,
 );

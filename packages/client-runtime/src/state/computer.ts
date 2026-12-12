@@ -1,0 +1,142 @@
+import {
+  WS_METHODS,
+  type ComputerApprovalRequest,
+  type ComputerStateSnapshot,
+  type EnvironmentId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
+import { AsyncResult, Atom } from "effect/reactivity";
+
+import type { EnvironmentRegistry } from "../connection/registry.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
+
+const idleComputerSnapshot = Atom.make<ComputerStateSnapshot | null>(null);
+
+export function createComputerEnvironmentAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  const events = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:computer:events",
+    tag: WS_METHODS.subscribeComputerEvents,
+    transform: (stream) => stream.pipe(Stream.rechunk(1)),
+  });
+
+  const snapshotFamily = Atom.family((environmentId: EnvironmentId) => {
+    let snapshot: ComputerStateSnapshot | null = null;
+    return Atom.make((get) => {
+      const result = get(events({ environmentId, input: {} }));
+      if (AsyncResult.isInitial(result)) snapshot = null;
+      const event = AsyncResult.getOrElse(result, () => null);
+      if (event?.type === "snapshot") {
+        snapshot = event.snapshot;
+      } else if (event?.type === "controlChanged" && snapshot !== null) {
+        snapshot = { ...snapshot, control: event.control };
+      } else if (event?.type === "hostChanged" && snapshot !== null) {
+        snapshot = { ...snapshot, enabled: event.enabled, host: event.host };
+      } else if (event?.type === "approvalsChanged" && snapshot !== null) {
+        snapshot = { ...snapshot, pendingApprovals: event.pendingApprovals };
+      } else if (event?.type === "grantsChanged" && snapshot !== null) {
+        snapshot = { ...snapshot, grants: event.grants };
+      } else if (event?.type === "journalEntry" && snapshot !== null) {
+        if (snapshot.recentJournal.some((existing) => existing.id === event.entry.id)) {
+          return snapshot;
+        }
+        snapshot = {
+          ...snapshot,
+          recentJournal: [event.entry, ...snapshot.recentJournal].slice(0, 40),
+        };
+      }
+      return snapshot;
+    });
+  });
+
+  return {
+    events,
+    snapshot: (environmentId: EnvironmentId | null) =>
+      environmentId === null ? idleComputerSnapshot : snapshotFamily(environmentId),
+    status: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:computer:status",
+      tag: WS_METHODS.computerStatus,
+      idleTtlMs: 30_000,
+    }),
+    listApps: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:computer:list-apps",
+      tag: WS_METHODS.computerListApps,
+      idleTtlMs: 30_000,
+      staleTimeMs: 5_000,
+    }),
+    install: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:computer:install",
+      tag: WS_METHODS.computerInstall,
+    }),
+    control: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:computer:control",
+      tag: WS_METHODS.computerControl,
+    }),
+    resolveApproval: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:computer:resolve-approval",
+      tag: WS_METHODS.computerResolveApproval,
+    }),
+    grantPermission: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:surface:grant",
+      tag: WS_METHODS.surfaceGrant,
+    }),
+    revokeGrant: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:surface:revoke-grant",
+      tag: WS_METHODS.surfaceRevokeGrant,
+    }),
+  };
+}
+
+export interface ComputerThreadCardState {
+  readonly enabled: boolean;
+  readonly visible: boolean;
+  readonly active: boolean;
+  readonly paused: boolean;
+  readonly humanHasControl: boolean;
+  readonly activeApp?: string | undefined;
+  readonly handoffReason?: string | undefined;
+  readonly threadApprovals: ReadonlyArray<ComputerApprovalRequest>;
+}
+
+/** Shared pure derivation for mobile/Nitro thread Computer Use banners. */
+export function selectComputerThreadCardState(
+  snapshot: ComputerStateSnapshot | null,
+  threadId: ThreadId,
+): ComputerThreadCardState {
+  if (!snapshot || !snapshot.enabled) {
+    return {
+      enabled: false,
+      visible: false,
+      active: false,
+      paused: false,
+      humanHasControl: false,
+      threadApprovals: [],
+    };
+  }
+  const threadApprovals = snapshot.pendingApprovals.filter(
+    (approval) => approval.threadId === undefined || approval.threadId === threadId,
+  );
+  const active =
+    snapshot.control.controller !== "unclaimed" &&
+    (snapshot.control.activeThreadId === undefined || snapshot.control.activeThreadId === threadId);
+  const paused = snapshot.control.pausedByHandoff;
+  const humanHasControl = snapshot.control.controller === "you";
+  return {
+    enabled: true,
+    visible: active || paused || threadApprovals.length > 0,
+    active,
+    paused,
+    humanHasControl,
+    ...(snapshot.control.activeApp !== undefined ? { activeApp: snapshot.control.activeApp } : {}),
+    ...(snapshot.control.handoffReason !== undefined
+      ? { handoffReason: snapshot.control.handoffReason }
+      : {}),
+    threadApprovals,
+  };
+}

@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "T3 Code",
+  "version": "0.1.10",
+  "description": "Connect your browser to T3 Code agents inside dedicated, origin-gated agent tabs.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "128": "icons/icon-192.png"
+  },
+  "permissions": ["activeTab", "scripting", "storage", "alarms", "idle", "tabs"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "T3 Code",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  }
+}

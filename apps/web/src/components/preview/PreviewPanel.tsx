@@ -7,8 +7,10 @@ import {
 
 import type { ComposerImageAttachment } from "~/composerDraftStore";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { useExternalBrowserSnapshot } from "~/state/externalBrowser";
 import { useEnvironmentScope } from "~/state/session";
 
+import { ExternalBrowserBanner } from "./ExternalBrowserBanner";
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
 
@@ -35,6 +37,15 @@ export function PreviewPanel({
   const available = usePreviewAvailable(threadRef.environmentId);
   const gt = useGT();
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
+  const externalSnapshot = useExternalBrowserSnapshot(threadRef.environmentId);
+  const externalBinding = externalSnapshot.threadBindings.find(
+    (item) => item.threadId === threadRef.threadId,
+  );
+  const hasActiveExternalTab = externalSnapshot.hosts.some((host) =>
+    host.tabs.some((tab) => tab.threadId === threadRef.threadId),
+  );
+  const usingExternalBrowser = externalBinding !== undefined || hasActiveExternalTab;
+
   if (!canOperatePreview || !available) {
     return (
       <PreviewPanelShell mode={mode}>
@@ -51,13 +62,16 @@ export function PreviewPanel({
 
   return (
     <PreviewPanelShell mode={mode}>
-      <PreviewView
-        threadRef={threadRef}
-        {...(tabId !== undefined ? { tabId } : {})}
-        configuredUrls={configuredUrls}
-        visible={visible}
-        {...(onSendAnnotation ? { onSendAnnotation } : {})}
-      />
+      <ExternalBrowserBanner threadRef={threadRef} fullHeight={usingExternalBrowser} />
+      {usingExternalBrowser ? null : (
+        <PreviewView
+          threadRef={threadRef}
+          {...(tabId !== undefined ? { tabId } : {})}
+          configuredUrls={configuredUrls}
+          visible={visible}
+          {...(onSendAnnotation ? { onSendAnnotation } : {})}
+        />
+      )}
     </PreviewPanelShell>
   );
 }

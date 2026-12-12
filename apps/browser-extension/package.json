@@ -1,0 +1,13 @@
+{
+  "name": "@t3tools/browser-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "devDependencies": {
+    "vite": "catalog:"
+  }
+}
