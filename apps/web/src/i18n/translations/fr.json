@@ -5785,11 +5785,13 @@
   "dcfb78b72269e855": ["A continué pendant ", ["duration"]],
   "01d648b9b0fedad7": "A continué",
   "5ede12d8455e7071": "Travail antérieur",
+  "ee4d104c54e60bd3": "Agents",
   "01a5a4203bb508e0": ["Exécution de ", ["program"]],
   "d0afd5296ea5b685": ["Échec de ", ["program"]],
   "fa8fc2599c4baea4": [["program"], " refusé"],
   "9381c8db61c7b0d4": [["program"], " arrêté"],
   "2916e741be39d31d": [["program"], " exécuté"],
+  "eaf3beb8101eccd9": "Aucune sélection",
   "49b406b255637447": "Aperçu limité aux fichiers de moins de 50 Mo.",
   "ad271893f311ae30": "Cette archive contient plus de 2 048 entrées.",
   "81cddad25a0e45f4": "Un chemin de l’archive est trop long pour l’aperçu.",
@@ -11504,6 +11506,16 @@
   "3a02a2fef4bc8115": "Activité",
   "2e3883e61e916493": "image",
   "ba2e438fdf4bed98": "Appels d’outils",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " agent actif"],
+        "other": [["count"], " agents actifs"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Script de configuration",
   "573cc24c455d486e": [
     "La configuration en arrière-plan est toujours en cours : ",
@@ -13545,7 +13557,6 @@
   "c3d8d2c3bec5635f": "Configurer",
   "5efc72c86adec3f5": "Cette connexion ne peut pas contrôler les terminaux.",
   "441292fac46ad155": "Cette connexion ne peut pas gérer les agents.",
-  "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Ajouter d’autres agents",
   "df94c015517e1027": "Configurer un agent",
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
@@ -19846,6 +19857,7 @@
   "086390aaf8ac8864": "Afficher les skills dans le menu slash",
   "a8b9148b7c375981": "Zone de saisie en texte enrichi",
   "707775b217e0ff0b": "Raccourci d’envoi",
+  "291741e84bb0c0fd": "Redimensionner les images jointes",
   "606a5e428d8689d7": "Comportement des relances",
   "a31a6194d7041928": "Ouvrir les sous-agents et discussions annexes dans",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
@@ -19897,6 +19909,8 @@
   "38eb041dfa98da64": "Réinitialiser la zone de saisie en texte enrichi à la valeur par défaut",
   "eeaf7e17a6924e98": "Choisissez quand Enter envoie un prompt ou insère une nouvelle ligne",
   "9258c0e31a62c306": "Réinitialiser le raccourci d’envoi à la valeur par défaut",
+  "0385e3e3daecde0e": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils. Enregistré sur cet appareil.",
+  "1665f300c7036112": "Réinitialiser le redimensionnement des images jointes par défaut",
   "67684646fd3d0740": "Inclut aussi les skills dans le menu de commandes /. Les skills apparaissent toujours quand vous tapez $.",
   "5330d83faeb09d76": "Réinitialiser les skills dans le menu slash à la valeur par défaut",
   "35e215c75ee4d42c": "Relances",
@@ -20354,6 +20368,7 @@
   "4a474a930795b92a": "commande menu dollar $ slash /",
   "6f260bda07e34519": "zone de saisie texte enrichi tiptap gras italique markdown stylé wysiwyg",
   "6aa85bf2d9d5f5e1": "entrée retour commande ctrl multiligne prompt nouvelle ligne zone de saisie",
+  "299583213d216715": "redimensionner réduire 2000px original pleine résolution photo capture envoi éditeur",
   "f4746c09bca05263": "file d’attente réorienter tour en cours envoyer comportement par défaut zone de saisie",
   "638e14382e89a758": "sous-agent discussion annexe fil associé clic panneau droit panneau latéral vue principale commande ctrl clic du milieu",
   "dc537c6650e2c7b3": "installé cli versions plus récentes disponibles codex claude cursor grok fx kiro opencode",

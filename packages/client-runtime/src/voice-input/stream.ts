@@ -75,7 +75,9 @@ export function openSpeechStream(input: {
       socket.send(chunk);
       armTimeout();
     }
-    if (finishing && !queue.length && !inFlight.length) {
+    // The environment handles frames in order, so finish follows the last audio at once
+    // instead of a round trip later.
+    if (finishing && !queue.length) {
       finishSent = true;
       socket.send(JSON.stringify({ type: "finish" }));
       armTimeout();
@@ -113,7 +115,7 @@ export function openSpeechStream(input: {
           clearTimeout(timer);
           if (message.text) input.onText(message.text);
           pump();
-          if (inFlight.length) armTimeout();
+          if (inFlight.length || finishSent) armTimeout();
           break;
         case "finished":
           if (!finishSent) throw translatableError(msg("Unexpected speech stream response."));
