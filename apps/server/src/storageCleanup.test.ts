@@ -2879,28 +2879,34 @@ describe("storage cleanup reports and local file policies", () => {
         expect(yield* canRestore(worktree.path, { repositoryPath: primary })).toBe(false);
         yield* fs.remove(worktree.path, { recursive: true });
 
-        const restoreLayer = WorktreeRestore.layerThreadWorktreeRestore.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Settings.ServerSettingsService.layerTest(),
-              Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () => Effect.succeedSome({ workspaceRoot: primary } as never),
-              }),
-              Layer.mock(GitWorkflowService.GitWorkflowService)({
-                pruneWorktrees: git.pruneWorktrees,
-                listLocalBranchNames: () => Effect.succeed(["t3-owned"]),
-                createWorktree: (input, options) =>
-                  git.createWorktree(input, options).pipe(Effect.andThen(Effect.interrupt)),
-                updateWorktreeSubmodules: ({ worktreePath }) =>
-                  git.updateWorktreeSubmodules(worktreePath),
-              }),
+        const restoreCheckout = (interruptAfterCreate: boolean) =>
+          WorktreeRestore.ThreadWorktreeRestore.use((service) => service.restore(owned)).pipe(
+            Effect.provide(
+              WorktreeRestore.layerThreadWorktreeRestore.pipe(
+                Layer.provide(Settings.ServerSettingsService.layerTest()),
+              ),
             ),
-          ),
-        );
-        const restore = WorktreeRestore.ThreadWorktreeRestore.use((service) =>
-          service.restore(owned),
-        ).pipe(Effect.provide(restoreLayer));
+            Effect.provideService(TaskFolders.TaskFolders, {
+              find: () => Effect.succeed(null),
+            } as unknown as TaskFolders.TaskFolders["Service"]),
+            Effect.provideService(ProjectService.ProjectService, {
+              getById: () => Effect.succeedSome({ workspaceRoot: primary } as never),
+            } as unknown as ProjectService.ProjectService["Service"]),
+            Effect.provideService(GitWorkflowService.GitWorkflowService, {
+              pruneWorktrees: git.pruneWorktrees,
+              listLocalBranchNames: () => Effect.succeed(["t3-owned"]),
+              createWorktree: (
+                input: Parameters<GitVcsDriver.GitVcsDriver["Service"]["createWorktree"]>[0],
+                options?: Parameters<GitVcsDriver.GitVcsDriver["Service"]["createWorktree"]>[1],
+              ) =>
+                interruptAfterCreate
+                  ? git.createWorktree(input, options).pipe(Effect.andThen(Effect.interrupt))
+                  : git.createWorktree(input, options),
+              updateWorktreeSubmodules: ({ worktreePath }: { readonly worktreePath: string }) =>
+                git.updateWorktreeSubmodules(worktreePath),
+            } as unknown as GitWorkflowService.GitWorkflowService["Service"]),
+          );
+        const restore = restoreCheckout(true);
         expect((yield* Effect.exit(restore))._tag).toBe("Failure");
         expect(yield* fs.exists(`${worktree.path}/tracked.txt`)).toBe(true);
         const adminDir = (yield* command(worktree.path, [
@@ -2919,27 +2925,7 @@ describe("storage cleanup reports and local file policies", () => {
         const hookPath = path.join(hooksDir, "post-checkout");
         yield* fs.writeFileString(hookPath, "#!/bin/sh\nexit 1\n");
         yield* fs.chmod(hookPath, 0o755);
-        const hookRestoreLayer = WorktreeRestore.layerThreadWorktreeRestore.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Settings.ServerSettingsService.layerTest(),
-              Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () => Effect.succeedSome({ workspaceRoot: primary } as never),
-              }),
-              Layer.mock(GitWorkflowService.GitWorkflowService)({
-                pruneWorktrees: git.pruneWorktrees,
-                listLocalBranchNames: () => Effect.succeed(["t3-owned"]),
-                createWorktree: (input, options) => git.createWorktree(input, options),
-                updateWorktreeSubmodules: ({ worktreePath }) =>
-                  git.updateWorktreeSubmodules(worktreePath),
-              }),
-            ),
-          ),
-        );
-        const restoreWithHook = WorktreeRestore.ThreadWorktreeRestore.use((service) =>
-          service.restore(owned),
-        ).pipe(Effect.provide(hookRestoreLayer));
+        const restoreWithHook = restoreCheckout(false);
         expect((yield* Effect.exit(restoreWithHook))._tag).toBe("Failure");
         const hookAdminDir = (yield* command(worktree.path, [
           "rev-parse",
