@@ -832,7 +832,7 @@ const make = Effect.gen(function* () {
     baseBranch?: string,
   ) {
     // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    const wanted = baseBranch?.replace(/^refs\/(?:heads|remotes)\//, "").replace(/^origin\//, "");
     const defaultBranch =
       wanted !== undefined &&
       wanted !== "" &&
