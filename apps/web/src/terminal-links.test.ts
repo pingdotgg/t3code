@@ -296,6 +296,19 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("offers the closing location in a bare C# compiler diagnostic as the fallback", () => {
+    const text = "Program.cs(12,5)";
+    expect(extractTerminalLinks(`${text}: error CS1002: ; expected`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "Program.cs:12:5", end: text.length },
+      },
+    ]);
+  });
+
   it.each([['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"]])(
     "opens the quoted path at the line that follows it in %s",
     (line, path) => {
