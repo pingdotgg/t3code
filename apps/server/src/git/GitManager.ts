@@ -1964,7 +1964,8 @@ export const make = Effect.gen(function* () {
           )
         : { pr: null, headSha: null };
     // Squash and rebase merges land new commits, so HEAD never becomes reachable from the base.
-    let shippedByMergedPr = false;
+    // Commits after the merged head are the only branch work left, so the counts stop at that head.
+    let aheadOfMergedHead: number | null = null;
     if (pr?.state === "merged" && headSha !== null) {
       const defaultBranch =
         details.defaultBranch ??
@@ -1977,19 +1978,41 @@ export const make = Effect.gen(function* () {
           ? pr.baseRef === "main" || pr.baseRef === "master"
           : pr.baseRef === defaultBranch;
       if (mergedIntoDefault) {
-        shippedByMergedPr = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
-          Effect.map(({ commitSha }) => commitSha === headSha),
-          Effect.orElseSucceed(() => false),
-        );
+        // Left side counts merged-head commits missing from HEAD; only a descendant HEAD qualifies.
+        aheadOfMergedHead = yield* gitCore
+          .execute({
+            operation: "GitManager.readRemoteStatus.aheadOfMergedHead",
+            cwd,
+            args: [
+              "rev-list",
+              "--left-right",
+              "--count",
+              "--end-of-options",
+              `${headSha}...HEAD`,
+              "--",
+            ],
+            timeoutMs: 5_000,
+          })
+          .pipe(
+            Effect.map(({ stdout }) => {
+              const [missing, ahead] = stdout.trim().split(/\s+/).map(Number);
+              return missing === 0 && ahead !== undefined && Number.isSafeInteger(ahead)
+                ? ahead
+                : null;
+            }),
+            Effect.orElseSucceed(() => null),
+          );
       }
     }
+    const capAhead = (count: number) =>
+      aheadOfMergedHead === null ? count : Math.min(count, aheadOfMergedHead);
 
     return {
       hasUpstream: details.hasUpstream,
       // A real upstream delta stays; only the no-upstream fallback counts against the base.
-      aheadCount: shippedByMergedPr && !details.hasUpstream ? 0 : details.aheadCount,
+      aheadCount: details.hasUpstream ? details.aheadCount : capAhead(details.aheadCount),
       behindCount: details.behindCount,
-      aheadOfDefaultCount: shippedByMergedPr ? 0 : details.aheadOfDefaultCount,
+      aheadOfDefaultCount: capAhead(details.aheadOfDefaultCount),
       pr,
     } satisfies VcsStatusRemoteResult;
   });
