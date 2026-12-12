@@ -204,6 +204,19 @@ describe("readAntigravityUsage", () => {
               ]),
             ),
           ]);
+          for (const [idx, name, input] of [
+            [6, "gemini-4-hydrogen-tiered-high", 13],
+            [7, "gemini-3-flash-agent-high", 14],
+          ] as const) {
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              idx,
+              new Uint8Array(protoBytes(1, protoText(19, name))),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              idx,
+              new Uint8Array(protoBytes(9, protoNumber(2, input))),
+            ]);
+          }
         }),
       );
       const result = yield* readAntigravityUsage(dir, 0);
@@ -214,6 +227,8 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.7-flash-control", "gemini-3.7-flash"],
           ["gemini-3.8-flash-medium", "gemini-3.8-flash"],
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
+          ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
+          ["gemini-3-flash-agent-high", "gemini-3.5-flash"],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
         ],
       );
@@ -221,13 +236,14 @@ describe("readAntigravityUsage", () => {
         "gemini-3.7-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
+        "gemini-4-hydrogen": { input_cost_per_token: 1e-6, output_cost_per_token: 4e-6 },
       });
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(4).fill("modelPriced"),
+        Array(6).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6].entries()) {
+      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 13e-6, 7e-6, 75e-6].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
