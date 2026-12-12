@@ -2053,6 +2053,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
   let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
   let requestPermission: Parameters<RuntimeService["handleRequestPermission"]>[0] | undefined;
+  let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
   const send = (update: EffectAcpSchema.SessionUpdate) =>
     sessionUpdate === undefined
       ? Effect.die("the adapter must handle session updates")
@@ -2114,6 +2115,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             Effect.sync(() => {
               requestPermission = handler;
             }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
+          handleReadTextFile: (handler) =>
+            Effect.sync(() => {
+              readTextFile = handler;
+            }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
           prompt: (payload, promptOptions) =>
             Effect.gen(function* () {
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
@@ -2359,6 +2364,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       requestPermission === undefined
         ? Effect.die("the adapter must handle permission requests")
         : requestPermission(...args),
+    readTextFile: (...args: Parameters<NonNullable<typeof readTextFile>>) =>
+      readTextFile === undefined
+        ? Effect.die("the adapter must handle file reads")
+        : readTextFile(...args),
     cancels: () => cancels,
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
@@ -3059,6 +3068,78 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps a served read completed when a steer precedes its step error", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const target = path.join(process.cwd(), "package.json");
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        {
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_read",
+              title: "Running client_view_file",
+              kind: "read",
+              status: "in_progress",
+              rawInput: { absolute_path: target },
+              locations: [{ path: target }],
+            },
+          ],
+        },
+      );
+      const { session, providerThread, usage, send, startTurn, until } = opened;
+      yield* startTurn(1, false);
+      const started = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "call_read",
+      );
+      const providerTurnId = started.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+      )[0]!;
+      yield* opened.readTextFile(
+        { sessionId: "subagent-conversation", path: target },
+        { requestId: "read-served", method: "fs/read_text_file" },
+      );
+      yield* session.steerTurn({
+        threadId: ThreadId.make("thread-antigravity-wake"),
+        runId: RunId.make("run-antigravity-wake-1"),
+        providerThread,
+        providerTurnId,
+        message: {
+          messageId: MessageId.make("message-antigravity-steer"),
+          text: "Also check the tests",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      assert.lengthOf(opened.prompts, 2);
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_read",
+        status: "failed",
+        rawOutput: "Unrelated step error",
+      });
+      yield* send(usage);
+      yield* opened.releaseSteer;
+      const run = [...started, ...(yield* until((event) => event.type === "turn.terminal"))];
+      const read = run.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "call_read",
+      );
+      assert.deepEqual(
+        read?.type === "turn_item.updated" && read.turnItem.type === "dynamic_tool"
+          ? { status: read.turnItem.status, output: read.turnItem.output }
+          : undefined,
+        { status: "completed", output: undefined },
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
   // A wake run has no prompt of its own, yet agy can keep working in it for minutes.
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {

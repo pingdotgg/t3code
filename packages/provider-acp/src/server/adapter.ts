@@ -721,6 +721,8 @@ export interface AcpAdapterV2Flavor {
   readonly steersWithPrompt?: (
     initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
   ) => boolean;
+  /** Runs right before each send of a new turn's `session/prompt`; steers skip it. */
+  readonly onTurnPrompt?: (runtime: AcpSessionRuntime.AcpSessionRuntime["Service"]) => void;
   /**
    * `_meta` that marks a `steersWithPrompt` prompt as a steer while the turn's prompt is open.
    * An agent that refuses it with -32600 (its turn ended first) gets the steer as a plain prompt.
@@ -12590,7 +12592,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () =>
+                        Effect.sync(() => flavor.onTurnPrompt?.(runtime)).pipe(
+                          Effect.andThen(
+                            runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                          ),
+                        ),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
