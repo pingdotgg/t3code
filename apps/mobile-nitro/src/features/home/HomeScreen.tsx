@@ -1240,7 +1240,10 @@ function ChatsContent() {
   const [shelfGap, setShelfGap] = useState(0);
   const canFit =
     items.length * SHELF_MIN_HEIGHT < listHeight &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    (layout.workingCount > 0 ||
+      layout.waitingCount > 0 ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
     [canFit, rows, listHeight, width],
