@@ -12,7 +12,6 @@ import {
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
-  isProviderInstanceSetUp,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -258,25 +257,17 @@ function withoutUnknownSecretProviderConfigs(
   ) as ServerSettings["secretProviders"];
 }
 
-// Only a default instance can lack this record, and its id is its driver's.
-const withProviderInstanceSetUp = (
+// Always leaves the list present: clients read an absent one as a server that keeps no record.
+const withProviderInstancesSetUp = (
   settings: ServerSettings,
-  instanceId: ProviderInstanceId,
-): ServerSettings =>
-  isProviderInstanceSetUp(settings, instanceId)
+  instanceIds: ReadonlyArray<ProviderInstanceId>,
+): ServerSettings => {
+  const recorded = settings.setUpProviderInstances;
+  const added = [...new Set(instanceIds)].filter((id) => recorded?.includes(id) !== true);
+  return recorded !== undefined && added.length === 0
     ? settings
-    : {
-        ...settings,
-        providerInstances: {
-          ...settings.providerInstances,
-          [instanceId]: {
-            ...(settings.providerInstances[instanceId] ?? {
-              driver: ProviderDriverKind.make(instanceId),
-            }),
-            setUp: true,
-          },
-        },
-      };
+    : { ...settings, setUpProviderInstances: [...(recorded ?? []), ...added] };
+};
 
 export function applyProviderInstanceMutation(
   settings: ServerSettings,
@@ -399,7 +390,7 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** Records that the user signed in to or ran the instance here; see `isProviderInstanceSetUp`. */
+    /** Records that the user signed in to or ran the instance here; see `setUpProviderInstances`. */
     readonly markProviderInstanceSetUp: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<void, ServerSettingsError>;
@@ -479,7 +470,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     markProviderInstanceSetUp: (instanceId) =>
       Effect.asVoid(
         updateTestSettings((currentSettings) =>
-          Effect.succeed(withProviderInstanceSetUp(currentSettings, instanceId)),
+          Effect.succeed(withProviderInstancesSetUp(currentSettings, [instanceId])),
         ),
       ),
     updateProjectMcpServer: (projectId, name, server) =>
@@ -1754,27 +1745,26 @@ const make = Effect.gen(function* () {
     yield* Deferred.await(linkTargetReady);
   });
 
-  const markProviderInstanceSetUp = Effect.fn("serverSettings.markProviderInstanceSetUp")(
-    function* (instanceId: ProviderInstanceId) {
-      if (isProviderInstanceSetUp(yield* getSettingsFromCache, instanceId)) return;
+  const markProviderInstancesSetUp = Effect.fn("serverSettings.markProviderInstancesSetUp")(
+    function* (instanceIds: ReadonlyArray<ProviderInstanceId>) {
+      const cached = yield* getSettingsFromCache;
+      if (withProviderInstancesSetUp(cached, instanceIds) === cached) return;
       yield* updateAndPersistSettings({}, (current) =>
-        Effect.succeed(withProviderInstanceSetUp(current, instanceId)),
+        Effect.succeed(withProviderInstancesSetUp(current, instanceIds)),
       );
     },
   );
 
   // Sessions opened before the record existed count: imported transcripts never open one.
-  const markInstancesWithSessionsSetUp = sql<{ readonly instanceId: string }>`
+  // A failed read leaves the list absent, which clients read as no record.
+  const recordInstancesWithSessions = sql<{ readonly instanceId: string }>`
     SELECT DISTINCT provider_instance_id AS "instanceId"
     FROM orchestration_v2_projection_provider_sessions
     WHERE provider_instance_id IS NOT NULL
   `.pipe(
     NodeSqliteClient.readOnly,
-    Effect.flatMap(
-      Effect.forEach(
-        ({ instanceId }) => markProviderInstanceSetUp(ProviderInstanceId.make(instanceId)),
-        { discard: true },
-      ),
+    Effect.flatMap((rows) =>
+      markProviderInstancesSetUp(rows.map(({ instanceId }) => ProviderInstanceId.make(instanceId))),
     ),
     Effect.ignoreCause({ log: true }),
   );
@@ -1788,7 +1778,7 @@ const make = Effect.gen(function* () {
     const startup = Effect.gen(function* () {
       yield* startWatcher;
       yield* reloadSettings;
-      yield* markInstancesWithSessionsSetUp;
+      yield* recordInstancesWithSessions;
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -1820,7 +1810,7 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
-    markProviderInstanceSetUp,
+    markProviderInstanceSetUp: (instanceId) => markProviderInstancesSetUp([instanceId]),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, projectId, name, server)),

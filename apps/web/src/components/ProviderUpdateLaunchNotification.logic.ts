@@ -7,7 +7,6 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -204,7 +203,7 @@ export function canOneClickUpdateProviderCandidate(
  */
 export function collectBulkProviderUpdateCandidates(
   providers: ReadonlyArray<ServerProvider>,
-  settings: Pick<ServerSettings, "providerInstances">,
+  settings: Parameters<typeof isProviderInstanceSetUp>[0],
 ): ProviderUpdateCandidate[] {
   const setUp = providers.filter((provider) =>
     isProviderInstanceSetUp(settings, provider.instanceId),

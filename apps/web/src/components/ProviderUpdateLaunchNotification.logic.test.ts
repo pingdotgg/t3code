@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ProjectId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 
 import {
   canOneClickUpdateProviderCandidate,
@@ -153,16 +158,20 @@ describe("collectBulkProviderUpdateCandidates", () => {
   const claude = provider({ driver: driver("claudeAgent") });
   const codex = provider({ driver: driver("codex") });
   const cursor = provider({ driver: driver("cursor") });
-  const ids = (settings: Parameters<typeof collectBulkProviderUpdateCandidates>[1]) =>
-    collectBulkProviderUpdateCandidates([claude, codex, cursor], settings).map(
-      (candidate) => candidate.instanceId,
-    );
+  type Settings = Parameters<typeof collectBulkProviderUpdateCandidates>[1];
+  const ids = (settings: Partial<Settings>) =>
+    collectBulkProviderUpdateCandidates([claude, codex, cursor], {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      ...settings,
+    }).map((candidate) => candidate.instanceId);
 
   it("leaves alone a default instance the user never set up", () => {
-    expect(ids({ providerInstances: {} })).toEqual([cursor.instanceId]);
+    expect(ids({ setUpProviderInstances: [] })).toEqual([cursor.instanceId]);
     // A usage access answer is not a setup: it is asked for any installed CLI.
     expect(
       ids({
+        setUpProviderInstances: [],
         providerInstances: {
           [claude.instanceId]: { driver: claude.driver, usageAccess: "allowed" },
           [codex.instanceId]: { driver: codex.driver },
@@ -174,11 +183,29 @@ describe("collectBulkProviderUpdateCandidates", () => {
   it("includes a default instance the user signed in to, ran or changed", () => {
     expect(
       ids({
-        providerInstances: {
-          [claude.instanceId]: { driver: claude.driver, setUp: true },
-          [codex.instanceId]: { driver: codex.driver, enabled: true },
-        },
+        setUpProviderInstances: [claude.instanceId],
+        providerInstances: { [codex.instanceId]: { driver: codex.driver, enabled: true } },
       }),
     ).toEqual([claude.instanceId, codex.instanceId, cursor.instanceId]);
+  });
+
+  it("includes a default instance a project switched on, with nothing saved for the machine", () => {
+    expect(
+      ids({
+        setUpProviderInstances: [],
+        projectSettingsOverrides: {
+          ["project-a" as ProjectId]: {
+            providerInstances: {
+              [claude.instanceId]: { enabled: true },
+              [codex.instanceId]: { enabled: false },
+            },
+          },
+        },
+      }),
+    ).toEqual([claude.instanceId, cursor.instanceId]);
+  });
+
+  it("keeps every default instance of a server that records no setup", () => {
+    expect(ids({})).toEqual([claude.instanceId, codex.instanceId, cursor.instanceId]);
   });
 });

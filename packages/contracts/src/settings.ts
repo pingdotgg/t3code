@@ -1536,6 +1536,12 @@ export const ServerSettings = Schema.Struct({
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Fold once so restarts cannot undo later UI resets. */
   projectSettingsFolded: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Instances the user signed in to or ran in T3 Code, recorded by the server and kept apart from
+   * `providerInstances` so resetting an instance stays a reset. Absent from a server that predates
+   * the record, which says nothing about its instances.
+   */
+  setUpProviderInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   /** Rename old default provider names once so users can choose them again. */
   providerDisplayNamesMigrated: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2013,10 +2019,23 @@ export const isUnconfiguredDefaultInstanceEnabled = (instanceId: ProviderInstanc
  * one the user runs outside T3 Code.
  */
 export const isProviderInstanceSetUp = (
-  settings: Pick<ServerSettings, "providerInstances">,
+  settings: Pick<
+    ServerSettings,
+    "providerInstances" | "projectSettingsOverrides" | "setUpProviderInstances"
+  >,
   instanceId: ProviderInstanceId,
 ): boolean => {
   if (!isUnconfiguredDefaultInstanceEnabled(instanceId)) return true;
+  // A server that keeps no record cannot tell, so its instances stay as they were.
+  if (settings.setUpProviderInstances === undefined) return true;
+  if (settings.setUpProviderInstances.includes(instanceId)) return true;
+  if (
+    Object.values(settings.projectSettingsOverrides).some(
+      (overrides) => overrides?.providerInstances?.[instanceId]?.enabled === true,
+    )
+  ) {
+    return true;
+  }
   if (!Object.hasOwn(settings.providerInstances, instanceId)) return false;
   const {
     driver: _driver,

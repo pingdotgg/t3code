@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
     connection: { phase: "connected" | "disconnected" };
   }[],
   providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
+  // Absent for a server that predates the record.
+  setUp: new Map<EnvironmentId, ReadonlyArray<ProviderInstanceId>>(),
   requests: [] as EnvironmentId[],
   checks: [] as { environmentId: EnvironmentId; input: unknown }[],
   checkResult: null as AsyncResult.AsyncResult<unknown, unknown> | null,
@@ -30,10 +32,15 @@ const state = vi.hoisted(() => ({
 vi.mock(import("~/state/entities"), () => ({
   useServerConfigs: (() =>
     new Map(
-      state.environments.map(({ environmentId }) => [
-        environmentId,
-        { settings: { providerInstances: { codex: { driver: "codex", setUp: true } } } },
-      ]),
+      state.environments.flatMap(({ environmentId }) => {
+        const setUpProviderInstances = state.setUp.get(environmentId);
+        const settings = {
+          providerInstances: {},
+          projectSettingsOverrides: {},
+          ...(setUpProviderInstances ? { setUpProviderInstances } : {}),
+        };
+        return [[environmentId, { settings }]];
+      }),
     )) as never,
 }));
 vi.mock(import("~/state/environments"), () => ({
@@ -118,6 +125,9 @@ function setup() {
   state.providers = new Map(
     state.environments.map(({ environmentId }) => [environmentId, [provider]]),
   );
+  state.setUp = new Map(
+    state.environments.map(({ environmentId }) => [environmentId, [provider.instanceId]]),
+  );
   state.requests = [];
   state.checks = [];
   state.checkResult = null;
@@ -195,4 +205,53 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await updates.updateAll({ quiet: true });
   });
   expect(state.requests).toEqual([]);
+});
+
+it("bulk updates skip an unset-up default only where the server records setup", async () => {
+  setup();
+  const [recording, older] = ["recording", "older"].map((id) => EnvironmentId.make(id));
+  state.environments = [recording!, older!].map((environmentId) => ({
+    environmentId,
+    label: environmentId,
+    connection: { phase: "connected" },
+  }));
+  const cursor: ServerProvider = {
+    ...provider,
+    instanceId: ProviderInstanceId.make("cursor"),
+    driver: ProviderDriverKind.make("cursor"),
+  };
+  state.providers = new Map(
+    state.environments.map(({ environmentId }) => [environmentId, [provider, cursor]]),
+  );
+  // The older server ran Codex with nothing saved, and never reports that it did.
+  state.setUp = new Map([[recording!, []]]);
+  state.sessions = new Map(
+    state.environments.map(({ environmentId }) => [
+      environmentId,
+      Atom.make(session([AuthProvidersManageScope])),
+    ]),
+  );
+  let updates!: ReturnType<typeof useProviderUpdates>;
+  function Probe() {
+    const next = useProviderUpdates();
+    useEffect(() => {
+      updates = next;
+    }, [next]);
+    return null;
+  }
+  await using _screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <Probe />
+    </RegistryContext.Provider>,
+  );
+
+  expect(
+    updates.machines.map(({ environmentId, candidates }) => [
+      environmentId,
+      candidates.map((candidate) => candidate.instanceId),
+    ]),
+  ).toEqual([
+    [recording, [cursor.instanceId]],
+    [older, [provider.instanceId, cursor.instanceId]],
+  ]);
 });

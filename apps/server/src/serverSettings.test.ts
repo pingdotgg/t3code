@@ -357,52 +357,67 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("records a default instance as set up once, keeping what its entry holds", () =>
+  it.effect("records instances as set up apart from their settings entries", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
       const claude = ProviderInstanceId.make("claudeAgent");
-      const codex = ProviderInstanceId.make("codex");
-      yield* serverSettings.updateProviderInstance({
-        operation: "upsert",
-        instanceId: codex,
-        instance: { driver: ProviderDriverKind.make("codex"), usageAccess: "denied" },
-      });
+      assert.equal((yield* serverSettings.getSettings).setUpProviderInstances, undefined);
 
       yield* serverSettings.markProviderInstanceSetUp(claude);
-      yield* serverSettings.markProviderInstanceSetUp(codex);
+      yield* serverSettings.markProviderInstanceSetUp(claude);
       const marked = yield* serverSettings.getSettings;
-      assert.deepEqual(marked.providerInstances[claude], {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        setUp: true,
-      });
-      assert.deepEqual(marked.providerInstances[codex], {
-        driver: ProviderDriverKind.make("codex"),
-        usageAccess: "denied",
-        setUp: true,
-      });
-
-      // Only a Claude or Codex default can lack the record.
-      yield* serverSettings.markProviderInstanceSetUp(ProviderInstanceId.make("cursor"));
-      assert.deepEqual(yield* serverSettings.getSettings, marked);
+      assert.deepEqual(marked.setUpProviderInstances, [claude]);
+      assert.deepEqual(marked.providerInstances, {});
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("counts an instance that already ran a session here as set up on start", () =>
-    Effect.gen(function* () {
+  it.effect("records instances that ran a session here on start, and keeps a reset a reset", () => {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const service = ServerSettingsModule.layer.pipe(
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ManagedPolicy.layerTest()),
+    );
+    const started = Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* serverSettings.start;
+      return serverSettings;
+    });
+    return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
         INSERT INTO orchestration_v2_projection_provider_sessions
           (provider_session_id, thread_id, provider, status, updated_at, payload_json, provider_instance_id)
         VALUES ('session-1', 'thread-1', 'claudeAgent', 'stopped', '2026-01-01T00:00:00.000Z', '{}', 'claudeAgent')
       `;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      yield* serverSettings.start;
+      yield* Effect.gen(function* () {
+        const serverSettings = yield* started;
+        // An install that never ran Codex says so, rather than leaving the list absent.
+        assert.deepEqual((yield* serverSettings.getSettings).setUpProviderInstances, [claude]);
+        yield* serverSettings.updateProviderInstance({
+          operation: "upsert",
+          instanceId: claude,
+          instance: { driver: ProviderDriverKind.make("claudeAgent"), displayName: "Work" },
+        });
+        yield* serverSettings.updateProviderInstance({ operation: "remove", instanceId: claude });
+      }).pipe(Effect.provide(Layer.fresh(service)));
 
-      const { providerInstances } = yield* serverSettings.getSettings;
-      assert.equal(providerInstances[ProviderInstanceId.make("claudeAgent")]?.setUp, true);
-      assert.equal(providerInstances[ProviderInstanceId.make("codex")], undefined);
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
+      const restarted = yield* started.pipe(
+        Effect.flatMap((serverSettings) => serverSettings.getSettings),
+        Effect.provide(Layer.fresh(service)),
+      );
+      assert.deepEqual(restarted.providerInstances, {});
+      assert.deepEqual(restarted.setUpProviderInstances, [claude]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.fresh(SqlitePersistence.layerMemory),
+          Layer.fresh(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3code-server-settings-test-" }),
+          ),
+        ),
+      ),
+    );
+  });
 
   it.effect("refuses to save over a settings file it cannot parse", () =>
     Effect.gen(function* () {
