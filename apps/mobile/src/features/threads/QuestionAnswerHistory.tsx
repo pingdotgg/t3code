@@ -1,13 +1,8 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2UserInputQuestion,
-  UserInputAttachmentAnswerPayload,
-  UserInputAttachments,
-} from "@t3tools/contracts";
+import type { EnvironmentId, UserInputAttachments } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { questionAnswerEntries } from "@t3tools/client-runtime/work-log/user-input";
+import type { getQuestionAnswerHistory } from "@t3tools/client-runtime/work-log/user-input";
 import { AppText as Text } from "../../components/ui/AppText";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { useAssetUrl } from "../../state/assets";
@@ -43,20 +38,15 @@ function AnswerFile(props: {
 
 export function QuestionAnswerHistory(props: {
   environmentId: EnvironmentId;
-  answer: UserInputAttachmentAnswerPayload;
-  questions?: readonly OrchestrationV2UserInputQuestion[] | undefined;
+  entries: ReturnType<typeof getQuestionAnswerHistory>["entries"];
 }) {
   return (
-    <View className="gap-2">
-      {questionAnswerEntries(props.answer, props.questions).map((entry) => (
-        <View key={entry.id} className="gap-1">
-          {entry.question ? (
-            <Text className="text-sm text-foreground-muted">{entry.question}</Text>
-          ) : null}
-          {entry.text ? (
-            <Text className="ml-3 text-sm text-foreground-muted">{entry.text}</Text>
-          ) : null}
-          {entry.attachments.map((attachment) => (
+    <View className="ms-8 gap-2 pt-1.5">
+      {props.entries.map(({ id, question, text, attachments }) => (
+        <View key={id} className="gap-1">
+          {question ? <Text className="text-sm text-foreground-muted">{question}</Text> : null}
+          {text ? <Text className="ms-3 text-sm text-foreground">{text}</Text> : null}
+          {attachments.map((attachment) => (
             <AnswerFile
               key={attachment.id}
               environmentId={props.environmentId}
