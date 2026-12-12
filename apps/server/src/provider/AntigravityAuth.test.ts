@@ -263,6 +263,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
     }),
   );
 
+  it.effect(
+    "explains when Antigravity cannot open a browser during sign-in without leaking raw details",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ interactive: false });
+        yield* harness.auth.controller.start(owner);
+        yield* Deferred.await(harness.authenticateCalled);
+        yield* Deferred.fail(
+          harness.authenticated,
+          new AcpErrors.AcpRequestError({
+            method: "authenticate",
+            code: -32603,
+            errorMessage:
+              "No browser is available here (no graphical display is available to open a browser). " +
+              `Use a Gemini API key or Gemini Enterprise Agent Platform instead. ${callbackUrl}`,
+          }),
+        );
+        const failed = yield* phase(harness.auth, "failed");
+        assert.equal(
+          failed.message,
+          "Antigravity could not open a browser on the machine running the T3 server. Check that a browser can launch there, then start sign-in again.",
+        );
+        assert.isNull(failed.authorizationUrl);
+        assert.deepEqual(harness.catalog(), ["previous-account-model"]);
+        yield* Deferred.await(harness.closed);
+      }),
+  );
+
   it.effect("tells the user when the agent cannot reach Google", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ interactive: false });

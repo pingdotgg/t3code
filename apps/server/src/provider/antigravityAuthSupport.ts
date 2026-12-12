@@ -166,11 +166,18 @@ function authSupportError(detail: string) {
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
 
+export function isAntigravityNoBrowserError(error: unknown): boolean {
+  return (
+    isAcpRequestError(error) &&
+    error.code === -32603 &&
+    error.errorMessage.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX)
+  );
+}
+
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return (
-    (isAcpRequestError(error) &&
-      (error.code === -32000 ||
-        (error.code === -32603 && error.errorMessage.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX)))) ||
+    (isAcpRequestError(error) && error.code === -32000) ||
+    isAntigravityNoBrowserError(error) ||
     (isAcpTransportError(error) && error.detail === ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE)
   );
 }

@@ -22,6 +22,7 @@ import * as AcpErrors from "effect-acp/errors";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityLoginResponse,
+  isAntigravityNoBrowserError,
   parseAntigravityAuthorizationUrl,
   type AntigravityAuthorizationUrl,
 } from "./antigravityAuthSupport.ts";
@@ -167,6 +168,9 @@ function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): str
       }
       if (error.value.method === "session/new" && error.value.code === -32603) {
         return "Antigravity authenticated, but could not initialize a session or load models.";
+      }
+      if (usesBrowser && isAntigravityNoBrowserError(error.value)) {
+        return "Antigravity could not open a browser on the machine running the T3 server. Check that a browser can launch there, then start sign-in again.";
       }
       if (!usesBrowser && error.value.code === -32602) {
         return "Antigravity rejected the configured credentials. Check the provider settings.";
