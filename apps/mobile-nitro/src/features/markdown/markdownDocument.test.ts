@@ -183,17 +183,28 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
-  it("turns file links and file path code spans into pills, leaving web links alone", () => {
+  it("wraps file labels with line ranges in lists, leaving trailing punctuation outside the link", () => {
+    const url = "file:///workspace/src/CollapsibleUserMessageBody.tsx#L13-L47";
     const entries = JSON.parse(
       markdownLinksJson(
-        "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts` and [docs](https://example.com).",
+        `- Summary:\n  1. See ([the view](${url})).\n  2. \`packages/shared/src/path.ts\` and [docs](https://example.com).`,
         "#0096af",
       ),
     );
-    expect(
-      entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "path.ts"]);
-    expect(entries[0].icon).toBe("file-icons/pierre_react.png");
+    expect(entries).toEqual([
+      {
+        url,
+        label: "CollapsibleUserMessageBody.tsx · L13–47",
+        color: "#0096af",
+        icon: "file-icons/pierre_react.png",
+      },
+      {
+        url: "packages/shared/src/path.ts",
+        label: "path.ts",
+        color: "#0096af",
+        icon: "file-icons/pierre_typescript.png",
+      },
+    ]);
   });
 
   it("uses the default file icon for filenames matching Object.prototype keys", () => {
@@ -229,7 +240,7 @@ describe("markdownLinksJson", () => {
     );
     expect(prepared).toContain("`/Users/me/Fenced\nCode/ignored.md`");
     const entries = JSON.parse(markdownLinksJson(prepared, "#0096af"));
-    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+    expect(entries.map((entry: { label: string }) => entry.label)).toEqual([
       "spec.md",
       "notes.md · L10",
     ]);

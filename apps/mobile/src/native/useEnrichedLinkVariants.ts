@@ -166,29 +166,21 @@ export function useEnrichedLinkVariants(
       ),
     [chipForegrounds, links],
   );
-  // A link that shows its own text wraps with its icon in front; a pill is one unbreakable box,
-  // so only links that swap in a short label become pills.
+  // Both authored text and replacement labels wrap; the native renderer retains the authored copy.
   const linkVariants = useMemo<MarkdownStyle["linkVariants"]>(
     () =>
       Object.fromEntries(
         [...links].map(([url, link]) => {
           const chipForeground = chipForegrounds.get(url);
           const icon = icons.get(url);
-          const inlineIconUri = link.label === undefined && icon?.iconUri;
           return [
             enrichedLinkVariantPattern(url),
             {
-              ...(inlineIconUri
-                ? { inlineIcon: { iconUri: inlineIconUri, iconTintColor: icon.iconTintColor } }
-                : {
-                    pill: {
-                      borderColor: "transparent",
-                      borderWidth: 0,
-                      borderRadius: 6,
-                      paddingHorizontal: 5,
-                      paddingVertical: 2,
-                    },
-                  }),
+              inlineIcon: {
+                iconUri: icon?.iconUri ?? "",
+                iconTintColor: icon?.iconTintColor,
+                label: link.label,
+              },
               fontFamily: chipForeground ? fontFamilies.medium : textStyle.fontFamily,
               color: chipForeground ?? link.color ?? textStyle.fileTextColor,
               underline: false,

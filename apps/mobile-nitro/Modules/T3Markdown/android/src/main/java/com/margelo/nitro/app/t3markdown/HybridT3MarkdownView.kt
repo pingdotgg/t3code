@@ -353,6 +353,7 @@ private constructor(
         iconTint = parseCssColor(obj.optString("iconTint"))?.let {
           PorterDuffColorFilter(it, PorterDuff.Mode.SRC_IN)
         },
+        label = obj.optString("label"),
         pill = pill?.let {
           LinkPill(it.optString("label"), it.optDouble("paddingHorizontal", 5.0).toFloat())
         },
@@ -720,7 +721,7 @@ private constructor(
       var missingImages = false
 
       /** Changes when the same text would link elsewhere: other reference definitions, other variants. */
-      val linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
+      var linkStamp = references.hashCode() * 31 + System.identityHashCode(links)
       val awaited = HashSet<String>()
 
       fun dp(value: Float): Int = (value * density).roundToInt()
@@ -1509,6 +1510,22 @@ private constructor(
         )
         return
       }
+      if (!variant?.label.isNullOrEmpty()) {
+        val shown = variant!!.label.replace(Regex("[\\r\\n\\u2028\\u2029]"), " ")
+        // Equal visible labels can stand for different authored text; rebind their accessibility data too.
+        context.linkStamp = context.linkStamp * 31 + label.hashCode()
+        // Only the icon is atomic. Native layout shapes and wraps every label grapheme, including RTL.
+        sb.append("\u2068\u2060")
+        if (icon != null) sb.append("\uFFFC\u2060")
+        sb.append(shown).append("\u2069")
+        sb.setSpan(MarkdownLinkLabel(shown, label), start, sb.length, EXCLUSIVE)
+        sb.setSpan(TypefaceSpan("sans-serif-medium"), start, sb.length, EXCLUSIVE)
+        if (icon != null) {
+          sb.setSpan(MarkdownLinkIconSpan(icon, variant.iconTint, color, style.linkUnderline, iconOnly = true), start + 2, start + 3, EXCLUSIVE)
+        }
+        sb.setSpan(MarkdownLinkSpan(url, color, style.linkUnderline), start, sb.length, EXCLUSIVE)
+        return
+      }
       sb.append(label)
       val iconStart = label.indexOfFirst { !it.isWhitespace() }
       // A replacement reads as a neutral character, so right-to-left text keeps its words in order without one.
@@ -1602,7 +1619,7 @@ private constructor(
           escaped != null -> sb.append(escaped)
           codeText != null -> {
             val variant = context.links.byUrl[codeText]
-            if (variant?.pill != null) {
+            if (variant?.pill != null || !variant?.label.isNullOrEmpty()) {
               appendLink(sb, codeText, codeText, context, variant)
             } else {
               // A background needs room around the code; without one the code sits in the text.
@@ -1891,6 +1908,7 @@ internal class LinkVariant(
   val icon: String,
   val iconTint: ColorFilter?,
   val pill: LinkPill?,
+  val label: String = "",
 )
 
 /** One document's `linksJson`: its links' variants by URL, and the plain text it links (mentions). */
@@ -2077,6 +2095,7 @@ private class MarkdownLinkIconSpan(
   private val iconTint: ColorFilter?,
   private val color: Int,
   private val underline: Boolean,
+  private val iconOnly: Boolean = false,
 ) : ReplacementSpan() {
   override fun getSize(
     paint: Paint,
@@ -2086,7 +2105,7 @@ private class MarkdownLinkIconSpan(
     fm: Paint.FontMetricsInt?,
   ): Int {
     if (text == null) return 0
-    return ceil(paint.textSize * ICON_SLOT_RATIO + paint.measureText(text, start, end)).toInt()
+    return ceil(paint.textSize * ICON_SLOT_RATIO + (if (iconOnly) 0f else paint.measureText(text, start, end))).toInt()
   }
 
   override fun draw(
@@ -2107,7 +2126,7 @@ private class MarkdownLinkIconSpan(
     paint.color = color
     paint.isUnderlineText = underline
     drawLinkIcon(canvas, icon, iconTint, x, y.toFloat(), paint)
-    canvas.drawText(text, start, end, x + paint.textSize * ICON_SLOT_RATIO, y.toFloat(), paint)
+    if (!iconOnly) canvas.drawText(text, start, end, x + paint.textSize * ICON_SLOT_RATIO, y.toFloat(), paint)
     paint.color = oldColor
     paint.isUnderlineText = oldUnderline
   }
@@ -2412,6 +2431,11 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
     val known = width - paddingLeft - paddingRight
     if (known > 0) for (image in blockImages) image.availablePx = known
     text = segment.text
+  }
+
+  override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(info)
+    info.text = accessibleMarkdownLabelText(text)
   }
 
   /** Lets go of the document before the view waits in the pool. */

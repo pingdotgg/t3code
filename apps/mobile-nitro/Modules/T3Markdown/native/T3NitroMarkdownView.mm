@@ -144,8 +144,9 @@ static LinkVariantConfig *_Nullable T3LinkVariant(id value)
     pill.borderWidth = 0;
     pill.borderColor = UIColor.clearColor;
     variant.pill = pill;
-  } else if (icon.length > 0) {
+  } else if (icon.length > 0 || T3String(entry[@"label"]).length > 0) {
     LinkInlineIconConfig *inlineIcon = [[LinkInlineIconConfig alloc] init];
+    inlineIcon.label = T3String(entry[@"label"]);
     inlineIcon.iconUri = icon;
     inlineIcon.iconTintColor = tint;
     variant.inlineIcon = inlineIcon;
