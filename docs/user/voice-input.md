@@ -24,6 +24,14 @@ These destinations apply to dictation. With **Raw audio**, the recording can upl
 
 When a client sends an M4A recording for local transcription, the host needs FFmpeg on its PATH to decode it. Cloud dictation can forward M4A without FFmpeg.
 
+## Codex (ChatGPT) dictation (experimental)
+
+To enable this option, set `T3_CODEX_DICTATION_HOME` in the T3 server process to the absolute path of a Codex directory with a ChatGPT login in `auth.json` (usually `$HOME/.codex`). Restart the server, then choose **Codex (ChatGPT)** under **Settings → Voice**. Anyone with dictation access to that environment can use the selected account for transcription. Only enable it on an environment you trust.
+
+When you stop recording, the server sends a WAV or M4A clip to ChatGPT’s internal transcription endpoint. It sends no vocabulary hints or project context. The transcript goes into your draft. The endpoint may change, and account limits may apply.
+
+The server reads the current login for each clip. Codex manages sign-in and token refresh. If the login expires, sign in again through Codex. Keychain-only profiles and API keys are unsupported. To withdraw access for everyone, unset the variable and restart the server.
+
 ## Where settings live
 
 To hide the microphone and disable the shortcut, open **Settings → Voice**. On web and desktop, set **Transcribe with** to **Off** and turn off **Raw audio**. If you leave **Raw audio** on, you can still record for supported models. On mobile, turning off **Enable dictation** disables both modes. Read aloud stays available.
