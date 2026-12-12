@@ -2,7 +2,7 @@ import type {
   GitRunStackedActionResult,
   GitStackedAction,
   PullRequestChangeBreakdown,
-  ReviewDiffPreviewSource,
+  ReviewDiffPreviewResult,
   VcsStatusResult,
 } from "@t3tools/contracts";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
@@ -693,8 +693,11 @@ export type ChangesLineTotals = {
 // hidden whitespace reads the same in the row as in the panel.
 export function resolveChangesTotals(
   status: VcsStatusResult | null | undefined,
-  branchPreview?: ReviewDiffPreviewSource | null,
+  preview?: ReviewDiffPreviewResult | null,
 ): ChangesLineTotals | null {
+  const branchPreview = preview?.incomplete
+    ? undefined
+    : preview?.sources.find((source) => source.kind === "branch-range");
   if (branchPreview?.files) {
     let insertions = 0;
     let deletions = 0;

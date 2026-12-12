@@ -1,5 +1,10 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import {
+  type ReviewDiffPreviewResult,
+  type ReviewDiffPreviewSource,
+  type VcsStatusResult,
+} from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
+import * as DateTime from "effect/DateTime";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
@@ -27,6 +32,14 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
     behindCount: 0,
     pr: null,
     ...overrides,
+  };
+}
+
+function preview(source: ReviewDiffPreviewSource): ReviewDiffPreviewResult {
+  return {
+    cwd: "/repo",
+    generatedAt: DateTime.makeUnsafe("2026-10-30T00:00:00Z"),
+    sources: [source],
   };
 }
 
@@ -223,5 +236,40 @@ describe("resolveChangesTotals", () => {
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
+  });
+
+  it("keeps status totals until the preview includes untracked files", () => {
+    const dirty = status({
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        files: [
+          { path: "a.ts", insertions: 4, deletions: 1 },
+          { path: "new.ts", insertions: 40, deletions: 0 },
+        ],
+        insertions: 44,
+        deletions: 1,
+      },
+    });
+    const tracked = preview({
+      id: "branch-range",
+      kind: "branch-range",
+      title: "Changes vs main",
+      baseRef: "main",
+      headRef: "feature/test",
+      diff: "",
+      diffHash: "hash",
+      truncated: false,
+      files: [{ path: "a.ts", previousPath: null, additions: 4, deletions: 1 }],
+    });
+    assert.deepInclude(resolveChangesTotals(dirty, { ...tracked, incomplete: true }), {
+      insertions: 44,
+      deletions: 1,
+      baseRef: null,
+    });
+    assert.deepInclude(resolveChangesTotals(dirty, tracked), {
+      insertions: 4,
+      deletions: 1,
+      baseRef: "main",
+    });
   });
 });
