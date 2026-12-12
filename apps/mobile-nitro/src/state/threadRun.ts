@@ -229,7 +229,8 @@ export async function saveQueuedRunEdit(
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
-  if (edit === null) return null;
+  // The edit ends when its run leaves the queue, which can happen while attachments upload.
+  if (edit === null) return startedMessage();
   const attachments = [...edit.existingAttachments, ...added];
   if (text.trim().length === 0 && attachments.length === 0) {
     return mNow(msg("A queued message cannot be left empty."));
@@ -278,7 +279,9 @@ export async function saveQueuedRunEdit(
     finish(true);
     return null;
   }
-  return finish(false)
-    ? mNow(msg("It may have already started. Your edit is still in the composer."))
-    : null;
+  finish(false);
+  return startedMessage();
 }
+
+const startedMessage = () =>
+  mNow(msg("It may have already started. Your edit is still in the composer."));
