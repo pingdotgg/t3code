@@ -47,6 +47,7 @@ import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTur
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
+  antigravityRootToolSubagentSessionId,
   antigravitySwarmAddChildSessionId,
   antigravitySwarmAddModel,
   antigravityToolMayChangeOutlivingSubagents,
@@ -340,6 +341,7 @@ export function makeAntigravityAcpAdapterFlavor(
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,
+    extractRootToolSubagentSessionId: antigravityRootToolSubagentSessionId,
     ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
     applyModelSelection: Effect.fn("AntigravityAdapterV2.applyModelSelection")(function* ({
       runtime,

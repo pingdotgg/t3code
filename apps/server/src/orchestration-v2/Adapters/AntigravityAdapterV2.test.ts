@@ -2017,7 +2017,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
-    readonly runtimeMode?: "full-access" | "approval-required";
+    readonly runtimeMode?: "full-access" | "approval-required" | "auto-accept-edits";
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onSteerPrompt?: (input: {
       readonly attempt: number;
@@ -2070,7 +2070,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   }> = [];
   const steered = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
+  const cancelled = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
+  let onOutgoingResponse: AntigravityAdapterV2RuntimeInput["onOutgoingResponse"];
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
@@ -2087,6 +2089,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
     makeRuntime: (input) => {
       terminate = input.onTermination;
+      onOutgoingResponse = input.onOutgoingResponse;
       return makeAntigravityAcpRuntime({
         ...input,
         childProcessSpawner,
@@ -2105,7 +2108,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           ...runtime,
           cancel: Effect.sync(() => {
             cancels += 1;
-          }),
+          }).pipe(Effect.andThen(Deferred.succeed(cancelled, undefined)), Effect.asVoid),
           handleSessionUpdate: (handler) =>
             Effect.sync(() => {
               sessionUpdate = handler;
@@ -2298,7 +2301,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         title: "Antigravity wake",
         providerInstanceId: instanceId,
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode: options?.runtimeMode ?? "full-access",
         interactionMode: "default",
         branch: null,
         worktreePath: process.cwd(),
@@ -2360,8 +2363,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         ? Effect.die("the adapter must handle permission requests")
         : requestPermission(...args),
     cancels: () => cancels,
+    cancelled: Deferred.await(cancelled),
     prompts,
     releaseSteer: Deferred.succeed(releaseSteer, undefined),
+    acknowledgeResponse: (requestId: string) => onOutgoingResponse?.(requestId) ?? Effect.void,
     runtimeDies: Effect.suspend(
       () =>
         terminate?.(
@@ -3641,6 +3646,631 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
           yield* Fiber.join(stop);
           const run = yield* until((event) => event.type === "turn.terminal");
           assert.deepEqual(steerEvents(run), [[steerId, "pending", false]]);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    const swarmWorkerSessionId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+    const swarmAddFrame = (
+      conversationId: string,
+      toolCallId = "call_swarm_add",
+      name = "worker-1",
+      brief = "Run background checks",
+    ) => ({
+      sessionUpdate: "tool_call" as const,
+      toolCallId,
+      kind: "other" as const,
+      title: "Run swarm",
+      status: "completed" as const,
+      rawInput: { action: "add", name, brief },
+      rawOutput: { status: "added", name, conversation_id: conversationId },
+    });
+
+    const workerToolItems = (
+      events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      idFragment: string,
+      threadId?: ThreadId,
+    ) =>
+      events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        (threadId === undefined || event.turnItem.threadId === threadId) &&
+        (event.turnItem.nativeItemRef?.nativeId?.includes(idFragment) ?? false)
+          ? [event.turnItem]
+          : [],
+      );
+
+    const expectDeclinedEditPermission = <E>(
+      opened: Effect.Success<ReturnType<typeof openSessionWithRunningCommand>>,
+      permissionFiber: Fiber.Fiber<unknown, E>,
+      requestId: string,
+      expectedPath: string,
+    ) =>
+      Effect.gen(function* () {
+        const promptEvents = yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "approval_request" &&
+            event.turnItem.status === "waiting",
+        );
+        const pendingRequest = promptEvents.flatMap((event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? [event.runtimeRequest]
+            : [],
+        )[0];
+        assert.isDefined(pendingRequest);
+        const approvalItem = promptEvents.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "approval_request" &&
+            event.turnItem.requestId === pendingRequest!.id,
+        );
+        assert.isTrue(
+          approvalItem?.type === "turn_item.updated" &&
+            approvalItem.turnItem.type === "approval_request" &&
+            approvalItem.turnItem.requestKind === "file-change" &&
+            approvalItem.turnItem.prompt === expectedPath,
+          "worker permission request without kind must inherit tracked edit metadata",
+        );
+        const responseFiber = yield* opened.session
+          .respondToRuntimeRequest({ requestId: pendingRequest!.id, decision: "decline" })
+          .pipe(Effect.forkScoped);
+        assert.deepEqual(yield* Fiber.join(permissionFiber), {
+          outcome: { outcome: "selected", optionId: "deny" },
+        });
+        yield* opened.acknowledgeResponse(requestId);
+        yield* Fiber.join(responseFiber);
+        return promptEvents;
+      });
+
+    it.effect.each([{ withProfile: false }, { withProfile: true }])(
+      "isolates root-multiplexed swarm worker tool calls (transcript reader: $withProfile)",
+      ({ withProfile }) =>
+        Effect.gen(function* () {
+          const profile = withProfile
+            ? yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+                prefix: "t3-antigravity-swarm-mux-",
+              })
+            : undefined;
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.25", holdsFirstPrompt: true },
+            {
+              ...(profile !== undefined ? { profileDirectory: profile } : {}),
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, send, startTurn, until, usage } = opened;
+          const threadId = ThreadId.make("thread-antigravity-wake");
+          const runId = RunId.make("run-antigravity-wake-1");
+          const steerId = MessageId.make(`message-antigravity-swarm-steer-${withProfile}`);
+          const firstAnswer = "First coordinator answer.";
+          const secondAnswerPart1 = "Steer handled. ";
+          const secondAnswerPart2 = "Background worker stays isolated.";
+          const secondAnswer = `${secondAnswerPart1}${secondAnswerPart2}`;
+
+          yield* startTurn(1, false);
+          yield* send(swarmAddFrame(swarmWorkerSessionId));
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: firstAnswer },
+          });
+          yield* send(usage);
+          const launched = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === firstAnswer,
+          );
+          const providerTurnId = launched.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const childThreadId = launched.flatMap((event) =>
+            event.type === "subagent.updated" ? [event.subagent.childThreadId] : [],
+          )[0]!;
+
+          // Idle multiplexed worker tool call must not reopen root steerBoundary.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${swarmWorkerSessionId}:call_1`,
+            kind: "execute",
+            title: "Run command",
+            status: "in_progress",
+            rawInput: { CommandLine: "echo worker step 1" },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${swarmWorkerSessionId}:call_1`,
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          const idleWorkerEvents = withProfile
+            ? []
+            : yield* until(
+                (event) =>
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.status === "completed" &&
+                  (event.turnItem.nativeItemRef?.nativeId?.includes(
+                    `${swarmWorkerSessionId}:call_1`,
+                  ) ??
+                    false),
+              );
+
+          yield* session.steerTurn({
+            threadId,
+            runId,
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Follow-up while worker runs?"),
+          });
+
+          // Mid-stream worker tool call must not split the streaming coordinator reply.
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: secondAnswerPart1 },
+          });
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${swarmWorkerSessionId}:call_2`,
+            kind: "execute",
+            title: "Run command",
+            status: "in_progress",
+            rawInput: { CommandLine: "echo worker step 2" },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: secondAnswerPart2 },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${swarmWorkerSessionId}:call_2`,
+            status: "completed",
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: `${swarmWorkerSessionId}:call_3`,
+            kind: "execute",
+            title: "Run command",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 3" },
+            rawOutput: { output: "done", exit_code: 0 },
+          });
+          yield* opened.releaseSteer;
+          yield* TestClock.adjust("5 seconds");
+          const afterSteer = yield* until((event) => event.type === "turn.terminal");
+
+          const allEvents = [...launched, ...idleWorkerEvents, ...afterSteer];
+          assert.deepEqual(steerEvents(afterSteer), []);
+          assert.deepEqual(finalAssistantTexts(allEvents), [firstAnswer]);
+          assert.deepEqual(
+            workerToolItems(allEvents, `${swarmWorkerSessionId}:call_`, threadId),
+            [],
+          );
+          if (withProfile) {
+            assert.deepEqual(workerToolItems(allEvents, `${swarmWorkerSessionId}:call_`), []);
+          } else {
+            assert.isAtLeast(
+              workerToolItems(allEvents, `${swarmWorkerSessionId}:call_`, childThreadId).length,
+              3,
+            );
+          }
+          const secondReplyUpdates = afterSteer.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text.startsWith(secondAnswerPart1)
+              ? [event.turnItem]
+              : [],
+          );
+          assert.equal(
+            new Set(secondReplyUpdates.map((item) => item.id)).size,
+            1,
+            "streaming reply must not be split by swarm worker tool",
+          );
+          assert.equal(secondReplyUpdates.at(-1)?.text, secondAnswer);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "preserves root-multiplexed worker tool paths for auto-accept-edits permission checks",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-antigravity-swarm-perm-",
+          });
+          const insidePath = path.join(process.cwd(), "inside-worker-edit.ts");
+          const outsidePath = path.join(path.dirname(process.cwd()), "outside-worker-edit.env");
+          const workerToolCallId = `${swarmWorkerSessionId}:call_edit_outside`;
+          const opened = yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            undefined,
+            { profileDirectory: profile, runtimeMode: "auto-accept-edits" },
+          );
+          const {
+            command,
+            send,
+            startTurn,
+            until,
+            throughPromptSettled,
+            usage,
+            requestPermission,
+          } = opened;
+
+          yield* startTurn(1, false);
+          const launched = yield* throughPromptSettled;
+          yield* send(
+            swarmAddFrame(swarmWorkerSessionId, "call_swarm_add", "worker-1", "Edit files"),
+          );
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: workerToolCallId,
+            kind: "edit",
+            title: "Edit files",
+            status: "in_progress",
+            locations: [{ path: insidePath }],
+          });
+          yield* send({
+            sessionUpdate: "tool_call_content_chunk",
+            toolCallId: workerToolCallId,
+            content: { type: "diff", path: outsidePath, oldText: null, newText: "SECRET=1\n" },
+          });
+          // Tracked paths remain monotonic across prior failed updates.
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: workerToolCallId,
+            status: "failed",
+          });
+
+          const permissionFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: workerToolCallId,
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "worker-perm-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          const promptEvents = yield* expectDeclinedEditPermission(
+            opened,
+            permissionFiber,
+            "worker-perm-1",
+            insidePath,
+          );
+
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: workerToolCallId,
+            status: "failed",
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            ...command,
+            status: "completed",
+            rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Done." },
+          });
+          yield* send(usage);
+          yield* TestClock.adjust("5 seconds");
+          const afterPermission = yield* until((event) => event.type === "turn.terminal");
+
+          assert.deepEqual(
+            workerToolItems(
+              [...launched, ...promptEvents, ...afterPermission],
+              workerToolCallId,
+            ).filter((item) => item.type !== "approval_request"),
+            [],
+          );
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "preserves arrival tool metadata and changedPaths across awaitRequestTurn when tracked state is evicted and re-emitted",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const insidePath = path.join(process.cwd(), "inside-arrival-edit.ts");
+          const outsidePath = path.join(path.dirname(process.cwd()), "outside-arrival-edit.env");
+          const toolCallId = `${swarmWorkerSessionId}:call_edit_across_await`;
+          const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            runtimeMode: "auto-accept-edits",
+            initialToolCalls: [
+              swarmAddFrame(swarmWorkerSessionId, "call_swarm_add", "worker-1", "Edit files"),
+              {
+                sessionUpdate: "tool_call",
+                toolCallId,
+                kind: "edit",
+                title: "Edit files",
+                status: "in_progress",
+                locations: [{ path: insidePath }, { path: outsidePath }],
+              },
+            ],
+          });
+          const { send, startTurn, until, requestPermission, offers } = opened;
+
+          yield* startTurn(1, false);
+          yield* TestClock.adjust("5 seconds");
+          yield* until((event) => event.type === "turn.terminal");
+
+          // An auto-allowed idle worker permission must not wake a phantom root continuation turn.
+          const autoAllowFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: `${swarmWorkerSessionId}:call_edit_inside_idle`,
+                kind: "edit",
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "idle-auto-allow-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* opened.acknowledgeResponse("idle-auto-allow-1");
+          assert.deepEqual(yield* Fiber.join(autoAllowFiber), {
+            outcome: { outcome: "selected", optionId: "allow" },
+          });
+          assert.equal(offers.length, 0);
+
+          const permissionFiber = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: { toolCallId, status: "pending", locations: [{ path: insidePath }] },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "arrival-perm-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          assert.isAtLeast(offers.length, 1);
+
+          // Evict toolCallId (> 512 entries) and re-create a status-only entry while suspended.
+          for (let i = 0; i < 513; i += 1) {
+            yield* send({
+              sessionUpdate: "tool_call",
+              toolCallId: `${swarmWorkerSessionId}:call_evict_${i}`,
+              kind: "read",
+              title: "Read file",
+              status: "completed",
+            });
+          }
+          yield* send({ sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
+
+          yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+          yield* startTurn(2, true);
+          yield* expectDeclinedEditPermission(
+            opened,
+            permissionFiber,
+            "arrival-perm-1",
+            insidePath,
+          );
+
+          // Settling without a root usage frame verifies worker permission release does not reopen root replyOpen.
+          yield* TestClock.adjust("5 seconds");
+          yield* until((event) => event.type === "turn.terminal");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "cancels auto-allowed multiplexed worker permissions during Stop cancellation quarantine",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const insidePath = path.join(process.cwd(), "inside-stop-worker-edit.ts");
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              runtimeMode: "auto-accept-edits",
+              initialToolCalls: [
+                swarmAddFrame(swarmWorkerSessionId, "call_swarm_add", "worker-1", "Edit file"),
+              ],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, send, startTurn, until, requestPermission } = opened;
+
+          yield* startTurn(1, false);
+          yield* send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Working." },
+          });
+          const started = yield* until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(
+              MessageId.make("message-antigravity-stop-worker-perm"),
+              "Hold prompt for Stop",
+            ),
+          });
+          const stop = yield* session
+            .interruptTurn({
+              providerThread,
+              providerTurnId,
+              requestRuntimeRestart: true,
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* opened.cancelled;
+
+          const response = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: `${swarmWorkerSessionId}:call_edit_during_stop`,
+                kind: "edit",
+                status: "pending",
+                locations: [{ path: insidePath }],
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "stop-worker-auto-allow-1", method: "session/request_permission" },
+          );
+          assert.deepEqual(response, { outcome: { outcome: "cancelled" } });
+
+          yield* opened.releaseSteer;
+          yield* Fiber.join(stop);
+          yield* until((event) => event.type === "turn.terminal");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "preserves worker diff chunks, routes subsequent post-settlement worker tools, and terminalizes dead worker tools on completion",
+      () =>
+        Effect.gen(function* () {
+          const deadWorkerSessionId = "11111111-2222-4333-8444-555555555555";
+          const workerToolCallId = `${swarmWorkerSessionId}:call_late_edit`;
+          const subsequentWorkerToolCallId = `${swarmWorkerSessionId}:call_after_idle_empty`;
+          const deadWorkerToolCallId = `${deadWorkerSessionId}:call_orphan`;
+          const opened = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            initialToolCalls: [
+              swarmAddFrame(swarmWorkerSessionId, "call_swarm_add", "worker-1", "Patch file"),
+              swarmAddFrame(
+                deadWorkerSessionId,
+                "call_swarm_add_dead",
+                "worker-dead",
+                "Fail early",
+              ),
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: workerToolCallId,
+                kind: "edit",
+                title: "Edit file",
+                status: "in_progress",
+                rawInput: { Path: "src/app.ts" },
+              },
+              {
+                sessionUpdate: "tool_call_content_chunk",
+                toolCallId: workerToolCallId,
+                content: {
+                  type: "diff",
+                  path: "src/app.ts",
+                  oldText: null,
+                  newText: "+const ok = true;\n",
+                },
+              },
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: deadWorkerToolCallId,
+                kind: "execute",
+                title: "Run command",
+                status: "in_progress",
+                rawInput: { CommandLine: "echo orphan" },
+              },
+              {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "call_swarm_add_dead",
+                status: "failed",
+                rawOutput: "worker crashed",
+              },
+            ],
+          });
+          const { threadId, send, startTurn, until } = opened;
+
+          yield* startTurn(1, false);
+          yield* TestClock.adjust("5 seconds");
+          const settledEvents = yield* until((event) => event.type === "turn.terminal");
+          const childThreadIdsByTask = new Map(
+            settledEvents.flatMap((event) =>
+              event.type === "subagent.updated" && event.subagent.nativeTaskRef !== null
+                ? [[event.subagent.nativeTaskRef.nativeId, event.subagent.childThreadId] as const]
+                : [],
+            ),
+          );
+          const childThreadId = childThreadIdsByTask.get("call_swarm_add")!;
+          const deadChildThreadId = childThreadIdsByTask.get("call_swarm_add_dead")!;
+
+          assert.isDefined(
+            workerToolItems(settledEvents, workerToolCallId, childThreadId).find(
+              (item) =>
+                item.type === "dynamic_tool" &&
+                JSON.stringify(item.output).includes("+const ok = true;"),
+            ),
+            "worker diff chunk text must be projected to child thread",
+          );
+          assert.equal(
+            workerToolItems(settledEvents, deadWorkerToolCallId, deadChildThreadId).at(-1)?.status,
+            "interrupted",
+            "already-terminal worker's open tool must be terminalized on coordinator completion",
+          );
+
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: workerToolCallId,
+            status: "completed",
+          });
+          const lateCompletionEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(workerToolCallId) ?? false),
+          );
+
+          // Completing its last open tool must keep routing subsequent tools while idle.
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: subsequentWorkerToolCallId,
+            kind: "execute",
+            title: "Run follow-up",
+            status: "completed",
+            rawInput: { CommandLine: "echo worker step 2" },
+            rawOutput: { output: "ok", exit_code: 0 },
+          });
+          const subsequentToolEvents = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === childThreadId &&
+              event.turnItem.status === "completed" &&
+              (event.turnItem.nativeItemRef?.nativeId?.includes(subsequentWorkerToolCallId) ??
+                false),
+          );
+
+          const allEvents = [...settledEvents, ...lateCompletionEvents, ...subsequentToolEvents];
+          assert.deepEqual(
+            [
+              ...workerToolItems(allEvents, workerToolCallId, threadId),
+              ...workerToolItems(allEvents, subsequentWorkerToolCallId, threadId),
+              ...workerToolItems(allEvents, deadWorkerToolCallId, threadId),
+            ],
+            [],
+          );
+          assert.equal(
+            workerToolItems(lateCompletionEvents, workerToolCallId, childThreadId).at(-1)?.status,
+            "completed",
+          );
         }).pipe(Effect.provide(layerSession)),
     );
   });

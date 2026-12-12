@@ -9,6 +9,7 @@ import {
   extractAntigravityUserInputQuestion,
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
+  antigravityRootToolSubagentSessionId,
   antigravitySubagentOutput,
   antigravityToolOutlivesPrompt,
   classifyAntigravitySubagentToolCall,
@@ -18,6 +19,7 @@ import {
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  makeAntigravityUpdateStepsPlans,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -80,6 +82,39 @@ describe("native Antigravity subagent tools", () => {
     expect(
       antigravitySubagentOutput({ toolCallId: "trajectory:4", data: { rawOutput: {} } }),
     ).toBeUndefined();
+  });
+
+  it("extracts child session ids from root-multiplexed swarm tool call ids only", () => {
+    const rootId = "11111111-2222-4333-8444-555555555555";
+    const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    expect(
+      antigravityRootToolSubagentSessionId(`${childId}:call_13563377210773686674`, rootId),
+    ).toBe(childId);
+    expect(antigravityRootToolSubagentSessionId(`${rootId}:call_1`, rootId)).toBeUndefined();
+    expect(
+      antigravityRootToolSubagentSessionId(`${rootId.toUpperCase()}:call_1`, rootId),
+    ).toBeUndefined();
+    for (const id of [
+      "call_9532152186861774923",
+      "interaction_9960062f",
+      "trajectory:4",
+      `${childId}:`,
+    ]) {
+      expect(antigravityRootToolSubagentSessionId(id, rootId)).toBeUndefined();
+    }
+    const plans = makeAntigravityUpdateStepsPlans();
+    const workerSteps: EffectAcpSchema.SessionNotification = {
+      sessionId: rootId,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: `${childId}:call_steps`,
+        kind: "other",
+        title: "Run update_steps",
+        status: "in_progress",
+        rawInput: { steps: [{ title: "Worker step", status: "in_progress" }] },
+      },
+    };
+    expect(plans(workerSteps)).toBe(workerSteps);
   });
 });
 

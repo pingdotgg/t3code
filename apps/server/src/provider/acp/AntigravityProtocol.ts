@@ -691,6 +691,11 @@ export function makeAntigravityUpdateStepsPlans() {
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
       return notification;
     }
+    if (
+      antigravityRootToolSubagentSessionId(update.toolCallId, notification.sessionId) !== undefined
+    ) {
+      return notification;
+    }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
     if (
       update.title === "Run update_steps" &&
@@ -1292,6 +1297,27 @@ export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCall
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
   const output = toolCall.data.rawOutput;
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
+}
+
+const ANTIGRAVITY_CHILD_TOOL_CALL_ID_RE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):.+$/i;
+
+/**
+ * `agy acp` multiplexes native swarm worker tool updates onto the root session with
+ * `<childConversationId>:<toolCallId>`.
+ */
+export function antigravityRootToolSubagentSessionId(
+  toolCallId: string,
+  rootSessionId: string,
+): string | undefined {
+  const childSessionId = ANTIGRAVITY_CHILD_TOOL_CALL_ID_RE.exec(toolCallId)?.[1];
+  if (
+    childSessionId === undefined ||
+    childSessionId.toLowerCase() === rootSessionId.toLowerCase()
+  ) {
+    return undefined;
+  }
+  return childSessionId;
 }
 
 /**
