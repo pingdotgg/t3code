@@ -403,7 +403,7 @@ const decodeGitLabDefaultBranch = Schema.decodeEffect(
 const decodeGitLabNamespace = Schema.decodeEffect(Schema.fromJsonString(RawGitLabNamespaceSchema));
 
 function normalizeRepositoryCloneUrls(
-  raw: Schema.Schema.Type<typeof RawGitLabRepositoryCloneUrlsSchema>,
+  raw: typeof RawGitLabRepositoryCloneUrlsSchema.Type,
 ): GitLabRepositoryCloneUrls {
   return {
     nameWithOwner: raw.path_with_namespace,

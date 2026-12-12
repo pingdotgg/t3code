@@ -11,6 +11,7 @@ import {
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
+import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
@@ -43,7 +44,7 @@ import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
 import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat } from "./state/newChat.ts";
-import { loadPreferences, preferencesAtom } from "./state/preferences.ts";
+import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
@@ -148,9 +149,8 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
 };
 
 export function App() {
-  // Restore saved preferences and unsent threads once navigation mounts.
+  // Restore unsent threads once navigation mounts.
   useEffect(() => {
-    void loadPreferences();
     installAppLinks();
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
@@ -181,6 +181,7 @@ export function App() {
           <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
         </RootStack.Navigator>
       </NavigationContainer>
+      <WelcomeCoordinator />
       <GlobalVoiceInputControl />
       <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
@@ -218,12 +219,17 @@ function TabsScreen() {
   const visibleTabs = (
     visibleTabsKey ? visibleTabsKey.split(",") : []
   ) as ReadonlyArray<NavigationTab>;
-  const [initialTabsKey] = useState(visibleTabsKey);
-  const tabsReordered = visibleTabsKey !== initialTabsKey;
-  const firstTabRoute: keyof TabRoutes = visibleTabs[0]
-    ? ROUTE_FOR_TAB[visibleTabs[0]]
-    : "SettingsTab";
-  const initialRouteName: keyof TabRoutes = tabsReordered ? "SettingsTab" : firstTabRoute;
+  // Saved tabs arrive after the first render and remount the navigator. Only a change after that,
+  // which the user makes in Settings, keeps them on Settings.
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
+  const [launchTabsKey, setLaunchTabsKey] = useState<string>();
+  const [tabsEdited, setTabsEdited] = useState(false);
+  if (preferencesLoaded && launchTabsKey === undefined) setLaunchTabsKey(visibleTabsKey);
+  else if (launchTabsKey !== undefined && launchTabsKey !== visibleTabsKey && !tabsEdited)
+    setTabsEdited(true);
+  const homeTab = visibleTabs.includes("threads") ? "threads" : visibleTabs[0];
+  const initialRouteName: keyof TabRoutes =
+    tabsEdited || !homeTab ? "SettingsTab" : ROUTE_FOR_TAB[homeTab];
 
   const composeTitle = m(msg("New chat"));
   const cancelTitle = m(msg("Cancel"));

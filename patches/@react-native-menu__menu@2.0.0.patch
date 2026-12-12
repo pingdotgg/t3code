@@ -178,19 +178,10 @@ index 6a2a205f95c1001f3fdf6fb835815fa7c4c02c16..4f42b64349966fb1438f72439cec8256
 +
  }
 diff --git a/ios/Shared/MenuViewImplementation.swift b/ios/Shared/MenuViewImplementation.swift
-index 5c4e0da4292b15d3a27b5ea1555f11452a470815..381aa8e2900aeb0d2453dba514360304a79e95f1 100644
+index 5c4e0da4292b15d3a27b5ea1555f11452a470815..8f6669e16193b30a0cbfaa46e48abef73047f11a 100644
 --- a/ios/Shared/MenuViewImplementation.swift
 +++ b/ios/Shared/MenuViewImplementation.swift
-@@ -17,7 +17,7 @@ public class MenuViewImplementation: UIButton {
-             }
-             _actions.removeAll()
-             actions.forEach { menuAction in
--                _actions.append(RCTMenuAction(details: menuAction).createUIMenuElement({action in self.sendButtonAction(action)}))
-+                _actions.append(RCTMenuAction(details: menuAction).createUIMenuElement({action in self.didSelectAction = true; self.sendButtonAction(action)}))
-             }
-             self.setup()
-         }
-@@ -60,17 +60,98 @@ public class MenuViewImplementation: UIButton {
+@@ -60,17 +60,140 @@ public class MenuViewImplementation: UIButton {
      }
     
      public override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
@@ -203,8 +194,10 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..381aa8e2900aeb0d2453dba514360304
 +            isMenuPresented = false
 +            self.setup()
 +        }
++        pendingHideContent = nil
++        restoreHiddenPreviewContent()
 +        isMenuPresented = true
-+        didSelectAction = false
++        usedDetachedPreview = false
 +        sendMenuInteractionStart()
          return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
              guard let self = self else { return nil }
@@ -218,11 +211,19 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..381aa8e2900aeb0d2453dba514360304
 +        // menu. Notify React only once presentation actually begins, and
 +        // preserve UIButton's presentation behavior by calling super.
 +        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
++        if let content = pendingHideContent, !content.isHidden {
++            content.isHidden = true
++            hiddenPreviewContent = content
++        }
++        pendingHideContent = nil
 +        sendMenuOpen()
 +    }
 +
      public override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration, animator: UIContextMenuInteractionAnimating?) {
 +        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
++        pendingHideContent = nil
++        restoreHiddenPreviewContent()
++        usedDetachedPreview = false
          sendMenuClose()
 +        isMenuPresented = false
 +        if pendingMenu != nil {
@@ -235,44 +236,74 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..381aa8e2900aeb0d2453dba514360304
 +    }
 +
 +    public override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
-+        return contentPreview() ?? super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
++        if let preview = contentPreview() {
++            usedDetachedPreview = true
++            return preview
++        }
++        usedDetachedPreview = false
++        return super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
 +    }
 +
 +    public override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
-+        guard let preview = contentPreview() else {
-+            return super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
++        if usedDetachedPreview {
++            return nil
 +        }
-+        // A selection usually re-renders the trigger, so fade instead of landing on its old look.
-+        return didSelectAction ? nil : preview
-     }
- 
-+    // The button is a transparent overlay: morph from the React content so UIKit hides and restores it.
-+    // iOS 26 only, and only for content with its own corner radius; otherwise keep UIButton's default.
++        return super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
++    }
++
++    public override func didMoveToWindow() {
++        super.didMoveToWindow()
++        if window == nil {
++            pendingHideContent = nil
++            restoreHiddenPreviewContent()
++        }
++    }
++
++    private func restoreHiddenPreviewContent() {
++        hiddenPreviewContent?.isHidden = false
++        hiddenPreviewContent = nil
++    }
++
++    // Morph from a detached snapshot instead of targeting the live view: on iOS 26+ Liquid Glass,
++    // targeting a live view lets UIKit's presentation portal keep hiding it for ~1–1.6s when dismissed early.
 +    private func contentPreview() -> UITargetedPreview? {
 +        guard #available(iOS 26.0, *) else {
 +            return nil
 +        }
-+        guard !shouldOpenOnLongPress, let siblings = self.superview?.subviews.filter({ $0 !== self }), siblings.count == 1, let content = siblings.first, content.window != nil, let (target, radius) = previewTarget(content) else {
++        guard !shouldOpenOnLongPress,
++              let container = self.superview,
++              let siblings = self.superview?.subviews.filter({ $0 !== self }),
++              siblings.count == 1,
++              let content = siblings.first,
++              content.window != nil,
++              let radius = previewCornerRadius(content) else {
 +            return nil
 +        }
-+        let bounds = target.bounds
++        let bounds = content.bounds
++        guard bounds.width > 0, bounds.height > 0 else {
++            return nil
++        }
++        let format = UIGraphicsImageRendererFormat(for: content.traitCollection)
++        format.opaque = false
++        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
++            content.drawHierarchy(in: bounds, afterScreenUpdates: false)
++        }
++        let snapshotView = UIImageView(image: image)
++        snapshotView.frame = bounds
++        snapshotView.contentMode = .scaleToFill
++        pendingHideContent = content
 +        let parameters = UIPreviewParameters()
 +        parameters.backgroundColor = .clear
 +        parameters.visiblePath = UIBezierPath(roundedRect: bounds, cornerRadius: min(radius, bounds.height / 2, bounds.width / 2))
-+        return UITargetedPreview(view: target, parameters: parameters)
++        let target = UIPreviewTarget(container: container, center: content.center)
++        return UITargetedPreview(view: snapshotView, parameters: parameters, target: target)
 +    }
 +
-+    // Walks the content's full-size single-child chain for its corner radius. A preview of a view
-+    // above a glass effect view drops the glass until UIKit restores the source, so target the glass view.
-+    private func previewTarget(_ content: UIView) -> (UIView, CGFloat)? {
-+        var radius: CGFloat?
++    private func previewCornerRadius(_ content: UIView) -> CGFloat? {
 +        var view = content
 +        for depth in 0...4 {
-+            if radius == nil, view.layer.cornerRadius > 0 {
-+                radius = view.layer.cornerRadius
-+            }
-+            if let radius, view is UIVisualEffectView {
-+                return (view, radius)
++            if view.layer.cornerRadius > 0 {
++                return view.layer.cornerRadius
 +            }
 +            guard depth < 4, view.subviews.count == 1, let child = view.subviews.first,
 +                  abs(child.frame.size.width - view.bounds.size.width) <= 0.5,
@@ -281,17 +312,19 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..381aa8e2900aeb0d2453dba514360304
 +            }
 +            view = child
 +        }
-+        return radius.map { (content, $0) }
-+    }
-+
-+    private var didSelectAction = false
++        return nil
+     }
+ 
 +    private var isMenuPresented = false
 +    private var pendingMenu: UIMenu?
++    private var usedDetachedPreview = false
++    private weak var pendingHideContent: UIView?
++    private weak var hiddenPreviewContent: UIView?
 +
      func setup () {
          let menu = UIMenu(title: _title,
              identifier: nil,
-@@ -86,8 +167,102 @@ public class MenuViewImplementation: UIButton {
+@@ -86,8 +209,102 @@ public class MenuViewImplementation: UIButton {
              }
          }
  
@@ -394,7 +427,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..381aa8e2900aeb0d2453dba514360304
      }
  
      public override func reactSetFrame(_ frame: CGRect) {
-@@ -124,4 +299,8 @@ public class MenuViewImplementation: UIButton {
+@@ -124,4 +341,8 @@ public class MenuViewImplementation: UIButton {
      @objc func sendMenuOpen() {
          // NO-OP (should be overriden by parent)
      }
