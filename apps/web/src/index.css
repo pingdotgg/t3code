@@ -559,43 +559,33 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* A mask here would cover the whole scroller and hold a viewport-sized offscreen
+   pass in VRAM. A sticky overlay in the page color fades only the top strip.
+   Isolation keeps the stacking context the mask created, so the strip sits above
+   in-flow content but below fixed popups rendered inside the scroller. */
 @utility topbar-scroll-fade {
-  -webkit-mask-image:
-    linear-gradient(
+  isolation: isolate;
+
+  &::before {
+    content: "";
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: block;
+    height: calc(var(--workspace-titlebar-scroll-fade-height) + 1px);
+    margin-bottom: calc(-1 * (var(--workspace-titlebar-scroll-fade-height) + 1px));
+    pointer-events: none;
+    background: linear-gradient(
       to bottom,
-      transparent 0%,
-      rgb(0 0 0 / 10%) 10%,
-      rgb(0 0 0 / 30%) 24%,
-      rgb(0 0 0 / 58%) 42%,
-      rgb(0 0 0 / 82%) 62%,
-      rgb(0 0 0 / 96%) 82%,
-      black 100%
-    ),
-    linear-gradient(black, black), linear-gradient(black, black);
-  -webkit-mask-position: top, bottom, right;
-  -webkit-mask-repeat: no-repeat;
-  -webkit-mask-size:
-    100% calc(var(--workspace-titlebar-scroll-fade-height) + 1px),
-    100% calc(100% - var(--workspace-titlebar-scroll-fade-height)),
-    var(--app-scrollbar-width) 100%;
-  mask-image:
-    linear-gradient(
-      to bottom,
-      transparent 0%,
-      rgb(0 0 0 / 10%) 10%,
-      rgb(0 0 0 / 30%) 24%,
-      rgb(0 0 0 / 58%) 42%,
-      rgb(0 0 0 / 82%) 62%,
-      rgb(0 0 0 / 96%) 82%,
-      black 100%
-    ),
-    linear-gradient(black, black), linear-gradient(black, black);
-  mask-position: top, bottom, right;
-  mask-repeat: no-repeat;
-  mask-size:
-    100% calc(var(--workspace-titlebar-scroll-fade-height) + 1px),
-    100% calc(100% - var(--workspace-titlebar-scroll-fade-height)),
-    var(--app-scrollbar-width) 100%;
+      var(--background) 0%,
+      color-mix(in srgb, var(--background) 90%, transparent) 10%,
+      color-mix(in srgb, var(--background) 70%, transparent) 24%,
+      color-mix(in srgb, var(--background) 42%, transparent) 42%,
+      color-mix(in srgb, var(--background) 18%, transparent) 62%,
+      color-mix(in srgb, var(--background) 4%, transparent) 82%,
+      transparent 100%
+    );
+  }
 }
 
 /* Virtualizers own their native scroll element, so they cannot use ScrollArea's
