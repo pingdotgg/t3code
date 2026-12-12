@@ -9841,7 +9841,25 @@
   "5c40f1cc9782862d": "Cliquez pour afficher le compte",
   "e8077c880effb48e": "Cliquez pour masquer le compte",
   "6df4c22a9ae17336": "Gérer l’utilisation",
-  "afdcf9a76edcdcff": [["additions"], " ajouts, ", ["deletions"], " suppressions"],
+  "e21086c6eecee99f": [
+    [
+      "additions",
+      "plural",
+      {
+        "one": [["additions"], " ajout"],
+        "other": [["additions"], " ajouts"]
+      }
+    ],
+    ", ",
+    [
+      "deletions",
+      "plural",
+      {
+        "one": [["deletions"], " suppression"],
+        "other": [["deletions"], " suppressions"]
+      }
+    ]
+  ],
   "4c363d865e9f082e": "Choisir un projet",
   "348af08b0abfeedd": "Ajouter un projet",
   "1bbfd30a652f7e0f": "ou commencer sans projet",

@@ -10673,7 +10673,30 @@
   "5c40f1cc9782862d": "Нажмите, чтобы показать аккаунт",
   "e8077c880effb48e": "Нажмите, чтобы скрыть аккаунт",
   "6df4c22a9ae17336": "Управление использованием",
-  "afdcf9a76edcdcff": ["Добавлено строк: ", ["additions"], ", удалено: ", ["deletions"]],
+  "e21086c6eecee99f": [
+    "Добавлено строк: ",
+    [
+      "additions",
+      "plural",
+      {
+        "one": [["additions"]],
+        "few": [["additions"]],
+        "many": [["additions"]],
+        "other": [["additions"]]
+      }
+    ],
+    ", удалено: ",
+    [
+      "deletions",
+      "plural",
+      {
+        "one": [["deletions"]],
+        "few": [["deletions"]],
+        "many": [["deletions"]],
+        "other": [["deletions"]]
+      }
+    ]
+  ],
   "4c363d865e9f082e": "Выберите проект",
   "348af08b0abfeedd": "Добавьте проект",
   "1bbfd30a652f7e0f": "или начните без проекта",

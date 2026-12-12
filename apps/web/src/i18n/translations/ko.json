@@ -9172,7 +9172,24 @@
   "5c40f1cc9782862d": "클릭하여 계정 표시",
   "e8077c880effb48e": "클릭하여 계정 숨기기",
   "6df4c22a9ae17336": "사용량 관리",
-  "afdcf9a76edcdcff": ["추가 ", ["additions"], "개, 삭제 ", ["deletions"], "개"],
+  "e21086c6eecee99f": [
+    "추가 ",
+    [
+      "additions",
+      "plural",
+      {
+        "other": [["additions"], "개"]
+      }
+    ],
+    ", 삭제 ",
+    [
+      "deletions",
+      "plural",
+      {
+        "other": [["deletions"], "개"]
+      }
+    ]
+  ],
   "4c363d865e9f082e": "프로젝트 선택",
   "348af08b0abfeedd": "프로젝트 추가",
   "1bbfd30a652f7e0f": "또는 프로젝트 없이 시작",
