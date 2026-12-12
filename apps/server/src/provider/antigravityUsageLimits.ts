@@ -19,6 +19,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   clampPercent,
   makeUnavailableUsageLimits,
@@ -32,6 +33,7 @@ import type { AntigravityInstallationError } from "./AntigravityInstallation.ts"
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
+const USAGE_PROBE_TIMEOUT_MS = 30_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
@@ -233,7 +235,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   return {
     probe: read.pipe(
       Effect.scoped,
-      Effect.timeout("30 seconds"),
+      Effect.timeout(
+        resolveProviderProbeTimeoutMs("antigravity", USAGE_PROBE_TIMEOUT_MS, input.environment),
+      ),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({
