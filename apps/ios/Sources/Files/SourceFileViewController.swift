@@ -782,11 +782,17 @@ final class SourceFileViewController: UIViewController, UITextViewDelegate {
         AttachmentPreview.presentWorkspaceFile(path, files: files, from: self)
     }
 
-    // Keep Save or Copies pinned even when the clock shares the navigation bar.
     private func setFileAction(_ action: UIBarButtonItem?) {
-        navigationItem.pinnedTrailingGroup = action.map {
-            UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil)
+        // Leave the whole group to the editor when Save shares the bar with the clock.
+        var items = [UIBarButtonItem]()
+        if document != nil, edit == nil {
+            let find = UIBarButtonItem(systemItem: .search, primaryAction: findAction)
+            find.accessibilityIdentifier = "file.find"
+            find.accessibilityLabel = String(localized: "Find")
+            items.append(find)
         }
+        if let action { items.append(action) }
+        navigationItem.pinnedTrailingGroup = items.isEmpty ? nil : UIBarButtonItemGroup(barButtonItems: items, representativeItem: nil)
     }
 
     private var machine: String {
