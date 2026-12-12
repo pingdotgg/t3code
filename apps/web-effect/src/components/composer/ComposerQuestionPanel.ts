@@ -33,7 +33,7 @@ const OptionRadio = (h: H, checked: boolean) =>
     .children(
       checked &&
         h.span.class(
-          "-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5",
+          "-inset-px absolute flex items-center justify-center rounded-full bg-primary before:size-2 before:rounded-full before:bg-primary-foreground sm:before:size-1.5 forced-colors:bg-[Highlight]",
         ),
     );
 
