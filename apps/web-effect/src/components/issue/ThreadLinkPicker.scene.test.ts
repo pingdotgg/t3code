@@ -95,7 +95,7 @@ it.effect(
           { args: { environmentId: remote }, value: shell(remote, [], true) },
         ])
         .expect(Locator.text("Release notes"))
-        .toExist()
+        .toHaveAttribute("dir", "ltr")
         .childEmit(Command.Root, "thread-link-command", Command.typed("deployment notes"))
         .keepPending("search")
         .expect(status)

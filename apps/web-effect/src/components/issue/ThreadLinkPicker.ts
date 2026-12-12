@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
@@ -227,6 +228,7 @@ export const ThreadLinkPickerNoDeps = Html.component({
                           icon: LucideIcon(h, MessageSquare, { size: 16 }),
                           title: h.span
                             .class("truncate")
+                            .attr("dir", textDirection(thread.title))
                             .children(thread.title || m(msg("Untitled thread"))),
                           description: projectName
                             ? h.span
