@@ -3669,7 +3669,7 @@ describe("PiAdapterV2", () => {
   );
 
   it.effect.each([false, true])(
-    "does not publish a whitespace-only text block, outlives the stream flush=%s",
+    "does not publish a whitespace-only text block (completes after a stream flush: %s)",
     (outlivesFlush) =>
       Effect.gen(function* () {
         const fake = yield* makeFakePi;
