@@ -3631,7 +3631,6 @@
     " The text ends with:"
   ],
   "1da0581ed9634ac7": "This connection cannot respond to approvals.",
-  "c7fbdfe4a3bb4ac9": "User input needed",
   "a42873ec14e92426": [
     [
       "count",
@@ -12414,34 +12413,6 @@
     ]
   ],
   "14e81fc5c0d311d9": "Collapse user input",
-  "4a498d0b15b91d52": "User input needed",
-  "c13b0dcd28ab3056": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "one": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "v": "v"
-            },
-            " question"
-          ]
-        },
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " questions"
-        ]
-      },
-      "t": "p"
-    }
-  },
   "d6b5637818cf8693": "Select all that apply",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
   "24072b0c95f5549b": [
