@@ -61,8 +61,9 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  parentThreadLink: { threadId: ThreadId; title: string } | null;
-  onOpenThread: (threadId: ThreadId) => void;
+  /** A delegated thread's parent lives on the linked environment that delegated it. */
+  parentThreadLink: { threadRef: ScopedThreadRef; title: string; openable: boolean } | null;
+  onOpenThread: (threadId: ThreadId, environmentId: EnvironmentId) => void;
   rightPanelOpen: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
@@ -342,17 +343,26 @@ export const ChatHeader = memo(function ChatHeader({
             <WorkspaceBreadcrumbItem>
               <SharedTooltipTrigger
                 render={
-                  <button
-                    type="button"
-                    aria-label={gt`Open parent thread: ${{ title: parentThreadLink.title }}`}
-                    onClick={() => onOpenThread(parentThreadLink.threadId)}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
+                  parentThreadLink.openable ? (
+                    <button
+                      type="button"
+                      aria-label={gt`Open parent thread: ${{ title: parentThreadLink.title }}`}
+                      onClick={() =>
+                        onOpenThread(
+                          parentThreadLink.threadRef.threadId,
+                          parentThreadLink.threadRef.environmentId,
+                        )
+                      }
+                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                  ) : (
+                    <span className="inline-flex min-w-0 max-w-full items-center text-muted-foreground" />
+                  )
                 }
                 label={parentThreadLink.title}
               >
                 <WorkspaceBreadcrumbText
-                  aria-hidden
+                  aria-hidden={parentThreadLink.openable || undefined}
                   className={collapseParentTitle ? "w-0" : undefined}
                 >
                   {parentThreadLink.title}

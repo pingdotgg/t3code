@@ -1198,14 +1198,21 @@ export default function ChatView(props: ChatViewProps) {
           }),
     };
   })();
-  // The header's breadcrumb opens a parent in this environment only.
   const headerParentThreadLink =
-    parentSubagentThreadRef === null
-      ? null
-      : {
-          threadId: parentSubagentThreadRef.threadId,
+    parentSubagentThreadRef !== null
+      ? {
+          threadRef: parentSubagentThreadRef,
           title: parentSubagentThread?.title ?? gt`Parent thread`,
-        };
+          openable: true,
+        }
+      : delegatedFrom !== null && delegatedFromRef !== null
+        ? {
+            threadRef: delegatedFromRef,
+            title: delegatedFromThread?.title ?? delegatedFrom.title,
+            // Only an environment this client is connected to can open the parent.
+            openable: delegatedFromEnvironment !== null,
+          }
+        : null;
   const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
     isServerThread,
     localServerError,
