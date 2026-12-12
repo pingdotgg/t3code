@@ -175,6 +175,12 @@ export function appendReviewCommentToDraft(input: {
   readonly draft: UpgradedLegacyContext;
   readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
 }): boolean {
+  const threadKey = scopedThreadKey(input.environmentId, input.threadId);
+  // Save already took its snapshot and clears the edit draft when it lands.
+  if (isQueuedRunEditSaving(threadKey)) {
+    Dialog.alert(m(msg("Could not add the comment")), m(msg("Try again.")));
+    return false;
+  }
   const draftKey = activeComposerDraftKey({
     environmentId: input.environmentId,
     id: input.threadId,
@@ -230,9 +236,15 @@ export function useThreadDraftForThread(input: {
     input.environmentId && input.threadId
       ? scopedThreadKey(input.environmentId, input.threadId)
       : null;
-  const draft = useComposerDraft(threadKey);
+  const queuedRunEdit = useQueuedRunEdit(threadKey);
+  const draftKey =
+    threadKey === null || queuedRunEdit === null
+      ? threadKey
+      : queuedEditDraftKey(threadKey, queuedRunEdit.runId);
+  const draft = useComposerDraft(draftKey);
 
   return {
+    draftKey,
     draftMessage: draft.text,
     draftContext: draft.context,
     draftAttachments: draft.attachments,
