@@ -3668,6 +3668,8 @@
   ],
   "65ad422d24f5314e": "Select all that apply",
   "ae12c2b2be63ee1b": "Or type a custom answer",
+  "5a1282424623c889": [["answered"], " of ", ["count"], " answered"],
+  "06eaf49973f2b099": "Scroll for more",
   "3e6dabf84db3ba18": "Submit answers",
   "fab1b6c87b210073": "Dismiss without answering",
   "c6fddc4b4b84daae": "This connection cannot submit answers.",

@@ -3708,6 +3708,8 @@
   ],
   "65ad422d24f5314e": "Wähle alle zutreffenden Optionen aus",
   "ae12c2b2be63ee1b": "Oder gib eine eigene Antwort ein",
+  "5a1282424623c889": [["answered"], " von ", ["count"], " beantwortet"],
+  "06eaf49973f2b099": "Weiter scrollen",
   "3e6dabf84db3ba18": "Antworten senden",
   "fab1b6c87b210073": "Ohne Antwort schließen",
   "c6fddc4b4b84daae": "Diese Verbindung kann keine Antworten absenden.",

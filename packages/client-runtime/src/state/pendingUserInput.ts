@@ -98,6 +98,17 @@ export function resolvePendingUserInputAnswer(
   return selectedOptionValues[0] ?? fallback;
 }
 
+export function countAnsweredPendingUserInputQuestions(
+  questions: ReadonlyArray<PendingUserInputQuestion>,
+  draftAnswers: Record<string, PendingUserInputDraftAnswer>,
+): number {
+  return questions.reduce((count, question) => {
+    return resolvePendingUserInputAnswer(question, draftAnswers[question.id]) !== null
+      ? count + 1
+      : count;
+  }, 0);
+}
+
 export function setPendingUserInputCustomAnswer(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,

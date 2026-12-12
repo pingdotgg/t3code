@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  buildPendingUserInputAnswers,
+  countAnsweredPendingUserInputQuestions,
+  isPendingUserInputOptionSelected,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
@@ -10,7 +14,6 @@ import {
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   AuthSettingsWriteScope,
   type ProviderApprovalOption,
@@ -18,8 +21,9 @@ import {
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
+import type { ScrollViewContent as ScrollViewContentRef } from "nitro-ui-renderer/hybrids";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -339,6 +343,21 @@ export function PendingUserInputCard(props: {
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
   const answers = buildPendingUserInputAnswers(request.questions, drafts);
+  const count = request.questions.length;
+  const contentRef = useRef<ScrollViewContentRef>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const scroll = useRef({ limit: 0, offset: 0 });
+  const updateScroll = (offset: number) => {
+    scroll.current.offset = Math.max(0, Math.min(offset, scroll.current.limit));
+    setMoreBelow(scroll.current.limit - scroll.current.offset > 1);
+  };
+  const measureScroll = () => {
+    const content = contentRef.current;
+    const viewport = content?.parent;
+    if (!content || !viewport) return;
+    scroll.current.limit = Math.max(0, content.getFrame().height - viewport.getFrame().height);
+    updateScroll(scroll.current.offset);
+  };
   const canRespond = request.responseCapability !== "not_resumable";
   const disabled = !canRespond || responding;
   const stop = props.onStop ? (
@@ -352,7 +371,6 @@ export function PendingUserInputCard(props: {
   ) : null;
 
   if (collapsed) {
-    const count = request.questions.length;
     return (
       <View
         layout={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}
@@ -393,7 +411,10 @@ export function PendingUserInputCard(props: {
             accessibilityTitle={m(
               msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
             )}
-            onPress={() => setCollapsed(false)}
+            onPress={() => {
+              scroll.current.offset = 0;
+              setCollapsed(false);
+            }}
           />
         </View>
         {props.composerShowsStop ? null : stop}
@@ -401,8 +422,12 @@ export function PendingUserInputCard(props: {
     );
   }
 
+  const answered =
+    count > 1 && answers === null
+      ? countAnsweredPendingUserInputQuestions(request.questions, drafts)
+      : null;
   return (
-    <ScreenBoundCard>
+    <ScreenBoundCard onLayout={count > 1 ? measureScroll : undefined}>
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(NO_LONGER_AVAILABLE)}
@@ -411,9 +436,10 @@ export function PendingUserInputCard(props: {
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
+        onScroll={count > 1 ? ({ contentOffset }) => updateScroll(contentOffset.y) : undefined}
         layout={{ flex: undefined, flexShrink: 1 }}
       >
-        <ScrollViewContent layout={{ gap: 10 }}>
+        <ScrollViewContent ref={contentRef} layout={{ gap: 10 }}>
           {request.questions.map((question) => {
             const draft = drafts[question.id];
             const hint = question.multiSelect ? m(msg("Select all that apply")) : null;
@@ -539,13 +565,20 @@ export function PendingUserInputCard(props: {
           />
         </View>
         <View layout={{ flex: 1 }}>
-          <Button
-            label={m(msg("Submit answers"))}
-            fullWidth
-            tone={answers ? "primary" : "secondary"}
-            disabled={!props.canOperate || disabled || answers === null}
-            onPress={() => void submitUserInput(props.threadRef, request)}
-          />
+          {answered !== null ? (
+            <Text fontSize={14} color={theme.foreground} textAlign="center">
+              {m(msg`${{ answered }} of ${{ count }} answered`)}
+              {moreBelow ? `\n${m(msg("Scroll for more"))} ↓` : ""}
+            </Text>
+          ) : (
+            <Button
+              label={m(msg("Submit answers"))}
+              fullWidth
+              tone={answers ? "primary" : "secondary"}
+              disabled={!props.canOperate || disabled || answers === null}
+              onPress={() => void submitUserInput(props.threadRef, request)}
+            />
+          )}
         </View>
         {stop}
       </View>
@@ -575,7 +608,12 @@ const MIN_CARD_HEIGHT = 200;
  * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
  * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
  */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
+function ScreenBoundCard(props: {
+  readonly children: React.ReactNode;
+  readonly onLayout: (() => void) | undefined;
+}) {
+  // Nitro scroll events only fire on movement. Measure after layout too, including inset changes.
+  useLayoutEffect(() => props.onLayout?.());
   const theme = useTheme();
   const { height } = useScreenSize();
   const insets = useSafeArea("top", "bottom");

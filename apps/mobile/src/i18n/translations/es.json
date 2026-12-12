@@ -3730,6 +3730,8 @@
   ],
   "65ad422d24f5314e": "Selecciona todas las opciones que correspondan",
   "ae12c2b2be63ee1b": "O escribe una respuesta personalizada",
+  "5a1282424623c889": [["answered"], " de ", ["count"], " respondidas"],
+  "06eaf49973f2b099": "Desliza para ver más",
   "3e6dabf84db3ba18": "Enviar respuestas",
   "fab1b6c87b210073": "Descartar sin responder",
   "c6fddc4b4b84daae": "Esta conexión no puede enviar respuestas.",

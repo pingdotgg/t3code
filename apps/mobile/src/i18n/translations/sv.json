@@ -3703,6 +3703,8 @@
   ],
   "65ad422d24f5314e": "Välj alla som stämmer",
   "ae12c2b2be63ee1b": "Eller skriv ett eget svar",
+  "5a1282424623c889": [["answered"], " av ", ["count"], " besvarade"],
+  "06eaf49973f2b099": "Rulla för att se mer",
   "3e6dabf84db3ba18": "Skicka svar",
   "fab1b6c87b210073": "Stäng utan att svara",
   "c6fddc4b4b84daae": "Den här anslutningen kan inte skicka svar.",

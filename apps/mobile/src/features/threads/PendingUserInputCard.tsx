@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/textDirection";
 import { useNavigation } from "@react-navigation/native";
 import { T, useGT, plural, part } from "gt-react-native";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
   useAnimatedStyle,
@@ -38,6 +38,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
+  countAnsweredPendingUserInputQuestions,
   isPendingUserInputOptionSelected,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
@@ -134,6 +135,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
   const gt = useGT();
   const { colorScheme } = useControlTheme();
   const count = props.pendingUserInput.questions.length;
+  const answered =
+    count > 1 && props.answers === null
+      ? countAnsweredPendingUserInputQuestions(props.pendingUserInput.questions, props.drafts)
+      : null;
+  const scroll = useRef({ content: 0, viewport: 0, offset: 0 });
+  const [moreBelow, setMoreBelow] = useState(false);
+  const updateScroll = (field: keyof typeof scroll.current, value: number) => {
+    if (count < 2) return;
+    scroll.current[field] = value;
+    const { content, viewport, offset } = scroll.current;
+    setMoreBelow(viewport > 0 && content - viewport - Math.max(0, offset) > 1);
+  };
   const canRespond = props.pendingUserInput.responseCapability !== "not_resumable";
   const isResponding = props.respondingUserInputId === props.pendingUserInput.requestId;
   const responseDisabled = !canRespond || isResponding;
@@ -245,6 +258,12 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
         showsVerticalScrollIndicator
+        onContentSizeChange={(_, height) => updateScroll("content", height)}
+        onLayout={({ nativeEvent }) => updateScroll("viewport", nativeEvent.layout.height)}
+        onScroll={
+          count > 1 ? (e) => updateScroll("offset", e.nativeEvent.contentOffset.y) : undefined
+        }
+        scrollEventThrottle={32}
         style={{ flexShrink: 1 }}
       >
         {!canRespond ? (
@@ -382,13 +401,20 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           onPress={props.onToggleCollapsed}
         />
         <View className="min-w-0 flex-1">
-          <Button
-            label={gt`Submit answers`}
-            fullWidth
-            tone={props.answers ? "primary" : "secondary"}
-            disabled={!props.canOperateThread || responseDisabled || props.answers === null}
-            onPress={() => void props.onSubmit()}
-          />
+          {answered !== null ? (
+            <Text textRole="footnote" className="text-center" accessibilityLiveRegion="polite">
+              {gt`${{ answered }} of ${{ count }} answered`}
+              {moreBelow ? `\n${gt`Scroll for more`} ↓` : ""}
+            </Text>
+          ) : (
+            <Button
+              label={gt`Submit answers`}
+              fullWidth
+              tone={props.answers ? "primary" : "secondary"}
+              disabled={!props.canOperateThread || responseDisabled || props.answers === null}
+              onPress={() => void props.onSubmit()}
+            />
+          )}
         </View>
         {stopButton(false)}
       </View>

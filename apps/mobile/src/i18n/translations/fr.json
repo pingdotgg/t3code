@@ -3747,6 +3747,8 @@
   ],
   "65ad422d24f5314e": "Sélectionnez toutes les réponses qui s’appliquent",
   "ae12c2b2be63ee1b": "Ou saisissez une réponse personnalisée",
+  "5a1282424623c889": [["answered"], " sur ", ["count"], " répondues"],
+  "06eaf49973f2b099": "Défiler pour voir la suite",
   "3e6dabf84db3ba18": "Envoyer les réponses",
   "fab1b6c87b210073": "Ignorer sans répondre",
   "c6fddc4b4b84daae": "Cette connexion ne peut pas envoyer de réponses.",
