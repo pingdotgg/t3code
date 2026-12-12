@@ -60,9 +60,9 @@ const AUTH_UNCHECKED_MESSAGE =
 // Set while a finished quota read republishes, so that health check does not read again.
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
-/** A second address means another sign-in, whose limits the cached windows do not describe. */
+/** Never relabel cached windows when an address appears, disappears or changes. */
 const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
-  previous !== undefined && next !== undefined && previous !== next;
+  previous?.toLowerCase() !== next?.toLowerCase();
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -250,6 +250,7 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
+  readonly initialAuthStatus?: ServerProvider["auth"]["status"];
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -302,7 +303,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         installed: false,
         version: options.rememberedMetadata?.version ?? null,
         status: "warning",
-        auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
+        auth: {
+          status: options.initialAuthStatus ?? "unknown",
+          ...(options.auth ? { type: options.auth.type } : {}),
+          ...(options.initialAuthStatus === "authenticated" ? { label: options.auth?.label } : {}),
+        },
         message: settings.enabled
           ? "Checking Antigravity availability."
           : "Antigravity is disabled in T3 Code settings.",
@@ -370,6 +375,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ),
   );
   let lastUsageReadAt: number | undefined;
+  let usageRevocations = 0;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
   let pendingAccountClears = 0;
@@ -423,6 +429,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // Publishes directly: the health check that publishes a read can hang for 90 seconds or fail.
   // Also resets the throttle, so a new grant reads at once.
   const denyUsage = Effect.gen(function* () {
+    usageRevocations++;
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
@@ -463,8 +470,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
-    const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    const grant = usageRevocations;
+    const address =
+      before.draft.auth.status === "unauthenticated" ? undefined : yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft.auth.email, address);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -472,6 +481,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
       const { email: _previousEmail, ...auth } = draft.auth;
+      // A previous denial can outlive the grant change. Only a concurrent revocation wins.
+      const email = grant === usageRevocations ? address : undefined;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
@@ -486,13 +497,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ...state,
         draft: {
           ...draft,
-          auth: {
-            ...auth,
-            // Usage access can be revoked while this check runs; a denied instance shows no address.
-            ...(email && auth.status !== "unauthenticated" && !draft.usageLimits?.needsUsageAccess
-              ? { email }
-              : {}),
-          },
+          auth: email ? { ...auth, email } : auth,
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
@@ -528,7 +533,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
+    if (initialized !== undefined && next.draft.auth.status !== "unauthenticated") {
+      yield* refreshUsage(!accountChanged);
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -547,13 +554,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
-    enrichSnapshot: ({ publishSnapshot }) =>
+    enrichSnapshot: ({ snapshot, publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
         Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
           SubscriptionRef.get(metadata),
         ),
       ).pipe(
+        // Enrichment keeps the last published windows. Let the health check publish an account
+        // switch together with its cleared limits. Revocations publish their own denial directly.
+        Stream.filter(
+          ({ draft }) =>
+            !snapshot.usageLimits?.windows.length ||
+            draft.usageLimits?.needsUsageAccess === true ||
+            (draft.auth.status !== "unauthenticated" &&
+              !isOtherAccount(snapshot.auth.email, draft.auth.email)),
+        ),
         Stream.runForEach((state) =>
           options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
         ),
@@ -578,8 +594,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
-    const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft.auth.email, email);
+    const grant = usageRevocations;
+    const address = yield* readAccountEmail;
+    const accountChanged = isOtherAccount(before.draft.auth.email, address);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -589,6 +606,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
+      const email = grant === usageRevocations ? address : undefined;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -603,7 +621,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
-            ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
+            ...(email ? { email } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {

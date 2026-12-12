@@ -473,6 +473,32 @@ export const AntigravityDriver: ProviderDriver<
       cachedStatus.auth.type === auth.authMethod
         ? { version: cachedStatus.version, slashCommands: cachedStatus.slashCommands }
         : undefined;
+    const hasProfileToken = fileSystem
+      .exists(path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"))
+      .pipe(Effect.orElseSucceed(() => true));
+    const missingPersonalToken = auth.authMethod === "oauth-personal" && !(yield* hasProfileToken);
+    // Before file isolation, one unlocked Mac Keychain entry served every profile. Only keep
+    // using it for a single previously verified instance, until the next sign-in or sign-out.
+    let legacyKeychain =
+      hostPlatform === "darwin" &&
+      missingPersonalToken &&
+      rememberedMetadata !== undefined &&
+      cachedStatus?.auth.status === "authenticated" &&
+      !cachedStatus.auth.email &&
+      !processEnvironment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE &&
+      (yield* host.settings.get.pipe(
+        Effect.map(
+          ({ providerInstances }) =>
+            !Object.entries(providerInstances).some(
+              ([id, entry]) => id !== instanceId && entry.driver === DRIVER,
+            ),
+        ),
+        Effect.orElseSucceed(() => false),
+      ));
+    const useLegacyKeychain = Effect.gen(function* () {
+      if (legacyKeychain && (yield* hasProfileToken)) legacyKeychain = false;
+      return legacyKeychain;
+    });
     for (const directory of [
       directories.runtimeTemp,
       path.join(profileDirectory, "antigravity-acp", "tmp"),
@@ -607,6 +633,7 @@ export const AntigravityDriver: ProviderDriver<
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      useKeychain = false,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -679,6 +706,7 @@ export const AntigravityDriver: ProviderDriver<
           cwd,
           baseEnv,
           auth,
+          useLegacyKeychain: useKeychain,
           logFile,
         }),
       };
@@ -735,6 +763,10 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    const onAuthRequired = Effect.suspend(() => {
+      legacyKeychain = false;
+      return provider.onAuthRequired;
+    });
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
     ): Effect.fn.Return<
@@ -751,6 +783,7 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        yield* useLegacyKeychain,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -791,7 +824,7 @@ export const AntigravityDriver: ProviderDriver<
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
+                ? onAuthRequired
                 : Effect.void,
             ),
           ),
@@ -958,7 +991,11 @@ export const AntigravityDriver: ProviderDriver<
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
-      makeRuntime: makeDisposableRuntime,
+      makeRuntime: (input) => {
+        // Never send logout to the shared Keychain. Code login already targets the profile.
+        legacyKeychain = false;
+        return makeDisposableRuntime(input);
+      },
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
         Effect.suspend(() => provider.onSignedIn).pipe(
@@ -1088,6 +1125,7 @@ export const AntigravityDriver: ProviderDriver<
 
     const usage = yield* makeAntigravityUsageProbe({
       profileDirectory,
+      useLegacyKeychain,
       authMethod: auth.authMethod,
       environment: processEnvironment,
       executable: installation.acquire(settings.binaryPath, processEnvironment),
@@ -1135,6 +1173,11 @@ export const AntigravityDriver: ProviderDriver<
       usageAccess,
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,
+      initialAuthStatus: legacyKeychain
+        ? "authenticated"
+        : missingPersonalToken
+          ? "unauthenticated"
+          : "unknown",
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -1244,7 +1287,7 @@ export const AntigravityDriver: ProviderDriver<
       }),
       Effect.tapError((cause) =>
         isAntigravitySignInRequiredError(cause)
-          ? provider.onAuthRequired
+          ? onAuthRequired
           : // The health check reports setup failures too, so re-run it to put this one on the card.
             cause._tag === "ProviderSetupError"
             ? provider.snapshot.refresh

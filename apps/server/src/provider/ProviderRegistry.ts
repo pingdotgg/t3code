@@ -392,7 +392,10 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return { auth: previousProvider.auth, status };
+  // Only the current usage grant and profile can supply the address, even on a passive check.
+  const { email: _email, ...saved } = previousProvider.auth;
+  const email = nextProvider.auth.email;
+  return { auth: email ? { ...saved, email } : saved, status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */

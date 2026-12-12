@@ -339,6 +339,33 @@ describe("pools", () => {
     expect(collectLimitAccounts(input)).toHaveLength(1);
   });
 
+  it("merges only the same Antigravity sign-in across hosts, even with identical windows", () => {
+    const login = (id: string, email?: string, type = "oauth-personal") =>
+      provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", type, email },
+        usageLimits: { checkedAt, windows: [{ ...weekly, id: "gemini-weekly", usedPercent: 30 }] },
+      });
+    const local = [
+      login("first", "a@example.com"),
+      login("second", "b@example.com"),
+      login("work", "a@example.com", "oauth-business"),
+      login("unknown"),
+    ];
+    const remote = [login("first", "A@example.com"), login("unknown")];
+    const accounts = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("local"), { ...laptop, serverConfig: { providers: local } }],
+        [EnvironmentId.make("remote"), { ...laptop, serverConfig: { providers: remote } }],
+      ]),
+    );
+    expect(accounts.map((account) => account.environments.length)).toEqual([2, 1, 1, 1, 1]);
+    expect(collectProviderUsageLimits(local[0]!.instanceId, local, [], now)?.accounts).toHaveLength(
+      4,
+    );
+  });
+
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
     const native = provider({
       driver: claude,
