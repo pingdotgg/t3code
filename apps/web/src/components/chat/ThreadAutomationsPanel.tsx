@@ -50,25 +50,28 @@ function taskScheduleLine(
   timeZone: string | undefined,
   resolve: MessageResolver,
 ) {
+  const label = scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve);
+  if (task.blockedByPolicy !== undefined) {
+    return (
+      <span className="overflow-hidden text-ellipsis">{`${label} · ${task.blockedByPolicy}`}</span>
+    );
+  }
+  // The next-run and paused labels keep their width; the cadence truncates first.
   return (
     <>
-      {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
-      {task.blockedByPolicy !== undefined ? (
-        ` · ${task.blockedByPolicy}`
-      ) : task.enabled && task.nextRunAt !== null ? (
-        <>
+      <span className="overflow-hidden text-ellipsis">{label}</span>
+      {task.enabled && task.nextRunAt !== null ? (
+        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
           {" · "}
           <T>
             next <ScheduledRelativeLabel value={task.nextRunAt} />
           </T>
-        </>
-      ) : task.enabled ? (
-        ""
-      ) : (
-        <>
+        </span>
+      ) : task.enabled ? null : (
+        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
           {" · "}
           <T context="automation state">paused</T>
-        </>
+        </span>
       )}
     </>
   );
@@ -217,7 +220,7 @@ export function ThreadAutomationsPanel(props: {
               >
                 {task.title}
               </span>
-              <p className="truncate text-2xs text-muted-foreground">
+              <p className="flex whitespace-pre text-2xs text-muted-foreground">
                 {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
             </SharedTooltipTrigger>
