@@ -6,6 +6,10 @@ import {
   type RetainedContextPayloads,
   useRetainedContextPayloads,
 } from "./chat/composerContextUndo";
+import {
+  clearAllComposerDraftHistory,
+  clearComposerDraftHistory,
+} from "./chat/composerDraftHistory";
 
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
@@ -582,40 +586,68 @@ const file = {
 } satisfies ComposerFileAttachment;
 
 describe("composer context undo lifetime", () => {
-  async function mountComposer(destinationValue = "", disabled = false) {
+  async function mountComposer(
+    destinationValue = "",
+    options: { disabled?: boolean; richTextEnabled?: boolean } = {},
+  ) {
     const initialValue = `Draft A ${formatInlineContextReference(fileContextReference(file))}`;
     const editorRef = createRef<ComposerPromptEditorHandle>();
     let current: { value: string; files: ComposerFileAttachment[] };
     let retained: RetainedContextPayloads;
+    let setExternalDraft:
+      | ((key: string, next: { value: string; files: ComposerFileAttachment[] }) => void)
+      | null = null;
 
-    function Composer({ targetKey }: { targetKey: string }) {
+    function Composer({
+      targetKey,
+      answeringQuestion = false,
+      mountKey,
+    }: {
+      targetKey: string;
+      answeringQuestion?: boolean;
+      mountKey?: string;
+    }) {
       const [drafts, setDrafts] = useState<
         Record<string, { value: string; files: ComposerFileAttachment[] }>
       >({
         a: { value: initialValue, files: [file] },
         b: { value: destinationValue, files: [] },
       });
+      const [answer, setAnswer] = useState("");
       const payloads = useRetainedContextPayloads(targetKey);
       const draft = drafts[targetKey]!;
       useEffect(() => {
         current = draft;
         retained = payloads;
+        setExternalDraft = (key, next) =>
+          setDrafts((previous) => ({
+            ...previous,
+            [key]: next,
+          }));
       });
       const editorProps = {
         draftKey: targetKey,
+        answeringQuestion,
         editorRef,
-        value: draft.value,
+        richTextEnabled: options.richTextEnabled ?? false,
+        value: answeringQuestion ? answer : draft.value,
         cursor: 0,
-        contextRecords: new Map(
-          draft.files.map((entry) => [
-            fileContextReference(entry).contextId,
-            { kind: "file" as const, record: entry },
-          ]),
-        ),
+        contextRecords: answeringQuestion
+          ? new Map()
+          : new Map(
+              draft.files.map((entry) => [
+                fileContextReference(entry).contextId,
+                { kind: "file" as const, record: entry },
+              ]),
+            ),
         skills: [],
-        disabled,
+        disabled: options.disabled ?? false,
         placeholder: "",
         onChange: (value, _cursor, _expandedCursor, _adjacent, contextIds) => {
+          if (answeringQuestion) {
+            setAnswer(value);
+            return;
+          }
           const changes = reconcileAttachmentContextReferences({
             referencedContextIds: new Set(contextIds),
             files: draft.files,
@@ -623,8 +655,8 @@ describe("composer context undo lifetime", () => {
             previewAnnotations: [],
             retained: payloads,
           });
-          setDrafts({
-            ...drafts,
+          setDrafts((previous) => ({
+            ...previous,
             [targetKey]: {
               value,
               files: [
@@ -632,21 +664,34 @@ describe("composer context undo lifetime", () => {
                 ...changes.filesToRestore,
               ],
             },
-          });
+          }));
         },
         onPaste: () => {},
       } satisfies ComposerPromptEditorProps;
-      return createElement(ComposerPromptEditor, editorProps);
+      return createElement(ComposerPromptEditor, {
+        ...editorProps,
+        ...(mountKey !== undefined ? { key: mountKey } : {}),
+      });
     }
 
     await using stack = new AsyncDisposableStack();
+    stack.defer(() => clearAllComposerDraftHistory());
     const screen = stack.use(await render(createElement(Composer, { targetKey: "a" })));
     const editor = () => editorIn(screen.container);
     const environment = stack.move();
     return Object.assign(screen, {
       [Symbol.asyncDispose]: () => environment.disposeAsync(),
       initialValue,
-      show: (targetKey: string) => screen.rerender(createElement(Composer, { targetKey })),
+      show: (targetKey: string, extra?: { answeringQuestion?: boolean; mountKey?: string }) =>
+        screen.rerender(createElement(Composer, { targetKey, ...extra })),
+      setExternalDraft: async (
+        key: string,
+        next: { value: string; files: ComposerFileAttachment[] },
+      ) => {
+        await act(async () => {
+          setExternalDraft?.(key, next);
+        });
+      },
       editor,
       draft: () => current,
       retained: () => retained,
@@ -658,15 +703,27 @@ describe("composer context undo lifetime", () => {
           );
         });
       },
+      insertText: async (text: string) => {
+        await act(async () => {
+          const currentEditor = editor();
+          const end = currentEditor.state.doc.content.size - 1;
+          currentEditor.view.dispatch(currentEditor.state.tr.insertText(text, end));
+        });
+      },
       undo: async () => {
         await act(async () => {
           editor().commands.undo();
         });
       },
+      redo: async () => {
+        await act(async () => {
+          editor().commands.redo();
+        });
+      },
     });
   }
 
-  it("restores a deleted chip and its file bytes on same-draft undo, then releases them on unmount", async () => {
+  it("restores a deleted chip and its file bytes on same-draft undo, then releases them when draft history clears", async () => {
     await using composer = await mountComposer();
     await composer.deleteDraft();
     expect(composer.draft()).toEqual({ value: "", files: [] });
@@ -680,34 +737,114 @@ describe("composer context undo lifetime", () => {
     expect(composer.draft().files[0]?.file).toBe(file.file);
 
     await composer.deleteDraft();
-    await composer.unmount();
+    clearComposerDraftHistory("a");
     expect(retained.files.size).toBe(0);
   });
 
-  it.each(["Draft B"])(
-    "releases deleted payloads and prevents undo into the previous draft when switching to %j",
-    async (destinationValue) => {
-      await using composer = await mountComposer(destinationValue);
-      await composer.deleteDraft();
-      expect(composer.draft()).toEqual({ value: "", files: [] });
-      const retained = composer.retained();
-      expect(retained.files.get(fileContextReference(file).contextId)?.file).toBe(file.file);
+  it("isolates undo in another chat and restores the original chat's undo, redo, and deleted chip after returning", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.deleteDraft();
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+    const retainedA = composer.retained();
+    expect(retainedA.files.get(fileContextReference(file).contextId)?.file).toBe(file.file);
 
-      const editorBeforeSwitch = composer.editor();
-      await composer.show("b");
-      // Thread switches swap the draft into the same editor rather than rebuilding it.
-      expect(composer.editor()).toBe(editorBeforeSwitch);
-      expect(retained.files.size).toBe(0);
-      await composer.undo();
-      expect(serializeEditorDoc(composer.editor().state.doc).value).toBe(destinationValue);
-      expect(composer.draft()).toEqual({ value: destinationValue, files: [] });
+    const editorBeforeSwitch = composer.editor();
+    await composer.show("b");
+    // Thread switches swap the draft into the same editor rather than rebuilding it.
+    expect(composer.editor()).toBe(editorBeforeSwitch);
+    await composer.undo();
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("Draft B");
+    expect(composer.draft()).toEqual({ value: "Draft B", files: [] });
 
-      await composer.show("a");
-      await composer.undo();
-      expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("");
-      expect(composer.draft()).toEqual({ value: "", files: [] });
-    },
-  );
+    await composer.show("a");
+    await composer.undo();
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe(composer.initialValue);
+    expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
+    expect(composer.draft().files[0]?.file).toBe(file.file);
+
+    await composer.redo();
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe("");
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+  });
+
+  it("keeps independent undo histories across two edited chats and starts a fresh undo group on return", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.insertText(" one");
+    expect(composer.draft().value).toBe(`${composer.initialValue} one`);
+
+    await composer.show("b");
+    await composer.insertText(" edited");
+    expect(composer.draft().value).toBe("Draft B edited");
+
+    await composer.show("a");
+    await composer.insertText(" two");
+    expect(composer.draft().value).toBe(`${composer.initialValue} one two`);
+
+    // Returning closes history so typing after switching back undoes separately from pre-switch typing.
+    await composer.undo();
+    expect(composer.draft().value).toBe(`${composer.initialValue} one`);
+    await composer.undo();
+    expect(composer.draft().value).toBe(composer.initialValue);
+
+    await composer.show("b");
+    await composer.undo();
+    expect(composer.draft().value).toBe("Draft B");
+  });
+
+  it("preserves undo, redo, and deleted chip bytes across composer unmount and remount", async () => {
+    await using composer = await mountComposer("Draft B", { richTextEnabled: true });
+    await composer.deleteDraft();
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+
+    const editorBeforeRemount = composer.editor();
+    await composer.show("b", { mountKey: "draft-b" });
+    expect(composer.editor()).not.toBe(editorBeforeRemount);
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: "Draft B", files: [] });
+
+    await composer.show("a", { mountKey: "draft-a-remount" });
+    expect(composer.editor()).not.toBe(editorBeforeRemount);
+    await act(async () => {
+      composer.editor().view.focus();
+    });
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    expect(serializeEditorDoc(composer.editor().state.doc).value).toBe(composer.initialValue);
+    expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
+    expect(composer.draft().files[0]?.file).toBe(file.file);
+
+    await composer.redo();
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+  });
+
+  it("discards stale undo history and releases deleted payloads when the draft changes externally while away", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.deleteDraft();
+    const retainedA = composer.retained();
+    expect(retainedA.files.size).toBe(1);
+
+    await composer.show("b");
+    await composer.setExternalDraft("a", { value: "Externally updated", files: [] });
+
+    await composer.show("a");
+    expect(retainedA.files.size).toBe(0);
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: "Externally updated", files: [] });
+  });
+
+  it("keeps draft undo history after answering a question and switching to another chat in between", async () => {
+    await using composer = await mountComposer("Draft B");
+    await composer.deleteDraft();
+    expect(composer.draft()).toEqual({ value: "", files: [] });
+
+    await composer.show("a", { answeringQuestion: true });
+    await composer.insertText("Yes");
+    await composer.show("b");
+    await composer.show("a");
+    await composer.undo();
+    expect(composer.draft()).toEqual({ value: composer.initialValue, files: [file] });
+  });
 });
 
 describe("an Arabic line", () => {
