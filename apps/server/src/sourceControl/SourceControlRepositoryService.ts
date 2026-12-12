@@ -259,6 +259,8 @@ function selectRemoteUrl(
   }
 }
 
+const withoutSshLogin = (url: string) => url.replace(/^((?:ssh:\/\/)?)[^@/:]+@/u, "$1");
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -377,13 +379,16 @@ export const make = Effect.gen(function* () {
       provider = input.provider;
     }
 
-    // Only this machine knows whether its ssh config has the alias, with its own identity.
+    // Only this machine knows whether its ssh config has the alias, with its own identity. A login
+    // the URL leaves to ssh config is each machine's own, so only the endpoint has to match.
     if (
       remoteUrl &&
       input.resolvedRemoteUrl &&
-      (yield* sshResolvedRemoteUrl(remoteUrl).pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-      )) !== input.resolvedRemoteUrl
+      withoutSshLogin(
+        yield* sshResolvedRemoteUrl(remoteUrl).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        ),
+      ) !== withoutSshLogin(input.resolvedRemoteUrl)
     ) {
       remoteUrl = input.resolvedRemoteUrl;
     }

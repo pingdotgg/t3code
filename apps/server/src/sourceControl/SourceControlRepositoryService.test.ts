@@ -65,15 +65,17 @@ function layer(input: {
   readonly provider?: SourceControlProvider.SourceControlProvider["Service"];
   readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly fileSystem?: FileSystem.FileSystem;
-  /** What `ssh -G` on this machine resolves every host to; unset, a host resolves to itself. */
-  readonly sshHostName?: string;
+  /** What `ssh -G` prints on this machine for every host; unset, a host resolves to itself. */
+  readonly sshConfig?: string;
 }) {
   const layerService = SourceControlRepositoryService.layer.pipe(
     Layer.provide(
       Layer.mock(ProcessRunner.ProcessRunner)({
         run: (run) =>
           Effect.succeed({
-            stdout: `user git\nhostname ${input.sshHostName ?? run.args.at(-1)?.split("@").at(-1)}\nport 22\n`,
+            stdout:
+              input.sshConfig ??
+              `user git\nhostname ${run.args.at(-1)?.split("@").at(-1)}\nport 22\n`,
             stderr: "",
             code: ChildProcessSpawner.ExitCode(0),
             timedOut: false,
@@ -526,15 +528,26 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
 it.effect.each([
   [
     "keeps the alias when this machine resolves it to the same host",
-    "github.com",
+    "user git\nhostname github.com\nport 22\n",
     "git@gh-me:me/repo.git",
+    "git@github.com:me/repo.git",
+    "git@gh-me:me/repo.git",
+  ],
+  [
+    "keeps the alias when this machine logs in to the same endpoint as another user",
+    "user bob\nhostname git.example.org\nport 29418\n",
+    "ssh://review/team/repo.git",
+    "ssh://alice@git.example.org:29418/team/repo.git",
+    "ssh://review/team/repo.git",
   ],
   [
     "clones the resolved URL when this machine lacks the alias",
     undefined,
+    "git@gh-me:me/repo.git",
+    "git@github.com:me/repo.git",
     "git@github.com:me/repo.git",
   ],
-] as const)("%s", ([, sshHostName, cloneUrl]) =>
+] as const)("%s", ([, sshConfig, remoteUrl, resolvedRemoteUrl, cloneUrl]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -542,11 +555,11 @@ it.effect.each([
     const result = yield* Effect.gen(function* () {
       const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
       return yield* service.prepareClone({
-        remoteUrl: "git@gh-me:me/repo.git",
-        resolvedRemoteUrl: "git@github.com:me/repo.git",
+        remoteUrl,
+        resolvedRemoteUrl,
         destinationPath: path.join(parent, "repo"),
       });
-    }).pipe(Effect.provide(layer(sshHostName ? { sshHostName } : {})));
+    }).pipe(Effect.provide(layer(sshConfig ? { sshConfig } : {})));
     assert.equal(result.cloneUrl, cloneUrl);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
