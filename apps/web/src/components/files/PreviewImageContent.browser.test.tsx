@@ -1,4 +1,6 @@
+import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "~/index.css";
@@ -31,6 +33,24 @@ it("fits the image inside a pane with a fractional width", async () => {
     expect(width).toBeGreaterThan(499.5);
     expect(width).toBeLessThanOrEqual(500.5);
   });
+});
+
+it("releases a pending image when the preview closes", async () => {
+  const session = cdp();
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/pending-preview.png" }] });
+  try {
+    await using screen = await render(
+      <StrictMode>
+        <PreviewImageContent src="/pending-preview.png" name="pending-preview.png" />
+      </StrictMode>,
+    );
+    const image = screen.container.querySelector("img")!;
+    expect(image.complete).toBe(false);
+    await screen.unmount();
+    expect(image.hasAttribute("src")).toBe(false);
+  } finally {
+    await session.send("Fetch.disable");
+  }
 });
 
 it("fits a retried TIFF to the pane and follows later resizes", async () => {
