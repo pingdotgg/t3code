@@ -12146,6 +12146,7 @@
   ],
   "0832a03c4dc5eac4": "Utworzono wątek",
   "34a2e814d1437969": "Mikrofon zablokowany",
+  "e7f7a1847aaf1a15": "Nie znaleziono mikrofonu",
   "fd863349018b1913": "Wersja robocza niedostępna",
   "d5bb0dc2473a1317": "Już trwa nagrywanie",
   "ed7434ecdbb51112": "Wprowadzanie głosowe niedostępne",
@@ -25007,5 +25008,22 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizuj",
-  "cdba86ce40c29852": "Przekaż"
+  "cdba86ce40c29852": "Przekaż",
+  "1957ad8996a70911": [
+    "W kolejce (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "zablokowano",
+        "mergeable": "gotowe do scalenia",
+        "other": "oczekiwanie na testy",
+        "queued": "oczekiwanie",
+        "unmergeable": "nie można scalić"
+      }
+    ],
+    ")"
+  ]
 }

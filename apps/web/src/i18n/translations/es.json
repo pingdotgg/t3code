@@ -11145,6 +11145,7 @@
   ],
   "0832a03c4dc5eac4": "Hilo creado",
   "34a2e814d1437969": "Micrófono bloqueado",
+  "e7f7a1847aaf1a15": "Micrófono no encontrado",
   "fd863349018b1913": "Borrador no disponible",
   "d5bb0dc2473a1317": "Ya se está grabando",
   "ed7434ecdbb51112": "Entrada de voz no disponible",
@@ -23365,5 +23366,22 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "1957ad8996a70911": [
+    "En cola (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "lista para fusionar",
+        "other": "esperando comprobaciones",
+        "queued": "en espera",
+        "unmergeable": "no se puede fusionar"
+      }
+    ],
+    ")"
+  ]
 }

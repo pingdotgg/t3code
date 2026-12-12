@@ -11185,6 +11185,7 @@
   ],
   "0832a03c4dc5eac4": "Thread criada",
   "34a2e814d1437969": "Microfone bloqueado",
+  "e7f7a1847aaf1a15": "Nenhum microfone encontrado",
   "fd863349018b1913": "Rascunho indisponível",
   "d5bb0dc2473a1317": "Já está gravando",
   "ed7434ecdbb51112": "Entrada de voz indisponível",
@@ -23373,5 +23374,22 @@
     ]
   ],
   "41c31c6ea26aba37": "Organizar",
-  "cdba86ce40c29852": "Transferir"
+  "cdba86ce40c29852": "Transferir",
+  "1957ad8996a70911": [
+    "Na fila (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "bloqueada",
+        "mergeable": "pronta para mesclar",
+        "other": "aguardando verificações",
+        "queued": "aguardando",
+        "unmergeable": "não é possível mesclar"
+      }
+    ],
+    ")"
+  ]
 }

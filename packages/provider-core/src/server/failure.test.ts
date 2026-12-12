@@ -203,6 +203,13 @@ it("surfaces Codex managed requirements rejections for simple and compound polic
   );
   assert.notInclude(sandboxFailure.message, "/private/secret");
 
+  // Codex 0.177's permission-profile requirements reject Full access with this wording.
+  const profileFailure = makeProviderFailure({
+    cause: Cause.fail(codexRejection("managed requirements do not allow `:danger-full-access`")),
+  });
+  assert.include(profileFailure.message, "managed requirements");
+  assert.include(profileFailure.message, "Switch the thread to an access mode the policy allows.");
+
   assert.isUndefined(
     knownProviderFailureMessage(codexRejection("unrelated internal codex error with secret=xyz")),
   );

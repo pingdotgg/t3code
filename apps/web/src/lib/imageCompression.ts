@@ -3,10 +3,6 @@ import {
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
 } from "@t3tools/client-runtime/image-attachment-size";
-import {
-  IMAGE_DIMENSIONS_HEADER_BYTES,
-  readImageDimensions,
-} from "@t3tools/shared/imageDimensions";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
@@ -515,11 +511,12 @@ async function fitImageFileToMaxEdge(
   }
 }
 
+/** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
 async function isDecodableImage(file: File): Promise<boolean> {
+  if (typeof createImageBitmap !== "function") return true;
   try {
-    const header = new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer());
-    if (readImageDimensions(header) || typeof createImageBitmap !== "function") return true;
-    // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
+    const inWorker = await runInImageWorker({ kind: "decode", file });
+    if (inWorker) return inWorker.value;
     (await createImageBitmap(file)).close();
     return true;
   } catch {
