@@ -185,6 +185,20 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  // gh reads a named login's token from the keyring before its config, and a locked keyring
+  // stalls that read; the unnamed lookup reads the active token from the config first.
+  it.effect("asks gh for the active token without naming a login when none is chosen", () => {
+    const { layer, calls } = harness();
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const credential = yield* credentials.get("github.com");
+      expect(Redacted.value(credential.token)).toBe("active-token");
+      expect(calls.filter((args) => args[0] === "auth")).toEqual([
+        ["auth", "token", "--hostname", "github.com"],
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("falls back to the active login when the pinned one is no longer signed in", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);
     return Effect.gen(function* () {
@@ -196,7 +210,7 @@ describe("GitHubCredentials", () => {
       expect(calls).toEqual([
         ["auth", "token", "--hostname", "github.com", "--user", "gone"],
         ["config", "get", "user", "--host", "github.com"],
-        ["auth", "token", "--hostname", "github.com", "--user", "personal"],
+        ["auth", "token", "--hostname", "github.com"],
       ]);
     }).pipe(Effect.provide(layer));
   });
