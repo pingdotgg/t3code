@@ -742,11 +742,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const output = record(group.output);
         const data = record(output.data);
-        for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+        for (const mime of ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"]) {
           if (data[mime]) {
             const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
-            if (base64ImageFits(base64))
-              return { kind: "image" as const, text: `data:${mime};base64,${base64}` };
+            if (base64ImageFits(base64)) {
+              const type = mime === "image/jpg" ? "image/jpeg" : mime;
+              return { kind: "image" as const, text: `data:${type};base64,${base64}` };
+            }
           }
         }
         const html = notebookText(data["text/html"]);
