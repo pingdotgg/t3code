@@ -299,6 +299,8 @@ export class ProviderAdapterResumeThreadError extends Schema.TaggedError<Provide
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     cause: Schema.optional(Schema.Defect()),
+    /** Resume loaded the native session before a retryable refusal, so callers must not replace it. */
+    nativeSessionIntact: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {

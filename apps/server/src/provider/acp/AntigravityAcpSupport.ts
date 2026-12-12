@@ -338,6 +338,18 @@ function resolveAntigravityModel(input: {
   );
 }
 
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+const ANTIGRAVITY_EMPTY_MODEL_CATALOG_MESSAGE =
+  "Antigravity did not advertise any available models. Check your connection and retry.";
+
+export function isAntigravityEmptyModelCatalogError(error: unknown): boolean {
+  return (
+    isAcpRequestError(error) &&
+    error.code === -32603 &&
+    error.errorMessage === ANTIGRAVITY_EMPTY_MODEL_CATALOG_MESSAGE
+  );
+}
+
 /** Never replace a saved selection with the default returned by a cold resume. */
 export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpModelSelection")(
   function* <E>(input: {
@@ -360,6 +372,14 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    if (listed.length === 0) {
+      // Offline startup leaves agy's model catalog empty; invalidParams would keep that worker alive.
+      return yield* Effect.fail(
+        input.mapError(
+          EffectAcpErrors.AcpRequestError.internalError(ANTIGRAVITY_EMPTY_MODEL_CATALOG_MESSAGE),
+        ),
+      );
+    }
     const legacyFamily = listed.includes(resolved)
       ? undefined
       : legacyAntigravityFamily(listed, resolved);
