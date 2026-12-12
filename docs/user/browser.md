@@ -19,7 +19,8 @@ Configure defaults in **Settings → Browser**:
 
 ## Pick elements, annotate, and record
 
-- **Element picker & annotations**: Pick elements or annotate regions on the page to attach them directly into the composer as inline context chips.
+- On a desktop tab that loads locally, choose **Annotate preview**. Use **Select** (`V`) to pick an element or **Region** (`M`) to select an area. To draw a box without selecting anything, use **Rectangle** (`R`).
+- Use the same [drawing tools as image attachments](./composer.md#images-and-videos-in-messages). Choose **Attach** to add the screenshot and page context to your draft.
 - **Screen recordings**: Record browser interactions directly from the tab toolbar. Configure **Browser recording frame rate**, **Show key presses in recordings**, and **Show mouse presses in recordings** in **Settings → Browser**.
 
 ## Agent browser access

@@ -8856,6 +8856,7 @@
   ],
   "5c08b15651d839e7": [["shortcut"], " para desfazer"],
   "c9d86f68f5e2e61f": "Desfazer",
+  "beb5e887d05e6b3a": "Refazer",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "1cb8a5dbdef2d085": [
     "A API da área de transferência não está disponível ao copiar ",
@@ -9932,6 +9933,8 @@
   "96c3e86b433a1516": "Desenhar",
   "63d4a03aa577bc10": "Desenhar uma seta (A)",
   "68e178d0ad5e4929": "Seta",
+  "4d5d52dd9ae29537": "Desenhar um retângulo (R)",
+  "08f2dbacb5ea0558": "Retângulo",
   "6d4a636057dee7f2": "Adicionar um rótulo de texto (T)",
   "9af41779502534ed": "Texto",
   "ab278e51c22e201a": "Apagar um traço (E)",
