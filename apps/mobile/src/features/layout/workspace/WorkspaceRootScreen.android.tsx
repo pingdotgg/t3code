@@ -8,7 +8,6 @@ import { WorkspaceExtraTab } from "./WorkspaceExtraTab";
 import { useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
-import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { AppBar } from "../../../components/ui/AppBar";
 import { WorkspaceEmptyDetail } from "../WorkspaceEmptyDetail";
 import { ScreenContent } from "../../../components/ui/ScreenContent";
@@ -85,7 +84,6 @@ function WorkspaceRoot() {
       </WorkspacePageFrame>
     ) : layout.usesSplitView ? (
       <>
-        <NativeStackScreenOptions options={{ headerShown: false }} />
         <AppBar
           embedded
           title={
@@ -119,9 +117,6 @@ function WorkspaceRoot() {
   return (
     <WorkspaceTabsContext value={paneContext}>
       <View className={layout.usesSplitView ? "flex-1 bg-screen" : "flex-1 bg-header"}>
-        {!layout.usesSplitView ? (
-          <NativeStackScreenOptions options={{ headerShown: false }} />
-        ) : null}
         {enabled.length === 0 ? (
           <SafeAreaInsetsContext value={paneInsets}>
             {layout.usesSplitView ? <View className="flex-1 bg-screen" /> : <WorkspaceNoTabs />}
