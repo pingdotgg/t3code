@@ -103,26 +103,35 @@ const GPU_CACHE_DIRECTORIES = [
   "DawnGraphiteCache",
   "DawnWebGPUCache",
   "GPUPersistentCache",
+  "DawnCache",
+  "GraphiteDawnCache",
 ];
 
 // Keyed on Electron, not Chromium: Electron patches ship Chromium backports under the same Chrome version.
+// The marker also names the directories, so adding one clears profiles marked before it was tracked.
 export const clearStaleGpuCaches = Effect.fn("desktop.userData.clearStaleGpuCaches")(
-  function* (input: { readonly userDataPath: string; readonly electronVersion: string }) {
+  function* (input: {
+    readonly userDataPath: string;
+    readonly electronVersion: string | undefined;
+  }) {
+    const electronVersion = input.electronVersion?.trim();
+    if (!electronVersion) return;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const markerPath = path.join(input.userDataPath, "gpu-cache-electron-version");
-    const cachedVersion = yield* fs.readFileString(markerPath).pipe(
+    const marker = `${electronVersion}\n${GPU_CACHE_DIRECTORIES.join(",")}`;
+    const cachedMarker = yield* fs.readFileString(markerPath).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "NotFound",
         () => Effect.undefined,
       ),
     );
-    if (cachedVersion?.trim() === input.electronVersion) return;
+    if (cachedMarker?.trim() === marker) return;
     for (const name of GPU_CACHE_DIRECTORIES) {
       yield* fs.remove(path.join(input.userDataPath, name), { recursive: true, force: true });
     }
     yield* fs.makeDirectory(input.userDataPath, { recursive: true });
-    yield* fs.writeFileString(markerPath, input.electronVersion);
+    yield* fs.writeFileString(markerPath, marker);
   },
   (effect, input) =>
     effect.pipe(
