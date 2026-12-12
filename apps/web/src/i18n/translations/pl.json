@@ -12037,6 +12037,18 @@
   "3a02a2fef4bc8115": "Aktywność",
   "2e3883e61e916493": "obraz",
   "ba2e438fdf4bed98": "Wywołania narzędzi",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktywne agenty"],
+        "many": [["count"], " aktywnych agentów"],
+        "one": [["count"], " aktywny agent"],
+        "other": [["count"], " aktywnych agentów"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Skrypt konfiguracji",
   "573cc24c455d486e": [
     "Konfiguracja w tle nadal działa: ",
@@ -25071,5 +25083,6 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "eaf3beb8101eccd9": "Nic nie wybrano"
 }

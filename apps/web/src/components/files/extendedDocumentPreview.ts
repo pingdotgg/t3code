@@ -821,6 +821,8 @@ const rtfCodePageLabel = (codePage: number) =>
       874: "windows-874",
       10000: "macintosh",
       10007: RTF_MAC_CYRILLIC,
+      20866: "koi8-r",
+      21866: "koi8-u",
       54936: "gb18030",
     } as Record<number, string>
   )[codePage] ?? `windows-${codePage}`;
@@ -852,7 +854,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
-  const fonts = new Map<number, TextDecoder>();
+  const fontCharsets = new Map<number, TextDecoder>();
+  const fontCodePages = new Map<number, TextDecoder>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -894,7 +897,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let encodedLength = 0;
   const decodeBytes = () => {
     if (!encodedLength) return;
-    const decoder = fonts.get(state.font) ?? state.decoder;
+    const decoder = fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
     const text = decoder.decode(encoded.subarray(0, encodedLength));
     // Microsoft CP10007 and the browser's Mac Cyrillic decoder differ at three byte values.
     run += escape(
@@ -1035,8 +1038,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.fontTable = true;
         state.skip = true;
       } else if (word === "deff") state.font = defaultFont = arg;
-      else if (word === "f") state.font = arg;
-      else if (word === "fcharset" && state.fontTable) {
+      else if (word === "f") {
+        state.font = arg;
+        if (state.fontTable) {
+          fontCharsets.delete(arg);
+          fontCodePages.delete(arg);
+        }
+      } else if (word === "fcharset" && state.fontTable) {
         const label = (
           {
             0: "windows-1252",
@@ -1058,8 +1066,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             255: "ibm866",
           } as Record<number, string>
         )[arg];
-        if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
-        else if (arg === 1) fonts.delete(state.font);
+        if (label) fontCharsets.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
+        else if (arg === 1) fontCharsets.delete(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1070,7 +1078,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "cpg" && state.fontTable && !state.fontFile) {
         try {
-          fonts.set(state.font, new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }));
+          fontCodePages.set(
+            state.font,
+            new TextDecoder(rtfCodePageLabel(arg), { ignoreBOM: true }),
+          );
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
