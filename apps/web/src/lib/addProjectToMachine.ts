@@ -55,6 +55,8 @@ export interface AddProjectToMachineInput {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly remoteUrl: string;
+  /** `remoteUrl` with its SSH host alias resolved by the source; the target picks one. */
+  readonly resolvedRemoteUrl?: string | undefined;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
 }
@@ -174,6 +176,7 @@ export async function addProjectToMachine(
         title: input.title,
         createdAt: new Date().toISOString(),
         remoteUrl: input.remoteUrl,
+        ...(input.resolvedRemoteUrl ? { resolvedRemoteUrl: input.resolvedRemoteUrl } : {}),
         destinationPath: input.destinationPath,
         ...(input.subdirectory ? { subdirectory: input.subdirectory } : {}),
       },
@@ -195,7 +198,10 @@ export async function addProjectToMachine(
       setFileCopy(requestedKey, null);
     }
   }
-  void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
+  void suggestAppAccessForRemote(
+    input.target.environmentId,
+    input.resolvedRemoteUrl ?? input.remoteUrl,
+  );
   if (reads.length === 0 && !options) return projectId;
 
   const finish = async () => {

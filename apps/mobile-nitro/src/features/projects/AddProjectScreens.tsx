@@ -795,7 +795,9 @@ export function AddProjectDestinationScreen() {
           projectId: ProjectId.make(randomUUID()),
           title: inferProjectTitleFromPath(resolved.path),
           createdAt: new Date().toISOString(),
-          remoteUrl,
+          ...(params.configuredRemoteUrl
+            ? { remoteUrl: params.configuredRemoteUrl, resolvedRemoteUrl: remoteUrl }
+            : { remoteUrl }),
           destinationPath: resolved.path,
           ...(params.subdirectory ? { subdirectory: params.subdirectory } : {}),
         },

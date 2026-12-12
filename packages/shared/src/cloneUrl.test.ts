@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
-  repositoryCloneUrl,
+  repositoryCloneUrls,
   withoutRemoteUrlCredentials,
 } from "./cloneUrl.ts";
 
@@ -45,8 +45,8 @@ describe("withoutRemoteUrlCredentials", () => {
   });
 });
 
-describe("repositoryCloneUrl", () => {
-  it("prefers the origin fork, then a remote's resolved SSH alias over the URL as configured", () => {
+describe("repositoryCloneUrls", () => {
+  it("prefers the origin fork and keeps the configured URL next to its resolved SSH alias", () => {
     const locator = {
       source: "git-remote" as const,
       remoteName: "upstream",
@@ -55,18 +55,23 @@ describe("repositoryCloneUrl", () => {
     };
     const identity = { canonicalKey: "github.com/team/repo", locator };
     const origin = { canonicalKey: "github.com/me/repo", remoteUrl: "git@gh-me:me/repo.git" };
-    expect(repositoryCloneUrl(identity)).toBe("git@github.com:team/repo.git");
-    expect(repositoryCloneUrl({ ...identity, origin })).toBe("git@gh-me:me/repo.git");
+    expect(repositoryCloneUrls(identity)).toEqual({
+      remoteUrl: "git@github-ro:team/repo.git",
+      resolvedRemoteUrl: "git@github.com:team/repo.git",
+    });
+    expect(repositoryCloneUrls({ ...identity, origin })).toEqual({
+      remoteUrl: "git@gh-me:me/repo.git",
+    });
     expect(
-      repositoryCloneUrl({
+      repositoryCloneUrls({
         ...identity,
         origin: { ...origin, cloneUrl: "git@github.com:me/repo.git" },
       }),
-    ).toBe("git@github.com:me/repo.git");
-    expect(
-      repositoryCloneUrl({ ...identity, origin: { canonicalKey: "github.com/me/repo" } }),
-    ).toBe("git@github.com:team/repo.git");
-    expect(repositoryCloneUrl(null)).toBe("");
+    ).toEqual({
+      remoteUrl: "git@gh-me:me/repo.git",
+      resolvedRemoteUrl: "git@github.com:me/repo.git",
+    });
+    expect(repositoryCloneUrls(null)).toEqual({ remoteUrl: "" });
   });
 });
 
