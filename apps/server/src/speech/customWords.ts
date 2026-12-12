@@ -171,6 +171,8 @@ export function makeSpeechTextCorrector(
 
   const keys = customWordKeys(words);
   const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const foldApostrophes = (value: string) => value.replaceAll("’", "'");
+  const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
 
   const spellings = dictionary
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
@@ -179,8 +181,14 @@ export function makeSpeechTextCorrector(
   const lookup = new Map(
     spellings.map(({ spelling, term }) => [spelling.toLocaleLowerCase(), term]),
   );
+  const foldedLookup = new Map<string, string>();
+  for (const { spelling, term } of spellings) {
+    const key = foldApostrophes(spelling).toLocaleLowerCase();
+    if (!foldedLookup.has(key)) foldedLookup.set(key, term);
+  }
+  const branches = [...new Set(spellings.map(({ spelling }) => escapeSpelling(spelling)))];
   const pattern = new RegExp(
-    `(?<!${WORD_CHARACTER})(?:${spellings.map(({ spelling }) => escapePattern(spelling)).join("|")})(?!${WORD_CHARACTER})`,
+    `(?<!${WORD_CHARACTER})(?:${branches.join("|")})(?!${WORD_CHARACTER})`,
     "giv",
   );
   return (text: string) => {
@@ -188,7 +196,8 @@ export function makeSpeechTextCorrector(
     let cursor = 0;
     for (const match of text.matchAll(pattern)) {
       output += apply(text.slice(cursor, match.index));
-      output += lookup.get(match[0].toLocaleLowerCase()) ?? match[0];
+      const matched = match[0].toLocaleLowerCase();
+      output += lookup.get(matched) ?? foldedLookup.get(foldApostrophes(matched)) ?? match[0];
       cursor = match.index + match[0].length;
     }
     return output + apply(text.slice(cursor));

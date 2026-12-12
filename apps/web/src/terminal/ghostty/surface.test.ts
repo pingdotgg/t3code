@@ -101,6 +101,9 @@ describe("GhosttyTerminalSurface visibility", () => {
       getContext() {
         return context;
       }
+      get ownerDocument() {
+        return fakeDocument;
+      }
       focus() {
         fakeDocument.activeElement = this;
         this.dispatchEvent(new Event("focus"));
@@ -144,21 +147,29 @@ describe("GhosttyTerminalSurface visibility", () => {
       activeElement: null as TerminalTestElement | null,
       createElement: (tag: string) => (tag === "canvas" ? canvas : new TerminalTestElement()),
       fonts: Object.assign(new EventTarget(), { load: async () => [], add() {} }),
+      get defaultView() {
+        return window;
+      },
     };
     vi.stubGlobal("document", fakeDocument);
     vi.stubGlobal(
       "window",
-      Object.assign(new EventTarget(), {
-        devicePixelRatio: 1,
-        innerHeight: 104,
-        requestAnimationFrame: requestFrame,
-        cancelAnimationFrame: (id: number) => frames.delete(id),
-        setTimeout,
-        clearTimeout,
-        setInterval,
-        clearInterval,
-        matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-      }),
+      // Tests stub `navigator` after the harness is made, so the window reads it when asked.
+      Object.defineProperty(
+        Object.assign(new EventTarget(), {
+          devicePixelRatio: 1,
+          innerHeight: 104,
+          requestAnimationFrame: requestFrame,
+          cancelAnimationFrame: (id: number) => frames.delete(id),
+          setTimeout,
+          clearTimeout,
+          setInterval,
+          clearInterval,
+          matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
+        }),
+        "navigator",
+        { get: () => navigator },
+      ),
     );
     vi.stubGlobal(
       "ResizeObserver",
@@ -583,6 +594,7 @@ describe("terminalLinkAtPositionWithRange", () => {
       row("C:\\repo\\file.ts", false),
       row("PS C:\\repo\\dir 1", false, true),
       row("\\test> ", true),
+      row("'Q&A no/f.md'", false),
     ];
 
     expect(terminalLinkAtPositionWithRange(rows, 0, 8)?.text).toBe("https://example.com/reference");
@@ -595,6 +607,12 @@ describe("terminalLinkAtPositionWithRange", () => {
     });
     expect(terminalLinkAtPositionWithRange(rows, 5, 2)?.text).toBe("C:\\repo\\dir 1\\test");
     expect(terminalLinkAtPositionWithRange(rows, 5, 5)).toBeNull();
+    expect(terminalLinkAtPositionWithRange(rows, 6, 8)).toEqual({
+      text: "Q&A no/f.md",
+      range: { start: { x: 1, y: 6 }, end: { x: 11, y: 6 } },
+      fallback: { text: "no/f.md", range: { start: { x: 5, y: 6 }, end: { x: 11, y: 6 } } },
+    });
+    expect(terminalLinkAtPositionWithRange(rows, 6, 2)?.fallback).toBeUndefined();
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
