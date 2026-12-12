@@ -121,6 +121,7 @@ export interface AcpClientTerminals {
     terminalId: string,
   ) => AcpTerminalOutputSnapshot | undefined;
   readonly readCommandLine: (terminalId: string) => string | undefined;
+  readonly hasLiveTerminals: () => boolean;
   readonly disposeAll: Effect.Effect<void>;
 }
 
@@ -407,6 +408,11 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   const readCommandLine: AcpClientTerminals["readCommandLine"] = (terminalId) =>
     terminals.get(terminalId)?.commandLine;
 
+  const hasLiveTerminals: AcpClientTerminals["hasLiveTerminals"] = () =>
+    Array.from(terminals.values()).some(
+      (terminal) => !terminal.released && terminal.exitStatus === undefined,
+    );
+
   const disposeAll: AcpClientTerminals["disposeAll"] = Effect.uninterruptible(
     Effect.suspend(() =>
       Effect.forEach(
@@ -443,6 +449,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
     release: logged("terminal/release", release),
     readOutputSnapshot,
     readCommandLine,
+    hasLiveTerminals,
     disposeAll,
   };
 });

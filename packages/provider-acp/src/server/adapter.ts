@@ -13002,6 +13002,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return true;
             }
           }
+          // Closing the session kills the client terminals T3 runs for the active prompt.
+          if (active !== null && !active.finalized && clientTerminals?.hasLiveTerminals() === true)
+            return true;
           const outlives = flavor.toolOutlivesPrompt;
           if (active !== null && outlives !== undefined) {
             for (const tool of active.tools.values()) {
