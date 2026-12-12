@@ -78,7 +78,7 @@ final class ThreadRowsViewController: UIViewController, UITableViewDataSource, U
                                          "issues": [["displayKey": "DEV-17"]]])
         let parts = layout.content(thread, project: "t3code", machine: String(localized: "Studio Mac"))
         let cell = SidebarCell(style: .default, reuseIdentifier: nil)
-        cell.show(.init(title: thread.title, detail: "", date: Date(), state: .working, unread: false,
+        cell.show(.init(title: thread.title, metadata: "", date: Date(), state: .working, unread: false,
                         wrapTitle: layout.wrapTitle, arranged: parts))
         preview.arrangedSubviews.first?.removeFromSuperview()
         if let content = cell.contentConfiguration?.makeContentView() { preview.addArrangedSubview(content) }

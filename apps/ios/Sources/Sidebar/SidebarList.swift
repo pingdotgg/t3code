@@ -174,7 +174,7 @@ struct SidebarList: Sendable {
             let highlights: [NSRange]
         }
         let title: String
-        let detail: String
+        var metadata: String
         let date: Date?
         let state: State
         let unread: Bool
@@ -182,6 +182,13 @@ struct SidebarList: Sendable {
         var hasDraft = false
         var excerpt: Excerpt?
         var arranged: [[ThreadRowLayout.Part]]?
+        var machine: String?
+        var duplicateName = false
+
+        var detail: String {
+            guard let machine else { return metadata }
+            return metadata.isEmpty ? machine : machine + " · " + metadata
+        }
     }
 
     private struct Entry {
@@ -361,7 +368,7 @@ struct SidebarList: Sendable {
             }
             list.labels[thread.id] = Label(
                 title: thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title,
-                detail: detail,
+                metadata: detail,
                 date: (filter.rowLayout.map { !$0.lines[3].contains(.time) } ?? filter.fields.contains(.time)) ? date.map {
                     $0 >= SidebarSnooze.indefinite ? $0 : Date(timeIntervalSince1970: floor($0.timeIntervalSince1970 / 60) * 60)
                 } : nil,

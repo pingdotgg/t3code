@@ -19,7 +19,7 @@ extension SidebarList.State {
     var appearance: (symbol: String?, color: UIColor, label: String?) {
         switch self {
         case .attention: ("exclamationmark.bubble.fill", .warningInk, String(localized: "Needs attention"))
-        case .working: ("circle.fill", .additionInk, String(localized: "Working"))
+        case .working: ("progress.indicator", .additionInk, String(localized: "Working"))
         case .failed: ("exclamationmark.triangle", .deletionInk, String(localized: "Failed"))
         case .snoozed: ("moon", .systemIndigo, String(localized: "Snoozed"))
         case .unread: ("circle.fill", .systemBlue, String(localized: "Unread"))
@@ -54,7 +54,7 @@ final class SidebarCell: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ label: SidebarList.Label, id: MachineInbox.ID? = nil) {
+    func show(_ label: SidebarList.Label, id: MachineInbox.ID? = nil, suffix: String? = nil) {
         pressureID = id
         accessibilityCustomActions = nil
         accessibilityValue = nil
@@ -63,10 +63,12 @@ final class SidebarCell: UITableViewCell {
         var content = UIListContentConfiguration.subtitleCell()
         content.text = label.title
         content.textProperties.font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .systemFont(ofSize: 16, weight: label.unread ? .semibold : .regular))
+            for: .systemFont(ofSize: 16, weight: label.unread ? .semibold : .regular), compatibleWith: traitCollection)
         content.textProperties.numberOfLines = largeText ? 0 : (label.wrapTitle ? 2 : 1)
-        content.secondaryText = label.detail.isEmpty ? nil : label.detail
-        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
+        let separate = largeText || label.duplicateName ? label.machine : nil
+        let detail = separate == nil ? label.detail : label.metadata
+        content.secondaryText = detail.isEmpty ? nil : detail
+        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traitCollection)
         content.secondaryTextProperties.color = .secondaryLabel
         content.secondaryTextProperties.numberOfLines = largeText ? 2 : 1
         content.image = appearance.symbol.flatMap { UIImage(systemName: $0) }
@@ -86,7 +88,8 @@ final class SidebarCell: UITableViewCell {
             timestamp.text = nil
             accessoryView = nil
         } else if largeText {
-            let detail = [date, content.secondaryText].compactMap { $0 }.joined(separator: " · ")
+            let parts = label.machine == nil ? [date, content.secondaryText] : [content.secondaryText, date]
+            let detail = parts.compactMap { $0 }.joined(separator: " · ")
             content.secondaryText = detail.isEmpty ? nil : detail
             timestamp.text = nil
             accessoryView = nil
@@ -95,7 +98,7 @@ final class SidebarCell: UITableViewCell {
             timestamp.sizeToFit()
             accessoryView = date == nil ? nil : timestamp
         }
-        if label.hasDraft || label.excerpt != nil {
+        if label.hasDraft || label.excerpt != nil || (label.machine != nil && separate == nil) {
             let detail = NSMutableAttributedString()
             if label.hasDraft {
                 let pencil = NSTextAttachment()
@@ -105,7 +108,13 @@ final class SidebarCell: UITableViewCell {
                 detail.append(NSAttributedString(attachment: pencil))
                 detail.append(NSAttributedString(string: " "))
             }
-            detail.append(NSAttributedString(string: content.secondaryText ?? ""))
+            let text = content.secondaryText ?? ""
+            if let machine = label.machine, text.hasPrefix(machine) {
+                detail.append(NSAttributedString(string: machine, attributes: [.foregroundColor: UIColor.label]))
+                detail.append(NSAttributedString(string: String(text.dropFirst(machine.count))))
+            } else {
+                detail.append(NSAttributedString(string: text))
+            }
             if let excerpt = label.excerpt {
                 if detail.length > 0 { detail.append(NSAttributedString(string: "\n")) }
                 let role = excerpt.byUser ? String(localized: "You") : String(localized: "Agent")
@@ -124,13 +133,17 @@ final class SidebarCell: UITableViewCell {
         }
         var fields: String?
         if let lines = label.arranged {
-            contentConfiguration = ThreadRowConfiguration(base: content, lines: lines, date: date)
+            contentConfiguration = ThreadRowConfiguration(base: content, lines: lines, date: date,
+                                                          machine: separate, keepSuffix: suffix != nil)
             fields = lines.joined().compactMap { part in
                 if part.item == .projectIcon || part.text.isEmpty { return nil }
                 if part.item == .machine && part.iconOnly,
                    label.detail == part.text || label.detail.hasPrefix(part.text + " · ") { return nil }
                 return part.item == .agents ? part.item.name + " " + part.text : part.text
             }.joined(separator: ", ")
+        } else if let separate {
+            contentConfiguration = ThreadRowConfiguration(base: content, lines: [[.init(item: .title, text: label.title)]],
+                                                          date: date, machine: separate, keepSuffix: suffix != nil)
         } else {
             contentConfiguration = content
         }
@@ -167,17 +180,19 @@ final class SidebarCell: UITableViewCell {
         accessoryView = button
     }
 
-    func heading(_ title: String, machine: String? = nil, count: Int, collapsed: Bool, project: Bool, create: (() -> Void)?) {
+    func heading(_ title: String, machine: String? = nil, suffix: String? = nil, count: Int, collapsed: Bool,
+                 project: Bool, create: (() -> Void)?) {
         pressureID = nil
-        var content = UIListContentConfiguration.cell()
-        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
-        let text = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: UIColor.label])
+        var content = machine == nil ? UIListContentConfiguration.cell() : .subtitleCell()
+        content.text = title
+        content.textProperties.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
         if let machine {
-            text.append(NSAttributedString(string: "  " + machine, attributes: [
-                .font: UIFont.preferredFont(forTextStyle: .footnote), .foregroundColor: UIColor.secondaryLabel
-            ]))
+            content.secondaryText = machine
+            content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traitCollection)
+            content.secondaryTextProperties.color = .appText.withAlphaComponent(0.8)
+            content.secondaryTextProperties.numberOfLines = 1
+            content.secondaryTextProperties.lineBreakMode = suffix == nil ? .byTruncatingMiddle : .byTruncatingHead
         }
-        content.attributedText = text
         content.textProperties.numberOfLines = 2
         content.image = project ? UIImage(named: collapsed ? "t3-folder" : "t3-folder-open")
             : UIImage(systemName: collapsed ? "chevron.forward" : "chevron.down")

@@ -4,6 +4,7 @@ import Foundation
 @MainActor final class MachineFeed {
     private(set) weak var workspace: WorkspaceController?
     let name: String
+    let suffix: String?
     private let changed: () -> Void
     private var search: Task<Void, Never>?
     private var page: Task<Void, Never>?
@@ -26,9 +27,10 @@ import Foundation
     var loadingOlder: Bool { page != nil && !filter.archived }
     private(set) var changingFilter = false
 
-    init(workspace: WorkspaceController, name: String, changed: @escaping () -> Void) {
+    init(workspace: WorkspaceController, identity: (name: String, suffix: String?), changed: @escaping () -> Void) {
         self.workspace = workspace
-        self.name = name
+        self.name = identity.name
+        self.suffix = identity.suffix
         self.changed = changed
         tags = workspace.sidebar.tagVisibility
         workspace.sidebar.onArchiveChange = { [weak self] ids in

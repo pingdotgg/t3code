@@ -83,7 +83,7 @@ struct SidebarDraft: Equatable, Sendable {
     func label(destination: String?, wrapTitle: Bool = true) -> SidebarList.Label {
         let draft = queued ? String(localized: "Queued") : String(localized: "Draft")
         let detail = [title == draft ? nil : draft, destination, checkout].compactMap { $0 }.joined(separator: " · ")
-        return .init(title: title, detail: detail, date: nil, state: .draft, unread: false, wrapTitle: wrapTitle)
+        return .init(title: title, metadata: detail, date: nil, state: .draft, unread: false, wrapTitle: wrapTitle)
     }
 
     enum Route {

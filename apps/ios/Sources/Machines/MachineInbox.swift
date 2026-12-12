@@ -123,15 +123,17 @@ struct MachineInbox: Sendable {
                                            environmentLabel: name)
         let projects = Dictionary(shell.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var result = Self(offlineMachine: shell.isCached ? machine.id : nil, nextWake: list.nextWake)
-        let source = shell.isCached ? name + " · " + String(localized: "Offline") : name
         func scoped(_ label: SidebarList.Label, in section: Section) -> SidebarList.Label {
             if case .project = section { return label }
-            let named = label.arranged?.joined().contains { $0.item == .machine && !$0.iconOnly } == true
-            let context = named ? (shell.isCached ? String(localized: "Offline") : "") : source
-            let detail = [context, label.detail].filter { !$0.isEmpty }.joined(separator: " · ")
-            return .init(title: label.title, detail: detail, date: label.date, state: label.state,
-                         unread: label.unread, wrapTitle: label.wrapTitle, hasDraft: label.hasDraft, excerpt: label.excerpt,
-                         arranged: label.arranged)
+            var row = label
+            if label.arranged?.joined().contains(where: { $0.item == .machine && !$0.iconOnly }) != true {
+                row.machine = name
+                row.duplicateName = name != machine.name
+            }
+            if shell.isCached {
+                row.metadata = [String(localized: "Offline"), row.metadata].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
+            return row
         }
 
         var section = Section.recent

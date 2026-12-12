@@ -93,17 +93,18 @@ final class MachinesViewController: ThreadListViewController {
                     }
                 }
             }
-            let name = heading.offline ? heading.machine + " · " + String(localized: "Offline") : heading.machine
-            cell.heading(heading.title, machine: name, count: count, collapsed: isCollapsed(section), project: true, create: create)
+            let title = heading.offline ? String(localized: "Offline") + " · " + heading.title : heading.title
+            cell.heading(title, machine: heading.machine, suffix: feeds[machine]?.suffix,
+                         count: count, collapsed: isCollapsed(section), project: true, create: create)
             return cell
         case .draft(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
-            if let draft = display.drafts[id] { cell.show(draft.label) }
+            if let draft = display.drafts[id] { cell.show(draft.label, suffix: feeds[draft.machine]?.suffix) }
             return cell
         case .thread(let id):
             let cell = table.dequeueReusableCell(withIdentifier: "thread", for: path) as! SidebarCell
             if let entry = display.entries[id] {
-                cell.show(entry.label, id: id)
+                cell.show(entry.label, id: id, suffix: feeds[id.machine]?.suffix)
                 pressure.mark(cell)
             }
             return cell
@@ -159,11 +160,11 @@ final class MachinesViewController: ThreadListViewController {
         var next: [String: MachineFeed] = [:]
         for machine in machines {
             let id = machine.environment.id
-            let name = MachineInbox.name(machine.environment, among: environments)
-            if let feed = feeds[id], feed.workspace === machine, feed.name == name {
+            let identity = MachineInbox.identity(machine.environment, among: environments)
+            if let feed = feeds[id], feed.workspace === machine, feed.name == identity.name, feed.suffix == identity.suffix {
                 next[id] = feed
             } else {
-                next[id] = MachineFeed(workspace: machine, name: name) { [weak self] in self?.refresh() }
+                next[id] = MachineFeed(workspace: machine, identity: identity) { [weak self] in self?.refresh() }
             }
         }
         if selecting, feeds.contains(where: { next[$0.key]?.workspace !== $0.value.workspace }) { endSelection() }
@@ -221,6 +222,7 @@ final class MachinesViewController: ThreadListViewController {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (page: MachinesViewController, _) in
             page.displayedScope = nil
             page.updateFilterTitle()
+            page.tableView.reloadData()
         }
     }
 
