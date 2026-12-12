@@ -35,7 +35,8 @@ const BLOCK_TAGS = new Set([
 
 function proseText(node: HastNode): string {
   if (node.type === "text") return node.value ?? "";
-  if (node.tagName === "code") return " ";
+  // A formula's SVG text is math, not words, like inline code.
+  if (node.tagName === "code" || node.properties?.dataMarkdownMath !== undefined) return " ";
   const text = (node.children ?? []).map(proseText).join("");
   return node.tagName && BLOCK_TAGS.has(node.tagName) ? ` ${text} ` : text;
 }
@@ -68,7 +69,9 @@ function blockTextDirections(tree: HastNode) {
     if (block.type !== "element" || block.tagName === "pre") continue;
     const authored = block.properties?.dir;
     if (typeof authored === "string" && /^(?:ltr|rtl)$/i.test(authored)) continue;
-    const dir = scriptOf(block) === "rtl" ? textDirection(proseText(block)) : scriptOf(block);
+    const script = scriptOf(block);
+    // A block that is only a formula keeps the direction of the formula's own text.
+    const dir = script === "rtl" ? (textDirection(proseText(block)) ?? script) : script;
     if (dir) block.properties = { ...block.properties, dir };
   }
 }
