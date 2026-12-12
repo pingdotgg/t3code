@@ -15,7 +15,6 @@ import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   executeEnvironmentHttpRequest,
@@ -196,7 +195,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 > {
   const supervisor = yield* Effect.serviceOption(EnvironmentSupervisor.EnvironmentSupervisor);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
-  const primaryAuth = yield* Effect.serviceOption(ClientCapabilities.PrimaryEnvironmentAuth);
   const reportHttpOriginTransportFailure = (failedOrigin: string) => {
     const checkForSupervisor = (
       candidate: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
@@ -235,22 +233,10 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   let requestInFlight = false;
   const requestUrlFor = (baseUrl: string) =>
     input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
-  const primaryAuthService =
-    input.prepared.target?._tag === "PrimaryConnectionTarget" && Option.isSome(primaryAuth)
-      ? primaryAuth.value
-      : undefined;
-  const refreshPrimaryBearerToken = primaryAuthService?.refreshBearerToken;
-
   return yield* Effect.gen(function* () {
     let rejectedAccessToken: string | undefined;
-    let previousAuthFailure: RemoteEnvironmentRequestError | undefined;
     for (;;) {
       let authorization = input.prepared.httpAuthorization;
-      const authFetchError = (cause: unknown) =>
-        new RemoteEnvironmentAuthFetchError({
-          ...translatableMessage(msg("Could not authorize the environment request.")),
-          cause,
-        });
       if (authorization?._tag === "Dpop") {
         const remote = input.remoteAuthorization;
         if (remote === undefined || Option.isNone(remote)) {
@@ -261,6 +247,11 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             cause: input.prepared.target._tag,
           });
         }
+        const authFetchError = (cause: unknown) =>
+          new RemoteEnvironmentAuthFetchError({
+            ...translatableMessage(msg("Could not authorize the environment request.")),
+            cause,
+          });
         const direct = authorization.directConnection;
         if (direct !== undefined) {
           authorization = yield* remote.value
@@ -278,27 +269,6 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             httpBaseUrl = current.httpBaseUrl;
           }
           authorization = current.httpAuthorization;
-        }
-      } else if (authorization?._tag === "Bearer" && primaryAuthService !== undefined) {
-        if (
-          rejectedAccessToken !== undefined &&
-          previousAuthFailure !== undefined &&
-          refreshPrimaryBearerToken !== undefined
-        ) {
-          const refreshed = yield* refreshPrimaryBearerToken(rejectedAccessToken).pipe(
-            Effect.mapError(authFetchError),
-          );
-          if (Option.isNone(refreshed) || refreshed.value === rejectedAccessToken) {
-            return yield* previousAuthFailure;
-          }
-          authorization = { _tag: "Bearer", token: refreshed.value };
-        } else {
-          const currentToken = yield* primaryAuthService.bearerToken.pipe(
-            Effect.mapError(authFetchError),
-          );
-          if (Option.isSome(currentToken)) {
-            authorization = { _tag: "Bearer", token: currentToken.value };
-          }
         }
       }
 
@@ -324,24 +294,16 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
 
       if (Result.isFailure(result)) {
         if (
+          authorization?._tag === "Dpop" &&
           rejectedAccessToken === undefined &&
           result.failure._tag === "EnvironmentAuthInvalidError" &&
-          result.failure.reason === "invalid_credential"
+          result.failure.reason === "invalid_credential" &&
+          (authorization.directConnection === undefined ||
+            (result.failure.credentialFailureReason !== "session_revoked" &&
+              result.failure.dpopFailureReason === undefined))
         ) {
-          if (
-            authorization?._tag === "Dpop" &&
-            (authorization.directConnection === undefined ||
-              (result.failure.credentialFailureReason !== "session_revoked" &&
-                result.failure.dpopFailureReason === undefined))
-          ) {
-            rejectedAccessToken = authorization.accessToken;
-            continue;
-          }
-          if (authorization?._tag === "Bearer" && refreshPrimaryBearerToken !== undefined) {
-            rejectedAccessToken = authorization.token;
-            previousAuthFailure = result.failure;
-            continue;
-          }
+          rejectedAccessToken = authorization.accessToken;
+          continue;
         }
         if (isHttpOriginTransportFailure(result.failure)) {
           yield* reportHttpOriginTransportFailure(httpBaseUrl);
@@ -349,27 +311,20 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         return yield* result.failure;
       }
 
-      if (input.isUnauthorizedResponse?.(result.success) === true) {
-        const currentToken =
-          authorization?._tag === "Dpop"
-            ? authorization.accessToken
-            : authorization?._tag === "Bearer" && refreshPrimaryBearerToken !== undefined
-              ? authorization.token
-              : undefined;
-        if (currentToken !== undefined) {
-          const rejectedRenewedError = new RemoteEnvironmentAuthFetchError({
-            ...translatableMessage(
-              msg("The environment rejected the renewed session authorization."),
-            ),
-            cause: result.success,
-          });
-          if (rejectedAccessToken === undefined) {
-            rejectedAccessToken = currentToken;
-            previousAuthFailure = rejectedRenewedError;
-            continue;
-          }
-          return yield* rejectedRenewedError;
+      if (
+        authorization?._tag === "Dpop" &&
+        input.isUnauthorizedResponse?.(result.success) === true
+      ) {
+        if (rejectedAccessToken === undefined) {
+          rejectedAccessToken = authorization.accessToken;
+          continue;
         }
+        return yield* new RemoteEnvironmentAuthFetchError({
+          ...translatableMessage(
+            msg("The environment rejected the renewed session authorization."),
+          ),
+          cause: result.success,
+        });
       }
       return result.success;
     }
