@@ -286,6 +286,7 @@ it.each([
         else
           expect(JSON.parse(messages[0]!)).toMatchObject({
             hubPort: 12345,
+            hubToken: "test-hub-token",
             ...(mode === "agent-start" ? { daemonPort: 23456, token: "test-token" } : {}),
           });
       }
