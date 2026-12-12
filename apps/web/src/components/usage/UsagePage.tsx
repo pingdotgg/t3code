@@ -28,6 +28,7 @@ import {
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type UsageCostTotals,
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
@@ -682,6 +683,8 @@ function UsageOverview({
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
+  const periodCost = (totals: UsageCostTotals | undefined) =>
+    totals ? (formatUsageCost(totals, locale) ?? gt`Unpriced`) : formatUsd(0, locale);
   const breakdownModels =
     breakdown === "model" && metric === "tokens"
       ? sortModelsByTokens(merged.models)
@@ -1087,7 +1090,7 @@ function UsageOverview({
                             figureClass(loadingProviders.has(provider)),
                           )}
                         >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
+                          {periodCost(period.byProvider.get(provider))}
                         </td>
                       ))}
                       <td
@@ -1096,7 +1099,7 @@ function UsageOverview({
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatUsd(period.costUsd, locale)}
+                        {periodCost(period)}
                       </td>
                       <td
                         className={cn(

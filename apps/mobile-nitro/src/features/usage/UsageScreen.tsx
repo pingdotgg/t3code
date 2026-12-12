@@ -147,12 +147,7 @@ export function UsageScreen() {
       ? enumerateHourStarts(window.sinceTime, window.untilTime)
       : enumerateDays(window.sinceDay, window.untilDay);
   const chartTotals: readonly DailyTotals[] = isPast24Hours
-    ? merged.hourly.map((hour) => ({
-        day: hour.hourStart,
-        costUsd: hour.costUsd,
-        totalTokens: hour.totalTokens,
-        byProvider: hour.byProvider,
-      }))
+    ? merged.hourly.map((hour) => ({ ...hour, day: hour.hourStart }))
     : merged.daily;
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
