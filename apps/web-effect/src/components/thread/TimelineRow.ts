@@ -2552,7 +2552,7 @@ function renderEntry(
   ];
   return h.div
     .key(entry.id)
-    .class("flex flex-col")
+    .class("flex flex-col", grouped ? "min-h-7" : "")
     .children(
       hasDetail
         ? PlainButton(h, { onPress: state.onPress })
@@ -2566,7 +2566,7 @@ function renderEntry(
         : h.div.class(rowClass).children(h.span.class(WORK_LINE).children(...content)),
       hasDetail &&
         open &&
-        h.div.class("pb-1 pl-6").children(renderEntryDetail(h, m, entry, props, model)),
+        h.div.class("pb-1 pl-8").children(renderEntryDetail(h, m, entry, props, model)),
     );
 }
 
@@ -2792,7 +2792,7 @@ function renderWorkGroupBody(
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
           .class(
-            "scrollbar-gutter-stable ml-2.5 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto border-l border-border pl-2",
+            "scrollbar-gutter-stable flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto ps-4",
           )
           .children(row.entries.map((entry) => renderEntry(h, m, entry, props, model, locale))),
     );
@@ -2977,7 +2977,7 @@ function renderLiveWorkGroup(
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
           .class(
-            "scrollbar-gutter-stable ml-2.5 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto border-l border-border pl-2",
+            "scrollbar-gutter-stable flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto ps-4",
           )
           .children(row.entries.map((entry) => renderEntry(h, m, entry, props, model, locale))),
     );
@@ -4141,12 +4141,12 @@ function renderProviderError(
         row.detail &&
         h.p
           .class(
-            "ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80",
+            "ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80",
           )
           .children(row.detail),
       row.verificationUrl !== null &&
         h.div
-          .class("ms-7 pb-1")
+          .class("ms-7.5 pb-1")
           .children(
             LinkButton(h, { variant: "outline", size: "xs", href: row.verificationUrl }).children(
               m(msg("Verify Google account")),
@@ -4156,7 +4156,7 @@ function renderProviderError(
       // apps/web's workspace-preparation Retry under the failed row.
       row.retryRunId !== undefined &&
         !props.readOnly &&
-        h.div.class("ms-7 pb-1").children(retryButton(h, m, row.retryRunId, true)),
+        h.div.class("ms-7.5 pb-1").children(retryButton(h, m, row.retryRunId, true)),
     );
 }
 
