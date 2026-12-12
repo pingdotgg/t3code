@@ -23,11 +23,11 @@ import {
   type EnvironmentId,
   type ProjectId,
   type PullRequestChecksState,
+  type PullRequestDetail,
   type PullRequestFilesViewedResult,
   type PullRequestListInput,
   type PullRequestFilterOptionsInput,
   type PullRequestListStatsInput,
-  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestRef,
   type PullRequestSummary,
@@ -118,37 +118,58 @@ function projectRepositoryIdentity(
     ?.repositoryIdentity;
 }
 
+function normalizePullRequestHost(host: string | undefined): string | undefined {
+  const normalized = host?.trim().toLowerCase();
+  return normalized ? normalized : undefined;
+}
+
+function pullRequestUrlHost(url: string | undefined): string | undefined {
+  if (url === undefined) return undefined;
+  const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  return link === undefined ? undefined : normalizePullRequestHost(link.authority ?? link.host);
+}
+
 export function pullRequestObservationReference(
   reference: PullRequestRef,
   identity: RepositoryIdentity | null | undefined,
+  url?: string,
 ): PullRequestRef {
-  const host = identity?.provider
-    ? sourceControlClients.changeRequestHost(identity, identity.provider)
-    : null;
+  const normalizedHost = normalizePullRequestHost(reference.host);
+  const identityHost = identity?.provider
+    ? normalizePullRequestHost(sourceControlClients.changeRequestHost(identity, identity.provider))
+    : undefined;
   const selector = identity?.provider
     ? sourceControlClients.get(identity.provider).repositorySelector?.(identity)
     : undefined;
   if (selector !== undefined && !reference.repository.includes("/")) {
     if (
-      selector?.toLowerCase() !== reference.repository.toLowerCase() ||
-      (reference.host !== undefined && reference.host.toLowerCase() !== host)
-    )
-      return reference;
+      selector?.toLowerCase() !== reference.repository.trim().toLowerCase() ||
+      (normalizedHost !== undefined && normalizedHost !== identityHost)
+    ) {
+      return normalizedHost === undefined ? reference : { ...reference, host: normalizedHost };
+    }
     const [projectHost, ...path] = identity?.canonicalKey.split("/") ?? [];
     if (projectHost && path.length > 0) {
-      return { ...reference, host: projectHost, repository: path.join("/") };
+      return {
+        ...reference,
+        host: normalizePullRequestHost(projectHost) ?? projectHost,
+        repository: path.join("/"),
+      };
     }
   }
-  return host === null || reference.host !== undefined ? reference : { ...reference, host };
+  const resolvedHost = normalizedHost ?? pullRequestUrlHost(url) ?? identityHost;
+  return resolvedHost === undefined ? reference : { ...reference, host: resolvedHost };
 }
 
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
+  const host = normalizePullRequestHost(reference.host);
+  const repository = reference.repository.trim();
   return JSON.stringify([
     environmentId,
     reference.projectId,
-    reference.host === undefined
-      ? [reference.repository.toLowerCase(), reference.number]
-      : threadPullRequestKeyOf({ ...reference, host: reference.host }),
+    host === undefined
+      ? [repository.toLowerCase(), reference.number]
+      : threadPullRequestKeyOf({ ...reference, host, repository }),
   ]);
 }
 
@@ -156,12 +177,14 @@ function checkoutObservationKey(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
   reference: PullRequestRef,
+  url?: string,
 ): string {
   return pullRequestSummaryKey(
     environmentId,
     pullRequestObservationReference(
       reference,
       projectRepositoryIdentity((atom) => registry.get(atom), environmentId, reference),
+      url,
     ),
   );
 }
@@ -507,7 +530,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       for (const entry of answer.entries) {
         observePullRequestSummary(
           registry,
-          checkoutObservationKey(registry, environmentId, entry),
+          checkoutObservationKey(registry, environmentId, entry, entry.url),
           pullRequestListEntryToSummary(entry),
           observedAt,
         );
@@ -521,7 +544,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
       }
       observePullRequestSummary(
         registry,
-        checkoutObservationKey(registry, environmentId, input),
+        checkoutObservationKey(registry, environmentId, input, detail.url),
         { ...detail, checksState: pullRequestChecksState(detail.checks) },
         at,
       );
@@ -563,7 +586,7 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
     Effect.map(Clock.currentTimeMillis, (observedAt) =>
       observePullRequestSummary(
         registry,
-        checkoutObservationKey(registry, environmentId, input),
+        checkoutObservationKey(registry, environmentId, input, summary.url),
         summary,
         observedAt,
       ),
@@ -842,6 +865,11 @@ const failedListObservedAt = new WeakMap<object, number>();
 const isUnavailableList = Schema.is(PullRequestUnavailableError);
 const isFailedList = Schema.is(PullRequestOperationError);
 
+function isPullRequestNotFoundCause(cause: Cause.Cause<unknown>): boolean {
+  const failure = Option.getOrNull(Cause.findErrorOption(cause));
+  return isFailedList(failure) && failure.reason === "not-found";
+}
+
 export function observeFailedPullRequestList(
   result: AsyncResult.Failure<PullRequestListResult, unknown>,
 ): { readonly value: PullRequestListResult; readonly observedAt: number } | undefined {
@@ -864,9 +892,12 @@ function createMergedEnvironmentQuery<Input, A>(
   atomFor: (
     target: EnvironmentQueryTarget<Input>,
   ) => Atom.Atom<AsyncResult.AsyncResult<A, unknown>>,
-  observeFailure?: (
-    result: AsyncResult.Failure<A, unknown>,
-  ) => { readonly value: A; readonly observedAt: number } | undefined,
+  options?: {
+    readonly observeFailure?: (
+      result: AsyncResult.Failure<A, unknown>,
+    ) => { readonly value: A; readonly observedAt: number } | undefined;
+    readonly ignoreFailure?: (cause: Cause.Cause<unknown>) => boolean;
+  },
 ) {
   const family = Atom.family((key: string) =>
     Atom.make((get): MergedEnvironmentQueryView<Input, A> => {
@@ -881,7 +912,11 @@ function createMergedEnvironmentQuery<Input, A>(
         const result = get(atomFor(target));
         isPending ||= result.waiting;
         if (result.waiting) pendingEnvironments.add(target.environmentId);
-        if (result._tag === "Failure" && error === null) {
+        if (
+          result._tag === "Failure" &&
+          error === null &&
+          options?.ignoreFailure?.(result.cause) !== true
+        ) {
           error = {
             environmentId: target.environmentId,
             message: formatEnvironmentQueryError(result.cause),
@@ -893,7 +928,7 @@ function createMergedEnvironmentQuery<Input, A>(
         if (result._tag === "Success") {
           observations.push([target.environmentId, result.value, result.timestamp]);
         } else if (result._tag === "Failure") {
-          const observation = observeFailure?.(result);
+          const observation = options?.observeFailure?.(result);
           if (observation !== undefined) {
             observations.push([target.environmentId, observation.value, observation.observedAt]);
           }
@@ -945,18 +980,24 @@ const usePullRequestHostListsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:host-list",
   (target: EnvironmentQueryTarget<PullRequestListInput>) =>
     pullRequestHostAnswer(pullRequestEnvironment.list(target)),
-  observeFailedPullRequestList,
+  { observeFailure: observeFailedPullRequestList },
 );
 
 const usePullRequestListsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:list",
   pullRequestEnvironment.list,
-  observeFailedPullRequestList,
+  { observeFailure: observeFailedPullRequestList },
 );
 
 const usePullRequestStatsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:list-stats",
   pullRequestEnvironment.listStats,
+);
+
+const usePullRequestDetailsQuery = createMergedEnvironmentQuery(
+  "web-pull-requests:detail",
+  pullRequestEnvironment.detail,
+  { ignoreFailure: isPullRequestNotFoundCause },
 );
 
 const usePullRequestFilterOptionsQuery = createMergedEnvironmentQuery(
@@ -1031,6 +1072,21 @@ export function usePullRequestHostList(
     observations: query.observations,
     refresh: query.refresh,
     retry: query.retry,
+  };
+}
+
+export function usePullRequestDetails(
+  targets: ReadonlyArray<EnvironmentQueryTarget<PullRequestRef>>,
+): {
+  readonly details: ReadonlyArray<PullRequestDetail>;
+  readonly error: EnvironmentQueryError | null;
+  readonly isPending: boolean;
+} {
+  const query = usePullRequestDetailsQuery(targets);
+  return {
+    details: query.values.map(([, detail]) => detail),
+    error: query.error,
+    isPending: query.isPending,
   };
 }
 

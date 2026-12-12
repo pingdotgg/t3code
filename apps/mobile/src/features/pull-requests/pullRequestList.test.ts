@@ -8,6 +8,7 @@ import {
 import {
   appendPullRequestListPage,
   DEFAULT_PR_LIST_CONTROLS,
+  EMPTY_PULL_REQUEST_STATS_CACHE,
   filterPullRequestList,
   mergePullRequestListEntries,
   mergeEnvironmentPullRequestPages,
@@ -16,7 +17,11 @@ import {
   pullRequestListCoveredRepositories,
   pullRequestListHead,
   pullRequestListInput,
+  readPullRequestStat,
   scopedPullRequestListKey,
+  withAnsweredPullRequestStats,
+  withListedPullRequests,
+  withShownPullRequestStats,
 } from "./pullRequestList";
 
 function entry(number: number, patch: Partial<PullRequestListEntry> = {}): PullRequestListEntry {
@@ -335,5 +340,113 @@ describe("mobile PR scan and filters", () => {
         covered,
       ).map((row) => row.number),
     ).toEqual([11]);
+  });
+});
+describe("shown PR diff stats", () => {
+  const cups = EnvironmentId.make("cups");
+  const stat = (number: number, additions: number, deletions: number) => ({
+    projectId: "project" as PullRequestListEntry["projectId"],
+    repository: "org/repo",
+    number,
+    additions,
+    deletions,
+  });
+
+  it("keeps same-project same-repository stats separate across hosts", () => {
+    const githubRow = { ...entry(1, { host: "github.com" }), environmentId: cups };
+    const enterpriseRow = {
+      ...entry(1, {
+        host: "github.example.com",
+        url: "https://github.example.com/org/repo/pull/1",
+      }),
+      environmentId: cups,
+    };
+    const githubOnly = withShownPullRequestStats(
+      [githubRow, enterpriseRow],
+      [
+        {
+          environmentId: cups,
+          stats: [{ ...stat(1, 11, 2), host: "github.com" }],
+        },
+      ],
+    );
+    expect(githubOnly.map(({ additions, deletions }) => [additions, deletions])).toEqual([
+      [11, 2],
+      [0, 0],
+    ]);
+
+    const bothHosts = withShownPullRequestStats(
+      [githubRow, enterpriseRow],
+      [
+        {
+          environmentId: cups,
+          stats: [
+            { ...stat(1, 11, 2), host: "GitHub.com" },
+            { ...stat(1, 99, 44), host: "github.example.com" },
+          ],
+        },
+      ],
+    );
+    expect(bothHosts.map(({ additions, deletions }) => [additions, deletions])).toEqual([
+      [11, 2],
+      [99, 44],
+    ]);
+  });
+});
+
+describe("cached PR diff stats", () => {
+  const stat = (number: number, additions: number, host?: string) => ({
+    projectId: "project" as PullRequestListEntry["projectId"],
+    ...(host === undefined ? {} : { host }),
+    repository: "org/repo",
+    number,
+    additions,
+    deletions: 0,
+  });
+
+  it("keeps cached stats and invalidation distinct across hosts for the same repository and number", () => {
+    const githubEntry = entry(1, { host: "github.com" });
+    const enterpriseEntry = entry(1, {
+      host: "github.example.com",
+      url: "https://github.example.com/org/repo/pull/1",
+    });
+    const githubQuery = {
+      refs: [
+        { projectId: githubEntry.projectId, host: "github.com", repository: "org/repo", number: 1 },
+      ],
+    };
+    const enterpriseQuery = {
+      refs: [
+        {
+          projectId: enterpriseEntry.projectId,
+          host: "github.example.com",
+          repository: "org/repo",
+          number: 1,
+        },
+      ],
+    };
+    const listed = withListedPullRequests(EMPTY_PULL_REQUEST_STATS_CACHE, [
+      githubEntry,
+      enterpriseEntry,
+    ]);
+    const answered = withAnsweredPullRequestStats(
+      withAnsweredPullRequestStats(listed.cache, githubQuery, [stat(1, 11, "github.com")]),
+      enterpriseQuery,
+      [stat(1, 99, "github.example.com")],
+    );
+    expect(readPullRequestStat(answered.stats, githubEntry)).toEqual(stat(1, 11, "github.com"));
+    expect(readPullRequestStat(answered.stats, enterpriseEntry)).toEqual(
+      stat(1, 99, "github.example.com"),
+    );
+
+    const pushed = withListedPullRequests(answered, [
+      entry(1, { host: "github.com", updatedAt: "2026-10-20T00:00:00Z" }),
+      enterpriseEntry,
+    ]);
+    expect(readPullRequestStat(pushed.cache.stats, githubEntry)).toBeUndefined();
+    expect(readPullRequestStat(pushed.cache.stats, enterpriseEntry)).toEqual(
+      stat(1, 99, "github.example.com"),
+    );
+    expect(pushed.refresh).toEqual([githubQuery]);
   });
 });
