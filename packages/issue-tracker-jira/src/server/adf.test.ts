@@ -105,4 +105,33 @@ describe("adf", () => {
     expect(hasUnwritableContent(markdownToAdf(MARKDOWN))).toBe(false);
     expect(adfToMarkdown(null)).toBe("");
   });
+
+  it("maps Jira's built-in Atlassian emoji shortcodes to Unicode while preserving others", () => {
+    const emoji = (attrs: Record<string, string>) => ({ type: "emoji", attrs });
+    const space = { type: "text", text: " " };
+    const document = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            emoji({ id: "atlassian-check_mark", shortName: ":check_mark:", text: ":check_mark:" }),
+            space,
+            emoji({ id: "atlassian-warning", shortName: ":warning:" }),
+            space,
+            emoji({ shortName: ":flag_off:", text: ":flag_off:" }),
+            space,
+            emoji({ id: "1f642", shortName: ":slight_smile:", text: "🙂" }),
+            space,
+            emoji({ id: "atlassian-red_star", shortName: ":red_star:", text: ":red_star:" }),
+            space,
+            emoji({ id: "custom-site-uuid", shortName: ":check_mark:", text: ":check_mark:" }),
+          ],
+        },
+      ],
+    };
+
+    expect(adfToMarkdown(document)).toBe("✅ ⚠️ 🏳️ 🙂 :red_star: :check_mark:");
+    expect(hasUnwritableContent(document)).toBe(true);
+  });
 });
