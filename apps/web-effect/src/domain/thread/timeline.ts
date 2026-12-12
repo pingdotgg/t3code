@@ -10,6 +10,7 @@ import {
   deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
+  type ProviderDrivers,
   notificationChildThreadId,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
@@ -2693,6 +2694,8 @@ export function projectThreadSnapshot(
   { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
   toolCallVisibility: ToolCallVisibility = "showAll",
   revealedMessageId?: string,
+  /** The environment's provider instances, so a starting run names its instance. */
+  providers?: ProviderDrivers,
 ): ThreadSnapshot {
   let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
@@ -3355,7 +3358,7 @@ export function projectThreadSnapshot(
           (entry.runId === compactingOnReturn && entry.row.active))
       ),
   );
-  const latestRun = deriveThreadActivityRun(projection);
+  const latestRun = deriveThreadActivityRun(projection, providers);
   const zen = toolCallVisibility === "zen";
   const turnEnded = latestRun?.turnEnded === true;
   // apps/web timelineRowEntries: the tool calls the setting hides, except a deferred turn's

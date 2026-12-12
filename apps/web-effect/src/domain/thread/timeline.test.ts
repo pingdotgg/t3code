@@ -5,6 +5,7 @@ import {
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RuntimeRequestId,
@@ -816,6 +817,40 @@ it("names the provider a run is starting in its Thinking row", () => {
       ? [messagesFor(undefined)(thinking.starting.label), thinking.starting.driver]
       : [],
     ["Starting Codex MCP servers", "codex"],
+  );
+});
+
+it("names a starting run by its provider instance's name, as apps/web (#53774)", () => {
+  const rows = projectThreadSnapshot(
+    {
+      ...projection,
+      runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+      providerSessions: [
+        Projection.providerSession({
+          driver: "codex",
+          providerInstanceId: "devReplay",
+          startupPhase: "mcp",
+        }),
+      ],
+      visibleTurnItems: [userItem(0, "user-1", "Hello")],
+    },
+    undefined,
+    "showAll",
+    undefined,
+    [
+      {
+        instanceId: ProviderInstanceId.make("devReplay"),
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Work Codex",
+      },
+    ],
+  ).rows;
+  const thinking = rows.at(-1);
+  assert.strictEqual(
+    thinking?._tag === "Thinking" && thinking.starting !== undefined
+      ? messagesFor(undefined)(thinking.starting.label)
+      : undefined,
+    "Starting Work Codex MCP servers",
   );
 });
 

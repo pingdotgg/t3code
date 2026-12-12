@@ -6,6 +6,7 @@ import {
   resolveAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import type { ProviderDrivers } from "@t3tools/client-runtime/state/thread-execution";
 import {
   applyCommandOutputFrame,
   EMPTY_COMMAND_OUTPUT,
@@ -705,6 +706,18 @@ export class ThreadApi extends Context.Service<
   }
 >()("@t3tools/web-effect/services/ThreadApi") {}
 
+const sameProviderDrivers = (a: ProviderDrivers | undefined, b: ProviderDrivers | undefined) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.length === b.length &&
+    a.every(
+      (provider, index) =>
+        provider.instanceId === b[index]?.instanceId &&
+        provider.driver === b[index]?.driver &&
+        provider.displayName === b[index]?.displayName,
+    ));
+
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const shells = yield* EnvironmentShells.EnvironmentShells;
@@ -715,6 +728,19 @@ const make = Effect.gen(function* () {
   const minter = yield* AssetUrlMinter.AssetUrlMinter;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const hiddenTags = serverConfig.config.pipe(ServerConfig.hiddenThreadTagChanges);
+  // apps/web's providersByEnvironment for a starting run's name; only a name change re-projects.
+  const providerDrivers: Stream.Stream<ProviderDrivers | undefined> = Stream.concat(
+    Stream.succeed(undefined),
+    serverConfig.config.pipe(
+      ServerConfig.selectConfig(["providers"], (config) =>
+        config.providers.map(({ instanceId, driver, displayName }) => ({
+          instanceId,
+          driver,
+          displayName,
+        })),
+      ),
+    ),
+  ).pipe(Stream.changesWith(sameProviderDrivers));
   const environmentId = yield* Effect.cached(rpc.environmentId);
   const refOf = (threadId: ThreadId) =>
     Effect.map(environmentId, (environment) => ({ environmentId: environment, threadId }));
@@ -776,6 +802,7 @@ const make = Effect.gen(function* () {
       readonly failed: ReadonlySet<string> | undefined;
       readonly visibility: ToolCallVisibility;
       readonly revealed: string | undefined;
+      readonly providers: ProviderDrivers | undefined;
       readonly snapshot: ThreadSnapshot;
     }
   >();
@@ -783,6 +810,7 @@ const make = Effect.gen(function* () {
     state: EnvironmentThreadState,
     failed: ReadonlySet<string> | undefined,
     { visibility = "showAll", revealedMessageId }: SnapshotDisplay,
+    providers: ProviderDrivers | undefined,
   ): ThreadSnapshot | null => {
     if (Option.isNone(state.data)) return null;
     const projection = state.data.value;
@@ -793,6 +821,7 @@ const make = Effect.gen(function* () {
       hit.failed === failed &&
       hit.visibility === visibility &&
       hit.revealed === revealedMessageId &&
+      hit.providers === providers &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
       hit.history.loading === state.history.loading &&
       hit.history.error === state.history.error &&
@@ -810,12 +839,14 @@ const make = Effect.gen(function* () {
       },
       visibility,
       revealedMessageId,
+      providers,
     );
     projected.set(projection, {
       history: state.history,
       failed,
       visibility,
       revealed: revealedMessageId,
+      providers,
       snapshot,
     });
     return snapshot;
@@ -829,15 +860,16 @@ const make = Effect.gen(function* () {
   ): Stream.Stream<ThreadSnapshot> =>
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) =>
-        Stream.zipLatest(
+        Stream.zipLatestAll(
           threads.changes(ref),
           SubscriptionRef.changes(failedWork).pipe(
             Stream.map((all) => all.get(threadId)),
             Stream.changes,
           ),
+          providerDrivers,
         ).pipe(
-          Stream.filterMap(([state, failed]) =>
-            Result.fromNullishOr(snapshotOf(state, failed, display), () => undefined),
+          Stream.filterMap(([state, failed, providers]) =>
+            Result.fromNullishOr(snapshotOf(state, failed, display, providers), () => undefined),
           ),
           Stream.changes,
         ),
