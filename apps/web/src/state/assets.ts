@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/assets";
 import { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -21,14 +22,23 @@ import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentProjectClonesAtom } from "./projectClones";
 import { environmentSession } from "./session";
 
-const localMediaEnvironment = Atom.make((get) => {
+type LocalMediaEnvironment = {
+  readonly environmentId: EnvironmentId;
+  readonly httpBaseUrl: string;
+};
+
+const localMediaEnvironment = Atom.make((get): LocalMediaEnvironment | null => {
   if (!isElectron) return null;
   const environmentId = get(primaryEnvironmentIdAtom);
   if (environmentId === null) return null;
   const connection = get(environmentSession.preparedConnectionValueAtom(environmentId));
   const config = get(environmentSession.initialConfigValueAtom(environmentId));
-  return connection._tag === "None" || config === null
-    ? null
+  if (connection._tag === "None" || config === null) return null;
+  const previous = Option.getOrNull(get.self<LocalMediaEnvironment | null>());
+  return previous !== null &&
+    previous.environmentId === environmentId &&
+    previous.httpBaseUrl === connection.value.httpBaseUrl
+    ? previous
     : { environmentId, httpBaseUrl: connection.value.httpBaseUrl };
 });
 
