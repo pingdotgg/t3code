@@ -28,6 +28,7 @@ import {
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   ServerSettings,
   ServerSettingsUpdateResult,
+  ServerSettingsFullWire,
   applyServerSettingsWirePatch,
   decodeSparseServerSettings,
   diffServerSettingsWire,
@@ -662,6 +663,39 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
 });
 
 describe("sparse ServerSettings wire encoding", () => {
+  it("keeps smooth replies readable by clients that only know turn and paragraph", () => {
+    const project = ProjectId.make("smooth");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      responseStreamingMode: "smooth" as const,
+      projectSettingsOverrides: { [project]: { responseStreamingMode: "smooth" as const } },
+    };
+    const full = Schema.toCodecJson(ServerSettingsFullWire);
+    const wire = Schema.encodeSync(full)(settings);
+    expect(wire).toMatchObject({
+      responseStreamingMode: "paragraph",
+      projectSettingsOverrides: { [project]: { responseStreamingMode: "paragraph" } },
+    });
+    expect(Schema.decodeSync(full)(wire)).toEqual(settings);
+    const sparse = encodeSparseServerSettings(settings);
+    expect(sparse).toEqual({
+      smoothResponseStreaming: true,
+      projectSettingsOverrides: {
+        [project]: { responseStreamingMode: "paragraph", smoothResponseStreaming: true },
+      },
+    });
+    expect(decodeSparseServerSettings(sparse)).toEqual(settings);
+    for (const sparseWire of [false, true]) {
+      const reply = encodeServerSettingsUpdateResult(
+        sparseWire ? { ...settings, sparseWire } : settings,
+      );
+      expect(JSON.stringify(reply)).not.toContain('"responseStreamingMode":"smooth"');
+      expect(decodeServerSettingsUpdateResult(reply)).toEqual(settings);
+    }
+    const reset = diffServerSettingsWire(settings, DEFAULT_SERVER_SETTINGS);
+    expect(applyServerSettingsWirePatch(settings, reset)).toEqual(DEFAULT_SERVER_SETTINGS);
+  });
+
   it("strips default fields and restores defaults and derived legacy maps identically", () => {
     const serverNormalizedDefault = {
       ...DEFAULT_SERVER_SETTINGS,

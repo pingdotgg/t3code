@@ -38,7 +38,7 @@ const REVEAL_MS = 180;
 // Spread each burst over the same time window, even when the next one arrives early.
 // Mount with the current text so scrolling back to a live row never replays its history.
 function SmoothMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
-  const { text } = props;
+  const { text, isStreaming } = props;
   const [shown, setShown] = useState(text);
   const source = useRef(text);
   const arrivals = useRef<Array<{ at: number; size: number }>>([]);
@@ -47,6 +47,10 @@ function SmoothMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
     const previous = source.current;
     source.current = text;
     const queue = arrivals.current;
+    if (!isStreaming) {
+      queue.length = 0;
+      return;
+    }
     if (!text.startsWith(previous)) {
       queue.length = 0;
       setShown(text);
@@ -74,8 +78,8 @@ function SmoothMarkdown(props: ComponentProps<typeof ChatMarkdown>) {
     }
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [text]);
-  return <ChatMarkdown {...props} text={shown} />;
+  }, [text, isStreaming]);
+  return <ChatMarkdown {...props} text={isStreaming ? shown : text} />;
 }
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -88,7 +92,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
-  const Markdown = ctx.smoothResponses && row.message.streaming ? SmoothMarkdown : ChatMarkdown;
+  const Markdown = ctx.smoothResponses ? SmoothMarkdown : ChatMarkdown;
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
