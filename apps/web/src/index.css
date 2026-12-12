@@ -1899,15 +1899,8 @@ body {
 }
 
 :is(#root, [data-dialog-blur-target]):has(
-  ~ :is(
-    .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
-    [data-slot="sheet-backdrop"][data-open]:not([data-starting-style], [data-ending-style])
-  ),
-  ~ *
-    :is(
-      .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
-      [data-slot="sheet-backdrop"][data-open]:not([data-starting-style], [data-ending-style])
-    )
+  ~ .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style]),
+  ~ * .dialog-backdrop:not([data-closed], [data-starting-style], [data-ending-style])
 ),
 :is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"])[data-nested-dialog-open] {
   filter: blur(4px);
