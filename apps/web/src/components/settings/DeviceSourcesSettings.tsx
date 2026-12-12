@@ -17,7 +17,7 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
-import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, MoreVertical, PlusIcon, RefreshCwIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
@@ -75,7 +75,13 @@ interface SourceStatus {
   readonly tone: "pending" | "warning" | "error";
   readonly label: string;
   readonly detail?: string | undefined;
-  readonly action?: { readonly label: string; readonly run: () => void } | undefined;
+  readonly action?:
+    | {
+        readonly label: string;
+        readonly allLabel: string;
+        readonly run: () => Promise<unknown>;
+      }
+    | undefined;
 }
 
 /** A source on one environment whose devices are on. */
@@ -361,9 +367,6 @@ export function DeviceSourcesSettings(props: {
     });
   };
 
-  const retry = (environmentId: EnvironmentId, hostId: string) =>
-    void list({ environmentId, input: { retryHostId: hostId } });
-
   const rowActions = (onEdit: () => void, onRemove: () => void, extra?: ReactNode) => (
     <>
       <Button size="sm" variant="outline" disabled={disabled} onClick={onEdit}>
@@ -418,7 +421,8 @@ export function DeviceSourcesSettings(props: {
                 ...status,
                 action: {
                   label: gt`Refresh`,
-                  run: () => void list({ environmentId: member.environmentId, input: {} }),
+                  allLabel: gt`Refresh all`,
+                  run: () => list({ environmentId: member.environmentId, input: {} }),
                 },
               }
             : status,
@@ -473,7 +477,12 @@ export function DeviceSourcesSettings(props: {
                   label: gt`Can't connect`,
                   action: {
                     label: gt`Retry`,
-                    run: () => retry(member.environmentId, held.host.id),
+                    allLabel: gt`Retry all`,
+                    run: () =>
+                      list({
+                        environmentId: member.environmentId,
+                        input: { retryHostId: held.host.id },
+                      }),
                   },
                 }
               : status,
@@ -826,15 +835,46 @@ function PlatformIcon(props: {
   );
 }
 
+type SourceIssue = SourceEnvironment & { readonly status: SourceStatus };
+
 function DeviceSourceRow(props: { row: SourceRow }) {
   const { row } = props;
   const several = row.environments.length > 1;
+  const [running, setRunning] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const issues = row.environments.filter(
-    (environment): environment is SourceEnvironment & { status: SourceStatus } =>
-      environment.status !== undefined,
+    (environment): environment is SourceIssue => environment.status !== undefined,
   );
-  const problems = issues.filter((environment) => environment.status.tone !== "pending");
-  const pending = issues.find((environment) => environment.status.tone === "pending");
+  const visible = row.environments.filter(
+    (environment) =>
+      running.has(environment.environmentId) ||
+      (environment.status !== undefined && environment.status.tone !== "pending"),
+  );
+  const pending = issues.find(
+    (environment) =>
+      environment.status.tone === "pending" && !running.has(environment.environmentId),
+  );
+  const actionable = issues.filter(
+    (environment) => environment.status.tone !== "pending" && environment.status.action,
+  );
+  const bulkAction = actionable.length > 1 ? actionable[0]?.status.action : undefined;
+  const bulkRunning = actionable.some((environment) => running.has(environment.environmentId));
+
+  const run = (targets: ReadonlyArray<SourceIssue>) => {
+    const ids = targets.map((environment) => environment.environmentId);
+    setRunning((current) => new Set([...current, ...ids]));
+    void Promise.allSettled(
+      targets.map((environment) =>
+        Promise.resolve(environment.status.action?.run()).finally(() =>
+          setRunning((current) => {
+            const next = new Set(current);
+            next.delete(environment.environmentId);
+            return next;
+          }),
+        ),
+      ),
+    );
+  };
+
   return (
     <div className="flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
       <div className="min-w-0 flex-1">
@@ -847,40 +887,61 @@ function DeviceSourceRow(props: { row: SourceRow }) {
           ) : null}
         </div>
         <p className="truncate text-xs text-muted-foreground">{row.description}</p>
-        {problems.map((environment) => (
-          <p
-            key={environment.environmentId}
-            role="status"
-            className={cn(
-              "mt-1 flex flex-wrap items-center gap-1.5 text-xs",
-              environment.status.tone === "error" ? "text-destructive" : "text-warning",
-            )}
-          >
-            <span className="min-w-0 break-words">
-              {several ? `${environment.label}: ` : ""}
-              {environment.status.tone === "error" && !several && environment.status.detail
-                ? environment.status.detail
-                : environment.status.label}
-            </span>
-            {environment.status.detail && (several || environment.status.tone === "warning") ? (
-              <Popover>
-                <PopoverTrigger render={<InlineButton />}>
-                  <T>Details</T>
-                </PopoverTrigger>
-                <PopoverPopup side="bottom" align="start" width="lg" padding="compact">
-                  <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                    {environment.status.detail}
-                  </p>
-                </PopoverPopup>
-              </Popover>
-            ) : null}
-            {environment.status.action ? (
-              <InlineButton onClick={environment.status.action.run}>
-                {environment.status.action.label}
-              </InlineButton>
-            ) : null}
-          </p>
-        ))}
+        {visible.map((environment) => {
+          const refreshing = running.has(environment.environmentId);
+          const status = environment.status;
+          return (
+            <p
+              key={environment.environmentId}
+              role="status"
+              className={cn(
+                "mt-1 flex flex-wrap items-center gap-1.5 text-xs",
+                refreshing
+                  ? "text-muted-foreground"
+                  : status?.tone === "error"
+                    ? "text-destructive"
+                    : "text-warning",
+              )}
+            >
+              {refreshing ? (
+                <>
+                  {several ? (
+                    <span className="min-w-0 break-words">{`${environment.label}:`}</span>
+                  ) : null}
+                  <Spinner size="xs" aria-hidden />
+                  <T>Refreshing…</T>
+                </>
+              ) : status ? (
+                <span className="min-w-0 break-words">
+                  {several ? `${environment.label}: ` : ""}
+                  {status.tone === "error" && !several && status.detail
+                    ? status.detail
+                    : status.label}
+                </span>
+              ) : null}
+              {status?.detail && (several || status.tone === "warning") ? (
+                <Popover>
+                  <PopoverTrigger render={<InlineButton />}>
+                    <T>Details</T>
+                  </PopoverTrigger>
+                  <PopoverPopup side="bottom" align="start" width="lg" padding="compact">
+                    <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+                      {status.detail}
+                    </p>
+                  </PopoverPopup>
+                </Popover>
+              ) : null}
+              {status?.action ? (
+                <InlineButton
+                  disabled={refreshing}
+                  onClick={() => run([{ ...environment, status }])}
+                >
+                  {status.action.label}
+                </InlineButton>
+              ) : null}
+            </p>
+          );
+        })}
       </div>
       {pending ? (
         <span
@@ -895,7 +956,22 @@ function DeviceSourceRow(props: { row: SourceRow }) {
           <SourcePlatforms row={row} />
         </div>
       )}
-      {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}
+      {bulkAction || row.actions ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {bulkAction ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={bulkRunning}
+              onClick={() => run(actionable)}
+            >
+              {bulkRunning ? <Spinner aria-hidden /> : <RefreshCwIcon />}
+              {bulkAction.allLabel}
+            </Button>
+          ) : null}
+          {row.actions}
+        </div>
+      ) : null}
     </div>
   );
 }
