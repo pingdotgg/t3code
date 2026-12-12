@@ -7,6 +7,10 @@ never into settings.json. You can also edit the environment's `<t3-home>/userdat
 (`~/.t3/userdata/settings.json` by default) yourself. T3 Code reads the file as soon as it's saved.
 Agent sessions get the change when they next start.
 
+**Connectors** in Settings → Tools adds a ready-made server for Jump, Snowflake, Dynamics 365 or
+Salesforce. Replace the parts of its address in angle brackets with your own account or org, enter
+the client ID you registered with the vendor when it asks for one, and sign in.
+
 **Found in your agents** in Settings → Tools lists the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** copies one
 into T3 Code's list, so every agent gets it. `${NAME}` references come along; keys and other values

@@ -1,0 +1,12 @@
+{
+  "name": "@t3tools/jump-apps-mcp",
+  "private": true,
+  "bin": {
+    "jump-apps-mcp": "./src/server.ts"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

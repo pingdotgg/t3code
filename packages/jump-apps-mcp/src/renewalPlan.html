@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Renewal action plan</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: var(--color-background-primary, #fbfbfc);
+        --card: var(--color-background-secondary, #ffffff);
+        --muted-bg: var(--color-background-tertiary, #f1f2f5);
+        --fg: var(--color-text-primary, #16182a);
+        --muted: var(--color-text-secondary, #5d6075);
+        --border: var(--color-border-primary, #e2e3ea);
+        --accent: #4a5fd9;
+        --high: #c2410c;
+        --medium: #b45309;
+        --low: #15803d;
+        --radius: var(--border-radius-md, 10px);
+      }
+      :root[data-theme="dark"] {
+        --bg: var(--color-background-primary, #121420);
+        --card: var(--color-background-secondary, #1a1d2c);
+        --muted-bg: var(--color-background-tertiary, #23263a);
+        --fg: var(--color-text-primary, #eceef6);
+        --muted: var(--color-text-secondary, #a0a4b8);
+        --border: var(--color-border-primary, #2e3248);
+        --accent: #8193ff;
+        --high: #fb923c;
+        --medium: #fbbf24;
+        --low: #4ade80;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        background: transparent;
+        color: var(--fg);
+        font: 14px/1.45 var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif);
+      }
+      .plan {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        display: grid;
+        gap: 16px;
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .eyebrow {
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--accent);
+        font-weight: 600;
+      }
+      h1 {
+        margin: 2px 0 0;
+        font-size: 18px;
+        line-height: 1.25;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .risk {
+        flex: none;
+        text-align: right;
+      }
+      .badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid currentColor;
+      }
+      .badge.high {
+        color: var(--high);
+      }
+      .badge.medium {
+        color: var(--medium);
+      }
+      .badge.low {
+        color: var(--low);
+      }
+      .score {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 4px;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+        gap: 8px;
+      }
+      .stat {
+        background: var(--muted-bg);
+        border-radius: 8px;
+        padding: 8px 10px;
+      }
+      .stat b {
+        display: block;
+        font-size: 15px;
+      }
+      .stat span {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 16px;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+      }
+      ul {
+        margin: 0;
+        padding-left: 18px;
+      }
+      li + li {
+        margin-top: 4px;
+      }
+      .trend {
+        display: grid;
+        gap: 6px;
+      }
+      .bar-row {
+        display: grid;
+        grid-template-columns: 72px 1fr 64px;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+      }
+      .bar {
+        height: 8px;
+        background: var(--muted-bg);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+      }
+      .num {
+        text-align: right;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 4px 12px;
+        font-size: 13px;
+      }
+      dt {
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+      }
+      .offer {
+        border-left: 3px solid var(--accent);
+        padding: 8px 12px;
+        background: var(--muted-bg);
+        border-radius: 0 8px 8px 0;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      button {
+        font: inherit;
+        font-size: 13px;
+        padding: 7px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--color-ring-primary, var(--accent));
+        outline-offset: 2px;
+      }
+      .sources {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 24px;
+        text-align: center;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div class="plan empty">Waiting for the renewal plan…</div></div>
+    <script>
+      (() => {
+        const root = document.getElementById("root");
+        const pending = new Map();
+        let nextId = 1;
+        let plan;
+
+        const post = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+        const request = (method, params) =>
+          new Promise((resolve, reject) => {
+            const id = nextId++;
+            pending.set(id, { resolve, reject });
+            post({ id, method, params });
+          });
+        const notify = (method, params) => post({ method, params });
+
+        const applyContext = (context) => {
+          if (!context) return;
+          if (context.theme) document.documentElement.dataset.theme = context.theme;
+          const variables = context.styles && context.styles.variables;
+          if (variables) {
+            for (const [name, value] of Object.entries(variables)) {
+              document.documentElement.style.setProperty(name, value);
+            }
+          }
+        };
+        const scheme = new URLSearchParams(location.search).get("t3-color-scheme");
+        if (scheme === "dark" || scheme === "light")
+          document.documentElement.dataset.theme = scheme;
+        else if (matchMedia("(prefers-color-scheme: dark)").matches)
+          document.documentElement.dataset.theme = "dark";
+
+        const el = (tag, props, ...children) => {
+          const node = document.createElement(tag);
+          for (const [key, value] of Object.entries(props || {})) {
+            if (key === "class") node.className = value;
+            else if (key === "style") node.setAttribute("style", value);
+            else node[key] = value;
+          }
+          for (const child of children.flat()) {
+            if (child === undefined || child === null || child === false) continue;
+            node.append(typeof child === "string" ? document.createTextNode(child) : child);
+          }
+          return node;
+        };
+        const money = (amount, currency) => {
+          if (typeof amount !== "number") return undefined;
+          try {
+            return new Intl.NumberFormat(undefined, {
+              style: "currency",
+              currency: currency || "USD",
+              maximumFractionDigits: 0,
+            }).format(amount);
+          } catch {
+            return amount.toLocaleString();
+          }
+        };
+        const date = (value) => {
+          if (!value) return undefined;
+          // A bare YYYY-MM-DD parses as UTC midnight, which is the day before west of Greenwich.
+          const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+          const parsed = day ? new Date(+day[1], +day[2] - 1, +day[3]) : new Date(value);
+          return Number.isNaN(parsed.getTime())
+            ? value
+            : parsed.toLocaleDateString(undefined, {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              });
+        };
+        const stat = (label, value) =>
+          value === undefined || value === null || value === ""
+            ? null
+            : el("div", { class: "stat" }, el("b", {}, String(value)), el("span", {}, label));
+
+        const action = (label, primary, message) => {
+          const button = el("button", { class: primary ? "primary" : "", type: "button" }, label);
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            try {
+              await request("ui/message", {
+                role: "user",
+                content: [{ type: "text", text: message }],
+              });
+              button.textContent = "Sent to agent";
+            } catch (error) {
+              button.disabled = false;
+              button.textContent = label;
+            }
+          });
+          return button;
+        };
+
+        const render = () => {
+          const account = plan.account || {};
+          const risk = plan.risk || {};
+          const crm = plan.crm || {};
+          const trend = Array.isArray(plan.trend) ? plan.trend : [];
+          const points = Array.isArray(plan.talkingPoints) ? plan.talkingPoints : [];
+          const level = ["low", "medium", "high"].includes(risk.level) ? risk.level : "medium";
+          const maxSpend = Math.max(
+            1,
+            ...trend.map((row) => (typeof row.spend === "number" ? row.spend : 0)),
+          );
+          const deadline = date(account.renewalDeadline);
+
+          const followUp = [
+            `Create a follow-up task in Dynamics 365 for the ${account.name} renewal`,
+            crm.owner ? `, assigned to ${crm.owner}` : "",
+            account.renewalDeadline
+              ? `, due by the ${account.renewalDeadline} renewal deadline`
+              : "",
+            plan.recommendedOffer ? `. Offer: ${plan.recommendedOffer}` : "",
+            ". Show me the task before you create it.",
+          ].join("");
+          const email = `Draft a renewal email to ${account.name} using the talking points from the renewal plan${
+            plan.recommendedOffer ? ` and the offer: ${plan.recommendedOffer}` : ""
+          }.`;
+
+          root.replaceChildren(
+            el(
+              "article",
+              { class: "plan" },
+              el(
+                "div",
+                { class: "head" },
+                el(
+                  "div",
+                  {},
+                  el("div", { class: "eyebrow" }, "Renewal action plan"),
+                  el("h1", {}, account.name || "Account"),
+                  el(
+                    "div",
+                    { class: "sub" },
+                    [account.plan, account.location, account.accountId && `#${account.accountId}`]
+                      .filter(Boolean)
+                      .join(" · "),
+                  ),
+                ),
+                el(
+                  "div",
+                  { class: "risk" },
+                  el(
+                    "span",
+                    { class: `badge ${level}` },
+                    `${level[0].toUpperCase()}${level.slice(1)} risk`,
+                  ),
+                  typeof risk.score === "number" &&
+                    el("div", { class: "score" }, `Score ${Math.round(risk.score)} / 100`),
+                ),
+              ),
+              el(
+                "div",
+                { class: "stats" },
+                stat("Annual value", money(account.annualValue, account.currency)),
+                stat("Seats", account.seats),
+                stat(
+                  "Tenure",
+                  typeof account.tenureYears === "number"
+                    ? `${account.tenureYears} yrs`
+                    : undefined,
+                ),
+                stat("Renew by", deadline),
+              ),
+              el(
+                "div",
+                { class: "cols" },
+                trend.length > 0 &&
+                  el(
+                    "section",
+                    {},
+                    el("h2", {}, "Attendance and spend"),
+                    el(
+                      "div",
+                      { class: "trend" },
+                      trend.map((row) =>
+                        el(
+                          "div",
+                          { class: "bar-row" },
+                          el("span", {}, row.label),
+                          el(
+                            "div",
+                            { class: "bar", title: "Attendance" },
+                            el("i", {
+                              style: `width:${Math.round(Math.min(1, Math.max(0, row.attendanceRate || 0)) * 100)}%`,
+                            }),
+                          ),
+                          el(
+                            "span",
+                            { class: "num" },
+                            typeof row.attendanceRate === "number"
+                              ? `${Math.round(row.attendanceRate * 100)}%`
+                              : "—",
+                          ),
+                        ),
+                      ),
+                      trend.some((row) => typeof row.spend === "number") &&
+                        el(
+                          "div",
+                          { class: "sub" },
+                          `Spend: ${trend
+                            .map(
+                              (row) => `${row.label} ${money(row.spend, account.currency) || "—"}`,
+                            )
+                            .join(" · ")}`,
+                        ),
+                    ),
+                  ),
+                (risk.drivers || []).length > 0 &&
+                  el(
+                    "section",
+                    {},
+                    el("h2", {}, "Why"),
+                    el(
+                      "ul",
+                      {},
+                      risk.drivers.map((d) => el("li", {}, d)),
+                    ),
+                  ),
+              ),
+              el(
+                "div",
+                { class: "cols" },
+                points.length > 0 &&
+                  el(
+                    "section",
+                    {},
+                    el("h2", {}, "Talking points"),
+                    el(
+                      "ul",
+                      {},
+                      points.map((p) => el("li", {}, p)),
+                    ),
+                  ),
+                (crm.owner || crm.opportunity || crm.lastActivity) &&
+                  el(
+                    "section",
+                    {},
+                    el("h2", {}, "In the CRM"),
+                    el(
+                      "dl",
+                      {},
+                      crm.owner && [el("dt", {}, "Owner"), el("dd", {}, crm.owner)],
+                      crm.opportunity && [
+                        el("dt", {}, "Opportunity"),
+                        el(
+                          "dd",
+                          {},
+                          [
+                            crm.opportunity.name,
+                            crm.opportunity.stage,
+                            money(crm.opportunity.amount, account.currency),
+                            date(crm.opportunity.closeDate),
+                          ]
+                            .filter(Boolean)
+                            .join(" · "),
+                        ),
+                      ],
+                      crm.lastActivity && [
+                        el("dt", {}, "Last touch"),
+                        el("dd", {}, crm.lastActivity),
+                      ],
+                    ),
+                  ),
+              ),
+              plan.recommendedOffer &&
+                el(
+                  "div",
+                  { class: "offer" },
+                  el("h2", {}, "Recommended offer"),
+                  plan.recommendedOffer,
+                ),
+              el(
+                "div",
+                { class: "actions" },
+                action("Create follow-up in Dynamics", true, followUp),
+                action("Draft renewal email", false, email),
+              ),
+              Array.isArray(plan.sources) &&
+                plan.sources.length > 0 &&
+                el("div", { class: "sources" }, `Sources: ${plan.sources.join(" · ")}`),
+            ),
+          );
+        };
+
+        const show = (next) => {
+          if (!next || typeof next !== "object" || !next.account) return;
+          plan = next;
+          render();
+        };
+
+        window.addEventListener("message", (event) => {
+          if (event.source !== window.parent) return;
+          const message = event.data;
+          if (!message || message.jsonrpc !== "2.0") return;
+          if (message.id !== undefined && !message.method) {
+            const waiter = pending.get(message.id);
+            if (!waiter) return;
+            pending.delete(message.id);
+            if (message.error) waiter.reject(new Error(message.error.message));
+            else waiter.resolve(message.result);
+            return;
+          }
+          const params = message.params || {};
+          switch (message.method) {
+            case "ui/notifications/tool-input":
+              if (!plan) show(params.arguments);
+              break;
+            case "ui/notifications/tool-result":
+              show(params.structuredContent);
+              break;
+            case "ui/notifications/host-context-changed":
+              applyContext(params);
+              break;
+          }
+        });
+
+        new ResizeObserver(() => {
+          notify("ui/notifications/size-changed", {
+            height: Math.ceil(document.documentElement.getBoundingClientRect().height),
+          });
+        }).observe(document.body);
+
+        request("ui/initialize", {
+          protocolVersion: "2026-01-26",
+          appInfo: { name: "jump-renewal-plan", version: "0.1.0" },
+          appCapabilities: {},
+        }).then((result) => {
+          applyContext(result && result.hostContext);
+          notify("ui/notifications/initialized", {});
+        });
+      })();
+    </script>
+  </body>
+</html>

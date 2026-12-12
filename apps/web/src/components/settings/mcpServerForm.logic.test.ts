@@ -1,6 +1,7 @@
 import type { McpServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { MCP_CONNECTOR_PRESETS, presetDraft } from "./mcpConnectorPresets";
 import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
 
 const saved: McpServerConfig = {
@@ -87,5 +88,25 @@ describe("MCP server form", () => {
     expect(
       draftProblem({ ...draft, url: "tracker.example/mcp?token=${MCP_TOKEN}" }, new Set()),
     ).toMatchObject({ field: "url", reason: "invalid" });
+  });
+
+  it("holds a connector preset until its placeholders are filled in", () => {
+    const preset = MCP_CONNECTOR_PRESETS.find(({ name }) => name === "dynamics")!;
+    let draft = presetDraft(preset);
+    expect(draftProblem(draft, new Set())).toEqual({ field: "url", reason: "placeholder" });
+    draft = {
+      ...draft,
+      url: "https://club.crm.dynamics.com/api/mcp",
+      oauth: { ...draft.oauth, clientId: "entra-app" },
+    };
+    expect(draftProblem(draft, new Set())).toEqual({ field: "issuer", reason: "placeholder" });
+    draft = {
+      ...draft,
+      oauth: { ...draft.oauth, issuer: "https://login.microsoftonline.com/tenant/v2.0" },
+    };
+    expect(draftProblem(draft, new Set())).toBeUndefined();
+    expect(configOf(draft).transport).toMatchObject({
+      oauth: { clientId: "entra-app", issuer: "https://login.microsoftonline.com/tenant/v2.0" },
+    });
   });
 });

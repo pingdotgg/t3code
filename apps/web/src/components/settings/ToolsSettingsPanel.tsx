@@ -43,6 +43,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { MCP_CONNECTOR_PRESETS, type McpConnectorPreset } from "./mcpConnectorPresets";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -156,6 +157,15 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           onSignInNextHandled={() => setSignInNext(null)}
         />
       </SettingsSection>
+      {canManage ? (
+        <ConnectorRows
+          names={names}
+          canAdd={canEdit}
+          addLockedReason={addLockedReason}
+          editDisabledReason={editDisabledReason}
+          onAdd={servers.addPreset}
+        />
+      ) : null}
       {canManage ? (
         <AgentMcpServerRows
           environmentId={environmentId}
@@ -778,6 +788,63 @@ function EditControl({
         {children}
       </span>
     </SharedTooltipTrigger>
+  );
+}
+
+/** Connectors a club adds in a click; the dialog asks for its own addresses and sign-in client. */
+function ConnectorRows({
+  names,
+  canAdd,
+  addLockedReason,
+  editDisabledReason,
+  onAdd,
+}: {
+  readonly names: ReadonlySet<string>;
+  readonly canAdd: boolean;
+  readonly addLockedReason: string | undefined;
+  readonly editDisabledReason: string | undefined;
+  readonly onAdd: (preset: McpConnectorPreset) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <SettingsSection
+      id="mcp-connectors"
+      title={gt`Connectors`}
+      description={<T>Ready-made servers for the systems your team works in.</T>}
+    >
+      {MCP_CONNECTOR_PRESETS.map((preset) => {
+        const added = names.has(preset.name);
+        return (
+          <SettingsRow
+            key={preset.name}
+            title={<McpServerTitle name={preset.product} icon={undefined} command={false} />}
+            description={m(preset.description)}
+            control={
+              added ? (
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <CheckIcon aria-hidden className="size-3.5" />
+                  <T context="an MCP connector is already in the server list">Added</T>
+                </span>
+              ) : (
+                <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={gt`Add ${{ connector: preset.product }}`}
+                    disabled={!canAdd}
+                    onClick={() => onAdd(preset)}
+                  >
+                    <PlusIcon aria-hidden />
+                    <T context="verb, adds an MCP connector">Add</T>
+                  </Button>
+                </EditControl>
+              )
+            }
+          />
+        );
+      })}
+    </SettingsSection>
   );
 }
 

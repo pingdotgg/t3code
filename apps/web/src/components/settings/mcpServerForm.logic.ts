@@ -92,10 +92,10 @@ export const keepsSavedValue = (variable: McpVariableDraft) =>
 
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
-  | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
+  | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" | "placeholder" }
   | {
       readonly field: "issuer" | "tokenEndpoint" | "clientId";
-      readonly reason: "invalid" | "missing";
+      readonly reason: "invalid" | "missing" | "placeholder";
     }
   | {
       readonly field: "variable";
@@ -109,6 +109,9 @@ const VARIABLE_NAME = /^[^\s=:]+$/;
 const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g;
 
 /** Whether `url` is an http(s) URL once expanded. A leading reference can supply the scheme. */
+// A connector preset's `<placeholder>` still waiting to be filled in.
+const PLACEHOLDER = /<[^<>]*>/;
+
 function isHttpUrl(url: string) {
   if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
   // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
@@ -132,6 +135,7 @@ export function draftProblem(
   if (draft.kind === "http") {
     const url = draft.url.trim();
     if (url.length === 0) return { field: "url", reason: "missing" };
+    if (PLACEHOLDER.test(url)) return { field: "url", reason: "placeholder" };
     if (!isHttpUrl(url)) return { field: "url", reason: "invalid" };
     const { oauth } = draft;
     if (oauth.manual) {
@@ -139,6 +143,7 @@ export function draftProblem(
       for (const field of ["issuer", "tokenEndpoint"] as const) {
         const value = oauth[field].trim();
         if (value.length === 0) continue;
+        if (PLACEHOLDER.test(value)) return { field, reason: "placeholder" };
         if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) {
           return { field, reason: "invalid" };
         }

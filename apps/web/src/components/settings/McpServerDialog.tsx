@@ -32,11 +32,13 @@ import {
   type McpServerDraftProblem,
   type McpVariableDraft,
 } from "./mcpServerForm.logic";
+import { presetDraft, type McpConnectorPreset } from "./mcpConnectorPresets";
 
 type Mode =
   | { readonly kind: "add" }
   | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
-  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
+  | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer }
+  | { readonly kind: "preset"; readonly preset: McpConnectorPreset };
 
 /** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
 export function useMcpServerDialog(options: {
@@ -76,6 +78,7 @@ export function useMcpServerDialog(options: {
     add: () => open({ kind: "add" }),
     edit: (name: string, config: McpServerConfig) => open({ kind: "edit", name, config }),
     importServer: (server: AgentMcpServer, name: string) => open({ kind: "import", name, server }),
+    addPreset: (preset: McpConnectorPreset) => open({ kind: "preset", preset }),
     dialog,
   };
 }
@@ -88,6 +91,8 @@ function initialDraft(mode: Mode): McpServerDraft {
       return draftOf(mode.name, mode.config.transport);
     case "import":
       return draftOf(mode.name, mode.server.transport);
+    case "preset":
+      return presetDraft(mode.preset);
   }
 }
 
@@ -172,11 +177,15 @@ function McpServerForm({
             ? gt`Add an MCP server`
             : mode.kind === "edit"
               ? gt`Edit ${{ server: mode.name }}`
-              : gt`Add ${{ server: mode.name }} to T3 Code`}
+              : mode.kind === "preset"
+                ? gt`Connect ${{ connector: mode.preset.product }}`
+                : gt`Add ${{ server: mode.name }} to T3 Code`}
         </DialogTitle>
         <DialogDescription>
           {mode.kind === "import" ? (
             <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
+          ) : mode.kind === "preset" ? (
+            m(mode.preset.setup)
           ) : (
             <T>Every agent in this environment gets it.</T>
           )}
@@ -458,6 +467,8 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
       case "url":
         return problem.reason === "missing" ? (
           <T>Enter the server's URL.</T>
+        ) : problem.reason === "placeholder" ? (
+          <T>Replace the part in angle brackets with your own value.</T>
         ) : (
           <T>Enter an http:// or https:// URL.</T>
         );
@@ -465,7 +476,11 @@ function ProblemText({ problem }: { readonly problem: McpServerDraftProblem }) {
         return <T>Enter the client ID you registered.</T>;
       case "issuer":
       case "tokenEndpoint":
-        return <T>Enter an http:// or https:// URL.</T>;
+        return problem.reason === "placeholder" ? (
+          <T>Replace the part in angle brackets with your own value.</T>
+        ) : (
+          <T>Enter an http:// or https:// URL.</T>
+        );
       case "variable":
         return problem.reason === "name" ? (
           <T>Give it a name without spaces.</T>
