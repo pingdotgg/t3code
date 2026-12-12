@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   ProjectListEntriesResult,
@@ -8,16 +10,20 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useGT, useMessages } from "gt-react";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { toastManager } from "../ui/toast";
 import {
   deriveTasks,
   parseTaskSpecPath,
   TASK_SPEC_ROOT,
+  taskSpecPath,
   type Task,
   type TaskSpec,
 } from "./tasks.logic";
@@ -140,4 +146,38 @@ export function useOpenTaskThread() {
     if (specPath !== undefined) useRightPanelStore.getState().openFile(ref, specPath);
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
+}
+
+/** Makes a thread a subtask: its spec file goes in the task's spec folder. */
+export function useAddSubtaskSpec() {
+  const gt = useGT();
+  const m = useMessages();
+  const writeFile = useAtomCommand(projectEnvironment.writeFile, { reportFailure: false });
+  const addSubtaskSpec = async (
+    environmentId: EnvironmentId,
+    cwd: string,
+    threadId: ThreadId,
+    taskThreadId: ThreadId,
+    contents: string,
+  ): Promise<void> => {
+    const written = await writeFile({
+      environmentId,
+      input: { cwd, relativePath: taskSpecPath(threadId, taskThreadId), contents },
+    });
+    if (written._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not add the thread to the task`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(written), m) ?? gt`An error occurred.`,
+        actionProps: {
+          children: gt`Retry`,
+          onClick: () => void addSubtaskSpec(environmentId, cwd, threadId, taskThreadId, contents),
+        },
+      });
+      return;
+    }
+    refreshTaskSpecs(environmentId, cwd, taskThreadId);
+  };
+  return addSubtaskSpec;
 }

@@ -58,6 +58,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
+import { DraftHeroTaskPicker } from "./DraftHeroTaskPicker";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 const ADD_PROJECT_VALUE = "add-project";
@@ -275,6 +276,11 @@ export function DraftHeroHeadline({
         <p className="mt-2 flex max-w-full items-center justify-center gap-1.5 text-muted-foreground text-sm">
           <ListTreeIcon aria-hidden className="size-4 shrink-0" />
           <span className="min-w-0 truncate">{gt`In group ${{ name: groupName }}`}</span>
+        </p>
+      )}
+      {draftId === null || activeProjectRef === null || isScratchDraft ? null : (
+        <p className="mt-2 flex max-w-full items-center justify-center text-sm">
+          <DraftHeroTaskPicker draftId={draftId} projectRef={activeProjectRef} />
         </p>
       )}
     </div>
