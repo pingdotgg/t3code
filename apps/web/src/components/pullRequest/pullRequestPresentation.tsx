@@ -344,7 +344,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
     staleLabel: msg({
       context:
         "tooltip: the reviewer requested changes on an older version, before the latest commits",
-    })`Changes requested earlier changes`,
+    })`Changes requested on earlier commits`,
     Icon: CircleXIcon,
     toneClassName: "text-destructive",
     ringClassName: "ring-2 ring-destructive",
@@ -356,7 +356,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
     label: msg("Review dismissed"),
     staleLabel: msg({
       context: "tooltip: a review of an older version, before the latest commits, was dismissed",
-    })`Review dismissed earlier changes`,
+    })`Review of earlier commits dismissed`,
     Icon: CircleDashedIcon,
     toneClassName: "text-muted-foreground/70",
     ringClassName: "ring-2 ring-muted-foreground/60",

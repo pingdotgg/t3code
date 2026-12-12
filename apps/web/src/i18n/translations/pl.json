@@ -16701,8 +16701,8 @@
   "9aac6b5a4c32e535": "Niektóre sprawdzenia jeszcze się nie zakończyły",
   "444097f14feb63c5": "Zatwierdzono",
   "1c995f89461b6918": "Zatwierdził wcześniejsze zmiany",
-  "359dba03e38fe003": "Zażądał zmian we wcześniejszych zmianach",
-  "bc9204b56ac17f2f": "Odrzucił przegląd wcześniejszych zmian",
+  "6aa6fe1abd189c18": "Poproszono o zmiany we wcześniejszych commitach",
+  "4f24cd3162496180": "Odrzucono przegląd wcześniejszych commitów",
   "b7699bf8ae4569c3": [
     [
       "count",

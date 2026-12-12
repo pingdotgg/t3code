@@ -15380,8 +15380,8 @@
   "9aac6b5a4c32e535": "Algunas comprobaciones aún no han terminado",
   "444097f14feb63c5": "Aprobada",
   "1c995f89461b6918": "Aprobó cambios anteriores",
-  "359dba03e38fe003": "Solicitó cambios en una versión anterior",
-  "bc9204b56ac17f2f": "Revisión de cambios anteriores descartada",
+  "6aa6fe1abd189c18": "Se solicitaron cambios en commits anteriores",
+  "4f24cd3162496180": "Se descartó la revisión de commits anteriores",
   "b7699bf8ae4569c3": [
     [
       "count",

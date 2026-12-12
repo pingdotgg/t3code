@@ -15316,8 +15316,8 @@
   "9aac6b5a4c32e535": "Vissa kontroller är inte klara än",
   "444097f14feb63c5": "Godkänd",
   "1c995f89461b6918": "Godkände tidigare ändringar",
-  "359dba03e38fe003": "Begärde ändringar i tidigare ändringar",
-  "bc9204b56ac17f2f": "Granskning av tidigare ändringar avfärdad",
+  "6aa6fe1abd189c18": "Ändringar begärdes för tidigare commits",
+  "4f24cd3162496180": "Granskningen av tidigare commits avfärdades",
   "b7699bf8ae4569c3": [
     [
       "count",

@@ -15457,8 +15457,8 @@
   "9aac6b5a4c32e535": "Certains checks ne sont pas encore terminés",
   "444097f14feb63c5": "Approuvée",
   "1c995f89461b6918": "Approbation de modifications antérieures",
-  "359dba03e38fe003": "Modifications demandées sur des changements antérieurs",
-  "bc9204b56ac17f2f": "Revue rejetée sur des changements antérieurs",
+  "6aa6fe1abd189c18": "Modifications demandées sur des commits précédents",
+  "4f24cd3162496180": "Revue de commits précédents rejetée",
   "b7699bf8ae4569c3": [
     [
       "count",

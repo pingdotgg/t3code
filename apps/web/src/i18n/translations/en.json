@@ -15191,8 +15191,8 @@
   "9aac6b5a4c32e535": "Some checks haven't completed yet",
   "444097f14feb63c5": "Approved",
   "1c995f89461b6918": "Approved earlier changes",
-  "359dba03e38fe003": "Changes requested earlier changes",
-  "bc9204b56ac17f2f": "Review dismissed earlier changes",
+  "6aa6fe1abd189c18": "Changes requested on earlier commits",
+  "4f24cd3162496180": "Review of earlier commits dismissed",
   "b7699bf8ae4569c3": [
     [
       "count",
