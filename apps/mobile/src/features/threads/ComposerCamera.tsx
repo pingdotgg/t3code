@@ -5,12 +5,15 @@ import { useEffect, useRef, useState } from "react";
 import { Linking, Modal, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-import { removeCameraPhoto } from "../../lib/composerImages";
+import { removeTemporaryPhoto } from "../../lib/composerImages";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { SymbolView } from "../../components/ui/AppSymbol";
 
-type Capture = PromiseWithResolvers<ImagePickerResult | null>;
+type Capture = {
+  resolve: (result: ImagePickerResult | null) => boolean;
+  reject: (error: unknown) => void;
+};
 
 export function useComposerCamera() {
   const gt = useGT();
@@ -18,11 +21,31 @@ export function useComposerCamera() {
   const [capture, setCapture] = useState<Capture | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the draft operation if the composer disappears during permission or capture
-  useEffect(() => () => pending.current?.resolve(null), []);
+  useEffect(
+    () => () => {
+      pending.current?.resolve(null);
+    },
+    [],
+  );
 
   const takePhoto = () => {
     if (pending.current) return Promise.resolve(null);
-    const request = Promise.withResolvers<ImagePickerResult | null>();
+    const { promise, resolve, reject } = Promise.withResolvers<ImagePickerResult | null>();
+    const request: Capture = {
+      resolve(result) {
+        if (pending.current !== request) return false;
+        pending.current = null;
+        setCapture(null);
+        resolve(result);
+        return true;
+      },
+      reject(error) {
+        if (pending.current !== request) return;
+        pending.current = null;
+        setCapture(null);
+        reject(error);
+      },
+    };
     pending.current = request;
     const open = async () => {
       let permission = await Camera.getCameraPermissionsAsync();
@@ -48,10 +71,7 @@ export function useComposerCamera() {
       }
     };
     void open().catch(request.reject);
-    return request.promise.finally(() => {
-      pending.current = null;
-      setCapture(null);
-    });
+    return promise;
   };
 
   return { camera: capture && <ComposerCamera request={capture} />, takePhoto };
@@ -63,19 +83,21 @@ function ComposerCamera({ request }: { request: Capture }) {
   const [facing, setFacing] = useState<CameraType>("back");
   const [canSwitch, setCanSwitch] = useState(true);
   const [phase, setPhase] = useState<"starting" | "ready" | "capturing">("starting");
-  const close = () => request.resolve(null);
+  const close = () => {
+    request.resolve(null);
+  };
   const shoot = async () => {
     if (phase !== "ready" || !camera.current) return;
     setPhase("capturing");
     try {
       const { uri, width, height } = await camera.current.takePictureAsync({ quality: 0.9 });
-      if (!camera.current) return void removeCameraPhoto(uri);
-      request.resolve({
+      const accepted = request.resolve({
         canceled: false,
         assets: [
           { uri, width, height, type: "image", mimeType: "image/jpeg", fileName: "photo.jpg" },
         ],
       });
+      if (!accepted) await removeTemporaryPhoto(uri);
     } catch (error) {
       request.reject(error);
     }
@@ -95,18 +117,19 @@ function ComposerCamera({ request }: { request: Capture }) {
               ref={camera}
               key={facing}
               facing={facing}
+              responsiveOrientationWhenOrientationLocked
               ratio="4:3"
               style={StyleSheet.absoluteFill}
               onCameraReady={() =>
                 setPhase((current) => (current === "starting" ? "ready" : current))
               }
               onMountError={(error) => {
-                if (facing === "back") {
+                if (!canSwitch || phase !== "starting") {
                   request.reject(error);
                   return;
                 }
                 setCanSwitch(false);
-                setFacing("back");
+                setFacing(facing === "back" ? "front" : "back");
               }}
             />
             {phase === "starting" ? (

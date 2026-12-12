@@ -455,13 +455,13 @@ export type ComposerMediaSource =
   | "library"
   | { readonly takePhoto: () => Promise<ImagePickerResult | null> };
 
-export async function removeCameraPhoto(uri: string) {
+export async function removeTemporaryPhoto(uri: string) {
   try {
     const { File } = await import("expo-file-system");
     const file = new File(uri);
     if (file.exists) file.delete();
   } catch (error) {
-    console.warn("[composer-attachments] could not remove camera cache copy", error);
+    console.warn("[composer-attachments] could not remove temporary photo", error);
   }
 }
 
@@ -535,7 +535,7 @@ export async function pickComposerMedia(input: {
     return await prepareComposerMedia(result.assets, remainingSlots, input.maxVideoBytes);
   } finally {
     if (source !== "library") {
-      for (const asset of result.assets) await removeCameraPhoto(asset.uri);
+      for (const asset of result.assets) await removeTemporaryPhoto(asset.uri);
     }
   }
 }
@@ -631,12 +631,11 @@ async function prepareComposerMedia(
       continue;
     }
 
-    if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
-      error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
-      continue;
-    }
-
     try {
+      if (image.sizeBytes <= 0 || image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+        error = m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`);
+        continue;
+      }
       const fileUri = await persistComposerAttachmentFile(
         image.uri,
         image.name,
@@ -647,6 +646,8 @@ async function prepareComposerMedia(
       );
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
+    } finally {
+      if (image.uri !== asset.uri) await removeTemporaryPhoto(image.uri);
     }
   }
 
