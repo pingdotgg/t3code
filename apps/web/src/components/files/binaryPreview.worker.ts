@@ -20,8 +20,7 @@ let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 let diskImage: DiskImageListing | null = null;
-let activeEntry: { readonly id: number | undefined; readonly controller: AbortController } | null =
-  null;
+let activeEntry: { readonly id: number; readonly controller: AbortController } | null = null;
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -241,9 +240,17 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   return listed;
 }
 
+function storedEntry(path: string) {
+  const bytes = files.get(path);
+  if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
+  if (typeof bytes === "number" || bytes.length > ARCHIVE_ENTRY_MAX_BYTES)
+    throw new PreviewError({ code: "archive-entry-too-large" });
+  return bytes;
+}
+
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
   if (input.type === "cancel-entry") {
-    if (activeEntry && (input.id === undefined || activeEntry.id === input.id)) {
+    if (activeEntry?.id === input.id) {
       activeEntry.controller.abort();
       activeEntry = null;
     }
@@ -251,33 +258,19 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
   }
   if (input.type === "entry") {
     activeEntry?.controller.abort();
-    activeEntry = null;
-    const id = input.id === undefined ? {} : { id: input.id };
-    const image = diskImage;
-    const current = image ? { id: input.id, controller: new AbortController() } : null;
-    if (current) activeEntry = current;
+    const current = { id: input.id, controller: new AbortController() };
+    activeEntry = current;
+    const { signal } = current.controller;
     try {
-      let bytes: Uint8Array<ArrayBuffer>;
-      if (image && current) {
-        bytes = await image.readFile(
-          input.path,
-          ARCHIVE_ENTRY_MAX_BYTES,
-          current.controller.signal,
-        );
-      } else {
-        const stored = files.get(input.path);
-        if (stored === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
-        if (typeof stored === "number" || stored.length > ARCHIVE_ENTRY_MAX_BYTES)
-          throw new PreviewError({ code: "archive-entry-too-large" });
-        bytes = stored;
-      }
-      if (current?.controller.signal.aborted) return;
-      reply({ type: "entry", path: input.path, bytes, ...id });
+      const bytes = diskImage
+        ? await diskImage.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES, signal)
+        : storedEntry(input.path);
+      if (!signal.aborted) reply({ type: "entry", id: input.id, path: input.path, bytes });
     } catch (cause) {
-      if (current?.controller.signal.aborted) return;
-      reply({ type: "error", ...previewFailure(cause, "preview-failed"), ...id });
+      if (!signal.aborted)
+        reply({ type: "error", id: input.id, ...previewFailure(cause, "preview-failed") });
     } finally {
-      if (current && activeEntry === current) activeEntry = null;
+      if (activeEntry === current) activeEntry = null;
     }
     return;
   }
