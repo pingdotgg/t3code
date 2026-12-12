@@ -1,11 +1,14 @@
-import { NonNegativeInt, type ForkUpdaterState } from "@t3tools/contracts";
+import "~/index.css";
+
+import { DEFAULT_SERVER_SETTINGS, NonNegativeInt, type ForkUpdaterState } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { act, render } from "../../../test/render";
+import { act, render as renderComponent } from "../../../test/render";
 import { ForkUpdatePill } from "./ForkUpdatePill";
 
 const mocks = vi.hoisted(() => ({
   run: vi.fn<() => Promise<boolean>>(),
+  startTurn: vi.fn().mockRejectedValue(new Error("Test boundary: review not launched")),
   restart: vi.fn(),
   cancelFork: vi.fn(),
   cancelProvider: vi.fn(),
@@ -65,6 +68,24 @@ vi.mock("./useUpdateEverything", () => ({
     run: mocks.run,
   }),
 }));
+vi.mock("../../state/use-orchestration-command", () => ({
+  useOrchestrationCommand: () => mocks.startTurn,
+}));
+vi.mock("../../state/entities", async (orig) => ({
+  ...(await orig<typeof import("../../state/entities")>()),
+  readProjects: () => [
+    {
+      environmentId: "local",
+      id: "forkProject",
+      workspaceRoot: "/repo",
+      defaultModelSelection: { instanceId: "codex", model: "project-model" },
+    },
+  ],
+}));
+vi.mock("../../state/environments", async (orig) => ({
+  ...(await orig<typeof import("../../state/environments")>()),
+  readEnvironment: () => ({ serverConfig: { settings: DEFAULT_SERVER_SETTINGS, providers: [] } }),
+}));
 const state: ForkUpdaterState = {
   phase: "idle",
   enabled: true,
@@ -76,6 +97,12 @@ const state: ForkUpdaterState = {
   runningSha: null,
   headSha: null,
 };
+function render(ui: Parameters<typeof renderComponent>[0]) {
+  const container = document.createElement("ul");
+  container.style.cssText =
+    "position:fixed;bottom:12px;left:8px;width:256px;display:flex;align-items:center";
+  return renderComponent(ui, { container });
+}
 function resetMocks() {
   vi.clearAllMocks();
   mocks.offerProvider = true;
@@ -164,4 +191,131 @@ it("shows provider activity from another client without sending cancel to an old
   const pill = screen.getByRole("button");
   await expect.element(pill).toHaveAttribute("aria-busy", "true");
   await expect.element(pill).toBeDisabled();
+});
+
+const staged = {
+  runId: "stage-42",
+  candidate: "c".repeat(64),
+  status: "preparing",
+  stage: "rebase",
+  startedAt: NonNegativeInt.make(1_800_000_000),
+  stageStartedAt: NonNegativeInt.make(1_800_000_014),
+  branch: "fork/goal-watchdog",
+  completed: NonNegativeInt.make(3),
+  total: NonNegativeInt.make(8),
+  logPath: "/logs/run.log",
+  logTail: "[prepare] Fetched upstream revision a123.",
+} as const;
+
+it("keeps provider controls while preparing, shows recorded progress and log, and reloads the displayed run directly", async () => {
+  resetMocks();
+  mocks.restart.mockResolvedValue({ _tag: "Success" });
+  await using screen = await render(<ForkUpdatePill state={{ ...state, staged }} />);
+  await expect.element(screen.getByRole("button", { name: "Update providers" })).toBeVisible();
+  await screen.getByRole("button", { name: "Preparing update…" }).click();
+  await expect.element(page.getByText("(3/8)")).toBeVisible();
+  await expect.element(page.getByRole("progressbar", { name: "Stage 2 of 5" })).toBeVisible();
+  await page.getByRole("button", { name: "View log" }).click();
+  await expect.element(page.getByText(staged.logTail)).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await screen.rerender(
+    <ForkUpdatePill
+      state={{ ...state, staged: { ...staged, status: "ready", stage: "verify" } }}
+    />,
+  );
+  await screen.getByRole("button", { name: "Reload" }).click();
+  expect(mocks.restart).toHaveBeenCalledExactlyOnceWith({
+    environmentId: "local",
+    input: { runId: staged.runId, stagedAction: "install" },
+  });
+  await screen.rerender(
+    <ForkUpdatePill state={{ ...state, staged: { ...staged, status: "installed" } }} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "Update providers" })).toBeVisible();
+});
+
+it.each(["upstream", "fork"] as const)(
+  "reviews the %s conflict on recorded SHAs, then retries the displayed run",
+  async (kind) => {
+    resetMocks();
+    mocks.restart.mockResolvedValue({ _tag: "Success" });
+    const conflict = {
+      kind,
+      baseSha: "a".repeat(40),
+      incomingSha: "b".repeat(40),
+      paths: ["src/feature.ts"],
+    };
+    await using screen = await render(
+      <ForkUpdatePill
+        state={{
+          ...state,
+          repoDir: "/repo",
+          staged: {
+            ...staged,
+            stage: kind === "upstream" ? "rebase" : "assemble",
+            status: "conflict",
+            conflict,
+          },
+        }}
+      />,
+    );
+    await screen.getByRole("button", { name: `Review ${kind} conflict` }).click();
+    await page.getByRole("button", { name: "Review conflict", exact: true }).click();
+    expect(mocks.startTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId: "local",
+        input: expect.objectContaining({
+          interactionMode: "default",
+          bootstrap: expect.objectContaining({
+            createThread: expect.objectContaining({
+              projectId: "forkProject",
+              modelSelection: { instanceId: "codex", model: "project-model" },
+            }),
+            prepareWorktree: expect.objectContaining({
+              baseBranch: kind === "upstream" ? conflict.incomingSha : conflict.baseSha,
+              startFromOrigin: false,
+            }),
+          }),
+          message: expect.objectContaining({ text: expect.stringContaining(staged.logPath) }),
+        }),
+      }),
+    );
+    const prompt = mocks.startTurn.mock.lastCall?.[0].input.message.text;
+    for (const detail of [
+      staged.runId,
+      staged.branch,
+      conflict.baseSha,
+      conflict.incomingSha,
+      conflict.paths[0],
+    ])
+      expect(prompt).toContain(detail);
+    await page.getByRole("button", { name: "Retry" }).click();
+    expect(mocks.restart).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { runId: staged.runId, stagedAction: "retry" },
+    });
+  },
+);
+
+it("shows a detached install failure and retries installation for the same run", async () => {
+  resetMocks();
+  mocks.restart.mockResolvedValue({ _tag: "Success" });
+  const ready = { ...staged, stage: "verify", status: "ready" } as const;
+  await using screen = await render(<ForkUpdatePill state={{ ...state, staged: ready }} />);
+  const request = {
+    environmentId: "local",
+    input: { runId: ready.runId, stagedAction: "install" },
+  };
+  await screen.getByRole("button", { name: "Reload" }).click();
+  expect(mocks.restart).toHaveBeenCalledExactlyOnceWith(request);
+  const error = "Installation refused: the running version changed.";
+  await screen.rerender(<ForkUpdatePill state={{ ...state, staged: { ...ready, error } }} />);
+  await screen.getByRole("button", { name: "Review installation failure" }).click();
+  await expect.element(page.getByText(error)).toBeVisible();
+  await page.getByRole("button", { name: "View log" }).click();
+  await expect.element(page.getByText(staged.logTail)).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Retry installation" }).click();
+  expect(mocks.restart.mock.calls).toEqual([[request], [request]]);
 });

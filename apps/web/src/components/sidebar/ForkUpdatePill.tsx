@@ -14,6 +14,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuItem } from "../ui/sidebar";
+import { StagedForkUpdate } from "./StagedForkUpdate";
 import { ForkUpdateMenu } from "./ForkUpdateMenu";
 import {
   buildForkUpdateMenu,
@@ -45,6 +46,18 @@ export function useForkUpdaterState(): ForkUpdaterState | null {
 }
 
 export function ForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) {
+  if (!state.staged) return <LegacyForkUpdatePill state={state} />;
+  return (
+    <>
+      <LegacyForkUpdatePill state={{ ...state, phase: "idle", progress: null, error: null }} />
+      {state.staged.status !== "installed" && (
+        <StagedForkUpdate key={state.staged.runId} run={state.staged} repoDir={state.repoDir} />
+      )}
+    </>
+  );
+}
+
+function LegacyForkUpdatePill({ state }: { readonly state: ForkUpdaterState }) {
   const gt = useGT();
   const messages = useMessages();
   const environmentId = useAtomValue(primaryEnvironmentIdAtom);
