@@ -118,22 +118,27 @@ function ComposerCamera({ request }: { request: Capture }) {
     }
   };
   return (
-    <CameraPanel overSheet={overSheet} onClose={close}>
-      <CameraView
-        ref={camera}
-        key={facing}
-        facing={facing}
-        responsiveOrientationWhenOrientationLocked
-        style={StyleSheet.absoluteFill}
-        onCameraReady={() => setPhase((current) => (current === "starting" ? "ready" : current))}
-        onMountError={(error) => {
-          if (facing === "back" && phase === "starting") {
-            setFacing("front");
-          } else {
-            request.reject(error);
-          }
-        }}
-      />
+    <CameraPanel
+      overSheet={overSheet}
+      onClose={close}
+      preview={
+        <CameraView
+          ref={camera}
+          key={facing}
+          facing={facing}
+          responsiveOrientationWhenOrientationLocked
+          style={StyleSheet.absoluteFill}
+          onCameraReady={() => setPhase((current) => (current === "starting" ? "ready" : current))}
+          onMountError={(error) => {
+            if (facing === "back" && phase === "starting") {
+              setFacing("front");
+            } else {
+              request.reject(error);
+            }
+          }}
+        />
+      }
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt`Take Photo`}
