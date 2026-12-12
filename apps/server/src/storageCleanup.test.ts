@@ -1519,6 +1519,73 @@ it.live("keeps unpushed submodule history after checkout and deinitialization", 
   ),
 );
 
+it.effect("keeps a squash-merged worktree until its merge commit reaches the default branch", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW_MS);
+    const fixture = yield* cleanupFixture({
+      ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+      worktreeOnMerge: true,
+      worktreeAfterDays: null,
+    });
+    const { repo, worktree, command, fs } = fixture;
+    const thread = shell({ branch: "feature", worktreePath: worktree });
+    fixture.setThreads([thread]);
+    const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+    yield* command(remote, ["init", "--bare", "-b", "main"]);
+    yield* command(repo, ["remote", "add", "origin", remote]);
+    yield* command(repo, ["push", "origin", "main"]);
+    yield* fs.writeFileString(`${worktree}/tracked.txt`, "feature work 1\n");
+    yield* command(worktree, ["commit", "-am", "feature work 1"]);
+    yield* fs.writeFileString(`${worktree}/tracked.txt`, "feature work 1\nfeature work 2\n");
+    yield* command(worktree, ["commit", "-am", "feature work 2"]);
+    yield* command(repo, ["checkout", "-b", "develop"]);
+    yield* command(repo, ["merge", "--squash", "feature"]);
+    yield* command(repo, ["commit", "-m", "squash feature pull request"]);
+    const headSha = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+    const mergeCommitSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+    const pullRequest = {
+      number: 7,
+      title: "Feature work",
+      url: "https://github.com/example/repo/pull/7",
+      baseRef: "develop",
+      headRef: "feature",
+      headSha,
+      state: "merged" as const,
+      repositoryKey: null,
+      updatedAt: "2026-06-08T12:00:00.000Z",
+    };
+    const mergedPullRequest = { ...pullRequest, mergeCommitSha };
+    fixture.setBranchPullRequests({ feature: mergedPullRequest });
+
+    const before = yield* fixture.service.runNow;
+    expect(before.entries.find((entry) => entry.threadId === thread.id)?.outcome).toBe("kept");
+    expect(yield* fs.exists(worktree)).toBe(true);
+
+    yield* command(repo, ["checkout", "main"]);
+    yield* command(repo, ["merge", "--no-ff", "-m", "ship develop", "develop"]);
+    yield* command(repo, ["push", "origin", "main"]);
+    fixture.setBranchPullRequests({ feature: pullRequest });
+    const withoutProof = yield* fixture.service.runNow;
+    expect(withoutProof.entries.find((entry) => entry.threadId === thread.id)?.outcome).toBe(
+      "kept",
+    );
+
+    fixture.setBranchPullRequests({ feature: { ...mergedPullRequest, headSha: mergeCommitSha } });
+    const differentHead = yield* fixture.service.runNow;
+    expect(differentHead.entries.find((entry) => entry.threadId === thread.id)?.outcome).toBe(
+      "kept",
+    );
+
+    fixture.setBranchPullRequests({ feature: mergedPullRequest });
+    const after = yield* fixture.service.runNow;
+    expect(after.entries.find((entry) => entry.threadId === thread.id)).toMatchObject({
+      outcome: "removed",
+      reason: "Pull request was merged",
+    });
+    expect(yield* fs.exists(worktree)).toBe(false);
+  }).pipe(Effect.provide(cleanupTestLayer)),
+);
+
 describe("subagent worktree ownership", () => {
   it.effect.each([
     "child",
@@ -1614,7 +1681,7 @@ describe("subagent worktree ownership", () => {
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
-  it.effect.each(["merge", "squash"] as const)(
+  it.effect.each(["merge", "squash", "integration-squash"] as const)(
     "removes an isolated subagent worktree whose branch reached the default branch through its parent's merged pull request (%s)",
     (strategy) =>
       Effect.gen(function* () {
@@ -1630,13 +1697,19 @@ describe("subagent worktree ownership", () => {
         yield* command(remote, ["init", "--bare", "-b", "main"]);
         yield* command(repo, ["remote", "add", "origin", remote]);
         yield* command(repo, ["push", "origin", "main"]);
-        yield* fs.writeFileString(`${worktree}/tracked.txt`, "subagent work\n");
-        yield* command(worktree, ["commit", "-am", "subagent work"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "subagent work 1\n");
+        yield* command(worktree, ["commit", "-am", "subagent work 1"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "subagent work 1\nsubagent work 2\n");
+        yield* command(worktree, ["commit", "-am", "subagent work 2"]);
         // The parent merges the subagent's branch into its own and ships one pull request.
         yield* command(repo, ["branch", "parent-branch", "main"]);
         yield* command(repo, ["checkout", "parent-branch"]);
         yield* command(repo, ["merge", "--no-ff", "-m", "merge subagent", "feature"]);
-        yield* command(repo, ["checkout", "main"]);
+        const baseBranch = strategy === "integration-squash" ? "develop" : "main";
+        if (baseBranch === "develop") {
+          yield* command(repo, ["branch", "develop", "main"]);
+        }
+        yield* command(repo, ["checkout", baseBranch]);
         if (strategy === "merge") {
           yield* command(repo, [
             "merge",
@@ -1649,6 +1722,11 @@ describe("subagent worktree ownership", () => {
           yield* command(repo, ["merge", "--squash", "parent-branch"]);
           yield* command(repo, ["commit", "-m", "squash parent pull request"]);
         }
+        const mergeCommitSha = (yield* command(repo, ["rev-parse", "HEAD"])).stdout.trim();
+        if (baseBranch === "develop") {
+          yield* command(repo, ["checkout", "main"]);
+          yield* command(repo, ["merge", "--no-ff", "-m", "ship develop", "develop"]);
+        }
         yield* command(repo, ["push", "origin", "main"]);
         const parentHead = (yield* command(repo, ["rev-parse", "parent-branch"])).stdout.trim();
         fixture.setBranchPullRequests({
@@ -1656,9 +1734,10 @@ describe("subagent worktree ownership", () => {
             number: 7,
             title: "Parent work",
             url: "https://github.com/example/repo/pull/7",
-            baseRef: "main",
+            baseRef: baseBranch,
             headRef: "parent-branch",
             headSha: parentHead,
+            mergeCommitSha,
             state: "merged",
             repositoryKey: null,
             updatedAt: "2026-06-08T12:00:00.000Z",
