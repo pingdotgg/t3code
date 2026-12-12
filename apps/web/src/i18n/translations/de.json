@@ -17847,6 +17847,11 @@
       "c": "Mehr Infos"
     }
   ],
+  "58aff4fd939f25df": "Automatisch",
+  "74f17ae01b3c5212": "Nicht verfügbarer Rechner",
+  "bbd70bf402dc7caf": "Chats ohne Projekt",
+  "94fe439751b577f9": "Rechner für Chats ohne Projekt auf Standard zurücksetzen",
+  "70b48075cff16ebd": "Neue Chats ohne Projekt starten auf diesem Rechner, solange er verfügbar ist. Automatisch bevorzugt den eigenen Rechner dieses Geräts. Gilt nur für dieses Gerät.",
   "b98758fde5f1896b": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange T3 Code geöffnet ist.",
   "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
   "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
@@ -21199,6 +21204,8 @@
   "c545435b9a68df44": "gleiche repositorys zusammenfassen umgebungen seitenleiste",
   "39194bef4bf64ce3": "ausblenden anzeigen Seitenleiste Tabs Pull Requests Issues Nutzung",
   "097214df6550b5b2": "projekte sortieren seitenleiste manuell erstellt zuletzt",
+  "c453b18405e3abb0": "Rechner für Chats ohne Projekt",
+  "949aa289cea1eccd": "kein projekt scratch chat standard rechner umgebung remote verknüpft host no project default machine",
   "f1057208d1899124": "zurückstellen vorlagen zeiten später heute abend morgen nächste woche erinnern",
   "79cc709a153be9b7": "nutzung kontingent rate limit zurücksetzen aufwecken wiederherstellen fortsetzen",
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",

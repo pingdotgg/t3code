@@ -19201,6 +19201,11 @@
       "c": "Więcej informacji"
     }
   ],
+  "58aff4fd939f25df": "Automatyczne",
+  "74f17ae01b3c5212": "Niedostępny komputer",
+  "bbd70bf402dc7caf": "Czaty bez projektu",
+  "94fe439751b577f9": "Przywróć domyślny komputer dla czatów bez projektu",
+  "70b48075cff16ebd": "Nowe czaty bez projektu zaczynają się na tym komputerze, dopóki jest dostępny. Automatyczne preferuje komputer tego urządzenia. Dotyczy tylko tego urządzenia.",
   "b98758fde5f1896b": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy T3 Code jest otwarty.",
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
@@ -22635,6 +22640,8 @@
   "c545435b9a68df44": "łącz pasujące repozytoria środowiska panel boczny",
   "39194bef4bf64ce3": "ukryj pokaż pasek boczny karty pull requesty zgłoszenia użycie",
   "097214df6550b5b2": "sortuj projekty panel boczny ręcznie utworzone ostatnie",
+  "c453b18405e3abb0": "Komputer dla czatów bez projektu",
+  "949aa289cea1eccd": "bez projektu czat domyślny komputer środowisko zdalny połączony host no project default machine",
   "f1057208d1899124": "uśpij gotowe ustawienia czasy później dziś wieczorem jutro w przyszłym tygodniu przypomnij",
   "79cc709a153be9b7": "użycie limit limit zapytań reset obudź odzyskaj kontynuuj",
   "97159b8f9c3349a4": "użycie limit limit zapytań reset odzyskaj kontynuuj",

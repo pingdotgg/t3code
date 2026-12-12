@@ -17764,6 +17764,11 @@
       "c": "Más información"
     }
   ],
+  "58aff4fd939f25df": "Automático",
+  "74f17ae01b3c5212": "Máquina no disponible",
+  "bbd70bf402dc7caf": "Chats sin proyecto",
+  "94fe439751b577f9": "Restablecer la máquina para chats sin proyecto",
+  "70b48075cff16ebd": "Los chats nuevos sin proyecto empiezan en esta máquina mientras esté disponible. Automático prefiere la máquina propia de este dispositivo. Solo se aplica a este dispositivo.",
   "b98758fde5f1896b": "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación. Se aplica a este dispositivo mientras T3 Code está abierto.",
   "8f3543ce0f2efc8f": "Las notificaciones requieren un navegador compatible con HTTPS, o la app de escritorio. Solo sonido sigue disponible.",
   "ef17f1556922239b": "Las notificaciones no están disponibles en este navegador. Solo sonido sigue disponible.",
@@ -21111,6 +21116,8 @@
   "c545435b9a68df44": "combinar repositorios coincidentes entornos barra lateral",
   "39194bef4bf64ce3": "ocultar mostrar barra lateral pestañas solicitudes de incorporación incidencias uso",
   "097214df6550b5b2": "ordenar proyectos barra lateral manual creados recientes",
+  "c453b18405e3abb0": "Máquina para chats sin proyecto",
+  "949aa289cea1eccd": "sin proyecto chat predeterminado máquina entorno remoto vinculado host no project default machine",
   "f1057208d1899124": "posponer valores predefinidos horas más tarde esta noche mañana la próxima semana recordar",
   "79cc709a153be9b7": "uso cuota límite de uso restablecer reactivar recuperar continuar",
   "97159b8f9c3349a4": "uso cuota límite de uso restablecer recuperar continuar",

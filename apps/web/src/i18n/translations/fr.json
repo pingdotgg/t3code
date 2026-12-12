@@ -17854,6 +17854,11 @@
       "c": "En savoir plus"
     }
   ],
+  "58aff4fd939f25df": "Automatique",
+  "74f17ae01b3c5212": "Machine indisponible",
+  "bbd70bf402dc7caf": "Chats sans projet",
+  "94fe439751b577f9": "Réinitialiser la machine des chats sans projet",
+  "70b48075cff16ebd": "Les nouveaux chats sans projet démarrent sur cette machine tant qu’elle est disponible. Automatique privilégie la machine de cet appareil. S’applique uniquement à cet appareil.",
   "b98758fde5f1896b": "Alertes système quand un fil se termine, échoue ou attend une réponse ou une approbation. S’applique à cet appareil tant que T3 Code est ouvert.",
   "8f3543ce0f2efc8f": "Les notifications nécessitent un navigateur compatible via HTTPS, ou l’app de bureau. Le son seul reste disponible.",
   "ef17f1556922239b": "Les notifications ne sont pas disponibles dans ce navigateur. Le son seul reste disponible.",
@@ -21241,6 +21246,8 @@
   "c545435b9a68df44": "combiner dépôts correspondants environnements barre latérale",
   "39194bef4bf64ce3": "masquer afficher barre latérale onglets pull requests tickets utilisation",
   "097214df6550b5b2": "trier projets barre latérale manuel créés récents",
+  "c453b18405e3abb0": "Machine pour les chats sans projet",
+  "949aa289cea1eccd": "sans projet chat par défaut machine environnement distant lié hôte no project default machine",
   "f1057208d1899124": "reporter préréglages heures plus tard ce soir demain semaine prochaine rappel",
   "79cc709a153be9b7": "utilisation quota limite de débit réinitialisation réveil récupérer continuer",
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",

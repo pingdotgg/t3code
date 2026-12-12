@@ -17668,6 +17668,11 @@
       "c": "Mer info"
     }
   ],
+  "58aff4fd939f25df": "Automatiskt",
+  "74f17ae01b3c5212": "Otillgänglig dator",
+  "bbd70bf402dc7caf": "Chattar utan projekt",
+  "94fe439751b577f9": "Återställ dator för chattar utan projekt till standard",
+  "70b48075cff16ebd": "Nya chattar utan projekt startar på den här datorn så länge den är tillgänglig. Automatiskt föredrar den här enhetens egen dator. Gäller bara den här enheten.",
   "b98758fde5f1896b": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan T3 Code är öppen.",
   "8f3543ce0f2efc8f": "Aviseringar kräver en webbläsare som stöds via HTTPS, eller skrivbordsappen. Endast ljud är fortfarande tillgängligt.",
   "ef17f1556922239b": "Aviseringar är inte tillgängliga i den här webbläsaren. Endast ljud är fortfarande tillgängligt.",
@@ -21016,6 +21021,8 @@
   "c545435b9a68df44": "kombinera matchande repon miljöer sidofält",
   "39194bef4bf64ce3": "dölj visa sidofält flikar pull requests ärenden användning",
   "097214df6550b5b2": "sortera projekt sidofält manuellt skapade senaste",
+  "c453b18405e3abb0": "Dator för chattar utan projekt",
+  "949aa289cea1eccd": "inget projekt chatt standard dator miljö fjärr länkad värd no project default machine",
   "f1057208d1899124": "snooza förval tider senare i kväll i morgon nästa vecka påminn snooze",
   "79cc709a153be9b7": "användning kvot hastighetsbegränsning återställning vakna återhämta fortsätt",
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",

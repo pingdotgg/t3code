@@ -17557,6 +17557,11 @@
       "c": "More info"
     }
   ],
+  "58aff4fd939f25df": "Automatic",
+  "74f17ae01b3c5212": "Unavailable machine",
+  "bbd70bf402dc7caf": "Chats without a project",
+  "94fe439751b577f9": "Reset machine for chats without a project to default",
+  "70b48075cff16ebd": "New chats without a project start on this machine while it is available. Automatic prefers this device's own machine. This applies only to this device.",
   "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
@@ -20866,6 +20871,8 @@
   "c545435b9a68df44": "combine matching repositories environments sidebar",
   "39194bef4bf64ce3": "hide show sidebar tabs pull requests issues usage",
   "097214df6550b5b2": "sort projects sidebar manual created recent",
+  "c453b18405e3abb0": "Machine for chats without a project",
+  "949aa289cea1eccd": "no project scratch chat default machine environment remote linked host",
   "f1057208d1899124": "snooze presets times later tonight tomorrow next week remind",
   "79cc709a153be9b7": "usage quota rate limit reset wake recover continue",
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",

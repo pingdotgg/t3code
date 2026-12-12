@@ -528,6 +528,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sort projects sidebar manual created recent")],
   },
   {
+    id: "no-project-machine",
+    title: msg("Machine for chats without a project"),
+    to: "/settings/threads",
+    searchTerms: [msg("no project scratch chat default machine environment remote linked host")],
+  },
+  {
     id: "snooze-options",
     title: msg("Snooze options"),
     to: "/settings/threads",
