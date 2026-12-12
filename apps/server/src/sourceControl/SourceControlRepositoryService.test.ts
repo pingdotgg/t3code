@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
@@ -64,8 +65,27 @@ function layer(input: {
   readonly provider?: SourceControlProvider.SourceControlProvider["Service"];
   readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly fileSystem?: FileSystem.FileSystem;
+  /** What `ssh -G` prints on this machine for every host; unset, a host resolves to itself. */
+  readonly sshConfig?: string;
 }) {
   const layerService = SourceControlRepositoryService.layer.pipe(
+    Layer.provide(
+      Layer.mock(ProcessRunner.ProcessRunner)({
+        run: (run) =>
+          Effect.succeed({
+            stdout:
+              input.sshConfig ??
+              `user git\nhostname ${run.args.at(-1)?.split("@").at(-1)}\nport 22\n`,
+            stderr: "",
+            code: ChildProcessSpawner.ExitCode(0),
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          }),
+      }),
+    ),
     Layer.provide(
       Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
         resolveLink: () => Effect.undefined,
@@ -502,6 +522,45 @@ it.effect("strips embedded credentials from the remote URL it reports", () =>
     );
     assert.equal(result.remoteUrl, "https://github.com/octocat/t3code.git");
     assert.equal(result.cloneUrl, "https://user:s3cret@github.com/octocat/t3code.git");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect.each([
+  [
+    "keeps the alias when this machine reaches the same host through its own port",
+    "user git\nhostname git.example.org\nport 22\n",
+    "git@forge:team/repo.git",
+    "ssh://git@git.example.org:2222/team/repo.git",
+    "git@forge:team/repo.git",
+  ],
+  [
+    "clones the resolved URL when this machine's alias of that name is another host",
+    "user git\nhostname gitlab.com\nport 22\n",
+    "git@work:me/repo.git",
+    "git@github.com:me/repo.git",
+    "git@github.com:me/repo.git",
+  ],
+  [
+    "clones the resolved URL when this machine lacks the alias",
+    undefined,
+    "git@gh-me:me/repo.git",
+    "git@github.com:me/repo.git",
+    "git@github.com:me/repo.git",
+  ],
+] as const)("%s", ([, sshConfig, remoteUrl, resolvedRemoteUrl, cloneUrl]) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-alias-" });
+    const result = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* service.prepareClone({
+        remoteUrl,
+        resolvedRemoteUrl,
+        destinationPath: path.join(parent, "repo"),
+      });
+    }).pipe(Effect.provide(layer(sshConfig ? { sshConfig } : {})));
+    assert.equal(result.cloneUrl, cloneUrl);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

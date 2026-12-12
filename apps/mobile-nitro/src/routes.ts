@@ -36,6 +36,8 @@ export type AddProjectRoutes = {
   AddProjectDestination: {
     readonly environmentId: EnvironmentId;
     readonly remoteUrl: string;
+    /** `remoteUrl` as the source configured it, through an SSH host alias the target may have. */
+    readonly configuredRemoteUrl?: string;
     readonly repositoryTitle: string;
     readonly repositoryName: string;
     /** Present when cloning to complete a thread handoff to this environment. */

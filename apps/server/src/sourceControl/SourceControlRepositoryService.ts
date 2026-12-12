@@ -33,6 +33,8 @@ import {
   type GitCloneProgressLine,
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { isSshHostAliasFor } from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -49,7 +51,9 @@ export class SourceControlRepositoryService extends Context.Service<
       input: SourceControlRepositoryLookupInput,
     ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
     readonly prepareClone: (
-      input: SourceControlCloneRepositoryInput,
+      input: SourceControlCloneRepositoryInput & {
+        readonly resolvedRemoteUrl?: string | undefined;
+      },
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
     readonly cloneRepository: (
       input: SourceControlCloneRepositoryInput,
@@ -262,6 +266,7 @@ export const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
   const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
 
   const ensureConcreteProvider = (input: {
     readonly operation: string;
@@ -354,7 +359,7 @@ export const make = Effect.gen(function* () {
   );
 
   const prepareClone = Effect.fn("SourceControlRepositoryService.prepareClone")(function* (
-    input: SourceControlCloneRepositoryInput,
+    input: SourceControlCloneRepositoryInput & { readonly resolvedRemoteUrl?: string | undefined },
   ) {
     const preparedDestination = yield* prepareDestination(input.destinationPath);
     let repository: SourceControlRepositoryInfo | null = null;
@@ -370,6 +375,19 @@ export const make = Effect.gen(function* () {
       });
       remoteUrl = selectRemoteUrl(repository, input.protocol);
       provider = input.provider;
+    }
+
+    // The machine the remote came from reached it through an SSH host alias. The same alias on
+    // this machine stays: it has this machine's port, login and key, which the resolved URL would
+    // override. Without it only the resolved URL names a host.
+    if (
+      remoteUrl &&
+      input.resolvedRemoteUrl &&
+      !(yield* isSshHostAliasFor(remoteUrl, input.resolvedRemoteUrl).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+      ))
+    ) {
+      remoteUrl = input.resolvedRemoteUrl;
     }
 
     if (!remoteUrl) {

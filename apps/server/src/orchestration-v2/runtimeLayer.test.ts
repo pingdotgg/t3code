@@ -212,6 +212,7 @@ const layerPlatformTest = Layer.mergeAll(
       SourceControlRepositoryService.layer.pipe(
         Layer.provide(layerGitVcsDriverTest),
         Layer.provide(layerSourceControlProviderRegistryTest),
+        Layer.provide(ProcessRunner.layer),
         Layer.provide(NodeServices.layer),
       ),
     ),

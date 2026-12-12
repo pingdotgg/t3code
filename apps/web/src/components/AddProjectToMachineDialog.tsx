@@ -19,7 +19,7 @@ import {
   type CloneProtocol,
   cloneUrlForProtocol,
   cloneUrlProtocol,
-  withoutRemoteUrlCredentials,
+  repositoryCloneUrls,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -119,12 +119,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     )[0] ?? null;
   const target = targets.find((t) => t.environmentId === targetId) ?? defaultTarget;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
-  // An environment on an older version reports the remote URL as configured, login included.
-  const sourceUrl = withoutRemoteUrlCredentials(
-    project?.repositoryIdentity?.origin?.remoteUrl ??
-      project?.repositoryIdentity?.locator.remoteUrl ??
-      "",
-  );
+  const cloneUrls = repositoryCloneUrls(project?.repositoryIdentity);
+  const sourceUrl = cloneUrls.resolvedRemoteUrl ?? cloneUrls.remoteUrl;
   const [protocol, setProtocol] = useState<CloneProtocol | null>(() => cloneUrlProtocol(sourceUrl));
   const sshUrl = cloneUrlForProtocol(sourceUrl, "ssh");
   const httpsUrl = cloneUrlForProtocol(sourceUrl, "https");
@@ -250,7 +246,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           target: { environmentId: target.environmentId, label: target.label },
           projectId: requestedId,
           title: project.title,
-          remoteUrl,
+          ...(remoteUrl === cloneUrls.resolvedRemoteUrl ? cloneUrls : { remoteUrl }),
           destinationPath: destinationPath.trim(),
           files: [...selectedFiles.keys()],
         },

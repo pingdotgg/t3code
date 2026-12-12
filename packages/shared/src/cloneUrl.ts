@@ -1,3 +1,5 @@
+import type { RepositoryIdentity } from "@t3tools/contracts";
+
 import { isWindowsDrivePath } from "./path.ts";
 
 export type CloneProtocol = "ssh" | "https";
@@ -55,6 +57,21 @@ export function withoutRemoteUrlCredentials(url: string): string {
   if (!ssh) return `${scheme}${address.replace(/\?[^#]*/, "")}`;
   const user = login?.split(":", 1)[0] ?? "";
   return `${scheme}${user ? `${user}@` : ""}${address}`;
+}
+
+/**
+ * Where another machine clones a project's repository from: its `origin` fork when it has one.
+ * `resolvedRemoteUrl` is set when `remoteUrl` goes through an SSH host alias; the target picks.
+ */
+export function repositoryCloneUrls(identity: RepositoryIdentity | null | undefined): {
+  readonly remoteUrl: string;
+  readonly resolvedRemoteUrl?: string;
+} {
+  const remote = identity?.origin?.remoteUrl ? identity.origin : identity?.locator;
+  // An environment on an older version reports the remote URL as configured, login included.
+  const remoteUrl = withoutRemoteUrlCredentials(remote?.remoteUrl ?? "");
+  const resolvedRemoteUrl = withoutRemoteUrlCredentials(remote?.cloneUrl ?? remoteUrl);
+  return resolvedRemoteUrl === remoteUrl ? { remoteUrl } : { remoteUrl, resolvedRemoteUrl };
 }
 
 export function isScpLikeCloneUrl(url: string): boolean {

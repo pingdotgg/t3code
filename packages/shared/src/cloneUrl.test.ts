@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   cloneUrlForProtocol,
   cloneUrlRepositoryPath,
+  repositoryCloneUrls,
   withoutRemoteUrlCredentials,
 } from "./cloneUrl.ts";
 
@@ -41,6 +42,27 @@ describe("withoutRemoteUrlCredentials", () => {
     ],
   ])("cleans %s", (remote, expected) => {
     expect(withoutRemoteUrlCredentials(remote)).toBe(expected);
+  });
+});
+
+describe("repositoryCloneUrls", () => {
+  it("prefers the origin fork and keeps the configured URL next to its resolved SSH alias", () => {
+    const locator = {
+      source: "git-remote" as const,
+      remoteName: "upstream",
+      remoteUrl: "git@github-ro:team/repo.git",
+      cloneUrl: "git@github.com:team/repo.git",
+    };
+    const identity = { canonicalKey: "github.com/team/repo", locator };
+    const origin = { canonicalKey: "github.com/me/repo", remoteUrl: "git@gh-me:me/repo.git" };
+    expect(repositoryCloneUrls(identity)).toEqual({
+      remoteUrl: "git@github-ro:team/repo.git",
+      resolvedRemoteUrl: "git@github.com:team/repo.git",
+    });
+    // A fork without an alias must not borrow the upstream's resolved URL.
+    expect(repositoryCloneUrls({ ...identity, origin })).toEqual({
+      remoteUrl: "git@gh-me:me/repo.git",
+    });
   });
 });
 
