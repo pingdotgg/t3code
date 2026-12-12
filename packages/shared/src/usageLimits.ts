@@ -560,13 +560,13 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
     total !== undefined &&
     auto !== undefined &&
     total.members.length === auto.members.length &&
+    // Compare pooled members on both sides, so a lapsed reset clears both totals alike.
     total.members.every(({ account, window }) =>
-      account.limits.windows.some(
+      auto.members.some(
         (candidate) =>
-          candidate.id === auto.id &&
-          candidate.kind === auto.kind &&
-          candidate.usedPercent === window.usedPercent &&
-          candidate.resetsAt === window.resetsAt,
+          candidate.account === account &&
+          candidate.window.usedPercent === window.usedPercent &&
+          candidate.window.resetsAt === window.resetsAt,
       ),
     )
   );
@@ -710,11 +710,23 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
   return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
 }
 
+function hasLapsed(window: ServerProviderUsageWindow, now: number): boolean {
+  const at = resetMillis(window);
+  return at !== null && at <= now;
+}
+
+// A snapshot taken before its window reset reports spend that no longer applies, and the next
+// reset is unknown until the account reports again.
+function currentWindow(window: ServerProviderUsageWindow, now: number): ServerProviderUsageWindow {
+  return hasLapsed(window, now) ? { ...window, usedPercent: 0, resetsAt: undefined } : window;
+}
+
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
           (window) =>
+            !hasLapsed(window, now) &&
             window.usedPercent >= 100 &&
             (account.driver === "claudeAgent"
               ? window.id === "seven_day"
@@ -770,7 +782,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   const byKey = new Map<string, LimitPoolMember[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
-      const member = poolMember(account, reported, now);
+      const member = poolMember(account, currentWindow(reported, now), now);
       const { window } = member;
       const pooled = poolKey(account.driver, window);
       const key = byKey.get(pooled)?.some((member) => member.account === account)

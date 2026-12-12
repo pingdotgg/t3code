@@ -66,7 +66,10 @@ export function applyUsageLimitsUpdate(input: {
     const next: ServerProviderUsageWindow = {
       ...window,
       usedPercent: clampPercent(window.usedPercent),
-      ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
+      // A reset that has already passed would mark this fresh spend as lapsed.
+      ...(window.resetsAt === undefined &&
+      existing?.resetsAt !== undefined &&
+      Date.parse(existing.resetsAt) > Date.parse(input.checkedAt)
         ? { resetsAt: existing.resetsAt }
         : {}),
       ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
