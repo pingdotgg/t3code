@@ -1352,6 +1352,7 @@ function ProviderInstanceRow({
   const instance = explicitInstance ?? { driver };
   const driverOption = providerClients.get(driver);
   const updateCandidate =
+    explicitInstance !== undefined &&
     liveProvider !== undefined &&
     (isProviderSettingsUpdateCandidate(liveProvider) ||
       getProviderReinstallCommand(liveProvider) !== null)
@@ -1377,7 +1378,10 @@ function ProviderInstanceRow({
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
   const canInstallRecommended =
     !readOnly &&
+    explicitInstance !== undefined &&
     liveProvider !== undefined &&
+    liveProvider.enabled &&
+    liveProvider.auth.status === "authenticated" &&
     Boolean(liveProvider.compatibilityAdvisory?.message) &&
     Boolean(recommendedVersion) &&
     liveProvider.versionAdvisory?.canInstallVersion === true;

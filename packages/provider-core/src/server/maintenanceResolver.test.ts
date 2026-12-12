@@ -90,6 +90,37 @@ const installedPackageToolProvider: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
+
+it.effect("does not check versions for an installed but unauthenticated provider", () =>
+  Effect.gen(function* () {
+    const provider = yield* enrichProviderSnapshotWithVersionAdvisory(
+      { ...installedPackageToolProvider, auth: { status: "unauthenticated" } },
+      makeProviderMaintenanceCapabilities({
+        provider: driver("packageTool"),
+        packageName: "@example/package-tool",
+        updateExecutable: "npm",
+        updateArgs: ["install", "-g", "@example/package-tool@latest"],
+        updateLockKey: "npm-global",
+        latestVersion: "2.0.0",
+      }),
+    ).pipe(
+      Effect.provideServiceEffect(
+        ProviderLatestVersions.ProviderLatestVersions,
+        ProviderLatestVersions.make([]),
+      ),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("an unauthenticated provider must not check versions")),
+      ),
+    );
+
+    expect(provider.versionAdvisory).toMatchObject({
+      status: "unknown",
+      latestVersion: null,
+      canUpdate: true,
+    });
+  }),
+);
 const manualPackageTool: ProviderMaintenanceCapabilities = {
   provider: driver("packageTool"),
   packageName: "@example/package-tool",
