@@ -31,7 +31,6 @@ import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
-import { composerDraftContext } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
@@ -225,8 +224,8 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
   text: string,
-  added: ReadonlyArray<ChatAttachment> = [],
-  addedRecords: ReadonlyArray<ComposerContextRecord> = composerDraftContext(threadKey(ref), text),
+  added: ReadonlyArray<ChatAttachment>,
+  addedRecords: ReadonlyArray<ComposerContextRecord>,
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
