@@ -316,11 +316,17 @@ export function matchForgejoLogin(
 const ForgejoKeysConfig = Config.all({
   dataHome: Config.String("XDG_DATA_HOME").pipe(Config.option),
   appData: Config.String("APPDATA").pipe(Config.option),
+  fallbackHost: Config.String("FJ_FALLBACK_HOST").pipe(Config.option),
 });
 
 export const make = Effect.gen(function* () {
   // Optional strings cannot fail to decode.
-  const { dataHome, appData } = yield* Effect.suspend(() => ForgejoKeysConfig).pipe(Effect.orDie);
+  const { dataHome, appData, fallbackHost } = yield* ForgejoKeysConfig.pipe(Effect.orDie);
+  const fallback = URL.parse(Option.getOrElse(fallbackHost, () => ""));
+  const fallbackOrigin =
+    fallback && /^https?:$/.test(fallback.protocol) && fallback.href === `${fallback.origin}/`
+      ? fallback
+      : null;
   const { process } = yield* SourceControlHost.SourceControlHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const httpClient = yield* HttpClient.HttpClient;
@@ -406,17 +412,17 @@ export const make = Effect.gen(function* () {
     keys: typeof ForgejoKeysSchema.Type,
     remoteUrl?: string,
   ): ReturnType<typeof parseForgejoLogins> => {
-    const remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
+    const remote = remoteUrl ? URL.parse(remoteUrl) : null;
     return Object.keys(keys.hosts).flatMap((host) => {
       const url = parseForgejoRemote(`https://${host}`);
       // fj drops URL mounts during whoami and OAuth renewal; gt supports them.
       if (!url || url.path) return [];
-      // fj omits the scheme in storage. Only an explicit matching HTTP remote opts into HTTP.
-      const scheme =
-        remote && !remote.ssh && remote.host === url.host && /^http:\/\//i.test(remoteUrl ?? "")
-          ? "http"
-          : "https";
-      const login = { name: host, url: `${scheme}://${host}`, user: "", default: "false" };
+      // fj omits the scheme in storage. Use a matching web remote or configured fallback.
+      const fallback = fallbackOrigin?.host === url.host ? fallbackOrigin : null;
+      const webRemote = remote?.host === url.host && /^https?:$/.test(remote.protocol);
+      const scheme = (webRemote ? remote : fallback)?.protocol === "http:" ? "http" : "https";
+      const loginUrl = `${scheme}://${host}`;
+      const login = { name: host, url: loginUrl, user: "", default: String(fallback !== null) };
       const aliases = Object.entries(keys.aliases ?? {})
         .filter(([, target]) => target === host)
         .map(([alias]) => ({ ...login, ssh_host: alias }));
@@ -679,12 +685,18 @@ export const make = Effect.gen(function* () {
       referenceRemote ??
       (input.repository ? parseForgejoRemote(input.repository) : null) ??
       (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
-    if (!remote && (!input.repository || input.host)) {
+    const needsRemote = !remote && (!input.repository || input.host);
+    // A caller-supplied URL names the repository. The configured fetch remote supplies the scheme.
+    const schemeHost = !input.context && remote && !remote.ssh ? remote.host : undefined;
+    let fetchUrl: string | undefined;
+    let httpsOrigin: string | undefined;
+    if (needsRemote || schemeHost) {
+      const host = schemeHost ?? input.host?.toLowerCase();
       const result = yield* process
         .run({
           operation: "ForgejoCli.remote",
           command: "git",
-          args: input.host ? ["remote", "-v"] : ["remote", "get-url", "origin"],
+          args: host ? ["remote", "-v"] : ["remote", "get-url", "origin"],
           cwd: input.cwd,
           allowNonZeroExit: true,
         })
@@ -698,8 +710,12 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           ),
+          Effect.catchIf(
+            () => !needsRemote,
+            () => Effect.undefined,
+          ),
         );
-      if (input.host) {
+      if (result && host) {
         const matchingUrls = [
           ...new Set(
             result.stdout.split("\n").flatMap((line) => {
@@ -707,23 +723,26 @@ export const make = Effect.gen(function* () {
               const url = /^\S+\s+(https?:\/\/\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(
                 line.trim(),
               )?.[1];
-              return url && parseForgejoRemote(url)?.host === input.host?.toLowerCase()
-                ? [url]
-                : [];
+              return url && parseForgejoRemote(url)?.host === host ? [url] : [];
             }),
           ),
         ];
         const origins = [...new Set(matchingUrls.map((url) => new URL(url).origin))];
-        remoteUrl =
+        // A secure origin can supply the scheme even when the fetch URL is ambiguous.
+        httpsOrigin = origins.find((origin) => origin.startsWith("https://"));
+        fetchUrl =
           matchingUrls.length === 1
             ? matchingUrls[0]
             : origins.length === 1
               ? origins[0]
               : undefined;
       } else {
-        remoteUrl = result.stdout.trim();
+        fetchUrl = result?.stdout.trim();
       }
-      remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
+      if (needsRemote) {
+        remoteUrl = fetchUrl;
+        remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
+      }
     }
     if (
       input.host &&
@@ -737,10 +756,10 @@ export const make = Effect.gen(function* () {
         ssh: false,
         path: remote?.path ?? "",
       };
-    // A reference or repository URL names the host; the project's own remote decides the scheme.
     const callerNamedRemote =
       referenceRemote ?? (input.repository ? parseForgejoRemote(input.repository) : null);
-    const schemeSource = callerNamedRemote ? input.context?.remoteUrl : remoteUrl;
+    const schemeSource =
+      (callerNamedRemote ? input.context?.remoteUrl : remoteUrl) ?? fetchUrl ?? httpsOrigin;
     const schemeRemoteUrl =
       schemeSource && parseForgejoRemote(schemeSource)?.ssh
         ? input.context?.provider.baseUrl

@@ -1,5 +1,6 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -1332,6 +1333,12 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
     assert.strictEqual(upstreamViewer.stdout, '{"login":"maria"}');
     assert.include(upstreamViewer.stderr, "x-total-count: 12\n");
     assert.strictEqual(requests.at(-1), "http://forgejo.local:3000/api/v1/user");
+    const explicitRepository = yield* cli.resolveRepository({
+      cwd: "/upstream-only",
+      repository: "http://forgejo.local:3000/maria/project",
+    });
+    assert.strictEqual(explicitRepository.baseUrl, "http://forgejo.local:3000");
+    assert.strictEqual(explicitRepository.repository, "maria/project");
     const upstreamRepository = yield* cli.resolveRepository({
       cwd: "/upstream-only",
       host: "forgejo.local:3000",
@@ -1342,6 +1349,38 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
     const httpViewer = yield* cli.api({ cwd: "/repo", host: "forgejo.local:3000", path: "user" });
     assert.strictEqual(httpViewer.stdout, '{"login":"maria"}');
     assert.strictEqual(requests.at(-1), "http://forgejo.local:3000/api/v1/user");
+
+    const configured = yield* ForgejoCli.make.pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { FJ_FALLBACK_HOST: "http://forgejo.local:3000" } }),
+        ),
+      ),
+    );
+    const listLogins = configured.listLogins!;
+    const servers = yield* listLogins({ cwd: "/no-remotes", command: "fj" });
+    assert.deepStrictEqual(
+      servers.map((login) => login.url),
+      ["http://forgejo.local:3000", "https://forgejo.local:4000"],
+    );
+    const httpsServers = yield* listLogins({
+      cwd: "/repo",
+      command: "fj",
+      remoteUrl: "https://forgejo.local:3000/maria/project.git",
+    });
+    assert.strictEqual(httpsServers[0]?.url, "https://forgejo.local:3000");
+    yield* configured.api({
+      cwd: "/https-remote",
+      repository: "https://forgejo.local:3000/maria/project",
+      path: "user",
+    });
+    assert.strictEqual(requests.at(-1), "https://forgejo.local:3000/api/v1/user");
+    const mixedRepository = yield* configured.resolveRepository({
+      cwd: "/mixed-remotes",
+      repository: "https://forgejo.local:3000/maria/project",
+    });
+    assert.strictEqual(mixedRepository.baseUrl, "https://forgejo.local:3000");
+    assert.strictEqual(mixedRepository.repository, "maria/project");
   }).pipe(
     Effect.provideService(
       FileSystem.FileSystem,
@@ -1388,6 +1427,16 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
             commands.push(input.command);
             if (input.command === "git") {
               repositoryCwd = input.cwd;
+              if (input.cwd === "/https-remote")
+                return Effect.succeed(
+                  processOutput("origin\thttps://forgejo.local:3000/maria/project.git (fetch)"),
+                );
+              if (input.cwd === "/mixed-remotes")
+                return Effect.succeed(
+                  processOutput(
+                    "origin\thttp://forgejo.local:3000/maria/old.git (fetch)\nupstream\thttps://forgejo.local:3000/maria/other.git (fetch)",
+                  ),
+                );
               return Effect.succeed(
                 input.cwd === "/no-remotes"
                   ? processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) })
@@ -1401,7 +1450,7 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
             assert.strictEqual(input.command, "fj");
             assert.deepStrictEqual(input.args, [
               "--host",
-              repositoryCwd === "/no-remotes"
+              repositoryCwd === "/no-remotes" || repositoryCwd === "/https-remote"
                 ? "https://forgejo.local:3000"
                 : "http://forgejo.local:3000",
               "whoami",
@@ -1474,6 +1523,8 @@ it.effect("handles fj mutation statuses without retrying failures or reading abs
           TestSourceControlHost.layer({
             process: {
               run: (input) => {
+                if (input.command === "git" && input.operation === "ForgejoCli.remote")
+                  return Effect.succeed(processOutput(""));
                 assert.strictEqual(
                   input.command,
                   "fj",
@@ -1670,6 +1721,8 @@ it.effect(
           TestSourceControlHost.layer({
             process: {
               run: (input) => {
+                if (input.command === "git" && input.operation === "ForgejoCli.remote")
+                  return Effect.succeed(processOutput(""));
                 assert.strictEqual(input.command, "fj");
                 return Effect.succeed(processOutput(""));
               },
