@@ -1114,7 +1114,9 @@ export function DraftBlock(
           .attr("data-sidebar-row", draftRowId(draft.key))
           .class(
             "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            active ? "bg-sidebar-row-active" : "bg-warning/4 hover:bg-warning/8",
+            active
+              ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+              : "bg-warning/4 hover:bg-warning/8",
           )
           .on("click", () => SidebarMessage.PressedOpenDraft({ key: draft.key }))
           .on(
