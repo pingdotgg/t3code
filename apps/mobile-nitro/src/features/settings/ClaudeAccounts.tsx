@@ -22,6 +22,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
+import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import {
   claudeConfigDir,
@@ -117,12 +118,19 @@ export function ClaudeAccount(props: {
           paddingBottom: 12,
         }}
       >
+        <ProviderIcon driver={provider.driver} size={22} />
         <View layout={{ flex: 1, gap: 2 }}>
           <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
             {name}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-            {[status, configDir || m(msg("Default config folder"))].filter(Boolean).join(" · ")}
+            {[
+              name === "Claude" ? null : "Claude",
+              status,
+              configDir || m(msg("Default config folder")),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </Text>
         </View>
         {editing ? null : (
@@ -186,7 +194,7 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
       />
     );
   }
-  // apps/mobile's ListActionRow: a tinted icon and label with a description under it.
+  // apps/mobile's ListActionRow: an icon and label with a description under it.
   return (
     <Pressable
       onPress={() => setAdding(true)}
@@ -201,12 +209,12 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
         paddingBottom: 10,
       }}
     >
-      <Icon name="plus" size={22} color={theme.primary} />
+      <Icon name="plus" size={22} color={theme.icon} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={theme.primary} numberOfLines={0}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
           {m(msg`Add ${{ provider: "Claude" }} account`)}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={14} color={theme.muted} numberOfLines={0}>
           {m(
             msg`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`,
           )}
