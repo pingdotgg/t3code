@@ -970,7 +970,7 @@ const shellLauncherTargets = Effect.fn("cloud.pinned_runtime.shell_launcher_targ
             // The shim may name the T3 home through a junction; process lists name the real path.
             Effect.flatMap((shimTarget) =>
               shimTarget === undefined
-                ? Effect.succeed(undefined)
+                ? Effect.undefined
                 : fs.realPath(shimTarget).pipe(Effect.orElseSucceed(() => shimTarget)),
             ),
             Effect.orElseSucceed(() => undefined),
