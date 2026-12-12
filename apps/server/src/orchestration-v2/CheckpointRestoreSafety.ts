@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
   type TaskFolder,
 } from "@t3tools/contracts";
+import { deriveCheckpointScopeId } from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -20,6 +21,26 @@ const STOPPED_SUBAGENT_STATUSES = new Set(["completed", "interrupted", "cancelle
 
 export const SHARED_WORKSPACE_RESTORE_MESSAGE =
   "File restore requires an isolated worktree. This workspace may contain changes from another thread or a side chat. Rewind the conversation without restoring files instead, or delete side chats you no longer need.";
+
+export const CHECKPOINT_WORKTREE_MESSAGES = {
+  "unknown-worktree":
+    "T3 Code cannot verify where this older checkpoint was taken. Rewind the conversation without restoring files instead.",
+  "different-worktree":
+    "This checkpoint was taken in a different worktree. Rewind the conversation without restoring files instead.",
+} as const;
+
+export function checkpointWorktreeMismatch(
+  thread: Pick<OrchestrationV2AppThread, "id" | "worktreePath">,
+  scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">,
+) {
+  // A legacy scope's cwd was overwritten on every run, even for earlier checkpoints.
+  if (scope.id !== deriveCheckpointScopeId({ threadId: thread.id, name: "root", cwd: scope.cwd })) {
+    return "unknown-worktree";
+  }
+  return thread.worktreePath !== null && thread.worktreePath !== scope.cwd
+    ? "different-worktree"
+    : null;
+}
 
 // Check isolation at admission and rollback; checkpoints restore whole checkouts, which may become shared.
 export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpointRestoreIsolated")(

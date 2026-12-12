@@ -8,6 +8,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   ProjectId,
@@ -676,7 +677,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   );
 
   // A stopped run is captured after it ends; by then the next root run, dispatched or queued, may
-  // have re-created the thread's one root scope with its own node and time.
+  // have re-created the checkout's root scope with its own node and time.
   it.effect.each([2])(
     "attributes the baselines a late capture materializes to the stopped run %i",
     (ordinal) =>
@@ -1358,6 +1359,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly turn: (
         ordinal: number,
         edits: Effect.Effect<void>,
+        cwd?: string,
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly type: string;
@@ -1381,11 +1383,10 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
       const repositoryThreadId = ThreadId.make(`thread:${name}`);
-      const repositoryRootScopeId = CheckpointScopeId.make(`scope:${name}:root`);
       const repositoryProviderThreadId = ProviderThreadId.make(`provider-thread:${name}`);
       const folders = yield* Ref.make<ReadonlyArray<WorkspaceFolders.ThreadFolder>>([]);
       const commits = yield* Ref.make(0);
-      const labels = new Map<string, string>([[repositoryRootScopeId, "root"]]);
+      const labels = new Map<string, string>();
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const layerNode = NodeServices.layer;
       let gitCommands: Array<ReadonlyArray<string>> = [];
@@ -1487,19 +1488,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             yield* git(cwd, "add", ".");
             yield* git(cwd, "commit", "-m", "initial commit");
           });
-        const rootScope = {
-          id: repositoryRootScopeId,
-          threadId: repositoryThreadId,
-          runId: RunId.make(`run:${name}:1`),
-          nodeId: NodeId.make(`node:${name}:1`),
-          parentScopeId: null,
-          providerThreadId: repositoryProviderThreadId,
-          kind: "root_run" as const,
-          ordinalWithinParent: 0,
-          advancesAppRunCount: true,
-          cwd: root,
-          createdAt: now,
-        };
         const event = { threadId: repositoryThreadId, providerInstanceId, occurredAt: now };
         yield* Effect.forEach(
           [
@@ -1558,18 +1546,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 updatedAt: now,
               },
             },
-            {
-              ...event,
-              id: EventId.make(`event:${name}:scope`),
-              type: "checkpoint-scope.created",
-              payload: rootScope,
-            },
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number) =>
+        const seedRun = (ordinal: number, rootScope: OrchestrationV2CheckpointScope) =>
           Effect.forEach(
             [
+              {
+                ...event,
+                id: EventId.make(`event:${name}:scope:${ordinal}`),
+                type: "checkpoint-scope.created",
+                payload: rootScope,
+              },
               {
                 ...event,
                 id: EventId.make(`event:${name}:run:${ordinal}`),
@@ -1611,7 +1599,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   providerTurnId: null,
                   nativeItemRef: null,
                   runtimeRequestId: null,
-                  checkpointScopeId: repositoryRootScopeId,
+                  checkpointScopeId: rootScope.id,
                   startedAt: now,
                   completedAt: null,
                 },
@@ -1619,24 +1607,40 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
             (seed) => projectionStore.apply(seed),
           );
-        const captureRun = (ordinal: number) =>
+        const captureRun = (
+          ordinal: number,
+          scopeId = IdAllocator.deriveCheckpointScopeId({
+            threadId: repositoryThreadId,
+            name: "root",
+            cwd: root,
+          }),
+        ) =>
           capture
             .execute({
               threadId: repositoryThreadId,
               runId: RunId.make(`run:${name}:${ordinal}`),
-              scopeId: repositoryRootScopeId,
+              scopeId,
             })
             .pipe(Effect.orDie);
-        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
+        const turn = (ordinal: number, edits: Effect.Effect<void>, cwd = root) =>
           Effect.gen(function* () {
-            yield* seedRun(ordinal);
+            const rootScope = yield* checkpoints.prepareRootRunScope({
+              threadId: repositoryThreadId,
+              runId: RunId.make(`run:${name}:${ordinal}`),
+              rootNodeId: NodeId.make(`node:${name}:${ordinal}`),
+              providerThreadId: repositoryProviderThreadId,
+              cwd,
+              createdAt: now,
+            });
+            labels.set(rootScope.id, "root");
+            yield* seedRun(ordinal, rootScope);
             yield* checkpoints.captureBaseline({
               scope: rootScope,
               ordinalWithinScope: ordinal - 1,
               thread: { projectId, worktreePath: null },
             });
             yield* edits;
-            yield* captureRun(ordinal);
+            yield* captureRun(ordinal, rootScope.id);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
               if (recorded.type === "checkpoint-scope.created") {
                 labels.set(recorded.payload.id, recorded.payload.label ?? "unlabelled");
@@ -1675,6 +1679,38 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         });
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
+
+  it.effect("diffs the first turn in a linked worktree against that checkout", () =>
+    withTrackedRepositories("capture-move", (thread) =>
+      Effect.gen(function* () {
+        const { root, git, write, threadId } = thread;
+        const a = `${root}/a`;
+        const b = `${root}/b`;
+        yield* thread.initRepository(a);
+        yield* git(a, "worktree", "add", "-b", "other", b);
+        yield* write(`${b}/branch.txt`, "on the other branch");
+        yield* git(b, "add", ".");
+        yield* git(b, "commit", "-m", "other branch");
+        yield* thread.turn(1, write(`${a}/first.txt`, "first"), a);
+        yield* write(`${b}/notes.txt`, "uncommitted");
+        const captured = yield* thread.turn(2, write(`${b}/second.txt`, "second"), b);
+        assert.deepEqual(
+          captured.flatMap((entry) => entry.files ?? []),
+          ["second.txt"],
+        );
+        assert.deepEqual(
+          captured.map((entry) => entry.ordinal),
+          [1, 2],
+        );
+        const { diff } = yield* thread.diffs.getTurnDiff({
+          threadId,
+          fromTurnCount: 1,
+          toTurnCount: 2,
+        });
+        assert.deepEqual(diff.match(/^diff --git .+$/gm), ["diff --git a/second.txt b/second.txt"]);
+      }),
+    ),
+  );
 
   it.effect("captures a turn without re-reading the previous checkpoint", () =>
     withTrackedRepositories("capture-git-commands", (thread) =>
@@ -1809,7 +1845,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             { type: "scope", label: "docs" },
             ready("docs", 1),
             ready("docs", 2, ["README.md"]),
-            missingRoot(0, false),
             missingRoot(2, true),
           ],
         );
@@ -1824,6 +1859,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             thread.ids.allocate.checkpointScope({
               threadId: thread.threadId,
               name: `repository:${root}/${name}`,
+              cwd: `${root}/${name}`,
             }),
           ),
         );

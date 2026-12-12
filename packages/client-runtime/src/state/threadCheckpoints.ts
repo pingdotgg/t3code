@@ -24,14 +24,22 @@ export function findRevertCheckpoint(
 ) {
   if (projection == null || turnCount === undefined) return undefined;
   const repositories = repositoryCheckpointScopeIds(projection.checkpointScopes);
-  return projection.checkpoints.findLast(
-    (checkpoint) =>
-      !repositories.has(checkpoint.scopeId) &&
-      checkpoint.status !== "stale" &&
-      (checkpoint.appRunOrdinal === turnCount ||
-        (checkpoint.appRunOrdinal === null &&
-          checkpoint.ordinalWithinScope === turnCount &&
-          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  // A new checkout's baseline shares the preceding turn's ordinal. Prefer the turn itself.
+  return (
+    projection.checkpoints.findLast(
+      (checkpoint) =>
+        checkpoint.appRunOrdinal === turnCount &&
+        checkpoint.status !== "stale" &&
+        !repositories.has(checkpoint.scopeId),
+    ) ??
+    projection.checkpoints.findLast(
+      (checkpoint) =>
+        checkpoint.appRunOrdinal === null &&
+        checkpoint.ordinalWithinScope === turnCount &&
+        (turnCount === 0 || checkpoint.conversationOnly === true) &&
+        checkpoint.status !== "stale" &&
+        !repositories.has(checkpoint.scopeId),
+    )
   );
 }
 

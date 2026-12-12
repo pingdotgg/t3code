@@ -116,7 +116,7 @@ export const layer: Layer.Layer<
       const isPreserved = (ordinalWithinScope: number) =>
         preservedCheckpointOrdinals.includes(ordinalWithinScope);
       // The baselines this capture materializes are attributed to the run materializing them. The
-      // thread's scope may already be a later run's: one queued meanwhile, or sent after Stop.
+      // checkout's scope may already belong to a later run queued meanwhile or sent after Stop.
       const materializeBaseline = (ordinalWithinScope: number) =>
         checkpoints.materializeBaselineCheckpoint({
           scope,
@@ -125,10 +125,12 @@ export const layer: Layer.Layer<
           capturedAt: run.requestedAt,
           forceMissing: sideChat,
         });
-      // The tracked Git folders the thread reaches now. One added since the turn began has no
-      // baseline, so its first checkpoint lists no files; one removed is simply not captured.
+      // A worktree handoff can change the thread before its caller finishes.
+      // Never take the destination's repository snapshots for the departing run.
       const repositoryScopes =
-        sideChat || context.thread === undefined
+        sideChat ||
+        context.thread === undefined ||
+        (context.thread.worktreePath !== null && context.thread.worktreePath !== scope.cwd)
           ? []
           : yield* checkpoints.repositoryScopes({ rootScope: scope, ...context.thread });
       const nested =

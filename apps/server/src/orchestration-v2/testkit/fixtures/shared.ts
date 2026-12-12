@@ -478,6 +478,7 @@ function dispatchMessageCommand(input: {
 
 export function materializeFixtureInput(input: {
   readonly scenario: string;
+  readonly cwd?: string;
   readonly fixtureInput: OrchestratorFixtureInput;
   readonly driver: ProviderDriverKind;
   readonly modelSelection: ModelSelection;
@@ -939,6 +940,7 @@ export function materializeFixtureInput(input: {
             const scopeId = yield* idAllocator.allocate.checkpointScope({
               threadId: ids.threadId,
               name: step.checkpointScopeSuffix,
+              ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
             });
             pushDispatch({
               type: "checkpoint.rollback",

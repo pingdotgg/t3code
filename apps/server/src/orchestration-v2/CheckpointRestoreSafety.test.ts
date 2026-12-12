@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
-  CheckpointScopeId,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -36,6 +35,8 @@ it.effect.each([
   "sibling",
   "shared-provider",
   "conversation",
+  "moved",
+  "legacy",
 ] as const)("preserves overlapping workspace files, owner=%s", (owner) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -55,7 +56,12 @@ it.effect.each([
     const providerSessionId = ProviderSessionId.make("restore-session");
     const instanceId = ProviderInstanceId.make("restore-instance");
     const checkpointId = CheckpointId.make("restore-checkpoint");
-    const scopeId = CheckpointScopeId.make("restore-scope");
+    const scopeCwd = owner === "moved" ? sibling : cwd;
+    const scopeId = IdAllocator.deriveCheckpointScopeId({
+      threadId,
+      name: "root",
+      ...(owner === "legacy" ? {} : { cwd: scopeCwd }),
+    });
     const calls: string[] = [];
     const providerThread = {
       id: providerThreadId,
@@ -99,7 +105,7 @@ it.effect.each([
         ordinalWithinScope: 0,
         appRunOrdinal: null,
       },
-      scope: { id: scopeId, cwd },
+      scopes: [{ id: scopeId, cwd: scopeCwd }],
       runsToRollback: [{ id: "later-run", ordinal: 1, status: "completed", rootNodeId: null }],
     } as unknown as ProjectionCheckpointRollbackContext;
     const layerTest = CheckpointRollbackService.layer.pipe(
@@ -184,9 +190,26 @@ it.effect.each([
       const error = yield* service
         .execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles })
         .pipe(Effect.flip);
-      assert.equal(error.reason, "shared-workspace");
+      assert.equal(
+        error.reason,
+        owner === "moved"
+          ? "different-worktree"
+          : owner === "legacy"
+            ? "unknown-worktree"
+            : "shared-workspace",
+      );
       assert.deepEqual(calls, []);
       assert.equal(yield* fs.readFileString(otherFile), "other thread's uncommitted work");
+      if (owner === "legacy" || owner === "moved") {
+        yield* service.execute({
+          threadId,
+          providerThreadId,
+          checkpointId,
+          scopeId,
+          restoreFiles: false,
+        });
+        assert.deepEqual(calls, ["provider"]);
+      }
     } else {
       yield* service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles });
       assert.deepEqual(calls, restoreFiles ? ["provider", "files"] : ["provider"]);
@@ -507,7 +530,11 @@ it.effect(
       const providerThreadId = ProviderThreadId.make("restore-provider");
       const instanceId = ProviderInstanceId.make("restore-instance");
       const checkpointId = CheckpointId.make("restore-checkpoint");
-      const scopeId = CheckpointScopeId.make("restore-scope");
+      const scopeId = IdAllocator.deriveCheckpointScopeId({
+        threadId,
+        name: "root",
+        cwd: worktreePath,
+      });
       const providerThread = {
         id: providerThreadId,
         providerSessionId: ProviderSessionId.make("restore-session"),
@@ -539,7 +566,7 @@ it.effect(
           ordinalWithinScope: 0,
           appRunOrdinal: null,
         },
-        scope: { id: scopeId, cwd: worktreePath },
+        scopes: [{ id: scopeId, cwd: worktreePath }],
         runsToRollback: [{ id: "later-run", ordinal: 1, status: "completed", rootNodeId: null }],
       } as unknown as ProjectionCheckpointRollbackContext;
       const layerTest = CheckpointRollbackService.layer.pipe(

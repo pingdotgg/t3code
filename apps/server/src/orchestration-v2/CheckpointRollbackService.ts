@@ -29,6 +29,8 @@ import {
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
 import {
+  CHECKPOINT_WORKTREE_MESSAGES,
+  checkpointWorktreeMismatch,
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
@@ -55,6 +57,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "unknown-worktree",
+      "different-worktree",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -72,6 +76,9 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "unknown-worktree":
+      case "different-worktree":
+        return CHECKPOINT_WORKTREE_MESSAGES[this.reason];
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -84,11 +91,11 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
- * output, so they fall back to the generic message.
+ * Only forward safe messages. Other reasons carry internal ids or raw Git output.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
+  if (error.reason === "unknown-worktree" || error.reason === "different-worktree")
+    return error.message;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
@@ -204,8 +211,9 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
       }
-      const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
+      const { providerThread, checkpoint, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
+      const scope = context.scopes.find((candidate) => candidate.id === input.scopeId);
       const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
@@ -246,6 +254,17 @@ export const layer: Layer.Layer<
         });
       }
 
+      if (restoreFiles) {
+        const mismatch = checkpointWorktreeMismatch(context.thread, scope);
+        if (mismatch !== null) {
+          return yield* new CheckpointRollbackExecutionError({
+            reason: mismatch,
+            threadId: input.threadId,
+            providerThreadId: input.providerThreadId,
+            checkpointId: input.checkpointId,
+          });
+        }
+      }
       const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
       const rewindHandoff = context.rewindHandoff;
       if (intermediateBaseline && (restoreFiles || rewindHandoff?.delivery?.status !== "inline")) {
@@ -636,16 +655,27 @@ export const layer: Layer.Layer<
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
       // is taken after them.
-      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
-      if (staleScopeCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Edit from here kept stale checkpoint refs", {
-              threadId: input.threadId,
-              cause,
-            }),
-          ),
-        );
+      const staleByScope = Map.groupBy(
+        staleCheckpoints.filter((stale) => stale.status === "ready"),
+        (stale) => stale.scopeId,
+      );
+      for (const root of context.scopes) {
+        const discarded = staleByScope.get(root.id);
+        if (root.kind !== "root_run" || discarded === undefined) continue;
+        // Worktrees share refs even after storage cleanup removes the original checkout.
+        const cwd = (yield* fileSystem.exists(root.cwd).pipe(Effect.orElseSucceed(() => false)))
+          ? root.cwd
+          : (worktreePath ?? scope.cwd);
+        yield* checkpoints
+          .deleteStaleRefs({ scope: { ...root, cwd }, checkpoints: discarded })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
       }
       yield* checkpoints.discardRepositorySnapshots({
         rootScope: scope,

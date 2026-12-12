@@ -232,8 +232,9 @@ export interface EffectOutboxV2Shape {
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly hasUnsettledCheckpointCapture: (
+  readonly hasUnsettledCheckpoint: (
     threadId: ThreadId,
+    operation: "capture" | "restore",
   ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listUnsettledSteerEffectIds: (
     threadId: ThreadId,
@@ -489,14 +490,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           }),
           Effect.mapError((cause) => new EffectOutboxError({ operation: "get", effectId, cause })),
         ),
-      hasUnsettledCheckpointCapture: Effect.fn("EffectOutbox.hasUnsettledCheckpointCapture")(
-        (threadId) =>
+      hasUnsettledCheckpoint: Effect.fn("EffectOutbox.hasUnsettledCheckpoint")(
+        (threadId, operation) =>
           sql`
             SELECT 1
             FROM orchestration_v2_effect_outbox
             WHERE thread_id = ${threadId}
               AND status IN ('pending', 'running')
-              AND effect_type = 'checkpoint.capture'
+              AND ${
+                operation === "capture"
+                  ? sql`effect_type = 'checkpoint.capture'`
+                  : sql`effect_type = 'provider-thread.rollback' AND COALESCE(json_extract(payload_json, '$.restoreFiles'), 1) = 1`
+              }
             LIMIT 1
           `,
         (effect) =>
@@ -504,8 +509,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             NodeSqliteClient.readOnly,
             Effect.map((rows) => rows.length > 0),
             Effect.mapError(
-              (cause) =>
-                new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+              (cause) => new EffectOutboxError({ operation: "has-unsettled-checkpoint", cause }),
             ),
           ),
       ),
