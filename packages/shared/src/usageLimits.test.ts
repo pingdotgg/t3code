@@ -339,6 +339,84 @@ describe("pools", () => {
     expect(collectLimitAccounts(input)).toHaveLength(1);
   });
 
+  it("merges a keychain Antigravity sign-in into the account with the same Gemini weekly reset", () => {
+    const geminiWeekly = (resetsAt: string, usedPercent: number) => ({
+      ...weekly,
+      id: "gemini-weekly",
+      label: "Gemini Models · Weekly",
+      usedPercent,
+      resetsAt,
+    });
+    const antigravity = (email: string | undefined, resetsAt: string, usedPercent: number) =>
+      provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make("gemini_hub"),
+        auth: { status: "authenticated", ...(email ? { email } : {}) },
+        usageLimits: { checkedAt, windows: [geminiWeekly(resetsAt, usedPercent)] },
+      });
+    const machines = (...providers: ServerProvider[]) =>
+      new Map(
+        providers.map((native, index) => [
+          EnvironmentId.make(`env-${index}`),
+          {
+            entry: { target: { label: `Machine ${index}` } },
+            serverConfig: { providers: [native] },
+          },
+        ]),
+      );
+    const reset = "2026-09-06T21:51:20.000Z";
+
+    const merged = collectLimitAccounts(
+      machines(antigravity("a@example.com", reset, 88), antigravity(undefined, reset, 88)),
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.environments.map((environment) => environment.environmentId)).toEqual([
+      "env-0",
+      "env-1",
+    ]);
+    const keychainFirst = collectLimitAccounts(
+      machines(antigravity(undefined, reset, 88), antigravity("a@example.com", reset, 88)),
+    );
+    expect(keychainFirst.map((account) => account.email)).toEqual(["a@example.com"]);
+    expect(
+      collectLimitAccounts(
+        machines(antigravity(undefined, reset, 88), antigravity(undefined, reset, 88)),
+      ),
+    ).toHaveLength(1);
+    expect(
+      collectLimitAccounts(
+        machines(
+          antigravity("a@example.com", reset, 88),
+          antigravity(undefined, "2026-09-07T08:00:00.000Z", 20),
+        ),
+      ),
+    ).toHaveLength(2);
+    // Two named accounts on the same reset leave the unnamed one unattributed.
+    expect(
+      collectLimitAccounts(
+        machines(
+          antigravity("a@example.com", reset, 88),
+          antigravity("b@example.com", reset, 40),
+          antigravity(undefined, reset, 88),
+        ),
+      ),
+    ).toHaveLength(3);
+    expect(
+      collectLimitAccounts(
+        machines(
+          {
+            ...antigravity("a@example.com", reset, 88),
+            auth: { status: "authenticated", email: "a@example.com", workspaceId: "A" },
+          },
+          {
+            ...antigravity(undefined, reset, 88),
+            auth: { status: "authenticated", workspaceId: "B" },
+          },
+        ),
+      ),
+    ).toHaveLength(2);
+  });
+
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
     const native = provider({
       driver: claude,
