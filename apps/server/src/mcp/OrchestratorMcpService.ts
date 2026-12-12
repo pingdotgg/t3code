@@ -2104,13 +2104,16 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const readTask = Effect.fn("OrchestratorMcpService.readTask")(function* (
+  const readTaskState = Effect.fn("OrchestratorMcpService.readTask")(function* (
     scope: McpThreadInvocationScope,
     taskId: NodeId,
     waitTimedOut = false,
     acknowledgeTerminal = false,
     acknowledgementOperation = "task-status-acknowledge",
-  ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+  ): Effect.fn.Return<
+    { readonly result: OrchestratorMcpDelegateTaskResult; readonly heldForRestart: boolean },
+    OrchestratorMcpFailure
+  > {
     yield* requireCapability(scope);
     const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
       (candidate) =>
@@ -2122,7 +2125,10 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
-      return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
+      return {
+        result: yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal),
+        heldForRestart: false,
+      };
     }
     const childControls = yield* threadManagement
       .getThreadRecords(
@@ -2339,8 +2345,19 @@ const make = Effect.gen(function* () {
           ),
         );
     }
-    return response;
+    return { result: response, heldForRestart };
   });
+
+  const readTask = (
+    scope: McpThreadInvocationScope,
+    taskId: NodeId,
+    waitTimedOut = false,
+    acknowledgeTerminal = false,
+    acknowledgementOperation = "task-status-acknowledge",
+  ): Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> =>
+    readTaskState(scope, taskId, waitTimedOut, acknowledgeTerminal, acknowledgementOperation).pipe(
+      Effect.map(({ result }) => result),
+    );
 
   /**
    * Blocks for `mode=wait`. A wait that ends without a terminal result, including an
@@ -3407,7 +3424,7 @@ const make = Effect.gen(function* () {
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
-      const current = yield* readTask(scope, input.taskId);
+      const { result: current, heldForRestart } = yield* readTaskState(scope, input.taskId);
       const childThreadId = current.childThreadId;
       if (childThreadId === null) {
         // The task runs in a linked environment: its thread there is stopped through the link.
@@ -3597,6 +3614,7 @@ const make = Effect.gen(function* () {
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
       if (
+        !heldForRestart &&
         current.workState !== "waiting_for_children" &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(

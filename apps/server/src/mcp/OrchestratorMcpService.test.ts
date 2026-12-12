@@ -425,6 +425,118 @@ describe("OrchestratorMcpService", () => {
     }),
   );
 
+  it.effect("cancels a delegated task held for a pending restart continuation", () =>
+    Effect.gen(function* () {
+      const parentThreadId = ThreadId.make("thread:mcp-cancel-restart-parent");
+      const childThreadId = ThreadId.make("thread:mcp-cancel-restart-child");
+      const cutRunId = RunId.make("run:mcp-cancel-restart-cut");
+      const taskId = NodeId.make("node:mcp-cancel-restart-task");
+      const dispatched = yield* Ref.make<ReadonlyArray<string>>([]);
+      const parentProjection = {
+        thread: {
+          id: parentThreadId,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+        runs: [],
+        contextTransfers: [],
+        subagents: [
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            runId: RunId.make("run:mcp-cancel-restart-parent"),
+            origin: "app_owned",
+            childThreadId,
+            driver: "codex",
+            model: "gpt-5.6-terra",
+            status: "running",
+            result: null,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const childProjection = {
+        thread: {
+          id: childThreadId,
+          title: "Child",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          deletedAt: null,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5.6-terra",
+          },
+          forkedFrom: { type: "node", nodeId: taskId },
+        },
+        runs: [
+          {
+            id: cutRunId,
+            ordinal: 1,
+            status: "cancelled",
+            startedAt: DateTime.makeUnsafe("2026-10-03T10:00:00Z"),
+            completedAt: DateTime.makeUnsafe("2026-10-03T10:01:00Z"),
+          },
+        ],
+        messages: [],
+        turnItems: [],
+        contextTransfers: [],
+        subagents: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        nodes: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId) =>
+            Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          listAppOwnedChildThreadIds: () => Effect.succeed([]),
+          delegatedTaskResultPending: () => Effect.succeed(true),
+          cancelDelegatedTask: ({ command }) =>
+            Ref.update(dispatched, (seen) => [...seen, command.type]),
+          dispatch: (command) =>
+            Ref.update(dispatched, (seen) => [...seen, command.type]).pipe(Effect.as({} as never)),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:mcp-cancel-restart"),
+        requestNamespace: "provider-session:mcp-cancel-restart",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-cancel-restart",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.cancelTask(scope, {
+          taskId,
+          clientRequestId: "cancel-restart-held-task",
+        });
+        assert.equal(result.status, "cancel_requested");
+        assert.deepEqual(yield* Ref.get(dispatched), [
+          "thread.stop",
+          "delegated_task.completion-delivery.dispose",
+        ]);
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
   it.effect("takes a silent run's report only from the same task's earlier runs", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-report-parent");
