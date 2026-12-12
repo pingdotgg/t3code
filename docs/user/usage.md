@@ -17,6 +17,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
 
 ## Custom model prices and filtering
 
+- **Partial estimates**: A cost shown as `≥$3.28` covers only the priced part of that usage. Models with no known price show **Unpriced**. T3 Code checks for new public prices about once an hour, or you can set your own price.
 - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.
 - **Filter models**: Add `usageModelFilter` to `<t3-home>/userdata/settings.json` (applied before **Map to**):
 
