@@ -139,7 +139,7 @@ import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
+import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
@@ -407,7 +407,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
@@ -1116,7 +1116,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           providerSubagentStatus: null,
         };
       }
-      const latestRun = deriveThreadActivityRun(projection);
+      const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
       const runtime = deriveThreadStructureRuntime(projection);
       const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
       return {
@@ -1126,7 +1126,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
         providerSubagentStatus: deriveProviderSubagentStatus(projection),
       };
-    }, [projection]);
+    }, [projection, providers]);
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const outboxEntry = useMemo(
@@ -1488,7 +1488,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const providerSubagentProvider =
     isProviderSubagent && shell
-      ? (providers.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
+      ? (providers?.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
         null)
       : null;
   const providerSubagentModel =
@@ -1654,6 +1654,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               workspaceMissing={missingWorkspace !== null}
               run={{
                 controls: runControls,
+                userInput: approval === null ? userInput : null,
                 approvals: userInput === null ? (requests?.approvals ?? []) : [],
                 promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
                 onStop: stop,
@@ -1698,14 +1699,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       threadRef={threadRef}
                       approval={approval}
                       canOperate={canOperate}
-                    />
-                  ) : userInput ? (
-                    <PendingUserInputCard
-                      key={userInput.requestId}
-                      threadRef={threadRef}
-                      request={userInput}
-                      canOperate={canOperate}
-                      onStop={runControls.interruptibleRunId === null ? null : stop}
                     />
                   ) : null}
                 </>

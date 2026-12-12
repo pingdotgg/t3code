@@ -42,6 +42,11 @@
     ["organization"],
     "'s policy does not allow project worktree layout commands."
   ],
+  "7f077a6f7a5a8548": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
+  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -6465,6 +6470,7 @@
   "809d0e3585ae77f9": "Subagent threads cannot start side chats.",
   "2bf8fbd744403f7e": "Side chats are not ready yet. Try again in a moment.",
   "d8eefaa63f4e7c6d": "Update this environment's T3 Code server to use side chats.",
+  "7ce4baaec52762dd": "Return to the main window to start a side chat.",
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "f8abce94738017ae": "Failed to compact context.",
@@ -8254,6 +8260,7 @@
   "0f1b6a056664b5d9": "Unable to open path",
   "6a3e1703658aff72": "Unable to initialize libghostty-vt",
   "8b9207fb5f694c45": [["message"], ". Close and reopen the terminal to retry."],
+  "75564189a4660dd1": "Find in terminal",
   "7ddf4a6c388df5f9": "Single",
   "8439849a7c713585": "Stacked",
   "bceed73aed25e9b6": "Side by side",
@@ -8298,6 +8305,7 @@
   "5c6a6009aedbf1d0": "Select all",
   "24c98c5086b8e76e": "Select none",
   "bbc5a6605d82655d": [["status"], ": ", ["title"]],
+  "d5fee41d56b41893": "File excerpt",
   "ebabfd5ade14ab44": "Review comment",
   "46514921584caa25": [
     [
@@ -9215,6 +9223,9 @@
   "392f151cfaf9c7cc": "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
   "719979312f837062": "Add an optional comment...",
   "5faaba2f94d48413": "Shorten comment",
+  "49e356fb6a8bc6f1": ["Save to composer (", ["shortcut"], ")"],
+  "b667ece21d884a48": ["Save and send (", ["shortcut"], ")"],
+  "5b77aa0071e5b735": "Send",
   "3c8a9de1773bb67a": "Discard your comment?",
   "abac141768d80661": "Keep editing",
   "55ea4384a5bea291": "Save",
@@ -10948,6 +10959,7 @@
     }
   ],
   "55b936e3014e16c8": "Open diff",
+  "0a669d9783403000": "Open diff",
   "61ec59d311a6d89f": "Queued",
   "faafe7a671300409": "Running",
   "38d6f9a6c39ef905": "Waiting",
@@ -10976,6 +10988,7 @@
   ],
   "0832a03c4dc5eac4": "Created thread",
   "34a2e814d1437969": "Mic blocked",
+  "e7f7a1847aaf1a15": "No mic found",
   "fd863349018b1913": "Draft unavailable",
   "d5bb0dc2473a1317": "Already recording",
   "ed7434ecdbb51112": "Voice input unavailable",
@@ -11994,6 +12007,7 @@
   "3c36a7c887389a2b": "Screenshot capture failed. Try again.",
   "d42b8c628ac8a27d": "Unexpected Android fold response.",
   "c586847a4804bd0e": ["Fold command failed (", ["status"], ")."],
+  "1d693f240f41851d": "Quote",
   "f3722f25e8b86480": "Delete comment",
   "af7899e312a4e8a6": "Add a comment…",
   "2460963f1dc69e20": ["Comment on lines ", ["rangeLabel"]],
@@ -12197,6 +12211,9 @@
     },
     ". Check the link's path or locate the file in Files."
   ],
+  "dcb66ca96253d444": "Quote selection in composer",
+  "d1e9fedec3944e77": "Comment on selection",
+  "742ebcf8df19d4d8": "Comment",
   "a88409ec4e4a99a3": "The font could not be loaded.",
   "e57f07999371a29c": "Font previews are limited to 10 MB.",
   "2e6b284aee404f34": "The font is unavailable.",
@@ -17169,6 +17186,7 @@
   "ea0324bb5ddefc34": "Chat: New Local",
   "a12ba346e38de964": "Chat: New Without Project",
   "9885c51393e9dc11": "Chat: Find",
+  "5e8bbccb58ddd7fe": "Chat: Cite Selection",
   "8d71d280ab32e12a": "Editor: Open Favorite",
   "7966c09e415a4f70": "Model Picker: Toggle",
   "3f1877579ffd92cf": "Model Picker: Previous Provider",
@@ -17266,6 +17284,7 @@
   "bb45f1f3e73b1a88": "Mixed",
   "1fdf38562bbcf86e": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
+  "bfe8496c33b2169d": "Background compaction",
   "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "889c35cc22f62748": "MCP gateway",
   "a9a30551ce8c448f": "Simlock device hosts",
@@ -20859,6 +20878,7 @@
   "88a0f175a2ee5030": "beta share guest invite link teammate watch t3 connect tunnel",
   "250a9fc4b7e8bbda": "beta workflow durable runs automation steps schedule webhook folder",
   "ad9c3407cab83d7a": "workflow history retention delete old skipped runs webhook",
+  "ab8f35e31aabf233": "beta compact compaction context window summarize pause codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocomplete completion predict next prompt message claude codex ghost text",
   "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
   "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy",
@@ -21624,6 +21644,26 @@
       {
         "one": [["servers"], " server"],
         "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "44f4b38d4af447bd": [
+    "Update ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ],
+    " on ",
+    [
+      "machines",
+      "plural",
+      {
+        "one": [["machines"], " machine"],
+        "other": [["machines"], " machines"]
       }
     ]
   ],
@@ -22923,7 +22963,11 @@
   "42b160509203f90d": "Show window",
   "4e4aef4304d3d46b": "Return to main window",
   "fdce7a834dd0dc4e": "Pop out into window",
-  "3c308ae0ad70a2b1": "Right-click a thread to open it in its own window.",
+  "1fc9a5b50f2757e7": "Could not open the thread window",
+  "9bcd5d376f71671d": "This browser tab is in the main window",
+  "8d5cae422ef84b98": "Return to main window to view browser",
+  "33f48a29f21532b7": "Thread: Pop Out into Window",
+  "4d8fc9313e363b2d": "Open a thread in its own window, from its title or right-click menu.",
   "d5955ff43dc976f4": "Thread pop-out windows",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "1157f537c401b4c1": "Show subagents",
@@ -22963,6 +23007,10 @@
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "291741e84bb0c0fd": "Resize image attachments",
+  "0385e3e3daecde0e": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads. Saved on this device.",
+  "1665f300c7036112": "Reset image attachment resizing to default",
+  "299583213d216715": "downscale scale 2000px original full resolution photo screenshot upload composer",
   "ade31d8f3cd4a6ba": [
     "Copy ",
     [
@@ -23055,6 +23103,30 @@
   ],
   "41c31c6ea26aba37": "Organize",
   "cdba86ce40c29852": "Hand off",
+  "1957ad8996a70911": [
+    "Queued (#",
+    ["position"],
+    ", ",
+    [
+      "state",
+      "select",
+      {
+        "locked": "locked",
+        "mergeable": "ready to merge",
+        "other": "awaiting checks",
+        "queued": "waiting",
+        "unmergeable": "cannot merge"
+      }
+    ],
+    ")"
+  ],
+  "00965e5fc25107db": ["Interrupt (", ["shortcut"], ")"],
+  "d01cbbcbbb3545c6": "Move up",
+  "020d18c320e5dd3f": "Move down",
+  "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
+  "4dfea773d58f15a8": ["Input: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+  "eaf3beb8101eccd9": "None selected",
   "2c18e34f42b2ebb5": "~ Estimated cost",
   "5cfb53d6b102b371": ["Unpriced: ", ["models"]],
   "cfdd9ed540dfeb1c": ["Turns without usage: ", ["count"]],

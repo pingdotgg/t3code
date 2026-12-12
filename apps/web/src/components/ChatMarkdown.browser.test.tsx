@@ -527,6 +527,20 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
   expect(webLinks).toEqual(["Elsewhere"]);
 });
 
+it("keeps a relative workflow run link in the app instead of opening a new window", async () => {
+  setup();
+  await using screen = await render(
+    <ChatMarkdown cwd={undefined} text="[Open workflow run](/workflows?env=env-1&run=run-1)" />,
+  );
+  await expect.element(screen.getByText("Open workflow run")).toBeVisible();
+  expect(screen.container.querySelectorAll("a[target=_blank]")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("link", { name: "Open workflow run" }));
+  await vi.waitFor(() => {
+    expect(screen.router?.state.location.pathname).toBe("/workflows");
+    expect(screen.router?.state.location.search).toMatchObject({ env: "env-1", run: "run-1" });
+  });
+});
+
 it("reuses the parse of a remounted message that has stable extensions", async () => {
   setup();
   const extensions = { userMessage: true };
@@ -905,6 +919,42 @@ describe("ChatMarkdown copy", () => {
     expect(pasted.container.querySelector("section[data-footnotes]")?.textContent).toBe(
       footnotes.textContent,
     );
+  });
+
+  it.each([
+    ["<ul><li>Parent<ul><li>Child</li></ul></li></ul>", "- Parent\n  - Child"],
+    ["<ul><li>Intro<p>Details</p></li></ul>", "- Intro\n\n  Details"],
+    ["<ul><li>Note<blockquote>Quoted</blockquote></li></ul>", "- Note\n  > Quoted"],
+    ["<ul><li>Intro<h3>Title</h3></li></ul>", "- Intro\n  ### Title"],
+  ])("copies compact raw HTML %s with each block on its own line", async (source, copy) => {
+    setup();
+    // Raw HTML as a Markdown file preview renders it: compact tags with no line breaks.
+    await using screen = await renderText(source);
+    expect(screen.container.querySelector("li li, li p, li blockquote, li h3")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+  });
+
+  it.each([
+    ["<blockquote>Lead<ul><li>Item</li></ul></blockquote>", "> Lead\n>\n> - Item"],
+    ["<blockquote>Lead<p>Details</p></blockquote>", "> Lead\n>\n> Details"],
+    ["<blockquote>Lead<h3>Title</h3></blockquote>", "> Lead\n>\n> ### Title"],
+  ])("copies compact raw HTML quote %s with each block on its own line", async (source, copy) => {
+    setup();
+    await using screen = await renderText(source);
+    expect(
+      screen.container.querySelector("blockquote ul, blockquote p, blockquote h3"),
+    ).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
   });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {

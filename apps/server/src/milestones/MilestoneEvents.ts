@@ -92,7 +92,7 @@ export const make = Effect.gen(function* () {
     );
     return items.pipe(Stream.interruptWhen(revoked));
   });
-  const digest = yield* Effect.service(Digest.Digest).pipe(Effect.provide(Digest.layerWebCrypto));
+  const digest = yield* Digest.Digest;
   // TODO(#41158): drop this bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp).
   // They take an event's eventId as its webhook-id, which allows only [A-Za-z0-9_-], so the
   // eventId is a hash of the milestone id, the same in every delivery mode.

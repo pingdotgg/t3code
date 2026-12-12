@@ -554,14 +554,14 @@ export function groupPullRequestTimelineConversations(
   return rows;
 }
 
-/**
- * Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. Leading
- * spaces stay: four of them open an indented code block, as on the host.
- */
+/** Drops surrounding blank lines but keeps leading spaces: four of them open an indented code block on the host. */
+export function trimCommentBody(body: string): string {
+  return body.replace(/^\s*\n/u, "").trimEnd();
+}
+
+/** Marker-only bodies are empty; otherwise retain text, including fenced HTML comments. */
 export function visibleBody(body: string): string | null {
-  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0
-    ? null
-    : body.replace(/^\s*\n/u, "").trimEnd();
+  return body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : trimCommentBody(body);
 }
 
 function commentTimelineEvent(comment: PullRequestComment): PullRequestTimelineEvent {

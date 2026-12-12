@@ -2867,6 +2867,115 @@ it.each([true])(
   },
 );
 
+it.each([false, true])(
+  "folds settled subagent wakes into the response that launched them, working=%s",
+  (isWorking) => {
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const work = (
+      id: string,
+      run: string,
+      second: number,
+      notice?: "delegated_task" | "monitor",
+    ) => ({
+      kind: "work" as const,
+      id,
+      createdAt: time(second),
+      entry: {
+        id,
+        runId: RunId.make(run),
+        createdAt: time(second),
+        label: id,
+        tone: "info" as const,
+        ...(notice
+          ? {
+              itemType: "notification" as const,
+              projectedItem: {
+                item: {
+                  type: "notification",
+                  source: notice === "monitor" ? { kind: notice } : { kind: notice, taskIds: [id] },
+                  outcome: "completed",
+                },
+              } as never,
+            }
+          : {}),
+      },
+    });
+    const answer = (id: string, run: string, second: number) => ({
+      kind: "message" as const,
+      id,
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role: "assistant" as const,
+        text: id,
+        runId: RunId.make(run),
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+    });
+    const present = (intervening: TimelineEntry[] = []) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          work("launch-tools", "initial", 1),
+          ...["wake-a", "wake-b"].map((subagentId) => ({
+            kind: "event" as const,
+            id: `child-${subagentId}`,
+            createdAt: time(2),
+            projectedItem: {
+              item: { type: "subagent", runId: "initial", subagentId, status: "completed" },
+            } as never,
+          })),
+          answer("launched", "initial", 5),
+          work("wake-a", "wake-a", 20, "delegated_task"),
+          work("monitor-notice", "wake-a", 21, "monitor"),
+          work("read-a", "wake-a", 22),
+          answer("ack-a", "wake-a", 25),
+          ...intervening,
+          work("wake-b", "wake-b", 40, "delegated_task"),
+          work("read-b", "wake-b", 41),
+          ...(!isWorking ? [answer("summary", "wake-b", 45)] : []),
+        ],
+        latestRun: {
+          runId: RunId.make("wake-b"),
+          status: isWorking ? "running" : "completed",
+          startedAt: time(40),
+          completedAt: isWorking ? null : time(45),
+        },
+        isWorking,
+        activeTurnStartedAt: time(40),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+    const rows = present();
+    const ids = rows.map((row) => row.id);
+    expect(ids.filter((id) => id.startsWith("turn-fold:"))).toEqual(["turn-fold:initial"]);
+    expect(ids).toContain("monitor-notice");
+    for (const hidden of ["launch-tools", "launched", "wake-a", "read-a"]) {
+      expect(ids).not.toContain(hidden);
+    }
+    if (isWorking) {
+      // The wake still answering stays itemized; the reply before it stays in view.
+      expect(ids).toContain("ack-a");
+      expect(ids).toContain("wake-b");
+    } else {
+      expect(ids).not.toContain("ack-a");
+      expect(ids).not.toContain("wake-b");
+      expect(ids).toContain("summary");
+      expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({
+        label: "Worked for 44s",
+      });
+      const intervening = answer("question", "other", 30);
+      const separated = present([
+        { ...intervening, message: { ...intervening.message, role: "user" } },
+        answer("unrelated", "other", 31),
+      ]).map((row) => row.id);
+      expect(separated).toContain("unrelated");
+      expect(separated).toContain("summary");
+    }
+  },
+);
+
 it("keeps the working header in place across worktree setup handoff", () => {
   const snapshot: WorktreeSetupSnapshot = {
     threadId: ThreadId.make("thread-setup"),

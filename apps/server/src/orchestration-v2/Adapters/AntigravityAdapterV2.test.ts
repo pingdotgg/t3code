@@ -166,14 +166,10 @@ describe("AntigravityAdapterV2 flavor", () => {
 });
 
 const layerSession = Layer.mergeAll(
-  NodeServices.layer,
-  NodeCrypto.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
-  TestProviderHost.layer().pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  ),
-);
+  TestProviderHost.layer(),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("AntigravityAdapterV2 compaction", () => {
   it.live.each([
@@ -3170,7 +3166,6 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         getInstance: () => Effect.undefined,
       });
       return Layer.mergeAll(
-        layerSession,
         database,
         stores,
         eventSink,
@@ -3185,11 +3180,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
               eventSink,
               IdAllocator.layer,
               ThreadCommandExecutor.layer,
-              git,
-            ),
+            ).pipe(Layer.provideMerge(git)),
           ),
         ),
-      );
+      ).pipe(Layer.provideMerge(layerSession));
     })();
 
     it.effect(

@@ -187,7 +187,8 @@ export const PREVIEW_BLOCK_TAGS = new Set([
 function commentPreviewText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "img") {
-    return typeof node.properties.alt === "string" ? node.properties.alt : "";
+    // An inline image separates the words around it.
+    return typeof node.properties.alt === "string" ? ` ${node.properties.alt} ` : " ";
   }
   if (!("children" in node)) return "";
   // Footnote markers and the footnote list are not part of the comment's prose.
