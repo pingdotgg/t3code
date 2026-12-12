@@ -204,9 +204,22 @@ export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {
 }
 
 /**
+ * Whether agy runs with `--dangerously-skip-permissions`. Its system-path boundary denies
+ * reads (such as a skill symlinked into /usr/share) before asking the client, and only that
+ * flag lifts it. Explicit approval or sandbox policies keep agy asking T3.
+ */
+export function antigravitySkipsPermissions(policy: AcpRuntimePolicy): boolean {
+  return (
+    policy.runtimeMode === "full-access" &&
+    policy.approvalPolicy === undefined &&
+    policy.sandboxPolicy === undefined
+  );
+}
+
+/**
  * The agy CLI rejects `yolo` and `auto_edit`, and sessions without native Auto reject `auto`.
  * Those stay in `default`, where it asks before acting and T3 answers from the live runtime
- * policy, so permission changes apply on the next turn without a restart.
+ * policy. Full access instead launches agy with `antigravitySkipsPermissions`.
  */
 export function antigravitySessionMode(
   modeId: string,

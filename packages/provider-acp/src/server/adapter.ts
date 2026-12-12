@@ -595,6 +595,13 @@ export interface AcpAdapterV2Flavor {
     policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   ) => string | undefined;
   /**
+   * What the agent's launch fixes for a policy, such as a permission flag. A turn whose policy
+   * gives another key relaunches the agent with that policy before the prompt.
+   */
+  readonly runtimeLaunchKeyForPolicy?: (
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) => string;
+  /**
    * Native select-option values to apply for a runtime policy (e.g. Kiro's
    * `autopilot`), set on every session configure. A value the session does
    * not advertise is skipped; an agent rejecting it fails the session.
@@ -2988,6 +2995,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
+        // The `runtimeLaunchKeyForPolicy` of the policy the running agent was launched with.
+        let runtimeLaunchKey: string | undefined;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
@@ -3924,7 +3933,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ): AcpAdapterV2RuntimeInput => {
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
-            runtimePolicy: input.runtimePolicy,
+            runtimePolicy: latestRuntimePolicy,
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
@@ -9974,10 +9983,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           openAgentRequests = new Set();
+          const runtimeInput = makeRuntimeInput(
+            runtimeGeneration,
+            openAgentRequests,
+            mcpContext,
+            resumeSessionId,
+          );
           runtime = yield* flavor
-            .makeRuntime(
-              makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
-            )
+            .makeRuntime(runtimeInput)
             .pipe(
               Effect.provideService(Scope.Scope, runtimeScope),
               Effect.provideService(SecureRandom.SecureRandom, random),
@@ -9985,6 +9998,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.provideService(AgentScope, agentScope),
               Effect.provideService(AgentScopeThreadId, threadId ?? undefined),
             );
+          runtimeLaunchKey = flavor.runtimeLaunchKeyForPolicy?.(runtimeInput.runtimePolicy);
         });
 
         const startAcpRuntime = Effect.fnUntraced(function* (
@@ -10053,16 +10067,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
+            const replacementInput = makeRuntimeInput(
+              replacementGeneration,
+              replacementAgentRequests,
+              mcpContext,
+              undefined,
+              handleCandidateTermination,
+            );
             const replacementRuntime = yield* flavor
-              .makeRuntime(
-                makeRuntimeInput(
-                  replacementGeneration,
-                  replacementAgentRequests,
-                  mcpContext,
-                  undefined,
-                  handleCandidateTermination,
-                ),
-              )
+              .makeRuntime(replacementInput)
               .pipe(
                 Effect.provideService(Scope.Scope, replacementScope),
                 Effect.provideService(SecureRandom.SecureRandom, random),
@@ -10075,7 +10088,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             yield* wireAcpRuntimeMcpHandlers(replacementRuntime, replacementMcpBridge);
             const started = yield* replacementRuntime.start();
-            return { replacementRuntime, started };
+            return { replacementRuntime, started, launchPolicy: replacementInput.runtimePolicy };
           });
           const replacementExit = yield* Effect.exit(
             (flavor.withRuntimeStartup?.(startup) ?? startup).pipe(
@@ -10119,6 +10132,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   }
                   yield* quarantineNativeTransportAtGeneration(previousGeneration);
                   runtime = replacementExit.value.replacementRuntime;
+                  runtimeLaunchKey = flavor.runtimeLaunchKeyForPolicy?.(
+                    replacementExit.value.launchPolicy,
+                  );
                   runtimeScope = replacementScope;
                   runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
@@ -12133,6 +12149,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
+            if (
+              flavor.runtimeLaunchKeyForPolicy !== undefined &&
+              flavor.runtimeLaunchKeyForPolicy(turnInput.runtimePolicy) !== runtimeLaunchKey
+            ) {
+              yield* Ref.set(runtimeRestartRequired, true);
+            }
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,

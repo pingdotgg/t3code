@@ -7562,6 +7562,78 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live("relaunches the agent when a turn's policy changes its launch key", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const makeMock = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath: yield* bundledMockAgentPath,
+      });
+      const launches: Array<string> = [];
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          makeRuntime: (runtimeInput) => {
+            launches.push(runtimeInput.runtimePolicy.runtimeMode);
+            return makeMock(runtimeInput);
+          },
+          runtimeLaunchKeyForPolicy: (policy) => String(policy.runtimeMode === "full-access"),
+        },
+        selfInvocation: yield* resolveSelfInvocation(),
+      });
+      const threadId = ThreadId.make("thread-acp-launch-key");
+      const policy = (runtimeMode: "full-access" | "auto-accept-edits" | "approval-required") =>
+        ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode,
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-launch-key"),
+        modelSelection,
+        runtimePolicy: policy("full-access"),
+      });
+      const terminals = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.filter((event) => event.type === "turn.terminal"),
+        Stream.runForEach((event) => Queue.offer(terminals, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy: policy("full-access"),
+      });
+      const now = yield* DateTime.now;
+      const modes = [
+        "full-access",
+        "auto-accept-edits",
+        "approval-required",
+        "full-access",
+      ] as const;
+      for (const [index, runtimeMode] of modes.entries()) {
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy: policy(runtimeMode),
+            now,
+            ordinal: index + 1,
+          }),
+        );
+        yield* Queue.take(terminals);
+      }
+
+      assert.deepEqual(launches, ["full-access", "auto-accept-edits", "full-access"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("terminalizes an empty successful foreground Bash tool when the turn completes", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
