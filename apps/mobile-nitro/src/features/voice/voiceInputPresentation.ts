@@ -19,7 +19,6 @@ export function formatVoiceElapsed(seconds: number): string {
 
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
-  elapsedSeconds: number,
   resolve: MessageResolver = m,
 ): VoiceComposerPresentation {
   switch (state.phase) {
@@ -56,7 +55,7 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg`Recording ${{ time: formatVoiceElapsed(elapsedSeconds) }}`),
+        statusLabel: resolve(msg({ context: "voice input status" })`Recording`),
         confirmationEnabled: true,
       };
     case "transcribing":
