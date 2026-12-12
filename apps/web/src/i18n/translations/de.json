@@ -11171,6 +11171,16 @@
   "3a02a2fef4bc8115": "Aktivität",
   "2e3883e61e916493": "Bild",
   "ba2e438fdf4bed98": "Tool-Aufrufe",
+  "63765670d612e2c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aktiver Agent"],
+        "other": [["count"], " aktive Agenten"]
+      }
+    ]
+  ],
   "f4863adc6ba72b82": "Setup-Skript",
   "573cc24c455d486e": [
     "Die Einrichtung im Hintergrund läuft noch: ",

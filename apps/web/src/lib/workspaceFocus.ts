@@ -271,11 +271,15 @@ export function createWorkspaceFocusController(doc: Document) {
       )
     )
       return false;
+    const order = (area: HTMLElement) => Number(area.dataset.workspaceOrder);
+    // Nested areas, like a side chat's in the panel, take their outer area's place in the cycle.
+    const place = (area: HTMLElement): number => {
+      const outer = area.parentElement?.closest<HTMLElement>(AREA_SELECTOR);
+      return outer ? place(outer) : order(area);
+    };
     const areas = Array.from((appModal ?? doc).querySelectorAll<HTMLElement>(AREA_SELECTOR))
       .filter(isWorkspaceElementVisible)
-      .sort(
-        (left, right) => Number(left.dataset.workspaceOrder) - Number(right.dataset.workspaceOrder),
-      );
+      .sort((left, right) => place(left) - place(right) || order(left) - order(right));
     if (areas.length === 0) return false;
     const activeArea = doc.activeElement?.closest<HTMLElement>(AREA_SELECTOR);
     const currentId = fromArea ?? activeArea?.dataset.workspaceArea ?? lastArea;
