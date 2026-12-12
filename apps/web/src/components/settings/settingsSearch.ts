@@ -392,6 +392,38 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("colors borders interface")],
   },
   {
+    id: "setting-window-material",
+    title: msg("Window material"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-window-tint",
+    title: msg("Window tint"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-sidebar-tint",
+    title: msg("Sidebar tint"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
+    id: "setting-glass-blur",
+    title: msg("Panel blur"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("glass blur tint transparency opacity")],
+  },
+  {
     // Prefixed because the slider control already owns the `glass-opacity` id.
     id: "setting-glass-opacity",
     title: msg("Glass opacity"),

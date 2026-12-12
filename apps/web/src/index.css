@@ -1897,6 +1897,70 @@ body {
   overscroll-behavior: auto;
 }
 
+/* The native material sits behind both panes. Tint each pane once so that
+   an opaque chat can still have a clear sidebar, and vice versa. */
+@media (prefers-reduced-transparency: no-preference) {
+  html.window-glass,
+  html.window-glass body {
+    /* The browser theme sync writes inline background colors on both elements. */
+    background-color: transparent !important;
+  }
+
+  html.window-glass :is([data-slot="sidebar-inset"], [data-thread-popout]) {
+    background-color: color-mix(in srgb, var(--background) var(--window-tint, 70%), transparent);
+  }
+
+  html.window-glass
+    :is(
+      [data-slot="sidebar-inset"] > .bg-background,
+      [data-chat-workspace],
+      [data-workspace-area="conversation"]
+    ) {
+    background-color: transparent;
+  }
+
+  html.window-glass [data-thread-terminal-drawer] {
+    --terminal-background: transparent;
+    background-color: transparent;
+  }
+
+  html.window-glass [data-preview-panel-mode="inline"]:has([data-terminal-owner="right-panel"]) {
+    background-color: transparent;
+  }
+
+  /* The popup already filters the workspace. A second blur and scrim behind
+     it make even the lowest glass opacity look solid. */
+  html.window-glass [data-app-modal-backdrop] {
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  html.window-glass [data-app-modal] {
+    background-color: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  }
+
+  html.window-glass :is([data-slot="sidebar-inner"], [data-workspace-area="settings-nav"]) {
+    background-color: color-mix(in srgb, var(--sidebar) var(--sidebar-tint, 78%), transparent);
+  }
+
+  html.window-glass [data-chat-header] {
+    background-color: color-mix(
+      in srgb,
+      var(--toolbar-background, var(--background)) var(--window-tint, 70%),
+      transparent
+    );
+  }
+}
+
+/* Keep the modal in place and focused while the preview button is held. */
+html.window-glass
+  body:has([data-glass-preview]:active)
+  :is([data-app-modal], [data-app-modal-backdrop]) {
+  opacity: 0;
+  transition: none;
+}
+
 .electron-windows {
   --desktop-window-right-resize-inset: 6px;
 }

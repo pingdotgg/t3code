@@ -133,6 +133,7 @@ function makeFakeBrowserWindow() {
     }),
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
+    setVibrancy: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
@@ -1017,11 +1018,52 @@ describe("DesktopWindow", () => {
     }),
   );
 
+  it.effect(
+    "keeps macOS opaque by default and restores the background when glass is turned off",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const createdWindowOptions: Electron.BrowserWindowConstructorOptions[] = [];
+        const layer = layerTest({
+          window: fake.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "darwin",
+          createdWindowOptions,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.createMain;
+          yield* desktopWindow.setWindowMaterial("sidebar");
+          yield* desktopWindow.setWindowMaterial("clear");
+          yield* desktopWindow.syncAppearance;
+          yield* desktopWindow.setWindowMaterial("menu");
+          yield* desktopWindow.setWindowMaterial("menu");
+          yield* desktopWindow.setWindowMaterial("off");
+        }).pipe(Effect.provide(layer));
+
+        assert.isUndefined(createdWindowOptions[0]?.vibrancy);
+        assert.isTrue(createdWindowOptions[0]?.transparent);
+        assert.deepEqual(vi.mocked(fake.window.setVibrancy).mock.calls, [
+          ["sidebar"],
+          [null],
+          ["menu"],
+          [null],
+        ]);
+        assert.equal(createdWindowOptions[0]?.backgroundColor, "#ffffff");
+        assert.deepEqual(vi.mocked(fake.window.setBackgroundColor).mock.calls, [
+          ["#00000000"],
+          ["#ffffff"],
+        ]);
+      }),
+  );
+
   it.effect.each([
     { platform: "linux" as const, expectedHeight: 52 },
     { platform: "win32" as const, expectedHeight: 40 },
   ])(
-    "sets titleBarOverlay height to $expectedHeight on $platform",
+    "keeps $platform opaque with its $expectedHeight px title bar when a Mac material is requested",
     ({ platform, expectedHeight }) =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
@@ -1037,9 +1079,15 @@ describe("DesktopWindow", () => {
         yield* Effect.gen(function* () {
           const desktopWindow = yield* DesktopWindow.DesktopWindow;
           yield* desktopWindow.createMain;
+          yield* desktopWindow.setWindowMaterial("menu");
         }).pipe(Effect.provide(layer));
 
         assert.equal(createdWindowOptions.length, 1);
+        assert.isUndefined(createdWindowOptions[0]?.transparent);
+        assert.isUndefined(createdWindowOptions[0]?.vibrancy);
+        assert.equal(vi.mocked(fakeWindow.window.setVibrancy).mock.calls.length, 0);
+        assert.equal(vi.mocked(fakeWindow.window.setBackgroundColor).mock.calls.length, 0);
+        assert.equal(createdWindowOptions[0]?.backgroundColor, "#ffffff");
         const overlay = createdWindowOptions[0]?.titleBarOverlay;
         assert.isObject(overlay);
         if (typeof overlay === "object") {

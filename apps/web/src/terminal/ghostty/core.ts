@@ -140,6 +140,8 @@ export interface GhosttyCell {
   readonly wide: number;
   readonly foreground: GhosttyColor;
   readonly background: GhosttyColor;
+  /** An explicit fill stays opaque even when its RGB matches the default. */
+  readonly hasBackground: boolean;
   readonly bold: boolean;
   readonly italic: boolean;
   readonly invisible: boolean;
@@ -1344,6 +1346,7 @@ export class GhosttyTerminalCore {
         wide,
         foreground,
         background,
+        hasBackground: written >= 4 || (flags & STYLE_FLAG.inverse) !== 0,
         bold: (flags & STYLE_FLAG.bold) !== 0,
         italic: (flags & STYLE_FLAG.italic) !== 0,
         invisible: (flags & STYLE_FLAG.invisible) !== 0,
@@ -1547,6 +1550,7 @@ export class GhosttyTerminalCore {
       wide: 0,
       foreground,
       background,
+      hasBackground: false,
       bold: false,
       italic: false,
       invisible: false,
