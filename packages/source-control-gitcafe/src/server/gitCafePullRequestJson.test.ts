@@ -74,6 +74,50 @@ describe("toActivity", () => {
     assert.strictEqual(result.reviewThreads[0]?.isResolved, resolvedAt !== null);
     assert.strictEqual(result.reviewThreads[0]?.comments.length, 2);
   });
+
+  it("makes attachment links absolute on the repository's host and leaves other paths", () => {
+    const body = [
+      "![Before: centered profile card](/api/attachments/attach_01m6hzm1mhene8zncba8bn5fb2)",
+      "![After](</api/attachments/attach_after> 'title')",
+      '<img src="/api/attachments/attach_html" width="400">',
+      "",
+      "[shot]: /api/attachments/attach_reference",
+      "![Docs](/docs/shot.png) and plain text /api/attachments/attach_text",
+      'Set src="/api/attachments/attach_prose" in the configuration.',
+      "Set ](/api/attachments/attach_bracket) in the configuration.",
+      "",
+      '`<img src="/api/attachments/attach_inline">`',
+      "~~~html",
+      '<img src="/api/attachments/attach_fenced">',
+      "~~~",
+      "",
+      "    ![example](/api/attachments/attach_indented)",
+    ].join("\n");
+    const result = activity(
+      [{ ...lineComment, id: "c", threadId: "c", path: null, line: null, side: null, body }],
+      { host: "staging.git.cafe" },
+    );
+    assert.strictEqual(
+      result.comments[0]?.body,
+      [
+        "![Before: centered profile card](https://staging.git.cafe/api/attachments/attach_01m6hzm1mhene8zncba8bn5fb2)",
+        "![After](<https://staging.git.cafe/api/attachments/attach_after> 'title')",
+        '<img src="https://staging.git.cafe/api/attachments/attach_html" width="400">',
+        "",
+        "[shot]: https://staging.git.cafe/api/attachments/attach_reference",
+        "![Docs](/docs/shot.png) and plain text /api/attachments/attach_text",
+        'Set src="/api/attachments/attach_prose" in the configuration.',
+        "Set ](/api/attachments/attach_bracket) in the configuration.",
+        "",
+        '`<img src="/api/attachments/attach_inline">`',
+        "~~~html",
+        '<img src="/api/attachments/attach_fenced">',
+        "~~~",
+        "",
+        "    ![example](/api/attachments/attach_indented)",
+      ].join("\n"),
+    );
+  });
 });
 
 describe("toStack", () => {
