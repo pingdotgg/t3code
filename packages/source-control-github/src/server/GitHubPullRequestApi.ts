@@ -3238,7 +3238,12 @@ export const make = Effect.gen(function* () {
       );
       return located.map(({ check, jobId, runId, detail }) => {
         const outcome = runId === null ? detail : (outcomes.get(jobId) ?? null);
-        return { name: check.name, rerun: runId !== null && outcome === null, detail: outcome };
+        const rerun = runId !== null && outcome === null;
+        return {
+          name: check.name,
+          rerun,
+          detail: rerun ? `Re-ran workflow run ${runId}.` : outcome,
+        };
       });
     }),
 

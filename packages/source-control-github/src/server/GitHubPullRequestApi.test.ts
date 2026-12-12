@@ -870,6 +870,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ["job 51", true],
         ["job 52", false],
       ]);
+      expect(reruns[0]?.detail).toBe("Re-ran workflow run 10.");
       expect(
         mockedExecute.mock.calls.flatMap(([call]) =>
           call.kind === "rest" && call.method === "POST" ? [call.path] : [],

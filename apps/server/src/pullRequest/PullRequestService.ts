@@ -29,6 +29,7 @@ import {
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,
   type PullRequestPreview,
+  type PullRequestCheck,
   type PullRequestChecks,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
@@ -96,6 +97,7 @@ import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
   type ProviderCheckLog,
+  type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
   type ProviderFilterOptionPage,
@@ -815,6 +817,9 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
   const observedAt = yield* Clock.currentTimeMillis;
   return { value: yield* read, observedAt };
 });
+
+const isFailedOrCancelled = (check: PullRequestCheck) =>
+  check.status === "failure" || check.status === "cancelled";
 
 export const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
@@ -4670,7 +4675,7 @@ export const make = Effect.gen(function* () {
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined
-        ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
+        ? checks.filter(isFailedOrCancelled)
         : checks.filter((check) => check.name.toLowerCase() === named);
     if (named !== undefined && matches.length === 0) {
       return yield* new PullRequestOperationError({
@@ -4678,11 +4683,12 @@ export const make = Effect.gen(function* () {
         detail: `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
     }
-    return matches.map(({ name, url, nativeId }) => ({
-      name,
-      url,
-      ...(nativeId === undefined ? {} : { nativeId }),
-    }));
+    return matches;
+  });
+  const targetOf = ({ name, url, nativeId }: ProviderCheckReference) => ({
+    name,
+    url,
+    ...(nativeId === undefined ? {} : { nativeId }),
   });
 
   const DEFAULT_CHECK_LOGS = 5;
@@ -4697,7 +4703,7 @@ export const make = Effect.gen(function* () {
         detail: "This host cannot read check logs.",
       });
     }
-    const checks = yield* selectChecks(project, input, "checkLogs");
+    const checks = (yield* selectChecks(project, input, "checkLogs")).map(targetOf);
     if (checks.length === 0) return [];
     // Many failing checks would flood the agent's context; the rest stay a name away.
     const [shown, rest] =
@@ -4741,8 +4747,16 @@ export const make = Effect.gen(function* () {
         number: input.number,
       }) ?? Effect.void
     );
-    const checks = yield* selectChecks(project, input, "rerunChecks");
-    if (checks.length === 0) return [];
+    const selected = yield* selectChecks(project, input, "rerunChecks");
+    // A named check may be skipped or passing; rerunning it would report success for nothing.
+    const checks = selected.filter(isFailedOrCancelled).map(targetOf);
+    if (checks.length === 0) {
+      return selected.map((check) => ({
+        name: check.name,
+        rerun: false,
+        detail: `No failed or cancelled run of ${check.name} to rerun (status: ${check.status}).`,
+      }));
+    }
     const ref = {
       ...input,
       projectId: project.project.id,

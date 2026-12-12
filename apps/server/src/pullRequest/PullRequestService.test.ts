@@ -997,6 +997,43 @@ it.effect.each([false])(
     }),
 );
 
+it.effect("does not rerun a named check when no failed or cancelled candidate exists", () =>
+  Effect.gen(function* () {
+    let providerCalled = false;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestChecks: () =>
+            Effect.succeed({
+              state: "open" as const,
+              checks: [
+                {
+                  name: "E2E",
+                  status: "skipped" as const,
+                  description: null,
+                  url: "https://github.com/acme/web/actions/runs/200/jobs/201",
+                },
+              ],
+            }),
+          rerunChecks: () =>
+            Effect.sync(() => {
+              providerCalled = true;
+              return [];
+            }),
+        }),
+      ],
+    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const result = yield* service.rerunChecks({ ...reference, check: "E2E" });
+    assert.isFalse(providerCalled);
+    assert.deepStrictEqual(
+      result.map(({ name, rerun }) => [name, rerun]),
+      [["E2E", false]],
+    );
+  }),
+);
+
 it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
   Effect.gen(function* () {
     const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
