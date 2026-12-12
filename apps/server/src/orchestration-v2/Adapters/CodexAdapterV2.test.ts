@@ -4941,6 +4941,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "rerouted",
     "stale pin",
     "unrecorded prompt",
+    "capacity after fallback",
     "second rejection",
     "resume error",
     "mcp resume after reload error",
@@ -4979,6 +4980,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const complete = (
           id: string,
           status: "failed" | "completed" | "interrupted",
+          errorOverride?: Record<string, unknown>,
         ): CodexReplay.CodexAppServerReplayEntry => ({
           type: "emit_inbound",
           frame: {
@@ -4988,7 +4990,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               turn: {
                 ...makeCodexReplayTurn({ id, status }),
                 ...(status === "failed" && scenario !== "stale pin"
-                  ? { error: id === "first" ? firstTurnError : effortError }
+                  ? { error: errorOverride ?? (id === "first" ? firstTurnError : effortError) }
                   : {}),
               },
             },
@@ -4996,6 +4998,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         });
         if (
           scenario !== "unrecorded prompt" &&
+          scenario !== "capacity after fallback" &&
           scenario !== "second rejection" &&
           scenario !== "stop before retry" &&
           scenario !== "stop timeout"
@@ -5154,9 +5157,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               : [
                   complete(
                     nativeTurnId,
-                    nativeTurnId === "retry" && scenario === "second rejection"
+                    nativeTurnId === "retry" &&
+                      (scenario === "second rejection" || scenario === "capacity after fallback")
                       ? "failed"
                       : "completed",
+                    nativeTurnId === "retry" && scenario === "capacity after fallback"
+                      ? {
+                          message: "Selected model is at capacity.",
+                          codexErrorInfo: "serverOverloaded",
+                        }
+                      : undefined,
                   ),
                 ]),
           );
@@ -5227,12 +5237,37 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             7,
             "retry",
             scenario === "unrecorded prompt" ||
+              scenario === "capacity after fallback" ||
               scenario === "second rejection" ||
               scenario === "stop timeout"
               ? prompt
               : null,
             { failResume: failsFirstResume },
           );
+          if (scenario === "capacity after fallback") {
+            entries.push(
+              ...exchange(
+                11,
+                "config/read",
+                { cwd: "/workspace", includeLayers: false },
+                { config: {}, origins: {} },
+              ),
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "capacity-retry",
+                prompt,
+                effort: "max",
+                sentPrompt: prompt,
+              })
+                .slice(-3)
+                .map((entry) =>
+                  entry.type !== "runtime_exit" && entry.label === "turn/start"
+                    ? withReplayRequestId(entry, 12)
+                    : entry,
+                ),
+              complete("capacity-retry", "completed"),
+            );
+          }
           if (scenario === "second rejection") reload(11, "manual", prompt);
           if (scenario === "resume error") {
             entries.push({
@@ -5314,6 +5349,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const releaseLateStart = yield* Deferred.make<void>();
         const lateTurnStartedHolding = yield* Deferred.make<void>();
         const releaseLateTurnStarted = yield* Deferred.make<void>();
+        const retryScheduled = yield* Deferred.make<void>();
         const requests: Array<string> = [];
         const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
         const harness = yield* makeCodexReplayHarness(
@@ -5336,7 +5372,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     fingerprint: "disabled-mcp",
                   },
                 })
-              : Effect.void,
+              : scenario === "capacity after fallback" &&
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "error" &&
+                  event.turnItem.status === "running"
+                ? Deferred.succeed(retryScheduled, undefined).pipe(Effect.asVoid)
+                : Effect.void,
           (method) =>
             Effect.sync(() => {
               requests.push(method);
@@ -5491,6 +5532,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           );
           return;
         }
+        if (scenario === "capacity after fallback") {
+          yield* Deferred.await(retryScheduled);
+          yield* TestClock.adjust(0);
+          yield* TestClock.adjust("2 seconds");
+        }
         yield* harness.firstTerminal;
         const statuses = () => harness.terminalEvents().map((event) => event.status);
         const runFails =
@@ -5500,7 +5546,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.deepEqual(statuses(), [runFails ? "failed" : "completed"]);
         assert.lengthOf(
           requests.filter((method) => method === "turn/start"),
-          scenario === "resume error" || scenario === "mcp resume after reload error" ? 1 : 2,
+          scenario === "resume error" || scenario === "mcp resume after reload error"
+            ? 1
+            : scenario === "capacity after fallback"
+              ? 3
+              : 2,
         );
         if (scenario === "mcp resume after reload error") {
           assert.isDefined(harness.runtime.mcpApps);

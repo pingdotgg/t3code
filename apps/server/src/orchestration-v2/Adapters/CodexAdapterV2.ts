@@ -8539,7 +8539,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           context.turnRetryPending = pending;
           yield* onRetryPending;
           const effort = "targetEffort" in next ? next.targetEffort : undefined;
-          const resendPrompt = effort !== undefined && context.promptPending === true;
+          const resendPrompt =
+            (effort !== undefined || context.reasoningEffortFallbackAttempted === true) &&
+            context.promptPending === true;
           const claimContinuation = turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
               if (
