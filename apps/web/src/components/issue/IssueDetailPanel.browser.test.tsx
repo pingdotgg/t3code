@@ -148,6 +148,42 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
+  it("keeps one row per linked pull request when hosts share a repository and number", async () => {
+    const github = {
+      repository: "owner/repo",
+      number: 12,
+      title: "GitHub change",
+      url: "https://github.com/owner/repo/pull/12",
+      state: "open",
+      isDraft: false,
+      closesIssue: false,
+    } as const;
+    const gitlab = {
+      ...github,
+      title: "GitLab change",
+      url: "https://gitlab.com/owner/repo/-/merge_requests/12",
+    };
+    const newer = {
+      ...github,
+      number: 13,
+      title: "New GitHub change",
+      url: "https://github.com/owner/repo/pull/13",
+    };
+    const previous = detail.linkedPullRequests;
+    using stack = new DisposableStack();
+    stack.defer(() => Object.assign(detail, { linkedPullRequests: previous }));
+    Object.assign(detail, { linkedPullRequests: [github, gitlab] });
+    const panel = () => <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />;
+    await using screen = await render(panel());
+    await expect.element(page.getByRole("link", { name: /GitLab change/ })).toBeVisible();
+
+    Object.assign(detail, { linkedPullRequests: [newer, github, gitlab] });
+    await screen.rerender(panel());
+    for (const link of [newer, github, gitlab]) {
+      expect(screen.container.querySelectorAll(`a[href="${link.url}"]`)).toHaveLength(1);
+    }
+  });
+
   it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
     state.update.mockClear();
