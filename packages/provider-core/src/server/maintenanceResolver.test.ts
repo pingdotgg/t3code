@@ -952,6 +952,7 @@ it.layer(
         expect(capabilities.update).toMatchObject({
           command: "bun i -g @example/package-tool@latest",
           lockKey: "bun-global",
+          env: { PATH: bunBinDir, BUN_INSTALL: NodePath.join(tempDir, ".bun") },
         });
       }),
   );
