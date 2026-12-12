@@ -1,6 +1,7 @@
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
@@ -20,6 +21,7 @@ import { makeMuseAdapterV2 } from "./adapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
+import type { MuseAccountState } from "./protocol.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
@@ -47,6 +49,14 @@ import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIden
 
 const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
+const textEncoder = new TextEncoder();
+
+interface MuseProbedAccount {
+  readonly auth: ServerProvider["auth"];
+  readonly noSubscription: boolean;
+  readonly identity?: string;
+  readonly credentialFingerprint?: string;
+}
 
 export type MuseDriverEnv =
   | IdAllocator.IdAllocatorV2
@@ -55,6 +65,7 @@ export type MuseDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | HttpClient.HttpClient
+  | Digest.Digest
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers;
@@ -81,6 +92,7 @@ export const MuseDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
+    const digest = yield* Digest.Digest;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const host = yield* ProviderHost.ProviderHost;
     const eventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -110,24 +122,87 @@ export const MuseDriver: ProviderDriver<
     });
     // Only a running CLI reports usage; status probes cannot fetch it.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
+    // Usage reported while the last probe saw no subscription, held until a probe reads the login.
+    const pendingUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
+    // The account from the last status probe that could read one; usage reports are attributed to it.
+    const probedAccount = yield* Ref.make<MuseProbedAccount | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
-    const withLatestUsage = (provider: ServerProvider) =>
-      Ref.get(latestUsage).pipe(
-        Effect.map((report): ServerProvider =>
-          report
+    const readProbedAccount = Effect.fn("MuseDriver.readProbedAccount")(function* (
+      auth: ServerProvider["auth"],
+      accountState: MuseAccountState | undefined,
+    ) {
+      const email = auth.email?.trim().toLowerCase();
+      const label = auth.type === "accountLogin" ? auth.label?.trim().toLowerCase() : undefined;
+      // Without an email, the login's label is the only account identity Muse shares across hosts.
+      const credentialFingerprint =
+        !email && label
+          ? `account:${yield* digest.digestHex(
+              Digest.sha256,
+              textEncoder.encode(`muse-account-login\0${label}`),
+            )}`
+          : undefined;
+      const identity = email ? `email:${email}` : label ? `label:${label}` : undefined;
+      // Subscription usage belongs to an account login, never to an API key or a signed-out host.
+      const noSubscription =
+        auth.status === "unauthenticated" ||
+        auth.type === "apiKey" ||
+        accountState?.state === "loggedOut";
+      return {
+        auth,
+        noSubscription,
+        ...(identity ? { identity } : {}),
+        ...(credentialFingerprint ? { credentialFingerprint } : {}),
+      } satisfies MuseProbedAccount;
+    });
+    // Reads the probe's own auth, before a usage report's plan replaces its label.
+    const withLatestUsage = Effect.fn("MuseDriver.withLatestUsage")(function* ({
+      provider,
+      account: rawAccount,
+    }: {
+      readonly provider: ServerProvider;
+      readonly account: MuseAccountState | undefined;
+    }) {
+      const previous = yield* Ref.get(probedAccount);
+      // Keep the last account only when account/read was unavailable or unrecognized; a known logout clears it.
+      const keepPrevious = provider.auth.status === "unknown" && rawAccount?.state !== "loggedOut";
+      const account = keepPrevious ? previous : yield* readProbedAccount(provider.auth, rawAccount);
+      if (account !== previous) {
+        const switched =
+          previous !== undefined &&
+          !previous.noSubscription &&
+          previous.identity !== account?.identity;
+        if (switched || account?.noSubscription) {
+          yield* Ref.set(latestUsage, undefined);
+          yield* Ref.set(pendingUsage, undefined);
+        } else if (previous?.noSubscription) {
+          // Usage reported since the host signed out came from the login this probe reads.
+          yield* Ref.set(latestUsage, yield* Ref.getAndSet(pendingUsage, undefined));
+        }
+        yield* Ref.set(probedAccount, account);
+      }
+      const report = yield* Ref.get(latestUsage);
+      if (!report) return provider;
+      // The usage belongs to the last account read, so keep its email for pooling across hosts.
+      const email = keepPrevious ? account?.auth.email : undefined;
+      return {
+        ...provider,
+        auth:
+          email || report.authLabel
             ? {
-                ...provider,
-                ...(report.authLabel
-                  ? { auth: { ...provider.auth, label: report.authLabel } }
-                  : {}),
-                usageLimits: makeUsageLimits({
-                  checkedAt: report.checkedAt,
-                  windows: report.windows,
-                }),
+                ...provider.auth,
+                ...(email ? { email } : {}),
+                ...(report.authLabel ? { label: report.authLabel } : {}),
               }
-            : provider,
-        ),
-      );
+            : provider.auth,
+        usageLimits: makeUsageLimits({
+          checkedAt: report.checkedAt,
+          windows: report.windows,
+          ...(account?.credentialFingerprint
+            ? { credentialFingerprint: account.credentialFingerprint }
+            : {}),
+        }),
+      } satisfies ServerProvider;
+    }, usagePermit.withPermits(1));
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(museMaintenance, {
@@ -172,7 +247,7 @@ export const MuseDriver: ProviderDriver<
       initialSnapshot: (settings) =>
         makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
-        Effect.map(stampIdentity),
+        Effect.map(({ provider, account }) => ({ provider: stampIdentity(provider), account })),
         Effect.flatMap(withLatestUsage),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -215,10 +290,20 @@ export const MuseDriver: ProviderDriver<
       onUsageLimits: (report) =>
         usagePermit.withPermits(1)(
           Effect.gen(function* () {
-            const previous = yield* Ref.get(latestUsage);
+            const account = yield* Ref.get(probedAccount);
+            const retained = account?.noSubscription ? pendingUsage : latestUsage;
+            const previous = yield* Ref.get(retained);
             if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
-            yield* Ref.set(latestUsage, report);
-            yield* snapshot.applyUsageLimits({ ...report, complete: true });
+            yield* Ref.set(retained, report);
+            if (account?.noSubscription) return;
+            yield* Ref.set(pendingUsage, undefined);
+            yield* snapshot.applyUsageLimits({
+              ...report,
+              complete: true,
+              ...(account?.credentialFingerprint
+                ? { credentialFingerprint: account.credentialFingerprint }
+                : {}),
+            });
           }),
         ),
     });

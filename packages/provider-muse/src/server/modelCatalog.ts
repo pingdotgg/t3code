@@ -4,7 +4,9 @@ import { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { createModelCapabilities, getProviderOptionDescriptors } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { MuseAccountState } from "./protocol.ts";
 import {
   createMuseSdkHost,
   createMuseSdkHostEffect,
@@ -50,6 +52,7 @@ const ModelCatalogEntry = Schema.Struct({
 const decodeModelList = Schema.decodeUnknownEffect(
   Schema.Struct({ providerId: Schema.String, models: Schema.Array(ModelCatalogEntry) }),
 );
+const decodeAccountState = Schema.decodeUnknownEffect(MuseAccountState);
 
 export function museModelCapabilities(
   model?: Pick<
@@ -102,7 +105,8 @@ class MuseCatalogError extends Schema.TaggedError<MuseCatalogError>()("MuseCatal
   detail: Schema.String,
 }) {}
 
-export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
+/** Reads the model catalog and, where the experimental `account/read` is served, the signed-in account. */
+export const probeMuseHost = Effect.fn("probeMuseHost")(function* (
   settings: MuseSettings,
   environment: NodeJS.ProcessEnv | undefined,
   cwd?: string,
@@ -115,6 +119,7 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
         ...(environment ? { environment } : {}),
         ...(cwd ? { cwd } : {}),
         readOnly: true,
+        experimentalApi: true,
         startupTimeoutMs: resolveMuseStartupTimeoutMs(environment),
       },
       createHost,
@@ -131,7 +136,7 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
     return yield* new MuseCatalogError({ detail: "Muse returned a catalog for another provider." });
   }
   const seen = new Set<string>();
-  return catalog.models.flatMap((model): ServerProviderModel[] => {
+  const models = catalog.models.flatMap((model): ServerProviderModel[] => {
     if (model.providerId !== "meta" || seen.has(model.modelId)) return [];
     seen.add(model.modelId);
     const label = model.displayLabel.trim() || model.modelId;
@@ -149,4 +154,10 @@ export const discoverMuseModels = Effect.fn("discoverMuseModels")(function* (
       },
     ];
   });
+  // Older hosts lack account/read or may never answer it; the catalog must not wait on them.
+  const account = yield* Effect.tryPromise({
+    try: () => host.connection.request("account/read", {}),
+    catch: (cause) => new MuseSdkError({ operation: "account/read", cause }),
+  }).pipe(Effect.flatMap(decodeAccountState), Effect.timeout(2_000), Effect.option);
+  return { models, account: Option.getOrUndefined(account) };
 });
