@@ -1,6 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
+  CLI_RELEASE_DEFAULT_BASE_URL,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
@@ -595,8 +596,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }
   }
 
+  const configuredBaseUrl = environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   const releaseBaseUrl =
-    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
+    mirror?.feedUrl ??
+    (configuredBaseUrl?.replace(/\/+$/, "") === CLI_RELEASE_DEFAULT_BASE_URL
+      ? undefined
+      : configuredBaseUrl);
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,

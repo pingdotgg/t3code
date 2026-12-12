@@ -739,4 +739,65 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       }),
     ),
   );
+
+  it.effect("uses the GitHub token when the release base URL is set to the default", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-default-base-" });
+      const service = Layer.mock(BootService.BootService, {
+        status: Effect.succeed<BootService.BootServiceStatus>({
+          supported: true,
+          installed: false,
+          current: false,
+          unitPath: path.join(baseDir, "t3code.service"),
+          logPath: path.join(baseDir, "boot-service.log"),
+        }),
+      });
+      const requests: Array<{ url: string; authorization: string | undefined }> = [];
+
+      yield* runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        channel: undefined,
+        requestedVersion: "99.0.0",
+        allowDowngrade: false,
+        assumeYes: true,
+        githubToken: "fixture-token",
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            service,
+            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                requests.push({ url: request.url, authorization: request.headers.authorization });
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response("Not Found", { status: 404 })),
+                );
+              }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, {
+          PATH: "",
+          T3CODE_RELEASE_BASE_URL: "https://github.com/pingdotgg/t3code/releases/download/",
+        }),
+      );
+
+      assert.deepInclude(requests, {
+        url: "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=1",
+        authorization: "Bearer fixture-token",
+      });
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+    ),
+  );
 });
