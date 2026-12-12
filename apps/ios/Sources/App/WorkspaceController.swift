@@ -185,6 +185,15 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private var lastUsage: WorkspaceColumn?
     private var inspector: WorkspaceColumn? { columns?.inspector }
     var hasInspector: Bool { inspector != nil }
+    private var waitingTools: ThreadTools? {
+        guard let tools = inspector as? ThreadTools, tools.selected == nil else { return nil }
+        return tools
+    }
+
+    func dismissWaitingTools() {
+        if waitingTools != nil { closeInspector(keepingBookmark: true) }
+    }
+
     private weak var parkedTool: ThreadTools?
     // Keep a few editors and their Undo history without retaining whole conversations.
     private var recentTools: [(project: String, tools: ThreadTools)] = []
@@ -241,6 +250,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func displayColumns() {
+        if !canShowInspector, waitingTools != nil {
+            closeInspector(keepingBookmark: true)
+            return
+        }
         columns?.display(trailingWidth: canShowInspector ? geometry?.inspector : nil)
         // A cold launch on the cover can finish syncing before the first wide layout.
         if pendingTool != nil, canShowInspector {
@@ -308,6 +321,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         didSet {
             repositoryLookup?.cancel()
             repositoryLookup = nil
+            if pendingTool == nil { dismissWaitingTools() }
         }
     }
     private var toolKey: String { "openTool/" + environment.id }
@@ -452,7 +466,29 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let (next, hinge) = measureWorkspace()
         if hinge && !hasHinge { hasHinge = true }
         guard next != geometry, view.bounds.width > 0 else { return }
+        let firstLayout = geometry == nil
         geometry = next
+        // Size the saved chat once on Duo. Keep the other pane empty until the
+        // live subscription confirms the checkout and current permissions.
+        if firstLayout, hasHinge, canShowInspector, let pendingTool, chat != nil,
+           !hasInspector, disconnectReason == nil, shellError == nil {
+            let action: WorkspaceAction = switch pendingTool.page {
+            case .files, .source: .files
+            case .changes, .diff: .changes
+            case .output: .output
+            case .terminal: .terminal
+            }
+            let tools = ThreadTools(workspace: self)
+            let page = UIViewController()
+            page.view.backgroundColor = .appBackground
+            page.title = action.label.title
+            var waiting = UIContentUnavailableConfiguration.empty()
+            waiting.secondaryText = String(localized: "Loading…")
+            page.contentUnavailableConfiguration = waiting
+            tools.setViewControllers([page], animated: false)
+            presentInspector(tools)
+            return
+        }
         updateSidebar()
         displayColumns()
     }
@@ -892,11 +928,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func showTool(_ action: WorkspaceAction, from source: ChatController? = nil, replacing: Bool = false,
                   make: () -> UIViewController) {
         guard let source = source ?? chat, source === chat else { return }
-        pendingTool = nil
-        let nav = source.threadTools ?? ThreadTools(workspace: self)
+        let nav = source.threadTools ?? waitingTools ?? ThreadTools(workspace: self)
         source.threadTools = nav
         nav.source = source
         nav.select(action, context: .init(target: .init(source), directory: source.cwd), replacing: replacing, make: make)
+        pendingTool = nil
         presentInspector(nav)
     }
 
@@ -1034,6 +1070,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         columns.main.setViewControllers([], animated: false)
         self.columns = nil
         // A disappearing editor flushes its draft and can save a final bookmark during detach.
+        if !keepingBookmark, let tools, tools.selected == nil, let pendingTool {
+            saveTool(nil, for: pendingTool.threadID)
+            self.pendingTool = nil
+        }
         if !keepingBookmark, case .thread(let id) = tools?.context?.target { saveTool(nil, for: id) }
         secondaryNavigation.setViewControllers(pages, animated: false)
         secondaryNavigation.setNavigationBarHidden(false, animated: false)
@@ -1223,7 +1263,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func restoreToolIfReady(taskFolder: JSON? = nil, diffFile: GitReviewFile? = nil) {
         guard let saved = pendingTool, let chat, let thread = chat.thread, let subscription = chat.activeSubscription,
               canShowInspector, viewIfLoaded?.window != nil, repositoryLookup == nil else { return }
-        guard !hasInspector, chat.threadTools == nil, saved.threadID == thread.id,
+        guard !hasInspector || waitingTools != nil, chat.threadTools == nil, saved.threadID == thread.id,
               savedThreadID == thread.id, thread.archivedAt == nil, thread.projectId == chat.project.id,
               changingWorkspace != thread.id, chat.project.raw["archivedAt"] == .null,
               saved.checkout == thread.queueCheckout(in: chat.cwd),
@@ -1276,7 +1316,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             }
             return
         }
-        pendingTool = nil
+        defer { if pendingTool != nil { pendingTool = nil } }
         switch saved.page {
         case .output(let output) where environment.permissions.contains("orchestration:read"):
             guard let item = chat.detail?.items.first(where: output.matches) else { return }
@@ -1362,6 +1402,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func updateStatus() {
+        if disconnectReason != nil || shellError != nil { dismissWaitingTools() }
         if requiresSignIn { ReadAloud.stop(in: environment.id) }
         let wasWritable = sidebar.canWrite
         sidebar.setOnline(shellReady)

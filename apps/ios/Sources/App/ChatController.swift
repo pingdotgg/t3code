@@ -921,6 +921,7 @@ final class ChatController: UIViewController {
             }
             self?.endPreviewDelay(showSaved: true)
             self?.detail?.subscription = nil
+            if let self, workspace?.chat === self { workspace?.dismissWaitingTools() }
             self?.updateBanner()
             self?.refreshComposer()
         }
