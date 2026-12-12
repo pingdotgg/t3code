@@ -22,6 +22,7 @@ import {
   resolveBrowserSurfacePanelRect,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
+import { focusBrowserSurfaceNeighbor } from "./browserSurfaceFocus";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import {
   browserViewportSettingKey,
@@ -60,6 +61,14 @@ declare global {
   }
 }
 
+// Tab out of the guest lands on the element beside the webview, so the page exits take it while
+// the guest has focus and pass it on from the slot. Otherwise they stay out of the Tab order.
+function setTabbable(elements: ReadonlyArray<HTMLElement | null>, tabbable: boolean) {
+  for (const element of elements) {
+    if (element) element.tabIndex = tabbable ? 0 : -1;
+  }
+}
+
 export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
@@ -94,6 +103,8 @@ export function HostedBrowserWebview(props: {
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
+  const pageExitBeforeRef = useRef<HTMLSpanElement | null>(null);
+  const pageExitAfterRef = useRef<HTMLSpanElement | null>(null);
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
@@ -161,6 +172,10 @@ export function HostedBrowserWebview(props: {
   const setWebviewRef = (node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
   };
+  const exitPage = (direction: "forward" | "backward") => {
+    setTabbable([pageExitBeforeRef.current, pageExitAfterRef.current], false);
+    focusBrowserSurfaceNeighbor(runtimeTabId, direction);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the webview's webContents with the desktop bridge and listens for crashes and focus
   useEffect(() => {
@@ -197,6 +212,12 @@ export function HostedBrowserWebview(props: {
         if (!disposed) remountCrashedWebview();
       }, recovery.delayMs);
     };
+    // The webview fires no focus event when the guest takes focus; the window blurs instead.
+    const trackGuestFocus = () => {
+      if (document.activeElement === webview) {
+        setTabbable([pageExitBeforeRef.current, pageExitAfterRef.current], true);
+      }
+    };
     // Guest clicks never reach this document, so replay a pointerdown to dismiss host popups.
     // The guest preload reports each press, since the guest does not always take focus.
     const dismissHostPopups = () => {
@@ -208,7 +229,26 @@ export function HostedBrowserWebview(props: {
       // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
       if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
         dismissHostPopups();
+        trackGuestFocus();
       }
+    };
+    // The slot hands focus to the guest before its focusin reaches the document.
+    const trackHostFocus = () => {
+      const exits = [pageExitBeforeRef.current, pageExitAfterRef.current];
+      const active = document.activeElement;
+      if (active !== webview && !exits.includes(active as HTMLSpanElement | null)) {
+        setTabbable(exits, false);
+      }
+    };
+    // Focus can return to the window with no focusin, as on a click on blank space. Tab out of the
+    // guest focuses an exit synchronously after the window focus, so check once that has run.
+    let windowFocusTimeout: ReturnType<typeof setTimeout> | null = null;
+    const trackWindowFocus = () => {
+      if (windowFocusTimeout !== null) clearTimeout(windowFocusTimeout);
+      windowFocusTimeout = setTimeout(() => {
+        windowFocusTimeout = null;
+        trackHostFocus();
+      }, 0);
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.
     const unsubscribeState = bridge.onStateChange((changedTabId, state) => {
@@ -222,16 +262,23 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("render-process-gone", recoverGuest);
     webview.addEventListener("focus", dismissHostPopups);
     webview.addEventListener("ipc-message", guestPointerDown);
+    window.addEventListener("blur", trackGuestFocus);
+    window.addEventListener("focus", trackWindowFocus);
+    document.addEventListener("focusin", trackHostFocus);
     register();
     return () => {
       disposed = true;
       if (recoveryTimeout !== null) clearTimeout(recoveryTimeout);
+      if (windowFocusTimeout !== null) clearTimeout(windowFocusTimeout);
       unsubscribeState();
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recoverGuest);
       webview.removeEventListener("focus", dismissHostPopups);
       webview.removeEventListener("ipc-message", guestPointerDown);
+      window.removeEventListener("blur", trackGuestFocus);
+      window.removeEventListener("focus", trackWindowFocus);
+      document.removeEventListener("focusin", trackHostFocus);
     };
   }, [
     clientSettingsHydrated,
@@ -414,8 +461,10 @@ export function HostedBrowserWebview(props: {
             transformStyle: viewportTransform && fullDetail ? "preserve-3d" : undefined,
           }}
         >
+          <span ref={pageExitBeforeRef} tabIndex={-1} onFocus={() => exitPage("backward")} />
           <webview
             ref={setWebviewRef}
+            tabIndex={-1}
             // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
             {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
             src={webviewGeneration === 0 ? initialSrc : recoverySrc}
@@ -452,6 +501,7 @@ export function HostedBrowserWebview(props: {
               transformOrigin: "top left",
             }}
           />
+          <span ref={pageExitAfterRef} tabIndex={-1} onFocus={() => exitPage("forward")} />
         </div>
         {active && effectiveViewport._tag !== "fill" && !fittedSourceViewport ? (
           <>

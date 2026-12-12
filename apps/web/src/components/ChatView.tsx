@@ -221,6 +221,7 @@ import {
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
+import { takeBrowserSurfaceExitTarget } from "../browser/browserSurfaceFocus";
 import { ThreadPreviewMiniPlayerHost } from "./preview/ThreadPreviewMiniPlayerHost";
 import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
 import {
@@ -2609,10 +2610,15 @@ export default function ChatView(props: ChatViewProps) {
       frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
           frame = null;
+          const returningFromEmbeddedPage = takeBrowserSurfaceExitTarget() === doc.activeElement;
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           if (
             !isInSideChatPane(doc.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
+            shouldRefocusComposerOnWindowFocus(
+              doc.activeElement,
+              doc.getSelection(),
+              returningFromEmbeddedPage,
+            )
           ) {
             focusComposerStable();
           }
