@@ -583,6 +583,7 @@ describe("buildThreadListV2Items settled paging", () => {
         settledLimit,
         now: NOW,
         ...(selected ? { selectedThreadKey: `${environmentId}:${selected}` } : {}),
+        toggledGroupKeys: new Set(["settled:g"]),
       });
       return { layout, ids: layout.items.map((item) => item.thread.id) };
     };
@@ -591,7 +592,7 @@ describe("buildThreadListV2Items settled paging", () => {
     const first = page(3);
     expect(first.ids).toEqual(["g-new", "a", "b"]);
     expect(first.layout.hiddenSettledCount).toBe(40);
-    expect(first.layout.items[0]?.outline?.heading).toBe("Group  ·  1+");
+    expect(first.layout.groupHeadings?.[0]?.heading).toMatchObject({ count: 1, partial: true });
     // Show more adds threads in settled order; members gather under the one heading.
     expect(page(5).ids).toEqual(["g-new", "g-39", "g-38", "a", "b"]);
     // The open thread stays listed with its group when it is below the page.
