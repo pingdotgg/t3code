@@ -317,6 +317,7 @@ const PullRequestLinkCardBase = Html.component({
                     : subject?.kind === "commit"
                       ? LinkedCommit(h, subject.commit, m)
                       : h.p
+                          .attr("dir", textDirection(card.title))
                           .class(
                             "mt-1 text-sm font-medium leading-snug text-foreground text-pretty",
                           )
