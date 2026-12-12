@@ -49,6 +49,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { hiddenTrackedChange } from "../vcs/worktreeRemoval.ts";
 import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
@@ -1008,6 +1009,42 @@ const make = Effect.gen(function* () {
   // record is still there: a later removal has nothing of the project's to tear down either.
   const neverLaidOut = new Set<string>();
 
+  // An approved teardown can delete the whole folder before Git checks a single checkout.
+  const canTearDown = Effect.fn("TaskFolders.canTearDown")(
+    function* (root: string, checkouts: ReadonlyArray<TaskFolderCheckout>) {
+      const registered = new Set(checkouts.map((checkout) => checkout.worktreePath));
+      // Status misses ignored repositories. Inspect directories without listing every ignored
+      // file in Git output, including folders beside the registered checkouts.
+      const pending = [root];
+      while (pending.length > 0) {
+        const directory = pending.pop()!;
+        const entries = yield* fileSystem.readDirectoryEntries(directory);
+        if (!registered.has(directory)) {
+          const has = (name: string) => entries.some((entry) => entry.name.toLowerCase() === name);
+          if (has(".git") || (has("head") && has("objects") && has("refs"))) return false;
+        }
+        for (const entry of entries) {
+          if (entry.type === "Unknown") return false;
+          if (entry.type === "Directory") pending.push(path.join(directory, entry.name));
+        }
+      }
+      for (const { worktreePath: cwd } of checkouts) {
+        if (!(yield* fileSystem.exists(cwd))) continue;
+        const status = yield* gitDriver.execute({
+          operation: "TaskFolders.checkTeardown",
+          cwd,
+          args: ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"],
+        });
+        if (status.stdout !== "" || status.stderr !== "") return false;
+        if ((yield* hiddenTrackedChange(cwd, gitDriver.execute)) !== null) return false;
+      }
+      return true;
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+    Effect.orElseSucceed(() => false),
+  );
+
   const removeLocked = Effect.fn("TaskFolders.remove")(function* (
     taskFolder: TaskFolder,
     input: Omit<Parameters<TaskFolders["Service"]["remove"]>[0], "root">,
@@ -1039,6 +1076,7 @@ const make = Effect.gen(function* () {
           : []),
       ];
       const allGo = Effect.gen(function* () {
+        if (!input.force && !input.inspect) return yield* canTearDown(taskFolder.root, checkouts);
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
@@ -1810,32 +1848,6 @@ const make = Effect.gen(function* () {
       force: false,
       forget: true,
       projectCommands: input.projectCommands,
-      inspect: (checkout, phase) => {
-        // The approved teardown runs before Git's own check. Skip it if it could erase work.
-        if (phase !== "teardown") return Effect.succeed({ keep: null, force: false });
-        return gitDriver
-          .execute({
-            operation: "TaskFolders.checkTeardown",
-            cwd: checkout.worktreePath,
-            args: [
-              "status",
-              "--porcelain",
-              "-z",
-              "--untracked-files=all",
-              "--ignored",
-              "--ignore-submodules=none",
-            ],
-          })
-          .pipe(
-            Effect.map(({ stdout, stderr }) => {
-              const dirty = stdout
-                .split("\0")
-                .some((entry) => entry !== "" && (!entry.startsWith("!! ") || entry.endsWith("/")));
-              return { keep: dirty || stderr !== "" ? "has local changes" : null, force: false };
-            }),
-            Effect.orElseSucceed(() => ({ keep: "could not inspect worktree", force: false })),
-          );
-      },
     });
     if (kept.length > 0) {
       return yield* new TaskFolderError({
