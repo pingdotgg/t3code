@@ -5,7 +5,7 @@ import {
   type ModelSelection,
   type ProjectIconOverride,
   ProjectId,
-  ProjectScript,
+  type ProjectScript,
   type ProjectTrackedFolder,
   SCRIPT_RUN_COMMAND_PATTERN,
   type ThreadEnvMode,
@@ -110,11 +110,6 @@ export interface ProjectCommandState {
 
 const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
-const hasAtMostOneSettleScript = Schema.is(
-  Schema.Array(ProjectScript).check(
-    Schema.makeFilter((scripts) => scripts.filter((script) => script.runOnSettle).length <= 1),
-  ),
-);
 
 /** Read state and commit the planned event under the project lock. */
 export function planProjectCommand(input: {
@@ -153,7 +148,7 @@ export function planProjectCommand(input: {
         );
       }
     }
-    if (!hasAtMostOneSettleScript(scripts)) {
+    if (scripts.filter((script) => script.runOnSettle).length > 1) {
       return invariant(
         "Only one project script can have runOnSettle enabled. Combine the commands in one script.",
       );
