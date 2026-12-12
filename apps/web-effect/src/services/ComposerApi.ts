@@ -1802,7 +1802,7 @@ const make = Effect.gen(function* () {
         Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
         Effect.mapError((cause) => new VoiceCaptureError({ stage, cause })),
       );
-  const status = (environmentId: EnvironmentId) =>
+  const status = (environmentId: EnvironmentId | null) =>
     voiceRpc(environmentId)
       .http.execute(HttpClientRequest.get("/api/voice/status"))
       .pipe(
@@ -1879,13 +1879,19 @@ const make = Effect.gen(function* () {
         .mediaAccess(SPEECH_STREAM_PATH)
         .pipe(Effect.option);
       if (Option.isNone(access) || capture.abort.signal.aborted) return;
-      if ((yield* Ref.get(captureRef)) !== capture) return;
+      // apps/web: PCM16 halves the upload where the environment takes it.
+      const speech = yield* status(capture.transcriber);
+      const pcm16 = speech?.supported === true && speech.supportsStreamPcm16 === true;
+      if (capture.abort.signal.aborted || (yield* Ref.get(captureRef)) !== capture) return;
       const live = yield* Effect.option(
         Effect.try({
           try: () =>
             openSpeechStream({
               url: withDeviceHubQuery(access.value.wsBase, access.value),
               options: capture.transcription,
+              audioEncoding: pcm16 ? "pcm16" : "float32",
+              // No editor here shows a live transcript, so the stream skips partial text.
+              partialText: false,
               signal: capture.abort.signal,
               canSend: () => true,
               onText: (preview) => publishActivity({ ...activityNow, preview }),
