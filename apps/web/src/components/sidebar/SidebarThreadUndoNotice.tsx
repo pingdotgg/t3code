@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages, plural, part } from "gt-react";
 import { Undo2Icon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   threadUndoLabel,
@@ -56,6 +56,8 @@ const SHORT_SUMMARY = {
     )}`,
 };
 
+const UNDO_NOTICE_EXIT_MS = 250;
+
 /** Fills the free space in the sidebar footer's utility row, so it never moves or covers the list. */
 export function SidebarThreadUndoNotice() {
   const notice = useThreadUndoNotice((state) => state.notice);
@@ -67,12 +69,18 @@ export function SidebarThreadUndoNotice() {
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);
   if (summary && summary !== shownSummary) setShownSummary(summary);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fallback timer that unmounts the notice if CSS transitions are suppressed and transitionend never fires
+  useEffect(() => {
+    if (summary !== null || shownSummary === null) return;
+    const timeoutId = window.setTimeout(() => setShownSummary(null), UNDO_NOTICE_EXIT_MS);
+    return () => window.clearTimeout(timeoutId);
+  }, [shownSummary, summary]);
   const text = summary ?? shownSummary;
   if (!text) return null;
 
   return (
     <SidebarMenuItem
-      className="@container flex min-w-0 flex-1"
+      className="@container flex min-w-4 flex-1"
       aria-hidden={!summary}
       inert={!summary}
     >
@@ -92,7 +100,7 @@ export function SidebarThreadUndoNotice() {
           {/* The icon's negative margin cancels its width, so beside the label it sits in
               clipped space; once the label is too wide it wraps away and the icon shows. */}
           <span className="flex h-6 min-w-0 flex-wrap justify-end overflow-hidden">
-            <Undo2Icon className="-ml-4 h-6 w-4 @max-[1rem]:invisible" />
+            <Undo2Icon className="-ml-4 h-6 w-4" />
             <span>{threadUndoLabel(keybindings, m)}</span>
           </span>
         </InlineButton>
