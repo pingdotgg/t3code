@@ -2132,6 +2132,118 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { runtimeMode: "full-access", asks: false },
+    { runtimeMode: "approval-required", asks: true },
+  ] as const)(
+    "Codex MCP tool approval in $runtimeMode asks the user: $asks",
+    ({ runtimeMode, asks }) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "mcp-tool-approval-thread";
+        const nativeTurnId = "mcp-tool-approval-turn";
+        const prompt = "Open the preview.";
+        const questionId = "mcp_tool_call_approval_call-preview-open";
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "full-access-mcp-tool-approval",
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId,
+                prompt,
+                ...(runtimeMode === "approval-required"
+                  ? {
+                      turnPolicy: {
+                        approvalPolicy: "untrusted",
+                        sandboxPolicy: { type: "readOnly" },
+                      },
+                    }
+                  : {}),
+              }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  id: 0,
+                  method: "item/tool/requestUserInput",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    itemId: "call-preview-open",
+                    isBlocking: true,
+                    questions: [
+                      {
+                        id: questionId,
+                        header: "Approve app tool call?",
+                        question: 'Allow the t3-code MCP server to run tool "preview_open"?',
+                        isOther: false,
+                        isSecret: false,
+                        options: [
+                          { label: "Allow", description: "Run the tool and continue." },
+                          {
+                            label: "Allow for this session",
+                            description: "Run the tool and remember this choice for this session.",
+                          },
+                          { label: "Cancel", description: "Cancel this tool call." },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+              ...(asks
+                ? []
+                : ([
+                    {
+                      type: "expect_outbound",
+                      frame: {
+                        id: 0,
+                        result: { answers: { [questionId]: { answers: ["Allow"] } } },
+                      },
+                    },
+                    {
+                      type: "emit_inbound",
+                      frame: {
+                        method: "turn/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                        },
+                      },
+                    },
+                  ] as const)),
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pending, event.runtimeRequest)
+              : Effect.void,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-tool-approval-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          runtimePolicy: { ...turnInput.runtimePolicy, runtimeMode },
+        });
+        const request = yield* Effect.raceFirst(
+          harness.firstTerminal.pipe(Effect.as(undefined)),
+          Queue.take(pending),
+        );
+        assert.equal(request?.kind, asks ? "user_input" : undefined);
+        if (!asks) {
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed"],
+          );
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["native"] as const)(
     "resumes Codex without a prompt only for an existing conversation (%s)",
     (mode) =>
