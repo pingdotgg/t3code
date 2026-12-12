@@ -1,11 +1,17 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type EnvironmentId,
+  ProjectWriteFileError,
+  type ProjectWriteFileResult,
+} from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 
@@ -18,8 +24,12 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
+  clearProjectFileQueryData,
   confirmProjectFileQueryData,
+  getProjectFileQueryAtom,
   getUnsavedProjectFileQueryData,
+  markProjectFileConflict,
+  optimisticFileAtom,
 } from "./projectFilesQueryState";
 
 export interface FileSaveTarget {
@@ -30,6 +40,8 @@ export interface FileSaveTarget {
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
 
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+
 export interface FileSaveSessionDeps {
   readonly debounceMs: number;
   readonly canPersist: (target: FileSaveTarget) => boolean;
@@ -38,8 +50,12 @@ export interface FileSaveSessionDeps {
   readonly persist: (
     target: FileSaveTarget,
     contents: string,
-  ) => Promise<AtomCommandResult<unknown, unknown>>;
-  readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
+  ) => Promise<AtomCommandResult<ProjectWriteFileResult, unknown>> | null;
+  readonly confirm: (
+    target: FileSaveTarget,
+    contents: string,
+    revision: string | undefined,
+  ) => boolean;
   /**
    * Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`.
    * Returns a function that dismisses it early.
@@ -53,7 +69,7 @@ export interface FileSaveSessionDeps {
 }
 
 interface FileSaveSession {
-  readonly coordinator: FileSaveCoordinator;
+  readonly coordinator: FileSaveCoordinator<ProjectWriteFileResult>;
   /** Lease count per listener; surfaces may share one listener. */
   readonly listeners: Map<FilePendingListener, number>;
   readonly unsubscribeWritable: () => void;
@@ -73,7 +89,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   /** Dismisses each file's visible failure; it outlives the session that reported it. */
   const visibleFailures = new Map<string, () => void>();
 
-  const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
+  const recover = (
+    target: FileSaveTarget,
+    coordinator: FileSaveCoordinator<ProjectWriteFileResult>,
+  ) => {
     if (!deps.canPersist(target)) return;
     const unsaved = deps.readUnsaved(target);
     if (unsaved !== null) coordinator.change(unsaved);
@@ -81,24 +100,38 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 
   const create = (key: string, target: FileSaveTarget): FileSaveSession => {
     const listeners = new Map<FilePendingListener, number>();
-    const coordinator: FileSaveCoordinator = new FileSaveCoordinator({
+    const coordinator: FileSaveCoordinator<ProjectWriteFileResult> = new FileSaveCoordinator({
       debounceMs: deps.debounceMs,
-      canPersist: () => deps.canPersist(target),
       // The last surface's listeners outlive it: a flush that settles after
       // the session is released still has to clear the pending marker.
       onPendingChange: (pending) => {
         for (const listener of listeners.keys()) listener(target.relativePath, pending);
       },
-      persist: (contents) => deps.persist(target, contents),
+      persist: (contents) => (deps.canPersist(target) ? deps.persist(target, contents) : null),
       // A successful write means the file saves again, so an earlier failure is outdated.
-      onConfirmed: (contents) => {
+      onConfirmed: (contents, result) => {
         const dismissFailure = visibleFailures.get(key);
         visibleFailures.delete(key);
         dismissFailure?.();
-        return deps.confirm(target, contents);
+        return deps.confirm(target, contents, result.revision);
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
+        const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+        if (isProjectWriteFileError(error) && error.failure === "file_changed") {
+          visibleFailures.get(key)?.();
+          visibleFailures.delete(key);
+          markProjectFileConflict(target.environmentId, target.cwd, target.relativePath);
+          if (session.leases === 0) {
+            toastManager.add({
+              id: key,
+              type: "warning",
+              title: m(msg`${{ path: target.relativePath }} changed on disk`),
+              description: m(msg("Reopen the file to review your unsaved draft.")),
+            });
+          }
+          return;
+        }
         if (visibleFailures.has(key)) return;
         const dismiss = deps.reportFailure(target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
@@ -159,6 +192,9 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   return {
     /** Holds the file's session open until the returned release runs. */
     acquire,
+    discard(target: FileSaveTarget) {
+      sessions.get(fileSaveKey(target))?.coordinator.discard();
+    },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
     change(target: FileSaveTarget, contents: string): void {
       const session = sessions.get(fileSaveKey(target));
@@ -168,7 +204,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
 }
 
 function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): string {
-  return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
+  return JSON.stringify([environmentId, cwd, relativePath]);
 }
 
 const fileSaveSessions = createFileSaveSessions({
@@ -185,13 +221,16 @@ const fileSaveSessions = createFileSaveSessions({
       },
     );
   },
-  persist: ({ environmentId, cwd, relativePath }, contents) =>
-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+  persist: ({ environmentId, cwd, relativePath }, contents) => {
+    const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
+    if (!draft?.data.revision || draft.conflict) return null;
+    return runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
-      input: { cwd, relativePath, contents },
-    }),
-  confirm: ({ environmentId, cwd, relativePath }, contents) =>
-    confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+      input: { cwd, relativePath, contents, expectedRevision: draft.data.revision },
+    });
+  },
+  confirm: ({ environmentId, cwd, relativePath }, contents, revision) =>
+    confirmProjectFileQueryData(environmentId, cwd, relativePath, contents, revision),
   reportFailure: (_target, result, onDismissed) => {
     const reason =
       result._tag === "Failure" && !isAtomCommandInterrupted(result)
@@ -206,7 +245,7 @@ const fileSaveSessions = createFileSaveSessions({
     return () => toastManager.close(toastId);
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
-    getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
+    getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.data.contents ?? null,
 });
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
@@ -215,12 +254,39 @@ export function useFileSaveSession(
   onPendingChange: FilePendingListener,
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
-  useEffect(
-    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
-    [environmentId, cwd, relativePath, onPendingChange],
-  );
+  useEffect(() => {
+    const target = { environmentId, cwd, relativePath };
+    if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.conflict) {
+      toastManager.close(fileSaveKey(target));
+    }
+    return fileSaveSessions.acquire(target, onPendingChange);
+  }, [environmentId, cwd, relativePath, onPendingChange]);
 }
 
 export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
   fileSaveSessions.change(target, contents);
+}
+
+export function resolveFileSaveConflict(
+  target: FileSaveTarget,
+  onPendingChange: FilePendingListener,
+  choice: "discard" | { overwriteRevision: string },
+) {
+  const { environmentId, cwd, relativePath } = target;
+  const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
+  if (!draft?.conflict) return;
+  // A rendered preview may have replaced the editor while its last save was in flight.
+  const release = fileSaveSessions.acquire(target, onPendingChange);
+  if (choice === "discard") {
+    fileSaveSessions.discard(target);
+    clearProjectFileQueryData(environmentId, cwd, relativePath);
+    appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
+  } else {
+    appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath), {
+      saved: false,
+      data: { ...draft.data, revision: choice.overwriteRevision },
+    });
+    fileSaveSessions.change(target, draft.data.contents);
+  }
+  release();
 }

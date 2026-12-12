@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -13,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -119,6 +121,15 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
+  "WorkspaceFileChangedError",
+  { relativePath: Schema.String },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' changed on disk.`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -145,6 +156,7 @@ export class WorkspaceFileSystem extends Context.Service<
       input: ProjectWriteFileInput,
     ) => Effect.Effect<
       ProjectWriteFileResult,
+      | WorkspaceFileChangedError
       | WorkspaceFileSystemError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
@@ -153,6 +165,50 @@ export class WorkspaceFileSystem extends Context.Service<
 >()("t3/workspace/WorkspaceFileSystem") {}
 
 const UTF8_BOM = "\uFEFF";
+const fileRevision = (bytes: Uint8Array) => NodeCrypto.hash("sha256", bytes, "base64url");
+
+// Check and write through the same descriptor. Opening with O_TRUNC or O_CREAT would
+// destroy the evidence of a concurrent edit or deletion before we could compare it.
+async function saveEditorDraft(filePath: string, contents: string, expectedRevision: string) {
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_RDWR |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0),
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "EISDIR") return null;
+    throw error;
+  });
+  if (!handle) return null;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return null;
+    const hash = NodeCrypto.createHash("sha256");
+    const buffer = Buffer.alloc(64 * 1024);
+    let keepsBom = false;
+    let position = 0;
+    while (position < stat.size) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+      if (!bytesRead) return null;
+      if (position === 0) keepsBom = buffer.subarray(0, 3).toString() === UTF8_BOM;
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    const current = hash.digest("base64url");
+    const bytes = Buffer.from(
+      keepsBom && !contents.startsWith(UTF8_BOM) ? UTF8_BOM + contents : contents,
+    );
+    const revision = fileRevision(bytes);
+    // The previous attempt may have succeeded before its reply was lost.
+    if (current === revision) return revision;
+    if (current !== expectedRevision) return null;
+    await handle.writeFile(bytes);
+    if (bytes.length < stat.size) await handle.truncate(bytes.length);
+    return revision;
+  } finally {
+    await handle.close();
+  }
+}
 
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   const handle = await NodeFSP.open(
@@ -520,6 +576,7 @@ export const make = Effect.gen(function* () {
             contents,
             byteLength: truncated ? stat.size : offset,
             truncated,
+            ...(!truncated ? { revision: fileRevision(fileBytes) } : {}),
             ...(target.outsideRoot ? { readOnly: true } : {}),
           };
         }),
@@ -638,12 +695,31 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath, realTargetPath };
   });
 
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
-    yield* knownWorkspaces.assertContains(input.cwd);
-    const target = yield* resolveWriteTarget(input);
+  const writeLocks = yield* KeyedLock.make<string>();
+  const writeTarget = Effect.fn("WorkspaceFileSystem.writeTarget")(function* (
+    input: ProjectWriteFileInput,
+    target: Effect.Success<ReturnType<typeof resolveWriteTarget>>,
+  ) {
     const realTargetPath = target.realTargetPath;
+    const writeError = (cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation: "write-file",
+        cause,
+      });
+    const { expectedRevision } = input;
+    if (expectedRevision !== undefined) {
+      const revision = yield* Effect.tryPromise({
+        try: () => saveEditorDraft(realTargetPath, input.contents, expectedRevision),
+        catch: writeError,
+      });
+      if (revision === null)
+        return yield* new WorkspaceFileChangedError({ relativePath: target.relativePath });
+      return { relativePath: target.relativePath, revision };
+    }
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
@@ -677,23 +753,25 @@ export const make = Effect.gen(function* () {
             NodeFS.constants.O_TRUNC |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
+      catch: writeError,
     });
-    // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
-    // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
-    // workspace, and the save would wait for it.
+    // Only creation changes the indexed paths. A forced rescan walks the whole workspace.
     if (!replacesFile) {
       yield* workspaceEntries.refresh(input.cwd);
     }
     return { relativePath: target.relativePath };
+  });
+
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.writeFile",
+  )(function* (input) {
+    yield* knownWorkspaces.assertContains(input.cwd);
+    const target = yield* resolveWriteTarget(input);
+    // A disconnect cannot cancel a native write. Hold the lock until it actually finishes.
+    return yield* writeLocks.withLock(
+      target.realTargetPath,
+      Effect.uninterruptible(writeTarget(input, target)),
+    );
   });
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });

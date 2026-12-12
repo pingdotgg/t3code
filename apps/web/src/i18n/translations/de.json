@@ -12525,6 +12525,12 @@
   "bc03e11dd5872fd5": "Bild aus dem Arbeitsbereich kann nicht geladen werden.",
   "fa1583b41113bf2e": "Dateizugriff wird geprüft...",
   "94e68b57b9d38925": "Schreibgeschützte Verbindung. Nicht gespeicherte Änderungen bleiben erhalten, bis Schreibzugriff zurückkehrt.",
+  "e453685e67e5bd20": "Aktualisiere den Server, um Dateien sicher zu bearbeiten.",
+  "cd2453878c8d0eb8": "Datei auf dem Datenträger geändert. Automatisches Speichern pausiert.",
+  "d38ea234d3c52887": "Datei überschreiben",
+  "e2223d336430d1f2": "Datei auf dem Datenträger anzeigen",
+  "04072a63ed6dca45": [["path"], " wurde auf dem Datenträger geändert"],
+  "479dde20ad4e4418": "Öffne die Datei erneut, um deinen ungespeicherten Entwurf zu prüfen.",
   "4e6e18388a5ac6da": [
     "Versuchter Pfad",
     {

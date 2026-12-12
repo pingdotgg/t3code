@@ -52,6 +52,8 @@ interface ProjectQueryState<A> {
 }
 
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
+  readonly conflict: boolean;
+  readonly disk: ProjectReadFileResult | null;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
@@ -88,16 +90,21 @@ export function setProjectFileQueryData(
   cwd: string,
   relativePath: string,
   contents: string,
+  revision: string,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  const draft = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath);
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   appAtomRegistry.set(atom, {
     saved: false,
+    conflict: draft?.conflict ?? false,
     data: {
       relativePath,
       contents,
+      // A refetch while typing must never advance the draft's base.
+      revision: draft?.data.revision ?? revision,
       byteLength: new TextEncoder().encode(contents).byteLength,
       truncated: false,
     },
@@ -128,9 +135,21 @@ export function getUnsavedProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-): ProjectReadFileResult | null {
+) {
   const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
-  return !optimistic?.saved ? (optimistic?.data ?? null) : null;
+  return optimistic?.saved ? null : optimistic;
+}
+
+export function markProjectFileConflict(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+): void {
+  const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  const draft = appAtomRegistry.get(atom);
+  if (!draft || draft.saved) return;
+  appAtomRegistry.set(atom, { ...draft, conflict: true });
+  appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
 }
 
 export function confirmProjectFileQueryData(
@@ -138,14 +157,21 @@ export function confirmProjectFileQueryData(
   cwd: string,
   relativePath: string,
   contents: string,
+  revision: string | undefined,
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const optimisticFile = appAtomRegistry.get(atom);
-  if (optimisticFile?.data.contents !== contents) return false;
+  if (!optimisticFile || optimisticFile.saved) return false;
+  const data = { ...optimisticFile.data, revision };
+  // An edit queued behind this save must compare against what we just wrote.
+  if (data.contents !== contents) {
+    appAtomRegistry.set(atom, { saved: false, data });
+    return false;
+  }
 
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath);
   appAtomRegistry.set(atom, {
-    ...optimisticFile,
+    data,
     saved: true,
     confirmingQuery: queryAtom,
   });
@@ -270,12 +296,18 @@ export function useProjectFileQuery(
   );
   const optimisticFile = relativePath === null ? null : optimisticResult;
   const cause = failureCause(result);
-  const readError = isProjectReadFileError(cause) ? cause : null;
+  // A replacement folder or binary file must not hide the unsaved text editor.
+  const readError = isProjectReadFileError(cause) && optimisticFile?.saved !== false ? cause : null;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 
   return {
     data,
+    conflict: canReadFiles && optimisticFile?.saved === false && !!optimisticFile.conflict,
+    disk:
+      canReadFiles && result._tag === "Success" && !result.waiting && !isMissing
+        ? result.value
+        : null,
     error:
       !isQueryEnabled || fileAccess.isPending
         ? null

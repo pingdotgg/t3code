@@ -13464,6 +13464,12 @@
   "bc03e11dd5872fd5": "Nie udało się wczytać obrazu obszaru roboczego.",
   "fa1583b41113bf2e": "Sprawdzanie dostępu do pliku...",
   "94e68b57b9d38925": "Połączenie tylko do odczytu. Niezapisane edycje są przechowywane do czasu powrotu dostępu do zapisu.",
+  "e453685e67e5bd20": "Zaktualizuj serwer, aby bezpiecznie edytować pliki.",
+  "cd2453878c8d0eb8": "Plik na dysku uległ zmianie. Wstrzymano automatyczny zapis.",
+  "d38ea234d3c52887": "Nadpisz plik",
+  "e2223d336430d1f2": "Pokaż plik na dysku",
+  "04072a63ed6dca45": ["Zmieniono plik ", ["path"], " na dysku"],
+  "479dde20ad4e4418": "Otwórz ponownie plik, aby sprawdzić niezapisany szkic.",
   "4e6e18388a5ac6da": [
     "Próbowana ścieżka",
     {

@@ -12344,6 +12344,12 @@
   "bc03e11dd5872fd5": "Det gick inte att läsa in bilden från arbetsytan.",
   "fa1583b41113bf2e": "Kontrollerar filåtkomst...",
   "94e68b57b9d38925": "Skrivskyddad anslutning. Osparade ändringar behålls tills skrivåtkomsten är tillbaka.",
+  "e453685e67e5bd20": "Uppdatera servern för att redigera filer säkert.",
+  "cd2453878c8d0eb8": "Filen har ändrats på disk. Autosparandet är pausat.",
+  "d38ea234d3c52887": "Skriv över filen",
+  "e2223d336430d1f2": "Visa filen på disk",
+  "04072a63ed6dca45": [["path"], " har ändrats på disk"],
+  "479dde20ad4e4418": "Öppna filen igen för att granska ditt osparade utkast.",
   "4e6e18388a5ac6da": [
     "Försökte med sökvägen",
     {

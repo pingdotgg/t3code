@@ -12197,6 +12197,12 @@
   "bc03e11dd5872fd5": "Unable to load workspace image.",
   "fa1583b41113bf2e": "Checking file access...",
   "94e68b57b9d38925": "Read-only connection. Unsaved edits are kept until write access returns.",
+  "e453685e67e5bd20": "Update the server to edit files safely.",
+  "cd2453878c8d0eb8": "File changed on disk. Autosave paused.",
+  "d38ea234d3c52887": "Overwrite file",
+  "e2223d336430d1f2": "View file on disk",
+  "04072a63ed6dca45": [["path"], " changed on disk"],
+  "479dde20ad4e4418": "Reopen the file to review your unsaved draft.",
   "4e6e18388a5ac6da": [
     "Attempted path",
     {

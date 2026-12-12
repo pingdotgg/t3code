@@ -12390,6 +12390,12 @@
   "bc03e11dd5872fd5": "No se puede cargar la imagen del espacio de trabajo.",
   "fa1583b41113bf2e": "Comprobando el acceso a los archivos...",
   "94e68b57b9d38925": "Conexión de solo lectura. Las ediciones sin guardar se conservan hasta que vuelva el acceso de escritura.",
+  "e453685e67e5bd20": "Actualiza el servidor para editar archivos de forma segura.",
+  "cd2453878c8d0eb8": "El archivo cambió en el disco. Guardado automático en pausa.",
+  "d38ea234d3c52887": "Sobrescribir archivo",
+  "e2223d336430d1f2": "Ver archivo en el disco",
+  "04072a63ed6dca45": [["path"], " cambió en el disco"],
+  "479dde20ad4e4418": "Vuelve a abrir el archivo para revisar el borrador sin guardar.",
   "4e6e18388a5ac6da": [
     "Ruta intentada",
     {

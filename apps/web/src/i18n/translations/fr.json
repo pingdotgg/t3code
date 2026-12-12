@@ -12470,6 +12470,12 @@
   "bc03e11dd5872fd5": "Impossible de charger l’image de l’espace de travail.",
   "fa1583b41113bf2e": "Vérification de l’accès aux fichiers...",
   "94e68b57b9d38925": "Connexion en lecture seule. Les modifications non enregistrées sont conservées jusqu’au retour de l’accès en écriture.",
+  "e453685e67e5bd20": "Mettez à jour le serveur pour modifier les fichiers en toute sécurité.",
+  "cd2453878c8d0eb8": "Fichier modifié sur le disque. Enregistrement automatique en pause.",
+  "d38ea234d3c52887": "Écraser le fichier",
+  "e2223d336430d1f2": "Voir le fichier sur le disque",
+  "04072a63ed6dca45": [["path"], " a été modifié sur le disque"],
+  "479dde20ad4e4418": "Rouvrez le fichier pour vérifier votre brouillon non enregistré.",
   "4e6e18388a5ac6da": [
     "Chemin tenté",
     {

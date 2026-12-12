@@ -12432,6 +12432,12 @@
   "bc03e11dd5872fd5": "Não foi possível carregar a imagem do workspace.",
   "fa1583b41113bf2e": "Verificando acesso aos arquivos...",
   "94e68b57b9d38925": "Conexão somente leitura. As edições não salvas são mantidas até o acesso de gravação voltar.",
+  "e453685e67e5bd20": "Atualize o servidor para editar arquivos com segurança.",
+  "cd2453878c8d0eb8": "O arquivo mudou no disco. Salvamento automático em pausa.",
+  "d38ea234d3c52887": "Sobrescrever arquivo",
+  "e2223d336430d1f2": "Ver arquivo no disco",
+  "04072a63ed6dca45": [["path"], " foi alterado no disco"],
+  "479dde20ad4e4418": "Reabra o arquivo para revisar seu rascunho não salvo.",
   "4e6e18388a5ac6da": [
     "Caminho tentado",
     {
