@@ -207,3 +207,44 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     vi.unstubAllGlobals();
   }
 });
+
+it("zooms on a trackpad pinch, which Chromium sends as a ctrl wheel", async () => {
+  const url = URL.createObjectURL(testPdf());
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
+    await using screen = await render(<PdfViewer src={url} title="Pinch PDF" />, { container });
+    await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
+    const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
+    const page = await vi.waitFor(() => {
+      const canvas = region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
+      expect(canvas.getBoundingClientRect().width).toBe(region.clientWidth - 32);
+      return canvas;
+    });
+    const fitted = page.getBoundingClientRect().width;
+    const { left, top } = page.getBoundingClientRect();
+
+    const pinch = new WheelEvent("wheel", {
+      deltaY: -50,
+      ctrlKey: true,
+      clientX: left + 20,
+      clientY: top + 20,
+      bubbles: true,
+      cancelable: true,
+    });
+    page.dispatchEvent(pinch);
+
+    // Without preventDefault the browser zooms the whole app instead of the PDF.
+    expect(pinch.defaultPrevented).toBe(true);
+    await expect
+      .element(screen.getByRole("button", { name: "Fit width" }))
+      .not.toHaveTextContent("Fit width");
+    await vi.waitFor(() =>
+      expect(
+        region.querySelector('canvas[aria-label="Page 1"]')!.getBoundingClientRect().width,
+      ).toBeGreaterThan(fitted),
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
