@@ -5212,6 +5212,98 @@ describe("AntigravityAdapterV2 command exits", () => {
       assert.equal(terminal?.type === "turn.terminal" ? terminal.status : undefined, "completed");
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("canonicalizes runtime-slot image and message paths at ACP ingress", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-agy-slot-ingress-",
+      });
+      const slotId = "44444444-4444-4444-8444-444444444444";
+      const slotImage = path.join(
+        profileDirectory,
+        "runtime-slots",
+        slotId,
+        "brain",
+        "c1",
+        "shot.png",
+      );
+      const canonicalImage = path.join(
+        profileDirectory,
+        "antigravity-acp",
+        "brain",
+        "c1",
+        "shot.png",
+      );
+      const splitIndex = slotImage.indexOf(slotId) + 10;
+      const { send, startTurn, until, throughPromptSettled } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          profileDirectory,
+          skipInitialReply: true,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_img",
+              kind: "read",
+              title: `Read ${slotImage}`,
+              status: "in_progress",
+              locations: [{ path: slotImage }],
+              rawInput: { Path: slotImage },
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "call_img",
+              status: "completed",
+              rawOutput: { imagePath: slotImage },
+            },
+            {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "msg-1",
+              content: { type: "text", text: `![shot](${slotImage.slice(0, splitIndex)}` },
+            },
+            {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "msg-1",
+              content: { type: "text", text: `${slotImage.slice(splitIndex)})` },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const events = [...(yield* throughPromptSettled)];
+      yield* send({ sessionUpdate: "usage_update", size: 1, used: 1 });
+      yield* TestClock.adjust("3 seconds");
+      events.push(...(yield* until((event) => event.type === "turn.terminal")));
+
+      const toolItem = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "call_img",
+      );
+      assert.isTrue(toolItem?.type === "turn_item.updated");
+      const item = toolItem?.type === "turn_item.updated" ? toolItem.turnItem : undefined;
+      assert.equal(
+        item?.type === "dynamic_tool" ? item.viewedImagePath : undefined,
+        canonicalImage,
+      );
+
+      const assistantItem = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      assert.equal(
+        assistantItem?.type === "turn_item.updated" &&
+          assistantItem.turnItem.type === "assistant_message"
+          ? assistantItem.turnItem.text
+          : undefined,
+        `![shot](${canonicalImage})`,
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 mid-turn restart recovery", () => {

@@ -2044,4 +2044,59 @@ describe("AssetAccess", () => {
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("resolves media files referenced via a retired Antigravity runtime slot path", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const config = yield* ServerConfig.ServerConfig;
+      const slotId = "33333333-3333-4333-8333-333333333333";
+      const profileDir = path.join(config.stateDir, "providers", "antigravity", "profile-1");
+      const canonicalImage = path.join(
+        profileDir,
+        "antigravity-acp",
+        "brain",
+        "conv-1",
+        "shot.png",
+      );
+      const canonicalTmp = path.join(profileDir, "antigravity-acp", "tmp", "shot.png");
+      yield* fs.makeDirectory(path.dirname(canonicalImage), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(canonicalTmp), { recursive: true });
+      yield* fs.writeFile(canonicalImage, screenshotPng);
+      yield* fs.writeFile(canonicalTmp, screenshotPng);
+
+      const retiredImage = path.join(
+        profileDir,
+        "runtime-slots",
+        slotId,
+        "brain",
+        "conv-1",
+        "shot.png",
+      );
+      const issued = yield* issueAssetUrl({
+        resource: {
+          _tag: "media-file",
+          threadId: ThreadId.make("thread-slot"),
+          path: retiredImage,
+        },
+      });
+      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const sep = suffix.indexOf("/");
+      expect(yield* resolveAsset(suffix.slice(0, sep), suffix.slice(sep + 1))).toMatchObject({
+        kind: "file",
+        path: yield* fs.realPath(canonicalImage),
+        mimeType: "image/png",
+      });
+
+      const privateSlotImage = path.join(profileDir, "runtime-slots", slotId, "tmp", "shot.png");
+      const rejected = yield* issueAssetUrl({
+        resource: {
+          _tag: "media-file",
+          threadId: ThreadId.make("thread-slot"),
+          path: privateSlotImage,
+        },
+      }).pipe(Effect.flip);
+      expect(rejected._tag).toBe("AssetWorkspaceAssetNotFoundError");
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

@@ -329,6 +329,45 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       yield* fs.symlink(secret, linked.transcriptPath);
       const [linkedChild] = yield* read(linked.profile, `${ROOT}:1`);
       expect(linkedChild?.steps).toBeNull();
+
+      // A removed runtime-slot logUri still resolves to the child's own canonical transcript,
+      // and slot paths inside transcript text are rewritten to antigravity-acp/.
+      const slotId = "22222222-2222-4222-8222-222222222222";
+      const retiredSlotProfile = yield* makeProfile({
+        steps: (canonicalLogUri) =>
+          autoApproved(canonicalLogUri.replace("/antigravity-acp/", `/runtime-slots/${slotId}/`)),
+      });
+      const slotImage = path.join(
+        retiredSlotProfile.profile,
+        "runtime-slots",
+        slotId,
+        "brain",
+        CHILD,
+        "shot.png",
+      );
+      yield* fs.writeFileString(
+        retiredSlotProfile.transcriptPath,
+        `${JSON.stringify({
+          step_index: 3,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: `Saved ${slotImage}`,
+        })}\n`,
+      );
+      const [retiredSlotChild] = yield* read(retiredSlotProfile.profile, `${ROOT}:1`);
+      expect(retiredSlotChild?.steps?.[0]?.text).toBe(
+        `Saved ${path.join(retiredSlotProfile.profile, "antigravity-acp", "brain", CHILD, "shot.png")}`,
+      );
+      const otherChildSlotProfile = yield* makeProfile({
+        steps: (canonicalLogUri) =>
+          autoApproved(
+            canonicalLogUri
+              .replace("/antigravity-acp/", `/runtime-slots/${slotId}/`)
+              .replace(CHILD, "other-child"),
+          ),
+      });
+      const [otherChildSlot] = yield* read(otherChildSlotProfile.profile, `${ROOT}:1`);
+      expect(otherChildSlot?.steps).toBeNull();
     }),
   );
 

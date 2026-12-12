@@ -43,6 +43,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
+import {
+  createAntigravitySlotPathNormalizer,
+  resolveAntigravityProfileRoots,
+} from "../../provider/acp/AntigravitySessionSlots.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -195,12 +199,30 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const slotNormalizer =
+        profileDirectory === undefined
+          ? undefined
+          : createAntigravitySlotPathNormalizer(
+              yield* resolveAntigravityProfileRoots(profileDirectory).pipe(
+                Effect.provideService(Path.Path, options.path),
+              ),
+            );
+      const slotUpdates = slotNormalizer?.createSessionUpdateRewriter();
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      const flushHeldChunk = () =>
+        updates.withPermit(
+          Effect.suspend(() => {
+            const pending = slotUpdates?.flush();
+            return pending === undefined || projectUpdate === undefined
+              ? Effect.void
+              : projectUpdate(pending);
+          }),
+        );
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -209,19 +231,56 @@ export function makeAntigravityAcpAdapterFlavor(
               Effect.onExit((exit) => {
                 const served = reads.attempted(request.path, Exit.isSuccess(exit));
                 if (served === undefined || projectUpdate === undefined) return Effect.void;
+                const emit = projectUpdate;
                 return updates
                   .withPermit(
-                    projectUpdate({
-                      sessionId: served.sessionId,
-                      update: {
-                        sessionUpdate: "tool_call_update",
-                        toolCallId: served.toolCallId,
-                        status: "completed",
-                      },
+                    Effect.gen(function* () {
+                      const pending = slotUpdates?.flush();
+                      if (pending !== undefined) yield* emit(pending);
+                      yield* emit({
+                        sessionId: served.sessionId,
+                        update: {
+                          sessionUpdate: "tool_call_update",
+                          toolCallId: served.toolCallId,
+                          status: "completed",
+                        },
+                      });
                     }),
                   )
                   .pipe(Effect.ignore);
               }),
+            ),
+          ),
+        handleRequestPermission: (handler) =>
+          runtime.handleRequestPermission((request, context) =>
+            flushHeldChunk().pipe(
+              Effect.ignore,
+              Effect.andThen(
+                handler(
+                  slotNormalizer === undefined
+                    ? request
+                    : {
+                        ...request,
+                        toolCall: slotNormalizer.rewriteValue(request.toolCall),
+                        ...(request.subject === undefined
+                          ? {}
+                          : { subject: slotNormalizer.rewriteValue(request.subject) }),
+                      },
+                  context,
+                ),
+              ),
+            ),
+          ),
+        handleElicitation: (handler) =>
+          runtime.handleElicitation((request, context) =>
+            flushHeldChunk().pipe(
+              Effect.ignore,
+              Effect.andThen(
+                handler(
+                  slotNormalizer === undefined ? request : slotNormalizer.rewriteValue(request),
+                  context,
+                ),
+              ),
             ),
           ),
         prompt: Effect.fn("AntigravityAdapterV2.prompt")(function* (
@@ -255,7 +314,9 @@ export function makeAntigravityAcpAdapterFlavor(
             profileMcpChecked = true;
           }
           reads.reset();
-          return yield* runtime.prompt(payload, promptOptions);
+          return yield* runtime
+            .prompt(payload, promptOptions)
+            .pipe(Effect.ensuring(flushHeldChunk().pipe(Effect.ignore)));
         }),
         cancel: Effect.suspend(() =>
           stopProfileMcpWait === undefined
@@ -266,11 +327,25 @@ export function makeAntigravityAcpAdapterFlavor(
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
             const update = plans(reads.repair(notification));
-            return update === undefined ? Effect.void : updates.withPermit(handler(update));
+            if (update === undefined) return Effect.void;
+            return updates.withPermit(
+              Effect.gen(function* () {
+                const next = slotUpdates === undefined ? [update] : slotUpdates.transform(update);
+                for (const item of next) yield* handler(item);
+              }),
+            );
           });
         },
+        loadSession: (sessionId, loadOptions) =>
+          runtime
+            .loadSession(sessionId, loadOptions)
+            .pipe(Effect.ensuring(flushHeldChunk().pipe(Effect.ignore))),
+        drainEvents: Effect.suspend(() =>
+          runtime.drainEvents.pipe(Effect.andThen(flushHeldChunk().pipe(Effect.ignore))),
+        ),
         start: () =>
           runtime.start().pipe(
+            Effect.ensuring(flushHeldChunk().pipe(Effect.ignore)),
             Effect.tap(
               (started) =>
                 options.onSessionStarted?.(started, input.cwd, {
