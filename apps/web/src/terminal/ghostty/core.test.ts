@@ -520,6 +520,23 @@ describe("GhosttyTerminalCore snapshots", () => {
     reference.resetAndWrite("hello");
     expect(core.snapshot()).toEqual(reference.snapshot());
   });
+
+  it("keeps bracketed paste enabled by a command after a clipped title", async () => {
+    const [core, reference] = await Promise.all([createCore(), createCore()]);
+    const data = `\x1b]0;x\x1b[?2004h${"x".repeat(524_280)}`;
+    let state = createSession("");
+    for (let index = 0; index < data.length; index += 16_384) {
+      state = append(state, data.slice(index, index + 16_384));
+    }
+    writeTerminalOutputUpdate(
+      core,
+      readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR),
+    );
+    reference.write(data);
+
+    expect(reference.encodePaste("hello")).toBe("\x1b[200~hello\x1b[201~");
+    expect(core.encodePaste("hello")).toBe("\x1b[200~hello\x1b[201~");
+  });
 });
 
 describe("GhosttyTerminalCore scrollback", () => {
