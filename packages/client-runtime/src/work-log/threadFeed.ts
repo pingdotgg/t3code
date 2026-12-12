@@ -1,4 +1,5 @@
 import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
+import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -137,7 +138,7 @@ export interface ThreadFeedActivity {
   readonly live?: boolean;
   /** Lone calls carry the group header's label and id until a second call joins. */
   readonly groupStandIn?: { readonly groupId: string; readonly label: string };
-  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+  readonly projectedItem: ThreadHistoryRow;
 }
 
 export interface ThreadFeedMessage {
@@ -1279,6 +1280,8 @@ function groupAdjacentActivities(
       (entry.activity.projectedItem.item.type === "subagent") !==
         (firstActivityEntry?.activity.projectedItem.item.type === "subagent") ||
       firstActivityEntry?.runId !== entry.runId ||
+      firstActivityEntry?.activity.projectedItem.workAnchorId !==
+        entry.activity.projectedItem.workAnchorId ||
       (entry.activity.projectedItem.item.type === "subagent" &&
         firstActivityEntry?.activity.projectedItem.item.providerTurnId !==
           entry.activity.projectedItem.item.providerTurnId) ||
@@ -1796,19 +1799,28 @@ function deriveThreadFeedRunFolds(
   const covered = new Set(
     [...foldsByAnchorId.values()].flatMap((fold) => [...fold.hiddenEntryIds]),
   );
+  const earlierWork = new Map<string, Set<string>>();
   for (const entry of feed) {
     if (entry.type !== "activity-group" || covered.has(entry.id)) continue;
+    const first = entry.activities[0]!.projectedItem;
+    const owner = entry.runId === activeRunId ? first.workAnchorId : undefined;
+    if (owner && owner !== first.sourceItemId) {
+      earlierWork.get(owner)?.add(entry.id);
+      continue;
+    }
     const deferredWorkItemIds = entry.activities.flatMap((activity) =>
       activity.projectedItem.item.deferredWork ? [String(activity.projectedItem.sourceItemId)] : [],
     );
-    if (deferredWorkItemIds.length === 0) continue;
+    if (!owner && deferredWorkItemIds.length === 0) continue;
+    const hiddenEntryIds = new Set([entry.id]);
+    if (owner) earlierWork.set(owner, hiddenEntryIds);
     foldsByAnchorId.set(entry.id, {
       runId: RunId.make(`deferred-work:${entry.id}`),
       createdAt: entry.createdAt,
       historyEndOrdinal: feedEntryHistoryEndOrdinal(entry),
-      hiddenEntryIds: new Set([entry.id]),
+      hiddenEntryIds,
       label: resolve(msg("Earlier work")),
-      deferredWorkItemIds,
+      ...(deferredWorkItemIds.length > 0 && { deferredWorkItemIds }),
     });
   }
   return foldsByAnchorId;
@@ -2530,6 +2542,7 @@ export function deriveThreadFeedPresentation(
       !liveFold.expanded &&
       !fold &&
       entry.type === "activity-group" &&
+      !entry.activities[0]?.projectedItem.workAnchorId &&
       entry.runId === activeRunId &&
       !staysOutOfFold(entry) &&
       entry.activities.every(
@@ -2877,7 +2890,8 @@ function appendActivityGroupRows(
   }
   const activities = entry.activities.filter(
     (activity) =>
-      threadFeedActivityIsVisible(activity) ||
+      (threadFeedActivityIsVisible(activity) &&
+        !turnItemIsWorkspacePreparation(activity.projectedItem.item)) ||
       (activity.lifecycleStatus === "inProgress" &&
         (failedRun || (isWorking && activity.runId === activeRunId))),
   );
@@ -3263,9 +3277,9 @@ export function buildThreadFeed(
     }
   }
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
-    const row = visibleTurnItems[index]!;
+    const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;
-    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
+    if (turnItemIsWorkspacePreparation(item) && !item.deferredWork && !row.workAnchorId) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (

@@ -17,6 +17,8 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
+import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
@@ -1714,6 +1716,47 @@ describe("buildThreadFeed", () => {
     });
     const startedAt = "2026-06-20T00:00:01.000Z";
     const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
+    const anchor = {
+      ...command(),
+      input: "Preparing workspace",
+      deferredWork: { cursor: "earlier", itemCount: 2, lastOrdinal: 3 },
+    };
+    const visibleTurnItems = [
+      projected(userMessage(), 0),
+      projected(anchor, 1),
+      projected(assistantMessage(), 2),
+      projected({ ...command(), id: TurnItemId.make("live"), ordinal: 4 }, 3),
+      projected(child("review", 5, "running"), 4),
+    ];
+    const earlier = deriveThreadFeedPresentation(
+      buildThreadFeed(visibleTurnItems),
+      latestRun,
+      new Set(),
+    ).find((entry) => entry.type === "run-fold");
+    const loaded = mergeOlderHistoryIntoProjection(
+      { ...v2Projection, visibleTurnItems },
+      [projected({ ...command(), id: TurnItemId.make("loaded"), ordinal: 3 }, 0)],
+      { anchorId: anchor.id, nextCursor: null },
+    );
+    const opened = deriveThreadFeedPresentation(
+      buildThreadFeed(loaded.visibleTurnItems),
+      latestRun,
+      new Set([earlier!.runId]),
+      new Set(),
+      startedAt,
+      false,
+      undefined,
+      { hasSubagents: true, toolCallVisibility: "showAll", revealedMessageId: null },
+    );
+    expect(opened.filter((entry) => entry.type === "run-fold")).toMatchObject([
+      { runId, expanded: false, agents: { active: 1 } },
+      { runId: earlier!.runId, expanded: true },
+    ]);
+    expect(
+      opened.flatMap((entry) =>
+        entry.type === "activity-group" ? entry.activities.map((a) => a.projectedItem.item.id) : [],
+      ),
+    ).toEqual(["loaded"]);
     const present = (
       tail: ReadonlyArray<OrchestrationV2TurnItem>,
       toolCallVisibility: "showAll" | "zen" = "showAll",
