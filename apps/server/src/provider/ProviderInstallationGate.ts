@@ -9,6 +9,7 @@ import * as Semaphore from "effect/Semaphore";
 interface InstanceGate {
   readonly turnstile: Semaphore.Semaphore;
   readonly room: Semaphore.Semaphore;
+  updates: number;
 }
 
 const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
@@ -26,6 +27,11 @@ export class ProviderInstallationGate extends Context.Service<
       instanceIds: ReadonlyArray<ProviderInstanceId>,
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /**
+     * Counts update attempts on the instance's installation. `execute` holds updates off only while
+     * it runs, so a process it started at a lower count may run files an update has since replaced.
+     */
+    readonly updateCount: (instanceId: ProviderInstanceId) => Effect.Effect<number>;
   }
 >()("t3/provider/ProviderInstallationGate") {}
 
@@ -39,6 +45,7 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
       const gate = {
         turnstile: Semaphore.makeUnsafe(1),
         room: Semaphore.makeUnsafe(ROOM_PERMITS),
+        updates: 0,
       };
       gates.set(instanceId, gate);
       return gate;
@@ -59,9 +66,17 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
   ) {
     // A stable order keeps two updates that share instances from deadlocking.
     const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
+    // A failed or interrupted installer may still have removed the old files.
+    const counted = effect.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          for (const gate of instanceGates) gate.updates += 1;
+        }),
+      ),
+    );
     const drained = instanceGates.reduceRight(
       (inner, gate) => gate.room.withPermits(ROOM_PERMITS)(inner),
-      effect,
+      counted,
     );
     return yield* instanceGates.reduceRight(
       (inner, gate) => gate.turnstile.withPermits(1)(inner),
@@ -69,5 +84,8 @@ export const layer = Layer.sync(ProviderInstallationGate, () => {
     );
   });
 
-  return ProviderInstallationGate.of({ execute, update });
+  const updateCount = (instanceId: ProviderInstanceId) =>
+    gateFor(instanceId).pipe(Effect.map((gate) => gate.updates));
+
+  return ProviderInstallationGate.of({ execute, update, updateCount });
 });

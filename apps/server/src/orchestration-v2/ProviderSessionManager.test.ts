@@ -1145,6 +1145,112 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
   }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 reopens a session after its installation updates, once no turn runs on it",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate.pipe(
+        Effect.provide(ProviderInstallationGate.layer),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const working = ThreadId.make("thread-provider-session-manager-update-working");
+        const sibling = ThreadId.make("thread-provider-session-manager-update-sibling");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: working, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+          ],
+        });
+        const open = (threadId: ThreadId) =>
+          manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open(working);
+        const subscriber = yield* runtime.subscribeEvents!;
+        const terminal = yield* subscriber.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId: working,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${working}`,
+        });
+        const runId = idAllocator.derive.run({ threadId: working, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(working)).thread,
+          threadId: working,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({ threadId: working, ordinal: 1 }),
+            text: "turn",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+
+        // The update may have deleted the files this runtime was started from.
+        yield* gate.update([modelSelection.instanceId], Effect.void);
+
+        // A turn still running on the old runtime keeps it.
+        assert.strictEqual(yield* open(sibling), runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(queue);
+        yield* Queue.offer(queue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-before-update",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        // The event pump marks the run idle before it publishes the event.
+        yield* Fiber.join(terminal);
+
+        const reopened = yield* open(sibling);
+        assert.notStrictEqual(reopened, runtime);
+        assert.deepInclude(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
+        assert.strictEqual(yield* open(working), reopened);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            installationGateLayer: Layer.succeed(
+              ProviderInstallationGate.ProviderInstallationGate,
+              gate,
+            ),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
