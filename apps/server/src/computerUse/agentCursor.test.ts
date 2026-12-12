@@ -53,8 +53,14 @@ describe("agent cursor signals", () => {
       AgentCursor.cursorCue({ kind: "menu", path: ["File", "New"] }, "window"),
       "menu",
     );
-    assert.strictEqual(AgentCursor.cursorCue({ kind: "press" }, "combo_box"), "menu");
-    assert.strictEqual(AgentCursor.cursorCue({ kind: "press" }, "button"), "click");
+    assert.strictEqual(
+      AgentCursor.cursorCue({ kind: "perform", action: "press" }, "combo_box"),
+      "menu",
+    );
+    assert.strictEqual(
+      AgentCursor.cursorCue({ kind: "perform", action: "press" }, "button"),
+      "click",
+    );
     assert.strictEqual(
       AgentCursor.cursorCue({ kind: "scroll", dx: 0, dy: -300 }, "group"),
       "scrollUp",

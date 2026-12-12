@@ -71,25 +71,31 @@ export function clickTransitions(
   return transitions;
 }
 
+/** `steps` interpolated points from `from` to `to`, ending exactly at `to`. */
+export function dragPoints(from: Point, to: Point, steps = 25): Point[] {
+  const points: Point[] = [];
+  for (let step = 1; step <= steps; step++)
+    points.push({
+      x: from.x + ((to.x - from.x) * step) / steps,
+      y: from.y + ((to.y - from.y) * step) / steps,
+    });
+  return points;
+}
+
 /** A left drag from `from` to `to` in `steps` moves, ending exactly at `to`. */
 export function dragTransitions(from: Point, to: Point, steps = 25): Transition[] {
-  const button = "left";
-  const transitions: Transition[] = [
+  const button = "left" as const;
+  return [
     { kind: "move", button, clickState: 0, point: from },
     { kind: "down", button, clickState: 1, point: from },
-  ];
-  for (let step = 1; step <= steps; step++)
-    transitions.push({
-      kind: "drag",
+    ...dragPoints(from, to, steps).map((point) => ({
+      kind: "drag" as const,
       button,
       clickState: 1,
-      point: {
-        x: from.x + ((to.x - from.x) * step) / steps,
-        y: from.y + ((to.y - from.y) * step) / steps,
-      },
-    });
-  transitions.push({ kind: "up", button, clickState: 1, point: to });
-  return transitions;
+      point,
+    })),
+    { kind: "up", button, clickState: 1, point: to },
+  ];
 }
 
 /**

@@ -48,8 +48,6 @@ export const cursorCue = (action: ComputerAction, role: string | null) => {
           return `scroll${direction}` as const;
       return role && MENU_ROLES.has(role) ? "menu" : "click";
     }
-    case "press":
-      return role && MENU_ROLES.has(role) ? "menu" : "click";
   }
 };
 

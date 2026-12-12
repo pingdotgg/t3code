@@ -17,6 +17,53 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
+type ComputerBooleanSettingKey =
+  | "enableAgentComputerAccess"
+  | "computerUseAllowAllApps"
+  | "enableComputerScreenCapture";
+
+function ComputerBooleanRow(props: {
+  readonly searchId: Parameters<ReturnType<typeof useSearchableSetting>>[0];
+  readonly settingKey: ComputerBooleanSettingKey;
+  readonly description: string;
+  readonly ariaLabel: string;
+  readonly resetAriaLabel: string;
+  readonly disabled: boolean;
+}) {
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const searchableSetting = useSearchableSetting();
+  const mixed = useScopedSettingsMixed([props.settingKey]);
+  const defaultValue = DEFAULT_SERVER_SETTINGS[props.settingKey];
+  const checked = settings[props.settingKey];
+
+  return (
+    <SettingsRow
+      {...searchableSetting(props.searchId)}
+      serverScoped
+      settingKeys={[props.settingKey]}
+      description={props.description}
+      resetAction={
+        !props.disabled && (mixed || checked !== defaultValue) ? (
+          <SettingResetButton
+            ariaLabel={props.resetAriaLabel}
+            onClick={() => updateSettings({ [props.settingKey]: defaultValue })}
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={[props.settingKey]}
+          disabled={props.disabled}
+          checked={checked}
+          aria-label={props.ariaLabel}
+          onCheckedChange={(next) => updateSettings({ [props.settingKey]: Boolean(next) })}
+        />
+      }
+    />
+  );
+}
+
 export function ComputerUseSettings() {
   const { connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
@@ -24,10 +71,8 @@ export function ComputerUseSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
 
-  const mixedComputerAccess = useScopedSettingsMixed(["enableAgentComputerAccess"]);
   const mixedAllowAllApps = useScopedSettingsMixed(["computerUseAllowAllApps"]);
   const mixedAllowedApps = useScopedSettingsMixed(["computerUseAllowedApps"]);
-  const mixedScreenCapture = useScopedSettingsMixed(["enableComputerScreenCapture"]);
 
   const macOsUnavailable =
     connectedEnvironments.length > 0 &&
@@ -43,69 +88,21 @@ export function ComputerUseSettings() {
   return (
     <SettingsSection id="computer-use" title={gt`Computer use`}>
       <SettingsUnavailableGroup message={unavailableMessage}>
-        <SettingsRow
-          {...searchableSetting("agent-computer-access")}
-          serverScoped
-          settingKeys={["enableAgentComputerAccess"]}
+        <ComputerBooleanRow
+          searchId="agent-computer-access"
+          settingKey="enableAgentComputerAccess"
           description={gt`Let agents read and operate allowed Mac apps on this machine in the background, also when you connect remotely. macOS must grant T3 Code Accessibility permission. Applies when the agent session next starts.`}
-          resetAction={
-            !macOsUnavailable &&
-            (mixedComputerAccess ||
-              settings.enableAgentComputerAccess !==
-                DEFAULT_SERVER_SETTINGS.enableAgentComputerAccess) ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset agent computer access to default`}
-                onClick={() =>
-                  updateSettings({
-                    enableAgentComputerAccess: DEFAULT_SERVER_SETTINGS.enableAgentComputerAccess,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["enableAgentComputerAccess"]}
-              disabled={macOsUnavailable}
-              checked={settings.enableAgentComputerAccess}
-              aria-label={gt`Agent computer access`}
-              onCheckedChange={(checked) =>
-                updateSettings({ enableAgentComputerAccess: Boolean(checked) })
-              }
-            />
-          }
+          ariaLabel={gt`Agent computer access`}
+          resetAriaLabel={gt`Reset agent computer access to default`}
+          disabled={macOsUnavailable}
         />
-        <SettingsRow
-          {...searchableSetting("computer-all-apps")}
-          serverScoped
-          settingKeys={["computerUseAllowAllApps"]}
+        <ComputerBooleanRow
+          searchId="computer-all-apps"
+          settingKey="computerUseAllowAllApps"
           description={gt`Let agents open, read, and control any Mac app on this machine, including apps installed later. Turn this off to allow only the list below.`}
-          resetAction={
-            !macOsUnavailable &&
-            (mixedAllowAllApps ||
-              settings.computerUseAllowAllApps !==
-                DEFAULT_SERVER_SETTINGS.computerUseAllowAllApps) ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset allow all computer apps to default`}
-                onClick={() =>
-                  updateSettings({
-                    computerUseAllowAllApps: DEFAULT_SERVER_SETTINGS.computerUseAllowAllApps,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["computerUseAllowAllApps"]}
-              disabled={macOsUnavailable}
-              checked={settings.computerUseAllowAllApps}
-              aria-label={gt`Allow all computer apps`}
-              onCheckedChange={(checked) =>
-                updateSettings({ computerUseAllowAllApps: Boolean(checked) })
-              }
-            />
-          }
+          ariaLabel={gt`Allow all computer apps`}
+          resetAriaLabel={gt`Reset allow all computer apps to default`}
+          disabled={macOsUnavailable}
         />
         <SettingsRow
           {...searchableSetting("computer-allowed-apps")}
@@ -149,38 +146,13 @@ export function ComputerUseSettings() {
             />
           }
         />
-        <SettingsRow
-          {...searchableSetting("computer-screen-capture")}
-          serverScoped
-          settingKeys={["enableComputerScreenCapture"]}
+        <ComputerBooleanRow
+          searchId="computer-screen-capture"
+          settingKey="enableComputerScreenCapture"
           description={gt`Let agents capture an allowed app's window, even behind other windows. Also needs macOS Screen Recording permission. Keep off for text-only control.`}
-          resetAction={
-            !macOsUnavailable &&
-            (mixedScreenCapture ||
-              settings.enableComputerScreenCapture !==
-                DEFAULT_SERVER_SETTINGS.enableComputerScreenCapture) ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset allow computer screen captures to default`}
-                onClick={() =>
-                  updateSettings({
-                    enableComputerScreenCapture:
-                      DEFAULT_SERVER_SETTINGS.enableComputerScreenCapture,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["enableComputerScreenCapture"]}
-              disabled={macOsUnavailable}
-              checked={settings.enableComputerScreenCapture}
-              aria-label={gt`Allow computer screen captures`}
-              onCheckedChange={(checked) =>
-                updateSettings({ enableComputerScreenCapture: Boolean(checked) })
-              }
-            />
-          }
+          ariaLabel={gt`Allow computer screen captures`}
+          resetAriaLabel={gt`Reset allow computer screen captures to default`}
+          disabled={macOsUnavailable}
         />
       </SettingsUnavailableGroup>
     </SettingsSection>

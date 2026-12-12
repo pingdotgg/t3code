@@ -41,27 +41,13 @@ const changes = (before: readonly ElementTarget[], after: readonly ElementTarget
   formatChanges(view("Calculator", before), view("Calculator", after), "next").split("\n").slice(1);
 
 // macOS Calculator in basic mode as the native worker walks it: the display in
-// an Edit field group, then 20 keys. Its display text is the element's name.
+// an Edit field group, then the keypad buttons. Its display text is the element's name.
 const KEYS = [
   ["Delete", "Delete"],
   ["All Clear", "AllClear"],
-  ["Percent", "Percent"],
-  ["Divide", "Divide"],
   ["7", "Seven"],
   ["8", "Eight"],
-  ["9", "Nine"],
-  ["Multiply", "Multiply"],
-  ["4", "Four"],
-  ["5", "Five"],
-  ["6", "Six"],
-  ["Subtract", "Subtract"],
-  ["1", "One"],
-  ["2", "Two"],
-  ["3", "Three"],
   ["Add", "Add"],
-  ["Change Sign", "Negate"],
-  ["0", "Zero"],
-  ["Point", "Decimal"],
   ["Equals", "Equals"],
 ] as const;
 const keypad = [0, 0, 0, 0, 0];
@@ -155,8 +141,8 @@ it("reports only what each Calculator key changed and never reuses a ref", () =>
   );
   expect(changes(start, seven.elements)).toEqual([
     "Changes since the snapshot you acted on (~ changed, + new, moved: only position or size changed; other refs are unchanged):",
-    '+         [25] static_text "7" @5092,119 18x36',
-    '+       [26] button "Clear" {press} @4954,163 48x48',
+    '+         [11] static_text "7" @5092,119 18x36',
+    '+       [12] button "Clear" {press} @4954,163 48x48',
     "removed: 4, 6",
   ]);
   const sum = carryRefs(
@@ -171,18 +157,18 @@ it("reports only what each Calculator key changed and never reuses a ref", () =>
   );
   expect(changes(sum.elements, equals.elements)).toEqual([
     "Changes since the snapshot you acted on (~ changed, + new, moved: only position or size changed; other refs are unchanged):",
-    '+       [28] group "Last Expression" @4900,88 210x29',
-    '~         [27] static_text "7+8" @5072,89 38x26 (now under [28])',
-    '+         [29] static_text "15" @5077,119 33x36',
-    '+       [30] button "All Clear" {press} @4954,163 48x48',
-    "removed: 26",
+    '+       [14] group "Last Expression" @4900,88 210x29',
+    '~         [13] static_text "7+8" @5072,89 38x26 (now under [14])',
+    '+         [15] static_text "15" @5077,119 33x36',
+    '+       [16] button "All Clear" {press} @4954,163 48x48',
+    "removed: 12",
   ]);
   // Every key kept its ref although = moved it in the tree, and All Clear
   // came back as a new element rather than taking its old ref 6 again.
   const keys = (elements: readonly ElementTarget[]) =>
     elements.flatMap((item) => (item.role === "button" ? [`${item.name}=${item.ref}`] : []));
   expect(keys(equals.elements)).toEqual(
-    keys(start).map((key) => (key === "All Clear=6" ? "All Clear=30" : key)),
+    keys(start).map((key) => (key === "All Clear=6" ? "All Clear=16" : key)),
   );
 });
 

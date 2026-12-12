@@ -112,8 +112,8 @@ export function planStep(
       if (!to || !capture) return "invalid_point";
       return plan(
         step.action === "click"
-          ? { kind: "click_at", ...point, ...click }
-          : { kind: "move_at", ...point, ...foreground },
+          ? { kind: "click_at", ...click }
+          : { kind: "move_at", ...foreground },
         { screen: { window: capture.window, to } },
       );
     }
@@ -132,7 +132,7 @@ export function planStep(
         if (!drop) return "invalid_ref";
       }
       return plan(
-        { kind: "drag", ...(point ? { from: point } : {}), to: step.target, ...foreground },
+        { kind: "drag", ...foreground },
         {
           ...(drop ? { drop } : {}),
           ...(capture && (from || to)

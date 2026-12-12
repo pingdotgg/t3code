@@ -14,6 +14,7 @@ import {
   type ComputerAction,
   type ComputerStep,
   type WorkerRequest,
+  type WorkerResponse,
   ComputerUseError,
   type NativeSnapshot,
 } from "./protocol.ts";
@@ -90,12 +91,12 @@ it("presses a clicked element that lists press, and clicks exactly at x, y", () 
   // A double click needs pointer input.
   expect(pressedAs(plan({ action: "click", ref: 1, clickCount: 2 }))).toBeUndefined();
   expect(plan({ action: "click", x: 400, y: 300, button: "right" })).toEqual({
-    action: { kind: "click_at", x: 400, y: 300, button: "right", count: 1 },
+    action: { kind: "click_at", button: "right", count: 1 },
     target: null,
     screen: { window: capture.window, to: { x: 300, y: 200 } },
   });
   expect(plan({ action: "hover", x: 400, y: 300 })).toEqual({
-    action: { kind: "move_at", x: 400, y: 300 },
+    action: { kind: "move_at" },
     target: null,
     screen: { window: capture.window, to: { x: 300, y: 200 } },
   });
@@ -179,7 +180,7 @@ it("drags from one element or point to a target element or point", () => {
     drop: { ref: 2 },
   });
   expect(plan({ action: "drag", x: 798, y: 2, target: { x: 0, y: 0 } })).toMatchObject({
-    action: { kind: "drag", from: { x: 798, y: 2 }, to: { x: 0, y: 0 } },
+    action: { kind: "drag" },
     screen: { from: { x: 499, y: 51 }, to: { x: 100, y: 50 } },
   });
   expect(plan({ action: "drag", target: { ref: 2 } })).toBe("invalid_ref");
@@ -188,43 +189,58 @@ it("drags from one element or point to a target element or point", () => {
   expect(plan({ action: "drag", ref: 1, target: { x: 1, y: 1 } }, null)).toBe("invalid_point");
 });
 
-const setup = (calls: WorkerRequest[], enabled = true, failAction = false) =>
+const computerLayer = (
+  driver: Layer.Layer<Driver.Driver, never, ServerSettings.ServerSettingsService>,
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) =>
   ComputerUse.layer.pipe(
-    Layer.provide(
-      Layer.succeed(Driver.Driver, {
-        withSession: (effect) => effect,
-        execute: (request) =>
-          Effect.sync(() => {
-            if (request.kind === "permissions")
-              return {
-                ok: true as const,
-                permissions: { accessibility: true, screenRecording: false },
-              };
-            calls.push(request);
-            return request.kind === "snapshot"
-              ? {
-                  ok: true as const,
-                  snapshot: {
-                    ...snapshot,
-                    app: request.app,
-                    pid: request.app === snapshot.app ? snapshot.pid : snapshot.pid + 1,
-                  },
-                }
-              : failAction
-                ? { ok: false as const, code: "failed" as const }
-                : { ok: true as const };
-          }),
-      }),
-    ),
+    Layer.provide(driver),
     Layer.provideMerge(
       ServerSettings.layerTest({
-        enableAgentComputerAccess: enabled,
-        computerUseAllowedApps: ["Calculator", "Notes"],
+        enableAgentComputerAccess: true,
+        computerUseAllowedApps: ["Calculator"],
+        ...settings,
       }),
     ),
     Layer.provide(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
     ),
+  );
+
+const driverOf = (
+  execute: (request: WorkerRequest) => Effect.Effect<WorkerResponse, never, never> | WorkerResponse,
+) =>
+  Layer.succeed(Driver.Driver, {
+    withSession: (effect) => effect,
+    execute: (request) => {
+      const result = execute(request);
+      return Effect.isEffect(result) ? result : Effect.succeed(result);
+    },
+  });
+
+const setup = (calls: WorkerRequest[], enabled = true, failAction = false) =>
+  computerLayer(
+    driverOf((request) => {
+      if (request.kind === "permissions")
+        return {
+          ok: true as const,
+          permissions: { accessibility: true, screenRecording: false },
+        };
+      calls.push(request);
+      return request.kind === "snapshot"
+        ? {
+            ok: true as const,
+            snapshot: {
+              ...snapshot,
+              app: request.app,
+              pid: request.app === snapshot.app ? snapshot.pid : snapshot.pid + 1,
+            },
+          }
+        : failAction
+          ? { ok: false as const, code: "failed" as const }
+          : { ok: true as const };
+    }),
+    { enableAgentComputerAccess: enabled, computerUseAllowedApps: ["Calculator", "Notes"] },
   );
 const code = <A>(effect: Effect.Effect<A, ComputerUseError>) =>
   effect.pipe(Effect.match({ onSuccess: () => "success", onFailure: (error) => error.code }));
@@ -232,43 +248,27 @@ const code = <A>(effect: Effect.Effect<A, ComputerUseError>) =>
 it.effect("aims coordinate steps at the latest capture, even after text-only snapshots", () => {
   const calls: WorkerRequest[] = [];
   const window = { id: 77, bounds: { x: 200, y: 100, width: 300, height: 200 } };
-  const layer = ComputerUse.layer.pipe(
-    Layer.provide(
-      Layer.succeed(Driver.Driver, {
-        withSession: (effect) => effect,
-        execute: (request) =>
-          Effect.sync(() => {
-            calls.push(request);
-            if (request.kind !== "snapshot")
-              return { ok: true as const, via: "pointer_event" as const };
-            return {
-              ok: true as const,
-              snapshot: request.includeImage
-                ? {
-                    ...snapshot,
-                    image: {
-                      data: "",
-                      mimeType: "image/png" as const,
-                      width: 600,
-                      height: 400,
-                      window,
-                    },
-                  }
-                : snapshot,
-            };
-          }),
-      }),
-    ),
-    Layer.provideMerge(
-      ServerSettings.layerTest({
-        enableAgentComputerAccess: true,
-        enableComputerScreenCapture: true,
-        computerUseAllowedApps: ["Calculator"],
-      }),
-    ),
-    Layer.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
-    ),
+  const layer = computerLayer(
+    driverOf((request) => {
+      calls.push(request);
+      if (request.kind !== "snapshot") return { ok: true as const, via: "pointer_event" as const };
+      return {
+        ok: true as const,
+        snapshot: request.includeImage
+          ? {
+              ...snapshot,
+              image: {
+                data: "",
+                mimeType: "image/png" as const,
+                width: 600,
+                height: 400,
+                window,
+              },
+            }
+          : snapshot,
+      };
+    }),
+    { enableComputerScreenCapture: true },
   );
   return Effect.gen(function* () {
     const computer = yield* ComputerUse.ComputerUse;
@@ -292,29 +292,14 @@ it.effect("aims coordinate steps at the latest capture, even after text-only sna
 });
 
 it.effect("tells the agent when the app was sent back, in that operation's result only", () => {
-  const layer = ComputerUse.layer.pipe(
-    Layer.provide(
-      Layer.succeed(Driver.Driver, {
-        withSession: (effect) => effect,
-        execute: (request) =>
-          Effect.sync(() =>
-            request.kind === "snapshot"
-              ? { ok: true as const, snapshot }
-              : request.kind === "open"
-                ? { ok: true as const, sentBack: true as const }
-                : // The app came forward and the step still failed.
-                  { ok: false as const, code: "failed" as const, sentBack: true as const },
-          ),
-      }),
-    ),
-    Layer.provideMerge(
-      ServerSettings.layerTest({
-        enableAgentComputerAccess: true,
-        computerUseAllowedApps: ["Calculator"],
-      }),
-    ),
-    Layer.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
+  const layer = computerLayer(
+    driverOf((request) =>
+      request.kind === "snapshot"
+        ? { ok: true as const, snapshot }
+        : request.kind === "open"
+          ? { ok: true as const, sentBack: true as const }
+          : // The app came forward and the step still failed.
+            { ok: false as const, code: "failed" as const, sentBack: true as const },
     ),
   );
   return Effect.gen(function* () {
@@ -471,39 +456,28 @@ it.effect(
     const calls: WorkerRequest[] = [];
     // The user turns computer use off while the first step's native work runs,
     // and turns captures off while a capture runs.
-    const layer = ComputerUse.layer.pipe(
-      Layer.provide(
-        Layer.effect(
-          Driver.Driver,
-          Effect.gen(function* () {
-            const settings = yield* ServerSettings.ServerSettingsService;
-            return {
-              withSession: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
-              execute: (request: WorkerRequest) =>
-                Effect.gen(function* () {
-                  calls.push(request);
-                  if (request.kind === "snapshot") {
-                    if (request.includeImage)
-                      yield* settings.updateSettings({ enableComputerScreenCapture: false });
-                    return { ok: true as const, snapshot };
-                  }
-                  yield* settings.updateSettings({ enableAgentComputerAccess: false });
-                  return { ok: true as const };
-                }).pipe(Effect.orDie),
-            };
-          }),
-        ),
-      ),
-      Layer.provideMerge(
-        ServerSettings.layerTest({
-          enableAgentComputerAccess: true,
-          enableComputerScreenCapture: true,
-          computerUseAllowedApps: ["Calculator"],
+    const layer = computerLayer(
+      Layer.effect(
+        Driver.Driver,
+        Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          return {
+            withSession: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
+            execute: (request: WorkerRequest) =>
+              Effect.gen(function* () {
+                calls.push(request);
+                if (request.kind === "snapshot") {
+                  if (request.includeImage)
+                    yield* settings.updateSettings({ enableComputerScreenCapture: false });
+                  return { ok: true as const, snapshot };
+                }
+                yield* settings.updateSettings({ enableAgentComputerAccess: false });
+                return { ok: true as const };
+              }).pipe(Effect.orDie),
+          };
         }),
       ),
-      Layer.provide(
-        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
-      ),
+      { enableComputerScreenCapture: true },
     );
     return Effect.gen(function* () {
       const computer = yield* ComputerUse.ComputerUse;
@@ -541,42 +515,23 @@ const walking = (
   calls: WorkerRequest[],
   snapshotFails?: (request: Extract<WorkerRequest, { kind: "snapshot" }>) => boolean,
 ) =>
-  ComputerUse.layer.pipe(
-    Layer.provide(
-      Layer.succeed(Driver.Driver, {
-        withSession: (effect) => effect,
-        execute: (request) =>
-          Effect.sync(() => {
-            calls.push(request);
-            if (request.kind !== "snapshot") return { ok: true as const };
-            if (snapshotFails?.(request))
-              return { ok: false as const, code: "target_changed" as const };
-            const walk =
-              walks[
-                Math.min(
-                  calls.filter((call) => call.kind === "snapshot").length - 1,
-                  walks.length - 1,
-                )
-              ]!;
-            return {
-              ok: true as const,
-              snapshot: {
-                ...snapshot,
-                elements: walk.map((element, index) => ({ ...element, ref: index + 1 })),
-              },
-            };
-          }),
-      }),
-    ),
-    Layer.provideMerge(
-      ServerSettings.layerTest({
-        enableAgentComputerAccess: true,
-        computerUseAllowedApps: ["Calculator"],
-      }),
-    ),
-    Layer.provide(
-      Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, DesktopTelemetryReceiver.layerTest()),
-    ),
+  computerLayer(
+    driverOf((request) => {
+      calls.push(request);
+      if (request.kind !== "snapshot") return { ok: true as const };
+      if (snapshotFails?.(request)) return { ok: false as const, code: "target_changed" as const };
+      const walk =
+        walks[
+          Math.min(calls.filter((call) => call.kind === "snapshot").length - 1, walks.length - 1)
+        ]!;
+      return {
+        ok: true as const,
+        snapshot: {
+          ...snapshot,
+          elements: walk.map((element, index) => ({ ...element, ref: index + 1 })),
+        },
+      };
+    }),
   );
 const allClear = { ...seven, name: "All Clear", stableId: "AllClear", path: [0, 1] };
 const clear = { ...allClear, name: "Clear", stableId: "Clear" };

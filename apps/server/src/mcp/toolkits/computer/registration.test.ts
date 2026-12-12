@@ -121,6 +121,15 @@ const layerTest = (calls: WorkerRequest[], failingAction?: number) =>
     Layer.provideMerge(liveThreadsLayer),
   );
 
+const provideMcp =
+  (calls: WorkerRequest[], failingAction?: number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      Effect.provideService(McpSchema.McpServerClient, client),
+      Effect.provide(layerTest(calls, failingAction)),
+    );
+
 it.effect("exposes computer tools with image content and session-bound action receipts", () => {
   const calls: WorkerRequest[] = [];
   return Effect.gen(function* () {
@@ -161,11 +170,7 @@ it.effect("exposes computer tools with image content and session-bound action re
     });
     expect((full.content[0] as { text: string }).text).toContain('[1] button "7" {press}');
     expect(calls.filter((call) => call.kind === "action")).toHaveLength(2);
-  }).pipe(
-    Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-    Effect.provideService(McpSchema.McpServerClient, client),
-    Effect.provide(layerTest(calls)),
-  );
+  }).pipe(provideMcp(calls));
 });
 
 it.effect(
@@ -221,9 +226,7 @@ it.effect(
       expect(calls).toHaveLength(0);
     }).pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(ComputerHandlers.layerContent)),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-      Effect.provideService(McpSchema.McpServerClient, client),
-      Effect.provide(layerTest(calls)),
+      provideMcp(calls),
     );
   },
 );
@@ -254,11 +257,7 @@ it.effect("tells the agent why a step stopped the batch, with the app as it is n
     );
     expect(text).toContain("Calculator snapshotId=");
     expect(result.isError).toBe(false);
-  }).pipe(
-    Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-    Effect.provideService(McpSchema.McpServerClient, client),
-    Effect.provide(layerTest(calls, 2)),
-  );
+  }).pipe(provideMcp(calls, 2));
 });
 
 it.effect(
@@ -287,10 +286,6 @@ it.effect(
       const clicked = yield* act(hovered, [{ ref: 1, action: "click" }]);
       expect(clicked).toContain("Completed 1 of 1 steps (accessibility)");
       expect(clicked).not.toContain("real pointer");
-    }).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-      Effect.provideService(McpSchema.McpServerClient, client),
-      Effect.provide(layerTest(calls)),
-    );
+    }).pipe(provideMcp(calls));
   },
 );

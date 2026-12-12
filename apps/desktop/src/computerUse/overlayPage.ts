@@ -1,9 +1,45 @@
-import {
-  AGENT_CURSOR_CLICK,
-  AGENT_CURSOR_RING,
-  AGENT_CURSOR_SCALE,
-  agentCursorMarkup,
-} from "@t3tools/shared/agentCursor";
+const SVG_NS = "http://www.w3.org/2000/svg";
+const AGENT_CURSOR_SCALE = 0.055;
+const px = (units: number) => Math.round(units * AGENT_CURSOR_SCALE * 100) / 100;
+const TIP = px(20);
+const RING = px(520);
+const ARROW = "M39 59 L408 370 L186 371 L39 552 Z";
+const RING_STYLE = `position:absolute;left:${-RING / 2}px;top:${-RING / 2}px;width:${RING}px;height:${RING}px;box-sizing:border-box;border-radius:50%;border:${px(36)}px solid #c79ff7;box-shadow:0 0 0 1px rgba(34,34,34,.35);opacity:0;pointer-events:none`;
+const ARROW_STYLE = `position:absolute;left:${-TIP}px;top:${-TIP}px;width:${px(480)}px;height:${px(620)}px;overflow:visible;transform-origin:${TIP}px ${TIP}px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.4));pointer-events:none`;
+const GRADIENT_STOPS: ReadonlyArray<readonly [offset: string, color: string]> = [
+  [".353", "#c79ff7"],
+  [".353", "#fff"],
+  [".387", "#fff"],
+  [".387", "#8ecdf0"],
+  [".578", "#8ecdf0"],
+  [".578", "#fff"],
+  [".615", "#fff"],
+  [".615", "#c79ff7"],
+];
+const AGENT_CURSOR_RING = `<span data-agent-cursor-ring style="${RING_STYLE}"></span>`;
+const agentCursorMarkup = (id: string) => {
+  const stops = GRADIENT_STOPS.map(
+    ([offset, color]) => `<stop offset="${offset}" stop-color="${color}"/>`,
+  ).join("");
+  return `${AGENT_CURSOR_RING}<svg data-agent-cursor-arrow xmlns="${SVG_NS}" viewBox="0 0 480 620" style="${ARROW_STYLE}">
+<defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="360" y2="480">${stops}</linearGradient></defs>
+<path d="${ARROW}" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="66" stroke-linejoin="miter" stroke-miterlimit="8"/>
+<path d="${ARROW}" fill="url(#${id})" stroke="#222" stroke-width="38" stroke-linejoin="miter" stroke-miterlimit="8"/>
+</svg>`;
+};
+const AGENT_CURSOR_CLICK = {
+  ripple: {
+    keyframes: [
+      { transform: "scale(.35)", opacity: 1 },
+      { transform: "scale(1.25)", opacity: 0 },
+    ],
+    timing: { duration: 460, easing: "cubic-bezier(.2,.7,.3,1)" },
+  },
+  press: {
+    keyframes: [{ transform: "scale(1)" }, { transform: "scale(.84)" }, { transform: "scale(1)" }],
+    timing: { duration: 200, easing: "ease-out" },
+  },
+};
 
 /**
  * The overlay window's page. It only reacts to calls from the main process:

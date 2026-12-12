@@ -77,7 +77,6 @@ export type ComputerStep = typeof ComputerStep.Type;
 
 /** What the native worker runs for one planned step. */
 export const ComputerAction = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("press") }),
   Schema.Struct({ kind: Schema.Literal("move"), ...Foreground }),
   Schema.Struct({
     kind: Schema.Literal("click"),
@@ -106,23 +105,16 @@ export const ComputerAction = Schema.Union([
   // A menu bar command by titles, such as ["File", "New Window"].
   Schema.Struct({ kind: Schema.Literal("menu"), path: MenuPath }),
   Schema.Struct({ kind: Schema.Literal("wait"), ms: WaitMs }),
-  // Pointer input at a pixel of the latest window capture, for content
-  // without usable accessibility controls (canvases, games, custom views).
+  // Pointer input at a pixel of the latest window capture, resolved to `screen.to`.
   Schema.Struct({
     kind: Schema.Literal("click_at"),
-    ...ImagePoint.fields,
     button: Schema.Literals(["left", "right"]),
     count: Schema.Literals([1, 2]),
     ...Foreground,
   }),
-  Schema.Struct({ kind: Schema.Literal("move_at"), ...ImagePoint.fields, ...Foreground }),
-  // Drags from the step's element, or from a capture pixel, to an element or a capture pixel.
-  Schema.Struct({
-    kind: Schema.Literal("drag"),
-    from: Schema.optionalKey(ImagePoint),
-    to: Schema.Union([ImagePoint, ElementRef]),
-    ...Foreground,
-  }),
+  Schema.Struct({ kind: Schema.Literal("move_at"), ...Foreground }),
+  // Drags from `target` or `screen.from` to `drop` or `screen.to`.
+  Schema.Struct({ kind: Schema.Literal("drag"), ...Foreground }),
 ]);
 export type ComputerAction = typeof ComputerAction.Type;
 
@@ -254,6 +246,20 @@ const FailureDetail = Schema.Struct({
   output: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(160))),
 });
 
+const WORKER_ERROR_CODES = [
+  "unavailable",
+  "permissions",
+  "app_not_running",
+  "target_changed",
+  "unsupported_action",
+  "capture_requires_foreground",
+  "input_requires_foreground",
+  "password_field",
+  "menu_not_found",
+  "menu_item_disabled",
+  "failed",
+] as const;
+
 /** Set when the target app came forward on its own and was sent back behind the user's app. */
 const SentBack = { sentBack: Schema.optionalKey(Schema.Literal(true)) };
 export const WorkerResponse = Schema.Union([
@@ -279,19 +285,7 @@ export const WorkerResponse = Schema.Union([
   Schema.Struct({
     ok: Schema.Literal(false),
     ...SentBack,
-    code: Schema.Literals([
-      "unavailable",
-      "permissions",
-      "app_not_running",
-      "target_changed",
-      "unsupported_action",
-      "capture_requires_foreground",
-      "input_requires_foreground",
-      "password_field",
-      "menu_not_found",
-      "menu_item_disabled",
-      "failed",
-    ]),
+    code: Schema.Literals(WORKER_ERROR_CODES),
     detail: Schema.optionalKey(FailureDetail),
     /** Menu titles available where a menu path stopped matching. */
     available: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -313,19 +307,9 @@ export class ComputerUseError extends Schema.TaggedError<ComputerUseError>()("Co
     "snapshot_expired",
     "invalid_ref",
     "invalid_input",
-    "unavailable",
-    "permissions",
-    "app_not_running",
-    "target_changed",
-    "unsupported_action",
-    "capture_requires_foreground",
-    "input_requires_foreground",
-    "password_field",
     "invalid_point",
-    "menu_not_found",
-    "menu_item_disabled",
     "invalid_key",
-    "failed",
+    ...WORKER_ERROR_CODES,
   ]),
   cause: Schema.optional(Schema.Defect()),
   detail: Schema.optionalKey(FailureDetail),

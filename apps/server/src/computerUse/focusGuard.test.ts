@@ -83,8 +83,6 @@ const click = (foreground?: boolean): WorkerRequest => ({
   target: null,
   action: {
     kind: "click_at",
-    x: 1,
-    y: 1,
     button: "left",
     count: 1,
     ...(foreground === undefined ? {} : { foreground }),

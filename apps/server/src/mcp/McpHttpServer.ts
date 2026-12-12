@@ -953,6 +953,30 @@ const imageToolFailure =
     }).pipe(Effect.as(result));
   };
 
+const defaultImageToolResult = (encodedResult: unknown) => {
+  const { screenshot, ...rest } = encodedResult as ImageToolResult;
+  const metadata = {
+    ...rest,
+    screenshot: {
+      mimeType: screenshot.mimeType,
+      width: screenshot.width,
+      height: screenshot.height,
+    },
+  };
+  return new McpSchema.CallToolResult({
+    isError: false,
+    structuredContent: metadata,
+    content: [
+      { type: "text", text: JSON.stringify(metadata) },
+      {
+        type: "image" as const,
+        data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
+        mimeType: screenshot.mimeType,
+      },
+    ],
+  });
+};
+
 /**
  * `McpServer.toolkit` serializes every result as JSON text, which is the wrong
  * shape for a screenshot: the model needs image content.
@@ -973,6 +997,10 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
   >,
   operation: string,
   failureText: string | ((error: E) => string),
+  renderSuccess: (
+    encodedResult: unknown,
+    payload: Schema.Json,
+  ) => McpSchema.CallToolResult = defaultImageToolResult,
 ) {
   const server = yield* McpServer.McpServer;
   yield* server.addTool({
@@ -1002,31 +1030,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.matchCauseEffect({
             onFailure: imageToolFailure(tool.name, operation, failureText),
-            onSuccess: ({ encodedResult }) => {
-              const { screenshot, ...rest } = encodedResult as ImageToolResult;
-              const metadata = {
-                ...rest,
-                screenshot: {
-                  mimeType: screenshot.mimeType,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
-              };
-              return Effect.succeed(
-                new McpSchema.CallToolResult({
-                  isError: false,
-                  structuredContent: metadata,
-                  content: [
-                    { type: "text", text: JSON.stringify(metadata) },
-                    {
-                      type: "image" as const,
-                      data: new Uint8Array(Buffer.from(screenshot.data, "base64")),
-                      mimeType: screenshot.mimeType,
-                    },
-                  ],
-                }),
-              );
-            },
+            onSuccess: ({ encodedResult }) => Effect.succeed(renderSuccess(encodedResult, payload)),
           }),
         );
       }),
@@ -1096,68 +1100,42 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
  */
 const registerComputerContentTools = Effect.fn("McpHttpServer.registerComputerContentTools")(
   function* () {
-    const server = yield* McpServer.McpServer;
     const computer = yield* ComputerUse.ComputerUse;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const built = yield* decodeAsAdvertised(ComputerContentToolkit);
     for (const tool of [ComputerSnapshotTool, ComputerActionTool, ComputerOpenTool]) {
-      yield* server.addTool({
-        tool: new McpSchema.Tool({
-          name: tool.name,
-          description: Tool.getDescription(tool),
-          inputSchema: advertisedJsonSchema(tool),
-          annotations: {
-            ...Context.getOption(tool.annotations, Tool.Title).pipe(
-              Option.map((title) => ({ title })),
-              Option.getOrUndefined,
+      yield* registerImageTool(
+        tool,
+        (payload) =>
+          built
+            .handle(tool.name, payload as never)
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+        (effect) =>
+          effect.pipe(
+            Effect.provideService(ComputerUse.ComputerUse, computer),
+            Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          ),
+        tool.name,
+        (error: unknown) =>
+          typeof error === "object" &&
+          error !== null &&
+          "message" in error &&
+          typeof error.message === "string"
+            ? error.message
+            : `${tool.name} failed.`,
+        (encodedResult, payload) =>
+          new McpSchema.CallToolResult(
+            ComputerRegistration.renderComputerToolResult(
+              tool.name,
+              payload as {
+                readonly app?: string;
+                readonly activate?: boolean;
+                readonly fullSnapshot?: boolean;
+              },
+              encodedResult,
             ),
-            readOnlyHint: Context.get(tool.annotations, Tool.Readonly),
-            destructiveHint: Context.get(tool.annotations, Tool.Destructive),
-            idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
-            openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
-          },
-        }),
-        annotations: tool.annotations,
-        handle: (payload) =>
-          Effect.withFiber((fiber) => {
-            const invocation = Context.getUnsafe(
-              fiber.context,
-              McpInvocationContext.McpInvocationContext,
-            );
-            return built.handle(tool.name, payload as never).pipe(
-              Stream.unwrap,
-              Stream.run(Sink.last()),
-              Effect.flatMap(Effect.fromOption),
-              Effect.provideService(ComputerUse.ComputerUse, computer),
-              Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-              Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-              Effect.matchCauseEffect({
-                onFailure: imageToolFailure(tool.name, tool.name, (error: unknown) =>
-                  typeof error === "object" &&
-                  error !== null &&
-                  "message" in error &&
-                  typeof error.message === "string"
-                    ? error.message
-                    : `${tool.name} failed.`,
-                ),
-                onSuccess: ({ encodedResult }) =>
-                  Effect.succeed(
-                    new McpSchema.CallToolResult(
-                      ComputerRegistration.renderComputerToolResult(
-                        tool.name,
-                        payload as {
-                          readonly app?: string;
-                          readonly activate?: boolean;
-                          readonly fullSnapshot?: boolean;
-                        },
-                        encodedResult,
-                      ),
-                    ),
-                  ),
-              }),
-            );
-          }),
-      });
+          ),
+      );
     }
   },
 );

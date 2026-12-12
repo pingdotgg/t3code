@@ -20,6 +20,7 @@ import {
 import { loadMacNative, type MacNative, type MenuItem, type PointerWindow } from "./macNative.ts";
 import {
   clickTransitions,
+  dragPoints,
   dragTransitions,
   type Transition,
   wheelDeltas,
@@ -126,21 +127,19 @@ export function relocationMatches(element: Identity, target: ElementTarget): boo
  * moving the user's mouse. Undefined means only pointer input can do it.
  */
 export function backgroundAction(
-  action: Extract<ComputerAction, { kind: "press" | "move" | "click" | "scroll" | "perform" }>,
+  action: Extract<ComputerAction, { kind: "move" | "click" | "scroll" | "perform" }>,
   available: readonly string[],
 ): string | undefined {
   const name =
-    action.kind === "press"
-      ? "press"
-      : action.kind === "perform"
-        ? action.action
-        : action.kind === "click" && action.count === 1
-          ? action.button === "left"
-            ? "press"
-            : "show_menu"
-          : action.kind === "scroll"
-            ? scrollPageAction(action.dx, action.dy)
-            : undefined;
+    action.kind === "perform"
+      ? action.action
+      : action.kind === "click" && action.count === 1
+        ? action.button === "left"
+          ? "press"
+          : "show_menu"
+        : action.kind === "scroll"
+          ? scrollPageAction(action.dx, action.dy)
+          : undefined;
   return name !== undefined && available.includes(name) ? name : undefined;
 }
 
@@ -150,7 +149,7 @@ const SELECTED_BY_PRESS = new Set(["tree_item", "row", "cell", "list_item"]);
 
 /** Whether a click on `role` must be a posted click because pressing it would only select it. */
 export function clickNeedsPointer(
-  action: Extract<ComputerAction, { kind: "press" | "move" | "click" | "scroll" | "perform" }>,
+  action: Extract<ComputerAction, { kind: "move" | "click" | "scroll" | "perform" }>,
   role: string,
   inWebContent: boolean,
 ): boolean {
@@ -1075,12 +1074,9 @@ async function pointerGesture(
     let at = from;
     native.postDrag(at, "down");
     try {
-      for (let step = 1; step <= 25; step++) {
+      for (const next of dragPoints(from, to)) {
         await NodeTimersPromises.setTimeout(16);
-        at = {
-          x: from.x + ((to.x - from.x) * step) / 25,
-          y: from.y + ((to.y - from.y) * step) / 25,
-        };
+        at = next;
         native.postDrag(at, "move");
       }
     } finally {
@@ -1311,8 +1307,7 @@ async function act(
       ancestor = await ancestor.parent();
     }
   }
-  if (action.kind === "press" || action.kind === "perform")
-    return { ok: false, code: "unsupported_action" };
+  if (action.kind === "perform") return { ok: false, code: "unsupported_action" };
   // A posted click needs the item on screen; sidebars clip or scroll away most of theirs.
   // Element properties are a snapshot, so read the item again after scrolling it into view.
   let shown = resolved;
