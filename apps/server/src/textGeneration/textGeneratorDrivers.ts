@@ -66,7 +66,10 @@ const describeStatus = (label: string, status: number, message: string | undefin
   return `${label} ${reason}${detail ? `: ${detail}` : "."}`;
 };
 
-const endpoint = (connection: TextGeneratorConnection, path: string) => {
+export const textGeneratorEndpoint = (
+  connection: Pick<TextGeneratorConnection, "baseUrl">,
+  path: string,
+) => {
   const url = new URL(connection.baseUrl);
   // The settings schema accepts a trailing empty "?" or "#"; drop them so the path lands in the pathname.
   url.search = "";
@@ -151,7 +154,9 @@ const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
   generate: (connection, model, prompt) => {
     const { label } = connection;
-    let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
+    let request = HttpClientRequest.post(
+      textGeneratorEndpoint(connection, "/chat/completions"),
+    ).pipe(
       HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
@@ -173,7 +178,7 @@ const openAICompatible: TextGeneratorDriver = {
   },
   listModels: (connection) => {
     const { label } = connection;
-    let request = HttpClientRequest.get(endpoint(connection, "/models"));
+    let request = HttpClientRequest.get(textGeneratorEndpoint(connection, "/models"));
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
     return sendJson(label, request, OpenAIModelList).pipe(
       Effect.map((list) => sortModels(list.data.flatMap((entry) => readModel(entry) ?? []))),
@@ -208,7 +213,7 @@ const anthropic: TextGeneratorDriver = {
   generate: (connection, model, prompt) => {
     const { label } = connection;
     const request = anthropicRequest(
-      HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
+      HttpClientRequest.post(textGeneratorEndpoint(connection, "/messages")).pipe(
         HttpClientRequest.bodyJsonUnsafe({
           model,
           max_tokens: 8192,
@@ -241,7 +246,7 @@ const anthropic: TextGeneratorDriver = {
       const models = new Map<string, TextGeneratorModel>();
       let after: string | undefined;
       for (let page = 0; page < MAX_MODEL_PAGES; page++) {
-        let request = HttpClientRequest.get(endpoint(connection, "/models")).pipe(
+        let request = HttpClientRequest.get(textGeneratorEndpoint(connection, "/models")).pipe(
           HttpClientRequest.setUrlParam("limit", "1000"),
         );
         if (after) request = HttpClientRequest.setUrlParam(request, "after_id", after);

@@ -17,6 +17,7 @@ import {
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
+  CloudTranscriptionProvider,
   EnvironmentSpeechModelDownload,
   SettingsSecretValue,
   SpeechAcceleration,
@@ -197,7 +198,7 @@ const uploadablePcm = (prepared: PreparedConnection, pcm: SpeechPcm) =>
 
 export const transcribeCloudPcm = (
   prepared: PreparedConnection,
-  provider: CloudSpeechProvider,
+  provider: CloudTranscriptionProvider,
   pcm: SpeechPcm,
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,

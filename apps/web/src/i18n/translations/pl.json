@@ -17639,6 +17639,13 @@
   ],
   "7f4aa5f6eee7e85e": "Zapisz i włącz",
   "55ae05e6ccee9daa": "Zapisz klucz",
+  "c75db000ea48357b": [
+    "Po zatrzymaniu nagrywania ",
+    ["environment"],
+    " wyśle nagranie do ",
+    ["baseUrl"],
+    ". Wybierz model, który przyjmuje dźwięk przez interfejs Responses API."
+  ],
   "a2f4d7c36423bbe5": "Żaden model transkrypcji nie pasuje.",
   "cba461bbc218917d": [
     "OpenRouter już nie listuje ",
@@ -23910,6 +23917,7 @@
   "61387b1a11ef4210": "Zastosuj do",
   "04dbd50dba035a4c": "USD / milion tokenów",
   "d35fe55664fb3c2c": "Identyfikator modelu",
+  "df0b13d74a5eae90": "Włącz",
   "3ace8fd09305b601": "Mapuj na",
   "cb4c62402fe1409a": "Automatyczne ceny po zapisaniu",
   "30a1e6aebc984cc5": [

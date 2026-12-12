@@ -1,6 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  ProviderInstanceId,
+  SecretProviderId,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -280,4 +284,82 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
+);
+
+it.effect(
+  "binds Responses dictation to the chosen generator URL and reads only assistant text",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("gateway");
+      const baseUrl = "https://gateway.example/v1/";
+      const target = { instanceId, baseUrl, model: "audio-model" };
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(NodeServices.layer),
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(
+              ServerSettings.layerTest({
+                textGenerators: {
+                  [instanceId]: { kind: "openaiCompatible", baseUrl, apiKey: "gateway-key" },
+                },
+                cloudSpeechCredentials: { openai: "other-key" },
+              }),
+            ),
+            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+          ),
+        ),
+      );
+      const upstream = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          status: "completed",
+          output: [
+            { type: "reasoning" },
+            {
+              type: "message",
+              role: "assistant",
+              content: [
+                { type: "output_text", text: "Добрый " },
+                { type: "output_text", text: "день." },
+              ],
+            },
+          ],
+        }),
+      );
+      const pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+      const transcribe = (url: string) =>
+        service
+          .transcribe("responses", pcm, {
+            ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            responsesTarget: { ...target, baseUrl: url },
+          })
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+      expect(yield* Effect.flip(transcribe("https://elsewhere.example/v1"))).toMatchObject({
+        reason: "model-unavailable",
+      });
+      expect(upstream).not.toHaveBeenCalled();
+      expect(yield* transcribe(baseUrl)).toBe("Добрый день.");
+      const [url, init] = upstream.mock.calls[0]!;
+      expect(String(url)).toBe("https://gateway.example/v1/responses");
+      expect(sentKey(init)).toBe("gateway-key");
+      expect(init?.redirect).toBe("error");
+      expect(yield* Effect.promise(() => new Response(init?.body).json())).toMatchObject({
+        model: "audio-model",
+        store: false,
+        input: [
+          {
+            role: "user",
+            content: [
+              { type: "input_text" },
+              {
+                type: "input_audio",
+                audio_url: expect.stringMatching(/^data:audio\/wav;base64,UklGR/),
+              },
+            ],
+          },
+        ],
+      });
+      upstream.mockResolvedValueOnce(Response.json({ status: "completed", output: [] }));
+      expect(yield* Effect.flip(transcribe(baseUrl))).toMatchObject({ reason: "unavailable" });
+    }),
 );

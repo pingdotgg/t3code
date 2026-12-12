@@ -16055,6 +16055,13 @@
   ],
   "7f4aa5f6eee7e85e": "Save and enable",
   "55ae05e6ccee9daa": "Save key",
+  "c75db000ea48357b": [
+    "After you stop, ",
+    ["environment"],
+    " sends your recording to ",
+    ["baseUrl"],
+    ". Choose a model that accepts audio through the Responses API."
+  ],
   "a2f4d7c36423bbe5": "No transcription model matches.",
   "cba461bbc218917d": [
     "OpenRouter no longer lists ",
@@ -21988,6 +21995,7 @@
   "61387b1a11ef4210": "Apply to",
   "04dbd50dba035a4c": "USD / million tokens",
   "d35fe55664fb3c2c": "Model ID",
+  "df0b13d74a5eae90": "Enable",
   "3ace8fd09305b601": "Map to",
   "cb4c62402fe1409a": "Automatic pricing after saving",
   "30a1e6aebc984cc5": [

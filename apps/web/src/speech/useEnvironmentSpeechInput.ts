@@ -9,7 +9,11 @@ import {
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { AuthOrchestrationOperateScope, CLOUD_SPEECH_LABELS } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  CLOUD_SPEECH_LABELS,
+  responsesSpeechGenerator,
+} from "@t3tools/contracts";
 import type {
   EnvironmentId,
   EnvironmentSpeechModel,
@@ -154,10 +158,14 @@ export function useVoiceTranscriptionDestination() {
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const supported =
-    environment?.serverConfig?.environment.capabilities[
-      provider ? "cloudVoiceTranscription" : "voiceTranscription"
-    ] === true;
+  const responsesTarget = cloud?.provider === "responses" ? cloud.target : undefined;
+  const capabilities = environment?.serverConfig?.environment.capabilities;
+  const settings = environment?.serverConfig?.settings;
+  const supported = responsesTarget
+    ? capabilities?.responsesVoiceTranscription === true &&
+      settings &&
+      Boolean(responsesSpeechGenerator(settings, responsesTarget)?.apiKey)
+    : capabilities?.[provider ? "cloudVoiceTranscription" : "voiceTranscription"] === true;
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     ...(hydrated && choice === null && primaryIsClientHost && primaryTranscribes
@@ -169,6 +177,7 @@ export function useVoiceTranscriptionDestination() {
     ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
+    ...(responsesTarget ? { responsesTarget } : {}),
     grantId: grant?.id ?? null,
     label: device
       ? APPLE_SPEECH_LABEL
@@ -227,6 +236,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     onDevice,
     cloudProvider,
     cloudModel,
+    responsesTarget: destination.responsesTarget,
   });
   const snapshot = useVoiceInputSessionSnapshot(session);
   const owns = snapshot.target?.ownerKey === input.ownerKey;

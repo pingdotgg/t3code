@@ -8,6 +8,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProviderInstanceId,
   type EnvironmentSpeechModel,
   type ProjectId,
   type SpeechCustomWords,
@@ -85,10 +86,21 @@ vi.mock("../state/environments", () => ({
       ? {
           environmentId,
           serverConfig: {
+            settings: {
+              textGenerators: {
+                gateway: {
+                  kind: "openaiCompatible",
+                  enabled: true,
+                  apiKey: "••••••",
+                  baseUrl: "https://gateway.example/v1",
+                },
+              },
+            },
             environment: {
               capabilities: {
                 voiceTranscription: mocks.voiceCapable.has(environmentId),
                 cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+                responsesVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
               },
             },
           },
@@ -646,6 +658,35 @@ it("sends audio to OpenRouter only under a device grant naming the exact model",
   await act(() => mocks.voice.stop());
   expect(mocks.transcribeCalls).toEqual([`openrouter:${model} via env-b`]);
   expect(mocks.statusRequests).toEqual([]);
+});
+
+it("keeps Responses audio bound to the approved generator address and model", async () => {
+  setup();
+  mocks.cloudVoiceCapable.add("env-b");
+  const target = {
+    instanceId: ProviderInstanceId.make("gateway"),
+    baseUrl: "https://gateway.example/v1",
+    model: "audio-model",
+  };
+  const select = (baseUrl: string) =>
+    chooseAudioDestination({
+      kind: "cloud",
+      provider: "responses",
+      environmentId: EnvironmentId.make("env-b"),
+      target: { ...target, baseUrl },
+    });
+  select("https://previous.example/v1");
+  {
+    await using _screen = await render(<Probe />);
+    await act(() => mocks.voice.start());
+    expectNoAudioSent();
+  }
+  select(target.baseUrl);
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  await act(() => mocks.voice.stop());
+  expect(mocks.recordingOptions[0]?.responsesTarget).toEqual(target);
+  expect(mocks.transcribeCalls).toEqual(["responses via env-b"]);
 });
 
 it("cleans text on a cloud-only draft environment only while cleanup is separately enabled", async () => {

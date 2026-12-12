@@ -2,18 +2,19 @@ import { elevenLabsIcon, openRouterIcon, xaiIcon } from "@t3tools/client-runtime
 import {
   CLOUD_SPEECH_LABELS,
   ProviderDriverKind,
-  type CloudSpeechProvider,
+  type CloudTranscriptionProvider,
   type ReadAloudSettings,
 } from "@t3tools/contracts";
-import { CpuIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
+import { AudioLinesIcon, CpuIcon, Volume2Icon, VolumeXIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderPackageIcon } from "../chat/ProviderPackageIcon";
 
 export function SpeechProviderIcon({
   provider,
 }: {
-  provider: CloudSpeechProvider | ReadAloudSettings["provider"];
+  provider: CloudTranscriptionProvider | ReadAloudSettings["provider"];
 }) {
+  if (provider === "responses") return <AudioLinesIcon aria-hidden className="size-4 shrink-0" />;
   if (provider === "off") return <VolumeXIcon aria-hidden className="size-4 shrink-0" />;
   if (provider === "system") return <Volume2Icon aria-hidden className="size-4 shrink-0" />;
   if (provider === "local") return <CpuIcon aria-hidden className="size-4 shrink-0" />;

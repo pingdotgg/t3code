@@ -21,6 +21,8 @@ import {
   CLOUD_SPEECH_PROVIDER_NAMES,
   isSecretReference,
   type CloudSpeechModel,
+  type ResponsesSpeechTarget,
+  type EnvironmentId,
   type CloudSpeechProvider,
   type SecretProviderId,
   type SettingsSecretValue,
@@ -497,6 +499,77 @@ export function CloudVoiceConfiguration({
                 </T>
               </Button>
             ) : null)}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+export function ResponsesVoiceConfiguration({
+  environmentId,
+  environment,
+  name,
+  target,
+  close,
+}: {
+  environmentId: EnvironmentId;
+  environment: string;
+  name: string;
+  target: ResponsesSpeechTarget;
+  close: () => void;
+}) {
+  const gt = useGT();
+  const id = useId();
+  const [model, setModel] = useState(target.model);
+  const baseUrl = target.baseUrl;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogPopup className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{gt`Use ${{ name }} for dictation?`}</DialogTitle>
+          <DialogDescription className="break-words">
+            {gt`After you stop, ${{ environment }} sends your recording to ${{ baseUrl }}. Choose a model that accepts audio through the Responses API.`}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <form
+            id={id}
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!model.trim()) return;
+              chooseAudioDestination({
+                kind: "cloud",
+                provider: "responses",
+                environmentId,
+                target: { ...target, model: model.trim() },
+              });
+              close();
+            }}
+          >
+            <Label htmlFor={id + "-model"}>
+              <T>Model ID</T>
+            </Label>
+            <Input
+              id={id + "-model"}
+              value={model}
+              maxLength={160}
+              onChange={(event) => setModel(event.target.value)}
+            />
+          </form>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" onClick={close}>
+            <T>Cancel</T>
+          </Button>
+          <Button type="submit" form={id} disabled={!model.trim()}>
+            <T>Enable</T>
+          </Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

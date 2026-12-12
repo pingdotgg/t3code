@@ -10,7 +10,8 @@ import {
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
   CloudSpeechModelId,
-  CloudSpeechProvider,
+  CloudTranscriptionProvider,
+  ResponsesSpeechTarget,
   ClientSettings,
   EnvironmentId,
   EnvironmentSpeechStatus,
@@ -88,7 +89,8 @@ type SessionKey = {
   /** Null is Apple Speech, which transcribes on this Mac without an environment. */
   readonly prepared: PreparedConnection | null;
   readonly grantId: string;
-  readonly cloudProvider: CloudSpeechProvider | undefined;
+  readonly cloudProvider: CloudTranscriptionProvider | undefined;
+  readonly responsesTarget: ResponsesSpeechTarget | undefined;
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
 
@@ -177,6 +179,7 @@ export class VoiceInputSession {
             : null,
         };
         return {
+          ...(key.responsesTarget ? { responsesTarget: key.responsesTarget } : {}),
           speechLanguage: settings.speechLanguage,
           speechTranslateToEnglish: settings.speechTranslateToEnglish,
           speechCustomWords,
@@ -466,19 +469,28 @@ export function useRetainedVoiceInputSession(input: {
   readonly prepared: PreparedConnection | null;
   readonly grantId: string | null;
   readonly onDevice?: boolean | undefined;
-  readonly cloudProvider?: CloudSpeechProvider | undefined;
+  readonly cloudProvider?: CloudTranscriptionProvider | undefined;
+  readonly responsesTarget?: ResponsesSpeechTarget | undefined;
   readonly cloudModel?: CloudSpeechModelId | undefined;
 }): VoiceInputSession | null {
-  const { grantId, cloudProvider, cloudModel } = input;
+  const { grantId, cloudProvider, cloudModel, responsesTarget } = input;
   const prepared = input.onDevice ? null : input.prepared;
   const ready = (input.onDevice === true || prepared !== null) && grantId !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retains the shared recording session for this destination while mounted
   useEffect(() => {
     if (!ready || !grantId || typeof navigator === "undefined") return;
-    return retainVoiceInputSession({ prepared, grantId, cloudProvider, cloudModel });
-  }, [ready, prepared, grantId, cloudProvider, cloudModel]);
+    return retainVoiceInputSession({
+      prepared,
+      grantId,
+      cloudProvider,
+      cloudModel,
+      responsesTarget,
+    });
+  }, [ready, prepared, grantId, cloudProvider, cloudModel, responsesTarget]);
   return useSyncExternalStore(subscribeRegistry, () =>
-    ready && grantId ? findSession({ prepared, grantId, cloudProvider, cloudModel }) : null,
+    ready && grantId
+      ? findSession({ prepared, grantId, cloudProvider, cloudModel, responsesTarget })
+      : null,
   );
 }
 

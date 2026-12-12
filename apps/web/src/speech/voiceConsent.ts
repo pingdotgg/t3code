@@ -1,4 +1,8 @@
-import { VoiceTranscriptionDestination } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ResponsesSpeechTarget,
+  VoiceTranscriptionDestination,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
@@ -16,6 +20,12 @@ const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
 // "device" is Apple Speech in the macOS desktop app. Audio stays on this device, so it stays out of the shared contract.
 const AudioDestination = Schema.Union([
   VoiceTranscriptionDestination,
+  Schema.Struct({
+    kind: Schema.Literal("cloud"),
+    environmentId: EnvironmentId,
+    provider: Schema.Literal("responses"),
+    target: ResponsesSpeechTarget,
+  }),
   Schema.Struct({ kind: Schema.Literal("device") }),
 ]);
 export type AudioDestination = typeof AudioDestination.Type;

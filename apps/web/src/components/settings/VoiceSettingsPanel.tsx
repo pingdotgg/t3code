@@ -20,6 +20,7 @@ import {
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
+  ProviderInstanceId,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type EnvironmentId,
@@ -88,7 +89,7 @@ import {
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
 } from "../../modelSelection";
-import { useTextGenerationTargets } from "../../textGenerators";
+import { textGeneratorDisplayName, useTextGenerationTargets } from "../../textGenerators";
 import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
@@ -120,7 +121,11 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
-import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
+import {
+  CloudVoiceConfiguration,
+  ResponsesVoiceConfiguration,
+  OpenRouterDictationModel,
+} from "./CloudVoiceConfiguration";
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
@@ -1414,6 +1419,7 @@ export function VoiceSettingsPanel() {
     ? APPLE_SPEECH_LABEL
     : gt`Apple Speech (unavailable)`;
   const canManageKey = useEnvironmentScope(destination.environmentId, AuthSettingsWriteScope);
+  const [pendingResponses, setPendingResponses] = useState<string | null>(null);
   const [pendingCloud, setPendingCloud] = useState<{
     provider: CloudSpeechProvider;
     environmentId: EnvironmentId;
@@ -1471,6 +1477,27 @@ export function VoiceSettingsPanel() {
     )
     .map((environment) => ({
       environment,
+      generators: environment.serverConfig?.environment.capabilities.responsesVoiceTranscription
+        ? Object.entries(environment.serverConfig.settings?.textGenerators ?? {}).flatMap(
+            ([id, generator]) =>
+              generator.enabled && generator.kind === "openaiCompatible" && generator.apiKey
+                ? [
+                    {
+                      environment,
+                      name: textGeneratorDisplayName(generator, messages),
+                      instanceId: ProviderInstanceId.make(id),
+                      baseUrl: generator.baseUrl,
+                      value: JSON.stringify([
+                        "responses",
+                        environment.environmentId,
+                        id,
+                        generator.baseUrl,
+                      ]),
+                    },
+                  ]
+                : [],
+          )
+        : [],
       choices: CloudSpeechProvider.literals.map((provider) => ({
         environment,
         provider,
@@ -1478,15 +1505,26 @@ export function VoiceSettingsPanel() {
       })),
     }));
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
+  const generators = cloudGroups.flatMap((group) => group.generators);
+  const pendingGenerator = generators.find((item) => item.value === pendingResponses);
+  const responsesTarget = destination.responsesTarget;
   const destinationValue = destination.device
     ? DEVICE
-    : destination.cloudProvider
-      ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
-      : destination.environmentId
-        ? JSON.stringify(["environment", destination.environmentId])
-        : destination.offerFirstRunSetup
-          ? UNSET
-          : OFF;
+    : responsesTarget
+      ? JSON.stringify([
+          "responses",
+          destination.environmentId,
+          responsesTarget.instanceId,
+          responsesTarget.baseUrl,
+        ])
+      : destination.cloudProvider
+        ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
+        : destination.environmentId
+          ? JSON.stringify(["environment", destination.environmentId])
+          : destination.offerFirstRunSetup
+            ? UNSET
+            : OFF;
+  const activeGenerator = generators.find((item) => item.value === destinationValue);
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
@@ -1557,6 +1595,10 @@ export function VoiceSettingsPanel() {
                 value={destinationValue}
                 onValueChange={(value) => {
                   if (!value) return;
+                  if (generators.some((item) => item.value === value)) {
+                    setPendingResponses(value);
+                    return;
+                  }
                   const cloud = cloudChoices.find((choice) => choice.value === value);
                   if (cloud) {
                     setPendingCloud({
@@ -1597,7 +1639,9 @@ export function VoiceSettingsPanel() {
                         {destination.device
                           ? appleSpeechLabel
                           : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
+                            ? responsesTarget
+                              ? (activeGenerator?.name ?? gt`Chosen environment (unavailable)`)
+                              : CLOUD_SPEECH_LABELS[destination.cloudProvider]
                             : destination.environmentId
                               ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
                               : destinationValue === UNSET && localDefaultEnvironment
@@ -1650,13 +1694,25 @@ export function VoiceSettingsPanel() {
                       ))}
                     </SelectGroup>
                   )}
-                  {cloudGroups.map(({ environment, choices }) => (
+                  {cloudGroups.map(({ environment, choices, generators }) => (
                     <SelectGroup key={environment.environmentId}>
                       <SelectGroupLabel>
                         <T>
                           Cloud via <Var>{environment.label}</Var>
                         </T>
                       </SelectGroupLabel>
+                      {generators.map(({ value, name }) => (
+                        <SelectItem
+                          key={value}
+                          value={value}
+                          aria-label={name + " via " + environment.label}
+                        >
+                          <span className="flex items-center gap-2">
+                            <CloudSpeechLogo provider="responses" />
+                            {name} · {CLOUD_SPEECH_LABELS.responses}
+                          </span>
+                        </SelectItem>
+                      ))}
                       {choices.map(({ value, provider }) => (
                         <SelectItem
                           key={value}
@@ -1674,6 +1730,7 @@ export function VoiceSettingsPanel() {
                   {destination.environmentId &&
                   (!chosenEnvironment ||
                     (destination.cloudProvider &&
+                      !activeGenerator &&
                       !cloudChoices.some((option) => option.value === destinationValue))) ? (
                     <SelectItem value={destinationValue}>
                       <T>Chosen environment (unavailable)</T>
@@ -1681,31 +1738,64 @@ export function VoiceSettingsPanel() {
                   ) : null}
                 </SelectPopup>
               </Select>
-              {destination.cloudProvider && chosenEnvironment && canManageKey && (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      size="icon-sm"
-                      type="button"
-                      variant="ghost"
-                      aria-label={manageLabel}
-                      onClick={() => {
-                        if (destination.cloudProvider)
-                          setPendingCloud({
-                            provider: destination.cloudProvider,
-                            environmentId: chosenEnvironment.environmentId,
-                          });
-                      }}
-                    >
-                      <KeyRoundIcon aria-hidden className="size-4" />
-                    </Button>
-                  }
-                  label={manageLabel}
-                />
+              {activeGenerator && responsesTarget && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="max-w-48"
+                  onClick={() => setPendingResponses(destinationValue)}
+                >
+                  <span className="truncate">{responsesTarget.model}</span>
+                </Button>
               )}
+              {destination.cloudProvider &&
+                destination.cloudProvider !== "responses" &&
+                chosenEnvironment &&
+                canManageKey && (
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        type="button"
+                        variant="ghost"
+                        aria-label={manageLabel}
+                        onClick={() => {
+                          if (
+                            destination.cloudProvider &&
+                            destination.cloudProvider !== "responses"
+                          )
+                            setPendingCloud({
+                              provider: destination.cloudProvider,
+                              environmentId: chosenEnvironment.environmentId,
+                            });
+                        }}
+                      >
+                        <KeyRoundIcon aria-hidden className="size-4" />
+                      </Button>
+                    }
+                    label={manageLabel}
+                  />
+                )}
             </div>
           }
         />
+        {pendingGenerator && (
+          <ResponsesVoiceConfiguration
+            key={pendingGenerator.value}
+            environmentId={pendingGenerator.environment.environmentId}
+            environment={pendingGenerator.environment.label}
+            name={pendingGenerator.name}
+            target={{
+              instanceId: pendingGenerator.instanceId,
+              baseUrl: pendingGenerator.baseUrl,
+              model:
+                pendingGenerator.value === destinationValue && responsesTarget
+                  ? responsesTarget.model
+                  : "",
+            }}
+            close={() => setPendingResponses(null)}
+          />
+        )}
         {pendingCloud && cloudEnvironment && (
           <CloudVoiceConfiguration
             key={JSON.stringify(pendingCloud)}

@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "./providerInstance.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -11,13 +12,27 @@ export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
 
 export const CloudSpeechProvider = Schema.Literals(["openai", "xai", "openrouter", "elevenlabs"]);
 export type CloudSpeechProvider = typeof CloudSpeechProvider.Type;
+/** Responses uses an existing text generator, with no separate voice credential. */
+export const CloudTranscriptionProvider = Schema.Union([
+  CloudSpeechProvider,
+  Schema.Literal("responses"),
+]);
+export type CloudTranscriptionProvider = typeof CloudTranscriptionProvider.Type;
+export const ResponsesSpeechTarget = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  baseUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+  model: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+});
+export type ResponsesSpeechTarget = typeof ResponsesSpeechTarget.Type;
 export const CLOUD_SPEECH_LABELS = {
+  responses: "Responses API",
   openai: "OpenAI",
   xai: "Grok Voice Transcribe",
   openrouter: "OpenRouter",
   elevenlabs: "ElevenLabs",
 } as const;
 export const CLOUD_SPEECH_PROVIDER_NAMES = {
+  responses: "Responses API",
   openai: "OpenAI",
   xai: "xAI",
   openrouter: "OpenRouter",
@@ -102,7 +117,7 @@ export type CloudSpeechModels = typeof CloudSpeechModels.Type;
 export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
   "CloudSpeechError",
   {
-    provider: CloudSpeechProvider,
+    provider: CloudTranscriptionProvider,
     cause: SpeechErrorCause,
     reason: Schema.Literals([
       "missing-key",
@@ -118,6 +133,16 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
 ) {
   override get message() {
     const name = CLOUD_SPEECH_PROVIDER_NAMES[this.provider];
+    if (this.provider === "responses") {
+      if (this.reason === "model-unavailable")
+        return "Choose the text generator and model again in Settings → Voice.";
+      if (
+        this.reason === "missing-key" ||
+        this.reason === "unreadable-key" ||
+        this.reason === "rejected-key"
+      )
+        return "Check the API key in Settings → Text generators.";
+    }
     switch (this.reason) {
       case "missing-key":
         return `Add your ${name} API key in Settings → Voice.`;
@@ -358,6 +383,7 @@ export const SpeechCorrectionCue = Schema.String.check(Schema.isMaxLength(50));
 
 /** Recognition preferences that travel with every recording. */
 export const SpeechTranscriptionOptions = Schema.Struct({
+  responsesTarget: Schema.optionalKey(ResponsesSpeechTarget),
   speechLanguage: SpeechLanguage,
   speechTranslateToEnglish: Schema.Boolean,
   speechCustomWords: SpeechCustomWords,

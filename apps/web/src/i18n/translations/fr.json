@@ -16329,6 +16329,13 @@
   ],
   "7f4aa5f6eee7e85e": "Enregistrer et activer",
   "55ae05e6ccee9daa": "Enregistrer la clé",
+  "c75db000ea48357b": [
+    "À la fin de l’enregistrement, ",
+    ["environment"],
+    " l’envoie à ",
+    ["baseUrl"],
+    ". Choisissez un modèle qui accepte l’audio via l’API Responses."
+  ],
   "a2f4d7c36423bbe5": "Aucun modèle de transcription ne correspond.",
   "cba461bbc218917d": [
     "OpenRouter ne liste plus ",
@@ -22375,6 +22382,7 @@
   "61387b1a11ef4210": "Appliquer à",
   "04dbd50dba035a4c": "USD / million de tokens",
   "d35fe55664fb3c2c": "ID du modèle",
+  "df0b13d74a5eae90": "Activer",
   "3ace8fd09305b601": "Faire correspondre à",
   "cb4c62402fe1409a": "Tarification automatique après l’enregistrement",
   "30a1e6aebc984cc5": [

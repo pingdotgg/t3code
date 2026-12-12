@@ -16284,6 +16284,13 @@
   ],
   "7f4aa5f6eee7e85e": "Salvar e ativar",
   "55ae05e6ccee9daa": "Salvar chave",
+  "c75db000ea48357b": [
+    "Quando você parar, ",
+    ["environment"],
+    " enviará a gravação para ",
+    ["baseUrl"],
+    ". Escolha um modelo que aceite áudio pela API Responses."
+  ],
   "a2f4d7c36423bbe5": "Nenhum modelo de transcrição corresponde.",
   "cba461bbc218917d": [
     "O OpenRouter não lista mais ",
@@ -22284,6 +22291,7 @@
   "61387b1a11ef4210": "Aplicar a",
   "04dbd50dba035a4c": "USD / milhão de tokens",
   "d35fe55664fb3c2c": "ID do modelo",
+  "df0b13d74a5eae90": "Ativar",
   "3ace8fd09305b601": "Mapear para",
   "cb4c62402fe1409a": "Preço automático após salvar",
   "30a1e6aebc984cc5": [

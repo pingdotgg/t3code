@@ -65,6 +65,7 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
+  type ResponsesSpeechTarget,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
@@ -2048,6 +2049,18 @@ export const textGeneratorForSelection = (
   Object.hasOwn(settings.textGenerators, instanceId)
     ? settings.textGenerators[instanceId]
     : undefined;
+
+/** The recording grant names an exact destination. Editing the generator must never redirect audio. */
+export function responsesSpeechGenerator(
+  settings: Pick<ServerSettings, "textGenerators">,
+  target: ResponsesSpeechTarget | undefined,
+) {
+  if (!target) return undefined;
+  const config = textGeneratorForSelection(settings, target.instanceId);
+  return config?.enabled && config.kind === "openaiCompatible" && config.baseUrl === target.baseUrl
+    ? config
+    : undefined;
+}
 
 /** Whether a text generation selection can run: an enabled text generator or provider instance. */
 export const resolveTextGenerationSelectionEnabled = (
