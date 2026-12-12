@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { isUsageCostUnknown, mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -82,6 +82,36 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("keeps unpriced records on each day so an unpriced day is not shown as $0", () => {
+    const source = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
+    const merged = mergeUsage(
+      [
+        environment(
+          "env-a",
+          summary(
+            [
+              bucket(),
+              bucket({
+                day: "2026-08-09" as UsageDay,
+                model: "claude-zeta-preview",
+                costUsd: 0,
+                costSource: "unpriced",
+                unpricedRecords: 5,
+              }),
+            ],
+            [source],
+          ),
+        ),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    const [priced, unpriced] = merged.daily;
+    expect(isUsageCostUnknown(priced!)).toBe(false);
+    expect(isUsageCostUnknown(unpriced!)).toBe(true);
+    expect(isUsageCostUnknown(unpriced!.byProvider.get("claude")!)).toBe(true);
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const merged = mergeUsage(

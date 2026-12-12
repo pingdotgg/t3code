@@ -6,7 +6,7 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
-import { sourceIdentity } from "./usageMerge.ts";
+import { isUsageCostUnknown, sourceIdentity, type UsageCostTotals } from "./usageMerge.ts";
 
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -85,6 +85,12 @@ export function usageSourceMessages(
 
 export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
+}
+
+export function formatUsageCost(totals: UsageCostTotals, locale?: string): string | null {
+  if (isUsageCostUnknown(totals)) return null;
+  const cost = formatUsd(totals.costUsd, locale);
+  return totals.unpricedRecords > 0 ? `≥${cost}` : cost;
 }
 
 export function formatCount(value: number, locale?: string): string {
