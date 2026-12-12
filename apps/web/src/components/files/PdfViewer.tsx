@@ -20,6 +20,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/in
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useQuoteJump } from "~/lib/documentQuotes";
 import { observeResize } from "~/lib/observeResize";
 import {
   FileSurfaceAction,
@@ -206,7 +207,13 @@ function PdfPage(props: {
         aria-label={gt`Page ${{ number: String(index + 1) }}`}
         className="block h-full w-full"
       />
-      <div ref={text} data-pdf-text-layer />
+      <div
+        ref={text}
+        data-pdf-text-layer
+        data-assistant-citation-source=""
+        data-pdf-page={index + 1}
+        data-pdf-revision={pdf.fingerprints?.[1] ?? pdf.fingerprints?.[0]}
+      />
       {links.length ? (
         <div className="pointer-events-none absolute inset-0">
           {links.map((link) => {
@@ -461,6 +468,11 @@ export default function PdfViewer(props: {
   const showPage = (index: number) => {
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   };
+  useQuoteJump(scroll, (index) => {
+    if (!pdf || index >= pdf.numPages) return false;
+    showPage(index);
+    return true;
+  });
   const stepPage = (delta: -1 | 1) => {
     if (!pdf) return;
     const next = current + delta;
@@ -715,6 +727,7 @@ export default function PdfViewer(props: {
         ) : null}
         <div
           ref={scroll}
+          data-quote-viewer
           role="region"
           aria-label={props.title}
           tabIndex={0}

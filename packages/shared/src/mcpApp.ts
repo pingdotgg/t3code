@@ -1,3 +1,4 @@
+import { FRAME_QUOTE_SCRIPT } from "./frameQuotes.ts";
 import * as Predicate from "effect/Predicate";
 
 export const MCP_APP_PROTOCOL_VERSION = "2026-01-26";
@@ -293,7 +294,7 @@ host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.st
     /^(?:\uFEFF?\s*<!doctype\s+html\s*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
       html,
     )![0];
-  return `${prefix || "<!doctype html>"}${bootstrap}${html.slice(prefix.length)}`;
+  return `${prefix || "<!doctype html>"}${bootstrap}${proof === undefined ? "" : FRAME_QUOTE_SCRIPT}${html.slice(prefix.length)}`;
 }
 
 export function mcpAppAllowAttribute(permissions: McpAppPermissions | undefined): string {

@@ -1,0 +1,167 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { usePassageFeedbackStore } from "~/state/passageFeedbackStore";
+import { useSnippetBoxStore } from "~/state/snippetBoxStore";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { SnippetBoxPanel } from "./SnippetBoxPanel";
+import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { render } from "../../../test/render";
+import "~/index.css";
+import { AssistantCitationChip, AssistantCitationEmbed } from "./AssistantCitationChip";
+import { CitationPreview } from "./CitationPreview";
+
+const citation: AssistantCitation = {
+  version: 1,
+  environmentId: EnvironmentId.make("environment"),
+  threadId: ThreadId.make("thread"),
+  messageId: MessageId.make("message"),
+  text: "quoted passage",
+  start: 7,
+  end: 21,
+  prefix: "Before ",
+  suffix: " after",
+  comment: "Review this",
+};
+
+const popup = () => document.querySelector('[data-slot="preview-card-popup"]')!;
+
+describe("citation previews", () => {
+  it("shows highlighted formatted context without copying controls, links or hidden content on composer hover", async () => {
+    await using screen = await render(
+      <>
+        <div
+          data-assistant-citation-source="message"
+          data-assistant-citation-environment="environment"
+          data-assistant-citation-thread="thread"
+        >
+          <p>Earlier paragraph</p>
+          <button>Private control</button>
+          <span hidden>Hidden secret</span>
+          <p>
+            Before <strong>quoted</strong> <code>passage</code> after
+          </p>
+          <a href="#other">Next paragraph</a>
+        </div>
+        <AssistantCitationChip citation={citation} />
+      </>,
+    );
+    await userEvent.hover(screen.getByRole("link", { name: /View cited/ }));
+    await expect.element(page.getByText("Assistant response", { exact: true })).toBeVisible();
+    expect(popup().textContent).toContain("Earlier paragraph");
+    expect(popup().textContent).toContain("Next paragraph");
+    expect(popup().textContent).toContain("Review this");
+    expect(popup().textContent).not.toMatch(/Private control|Hidden secret/);
+    expect(popup().querySelector("button,a,input")).toBeNull();
+    const marks = [...popup().querySelectorAll("mark")];
+    expect(marks.map((mark) => mark.textContent).join("")).toBe("quoted passage");
+    expect(getComputedStyle(marks[0]!).fontWeight).not.toBe(getComputedStyle(marks[1]!).fontWeight);
+  });
+
+  it("keeps the original text and identifies a changed draft on sent quote focus", async () => {
+    await using screen = await render(
+      <>
+        <div
+          data-assistant-citation-source="message"
+          data-assistant-citation-environment="environment"
+          data-assistant-citation-thread="thread"
+          data-citation-kind="draft"
+          data-citation-revision="second"
+        >
+          Replacement quoted passage
+        </div>
+        <AssistantCitationEmbed
+          leading
+          trailing
+          citation={{
+            ...citation,
+            source: { kind: "draft", title: "Release notes", revision: "first" },
+          }}
+        />
+      </>,
+    );
+    await userEvent.tab();
+    await expect.element(screen.getByRole("link")).toHaveFocus();
+    await expect.element(page.getByText("Source changed - original quote")).toBeVisible();
+    expect(popup().textContent).toContain("Release notes");
+    expect(popup().textContent).toContain("Before quoted passage after");
+    expect(popup().textContent).not.toContain("Replacement");
+    expect(popup().querySelector("mark")?.textContent).toBe(citation.text);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByText("Source changed - original quote")).not.toBeInTheDocument();
+  });
+
+  it("does not expand a preview with unrelated terminal output or swallow clicks", async () => {
+    let jumps = 0;
+    await using screen = await render(
+      <>
+        <div
+          data-assistant-citation-source="message"
+          data-assistant-citation-environment="environment"
+          data-assistant-citation-thread="thread"
+          data-citation-kind="terminal"
+        >
+          Secret token quoted passage
+        </div>
+        <CitationPreview citation={{ ...citation, source: { kind: "terminal" } }}>
+          <button onClick={() => jumps++}>Jump</button>
+        </CitationPreview>
+      </>,
+    );
+    const button = screen.getByRole("button");
+    await userEvent.hover(button);
+    await expect.element(page.getByText("Saved quote")).toBeVisible();
+    expect(popup().textContent).not.toContain("Secret token");
+    expect(popup().querySelector("mark")?.textContent).toBe(citation.text);
+    await userEvent.click(button);
+    expect(jumps).toBe(1);
+  });
+
+  it("shows only the saved card region from both snippets and feedback", async () => {
+    const key = scopedThreadKey(citation);
+    const card: AssistantCitation = { ...citation, source: { kind: "card", region: "choice" } };
+    const snippets = useSnippetBoxStore.getState();
+    const feedback = usePassageFeedbackStore.getState();
+    try {
+      useSnippetBoxStore.setState({
+        byThreadKey: {
+          [key]: [{ id: "s", text: card.text, createdAt: 1, source: "chat", citation: card }],
+        },
+      });
+      usePassageFeedbackStore.setState({
+        byThread: { [key]: [{ id: "f", rating: "helpful", createdAt: 1, citation: card }] },
+      });
+      await using screen = await render(
+        <SharedTooltipProvider>
+          <div data-citation-kind="card">
+            <div
+              data-assistant-citation-source="message"
+              data-assistant-citation-environment="environment"
+              data-assistant-citation-thread="thread"
+            >
+              <p data-citation-region="other">Other choice quoted passage</p>
+              <p data-citation-region="choice">Correct choice quoted passage</p>
+            </div>
+          </div>
+          <SnippetBoxPanel threadRef={citation} />
+        </SharedTooltipProvider>,
+      );
+      const previewRow = async () => {
+        await userEvent.hover(screen.getByRole("button", { name: /Jump to Card/ }));
+        await expect.element(page.getByText(citation.text, { exact: true })).toBeVisible();
+        expect(popup().textContent).toContain("Correct choice");
+        expect(popup().textContent).not.toContain("Other choice");
+        expect(popup().querySelector("mark")?.textContent).toBe(citation.text);
+      };
+      await previewRow();
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => popup()).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: /Feedback\s*1/ }));
+      await expect.element(screen.getByText("Helpful")).toBeVisible();
+      await previewRow();
+    } finally {
+      useSnippetBoxStore.setState(snippets);
+      usePassageFeedbackStore.setState(feedback);
+    }
+  });
+});

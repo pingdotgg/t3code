@@ -116,7 +116,9 @@ it.each([
   expect(onCite).not.toHaveBeenCalled();
   await screen.rerender(<SnippetBoxPanel threadRef={threadRef} />);
   await screen.getByRole("button", { name: /Feedback\s*1/ }).click();
-  await expect.element(screen.getByRole("button", { name: /Jump to message/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /Jump to Assistant response/ }))
+    .toBeVisible();
   await screen.getByRole("button", { name: "Remove feedback" }).click();
   await expect.element(screen.getByText("No feedback yet")).toBeVisible();
 });
@@ -152,6 +154,33 @@ it("shows the word toolbar immediately and keeps it stationary through the third
   await page.getByRole("button", { name: "Cite selection", exact: true }).click();
   expect(onCite).toHaveBeenCalledWith(
     expect.objectContaining({ text: "A word inside a paragraph." }),
+    expect.anything(),
+  );
+});
+
+it("cites a user passage without offering assistant ratings", async () => {
+  const viewport = document.createElement("div");
+  const onCite = vi.fn(() => true);
+  await using screen = await render(
+    <>
+      <p data-assistant-citation-source="u1" data-citation-kind="user">
+        A <span>passage</span> I wrote.
+      </p>
+      <AssistantSelectionToolbar
+        viewport={viewport}
+        onCite={onCite}
+        threadRef={{ environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") }}
+      />
+    </>,
+    { container: viewport },
+  );
+  await screen.getByText("passage", { exact: true }).dblClick();
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
+  await expect.element(toolbar).toBeVisible();
+  expect(toolbar.element().querySelectorAll("button")).toHaveLength(2);
+  await toolbar.getByRole("button", { name: "Cite selection" }).click();
+  expect(onCite).toHaveBeenCalledWith(
+    expect.objectContaining({ messageId: "u1", source: { kind: "user" }, text: "passage" }),
     expect.anything(),
   );
 });

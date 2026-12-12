@@ -1,4 +1,4 @@
-import { type AssistantCitation } from "@t3tools/contracts";
+import { type AssistantCitation, type CitationSource } from "@t3tools/contracts";
 
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "../markdown-clipboard";
 
@@ -29,6 +29,8 @@ export function findAssistantCitationSourceAnchor(
   ].find(
     (element) =>
       element.dataset.assistantCitationSource === citation.messageId &&
+      element.closest<HTMLElement>("[data-citation-kind]")?.dataset.citationKind ===
+        citation.source?.kind &&
       element.dataset.assistantCitationEnvironment === citation.environmentId &&
       element.dataset.assistantCitationThread === citation.threadId,
   );
@@ -38,7 +40,8 @@ export function findAssistantCitationSourceAnchor(
   return range ? { source, range, viewport } : null;
 }
 
-const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
+const CONTROL_SELECTOR =
+  "button, input, textarea, select, [role=button], [contenteditable]:not([contenteditable=false]), [data-citation-exclude], [inert], [role=tab], [role=switch], [role=checkbox], [role=menuitem]";
 const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
@@ -133,10 +136,34 @@ function selectedTextBoundary(range: Range, node: Node, last: boolean): Text | n
   return null;
 }
 
+function citationSource(root: HTMLElement, range: Range): CitationSource | undefined {
+  const meta = root.closest<HTMLElement>("[data-citation-kind]")?.dataset;
+  if (!meta) return;
+  const kind = meta.citationKind;
+  if (kind !== "user" && kind !== "draft" && kind !== "card" && kind !== "tool") return;
+  const region = range.startContainer.parentElement?.closest<HTMLElement>("[data-citation-region]");
+  const bounded = (value: string | undefined) =>
+    value && value.length <= 4096 ? value : undefined;
+  const key =
+    region && root.contains(region) && region.contains(range.endContainer)
+      ? bounded(region.dataset.citationRegion)
+      : undefined;
+  return {
+    kind,
+    ...(key ? { region: key } : {}),
+    ...(bounded(meta.citationTitle) ? { title: meta.citationTitle } : {}),
+    ...(bounded(meta.citationRevision) ? { revision: meta.citationRevision } : {}),
+  };
+}
+
 export function captureAssistantTextSelection(
   viewport: HTMLElement,
   selection: Selection | null,
-): { source: HTMLElement; selector: AssistantTextSelector; range: Range } | null {
+): {
+  source: HTMLElement;
+  selector: AssistantTextSelector & Pick<AssistantCitation, "source">;
+  range: Range;
+} | null {
   if (selection === null || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0).cloneRange();
   const first = selectedTextBoundary(range, range.commonAncestorContainer, false);
@@ -156,7 +183,11 @@ export function captureAssistantTextSelection(
   else range.setEnd(last, last === range.endContainer ? range.endOffset : last.length);
   if (!isUsableRange(source, range)) return null;
 
-  const stream = readAssistantText(source);
+  const metadata = citationSource(source, range);
+  const region = metadata?.region
+    ? range.startContainer.parentElement?.closest<HTMLElement>("[data-citation-region]")
+    : null;
+  const stream = readAssistantText(region ?? source);
   let rawStart: number | null = null;
   let rawEnd = 0;
   for (const chunk of stream.chunks) {
@@ -169,7 +200,9 @@ export function captureAssistantTextSelection(
   }
   if (rawStart === null) return null;
   const selector = createAssistantTextSelector(stream.text, rawStart, rawEnd);
-  return selector === null ? null : { source, selector, range };
+  return selector === null
+    ? null
+    : { source, selector: metadata ? { ...selector, source: metadata } : selector, range };
 }
 
 /** How much of a response a reply carries: enough to recognise it, not to resend it. */
@@ -207,9 +240,27 @@ function rawTextOffset(text: string, normalizedOffset: number): number {
 
 export function resolveAssistantCitationRange(
   root: HTMLElement,
-  selector: AssistantTextSelector,
+  selector: AssistantTextSelector & Pick<AssistantCitation, "source">,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
+  if (
+    selector.source?.kind === "draft" &&
+    selector.source.revision &&
+    root.closest<HTMLElement>("[data-citation-revision]")?.dataset.citationRevision !==
+      selector.source.revision
+  )
+    return null;
+  const key =
+    selector.source && ["card", "draft", "tool"].includes(selector.source.kind)
+      ? selector.source.region
+      : undefined;
+  if (key) {
+    const matches = [...root.querySelectorAll<HTMLElement>("[data-citation-region]")].filter(
+      (node) => node.dataset.citationRegion === key,
+    );
+    if (matches.length !== 1 || excludedAncestor(matches[0]!) !== null) return null;
+    root = matches[0]!;
+  }
   const stream = readAssistantText(root);
   const match = findAssistantCitationText(stream.text, selector);
   if (match === null) return null;

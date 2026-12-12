@@ -95,7 +95,7 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
-import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
+import { matchesCitation, resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
   resolveTimelineMinimapHasPersistentGutter,
@@ -670,13 +670,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     citationRequest &&
     citationExpandedFor !== citationRequest.key &&
     citationHistory._tag !== "failed"
-      ? timelineEntries.find(
-          (entry) =>
-            (entry.kind === "message" &&
-              entry.message.role === "assistant" &&
-              entry.message.id === citationRequest.citation.messageId) ||
-            ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
-              entry.id === citationRequest.citation.messageId),
+      ? timelineEntries.find((entry) =>
+          matchesCitation(
+            entry,
+            citationRequest.citation.messageId,
+            citationRequest.citation.source?.kind,
+          ),
         )
       : undefined;
   if (citationRequest && citedEntry) {
@@ -883,6 +882,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     phase: citationRequest
       ? resolveCitationPhase({
           history: citationHistory,
+          kind: citationRequest.citation.source?.kind,
           messageId: citationRequest.citation.messageId,
           entries: timelineEntries,
           rows,

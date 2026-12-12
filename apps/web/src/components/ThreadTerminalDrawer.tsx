@@ -56,6 +56,8 @@ import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
+import { reportExternalSelection } from "~/lib/externalSelection";
+import { registerTerminalQuoteSource, terminalQuote } from "~/lib/terminalQuotes";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   GhosttyTerminalSurface,
@@ -737,6 +739,9 @@ function TerminalSessionViewport({
   useLayoutEffect(() => {
     visibleRef.current = visible;
     terminalRef.current?.setVisible(visible);
+    if (!visible && containerRef.current) {
+      reportExternalSelection({ element: containerRef.current, citation: null });
+    }
     // A request made while this viewport was hidden could not focus it.
     if (visible) consumePendingTerminalFocus(threadRef, terminalId);
   }, [terminalId, threadRef, visible]);
@@ -769,7 +774,28 @@ function TerminalSessionViewport({
         onBinary: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "binary"),
         onReply: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
-        onSelectionChange: () => {},
+        onSelectionChange: (phase) => {
+          const terminal = terminalRef.current;
+          if (!terminal || phase === "drag" || !canAddSelectionToChat()) return;
+          const citation =
+            phase === "settled" && visibleRef.current
+              ? terminalQuote(
+                  {
+                    environmentId,
+                    threadId,
+                    terminalId,
+                    terminal,
+                    revision: readTerminalSession().sessionGeneration,
+                  },
+                  readTerminalLabel(),
+                )
+              : null;
+          reportExternalSelection({
+            element: mount,
+            citation,
+            ...(citation ? { rect: terminal.selectionAnchorRect() } : {}),
+          });
+        },
         beforeKey: (event) => handleBeforeKey(event),
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
@@ -816,6 +842,28 @@ function TerminalSessionViewport({
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
       synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
+      let unregisterQuoteSource: (() => void) | undefined;
+      const updateQuoteSource = (session: TerminalSessionState) => {
+        unregisterQuoteSource?.();
+        unregisterQuoteSource =
+          session.version > 0 && session.status === "running"
+            ? registerTerminalQuoteSource({
+                environmentId,
+                threadId,
+                terminalId,
+                terminal,
+                revision: session.sessionGeneration,
+              })
+            : undefined;
+      };
+      updateQuoteSource(latestSession);
+      const clearQuotedSelection = () => terminal.clearSelection();
+      mount.addEventListener("t3-citation-accepted", clearQuotedSelection);
+      setupCleanups.push(() => {
+        mount.removeEventListener("t3-citation-accepted", clearQuotedSelection);
+        unregisterQuoteSource?.();
+        reportExternalSelection({ element: mount, citation: null });
+      });
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
       let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
@@ -846,6 +894,13 @@ function TerminalSessionViewport({
             session,
             outputCursorRef.current,
           );
+          if (
+            previous.sessionGeneration !== session.sessionGeneration ||
+            previous.status !== session.status ||
+            previous.version === 0
+          ) {
+            updateQuoteSource(session);
+          }
         }),
       );
       if (

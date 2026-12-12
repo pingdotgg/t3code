@@ -1,3 +1,5 @@
+import { subscribeExternalSelection } from "~/lib/externalSelection";
+import { selectionActions } from "~/lib/quoteActions";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   MessageId,
@@ -104,7 +106,8 @@ export function AssistantSelectionToolbar({
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft"
     >;
-    sourceAnchor: AssistantCitationSourceAnchor;
+    sourceAnchor?: AssistantCitationSourceAnchor;
+    external?: HTMLElement;
   } | null>(null);
   const [customTitle, setCustomTitle] = useState("");
   const [editor, setEditor] = useState<Rating | "snippet" | null>(null);
@@ -146,13 +149,15 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {
     if (!viewport) return;
+    let external: HTMLElement | null = null;
     const clear = () => {
+      external = null;
       saveEditorOpenRef.current = false;
       setEditor(null);
       setSelection(null);
     };
     const update = (release?: SelectionReleasePoint) => {
-      if (saveEditorOpenRef.current) return;
+      if (saveEditorOpenRef.current || external) return;
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -238,6 +243,27 @@ export function AssistantSelectionToolbar({
       onDismiss: clear,
     });
     actionsRef.current = actions;
+    const unsubscribe = subscribeExternalSelection(
+      viewport,
+      threadRef,
+      ({ element, citation, rect }) => {
+        if (saveEditorOpenRef.current) return;
+        if (!citation || !rect) {
+          if (external === element) clear();
+          return;
+        }
+        const bounds = new DOMRect(0, 0, view.innerWidth, view.innerHeight);
+        if (!isSelectionRectVisible(rect, [bounds])) return;
+        actions.cancel();
+        external = element;
+        setEditor(null);
+        setSelection({
+          citation,
+          external: element,
+          placement: { bounds, selection: rect, anchorLeft: rect.left },
+        });
+      },
+    );
     const focusActions = (event: KeyboardEvent) => {
       const toolbar = toolbarRef.current;
       // Read the live range: the first keystroke can precede the toolbar's scheduled paint.
@@ -311,6 +337,7 @@ export function AssistantSelectionToolbar({
     return () => {
       view.document.removeEventListener("keydown", focusActions, true);
       view.document.removeEventListener("selectionchange", actions.selectionChanged);
+      unsubscribe();
       actions.dispose();
       actionsRef.current = null;
     };
@@ -318,7 +345,7 @@ export function AssistantSelectionToolbar({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paint the source range while focus is in the feedback editor
   useLayoutEffect(() => {
-    if (!selection || !editor || editor === "snippet") return;
+    if (!selection?.sourceAnchor || !editor || editor === "snippet") return;
     return observeAssistantCitationCommentSource({
       anchor: selection.sourceAnchor,
       citation: selection.citation,
@@ -330,7 +357,15 @@ export function AssistantSelectionToolbar({
     });
   }, [editor, selection]);
   if (!selection) return null;
-  const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const { tooLong, supports } = selectionActions(selection.citation, {
+    composer: !!onCite,
+    sideChat: !!onAskInSideChat,
+    speech:
+      !!selection.sourceAnchor &&
+      !selection.citation.source &&
+      readFromHere?.canRead(selection.citation.messageId) === true,
+  });
+  const accept = () => selection.external?.dispatchEvent(new Event("t3-citation-accepted"));
   const dismiss = () => {
     saveEditorOpenRef.current = false;
     setEditor(null);
@@ -339,6 +374,7 @@ export function AssistantSelectionToolbar({
   };
   const addFeedback = (comment: string) => {
     if (tooLong || !onCite?.(withAssistantCitationComment(selection.citation, comment))) return;
+    accept();
     if (viewport?.contains(view.getSelection()?.anchorNode ?? null))
       view.getSelection()?.removeAllRanges();
     dismiss();
@@ -354,27 +390,30 @@ export function AssistantSelectionToolbar({
   };
   const cite = () => {
     if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor)) return false;
+    accept();
     view.getSelection()?.removeAllRanges();
     dismiss();
     return true;
   };
   const askInSideChat = () => {
     if (tooLong || !onAskInSideChat?.(selection.citation)) return;
+    accept();
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
   const { messageId } = selection.citation;
-  const readable = readFromHere?.canRead(messageId) === true;
+  const readable = supports("read");
   const read = () => {
+    if (!selection.sourceAnchor) return;
     const { range } = selection.sourceAnchor;
     readFromHere?.read(messageId, range.startContainer, range.startOffset);
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
   const heading =
-    editor === "snippet"
+    editor === "snippet" && selection.sourceAnchor
       ? nearbySnippetHeading(selection.sourceAnchor.source, selection.sourceAnchor.range)
-      : undefined;
+      : selection.citation.source?.title;
   const saveSnippet = (comment: string) => {
     const citation = withAssistantCitationComment(selection.citation, comment);
     const added = useSnippetBoxStore.getState().addSnippet(threadRef, {
@@ -457,7 +496,7 @@ export function AssistantSelectionToolbar({
             aria-label={gt`Selection actions`}
             className="surface-glass flex h-7 overflow-hidden rounded-full border border-border/60 shadow-sm sm:h-6"
           >
-            {onCite ? (
+            {supports("cite") ? (
               <SelectionIconAction
                 icon={QuoteIcon}
                 disabled={tooLong}
@@ -468,11 +507,12 @@ export function AssistantSelectionToolbar({
             ) : null}
             <SelectionIconAction
               icon={BookmarkPlusIcon}
+              disabled={tooLong}
               label={gt`Save snippet`}
               tooltip={gt`Save snippet`}
               onClick={() => openSaveEditor("snippet")}
             />
-            {onCite ? (
+            {supports("comment") ? (
               <>
                 <SelectionIconAction
                   icon={HeartIcon}
@@ -490,60 +530,68 @@ export function AssistantSelectionToolbar({
                 />
               </>
             ) : null}
-            <PortalContainerContext value={menuHost ?? undefined}>
-              <Menu
-                modal={false}
-                onOpenChange={(open) => {
-                  if (open && toolbarRef.current)
-                    setMenuSide(
-                      toolbarRef.current.getBoundingClientRect().bottom <=
-                        selection.placement.selection.top
-                        ? "top"
-                        : "bottom",
-                    );
-                }}
-              >
-                <MenuTrigger
-                  aria-label={gt`More actions`}
-                  className="flex h-full w-[25px] items-center justify-center"
+            {(supports("sideChat") || readable || supports("rate")) && (
+              <PortalContainerContext value={menuHost ?? undefined}>
+                <Menu
+                  modal={false}
+                  onOpenChange={(open) => {
+                    if (open && toolbarRef.current)
+                      setMenuSide(
+                        toolbarRef.current.getBoundingClientRect().bottom <=
+                          selection.placement.selection.top
+                          ? "top"
+                          : "bottom",
+                      );
+                  }}
                 >
-                  <EllipsisIcon className="size-3.5" />
-                </MenuTrigger>
-                <MenuPopup
-                  width="content"
-                  side={menuSide}
-                  align="end"
-                  collisionBoundary={viewport ?? undefined}
-                >
-                  {onAskInSideChat && (
-                    <MenuItem disabled={tooLong} onClick={askInSideChat}>
-                      <MessagesSquareIcon />
-                      {gt`Ask in side chat`}
-                    </MenuItem>
-                  )}
-                  {readable && (
-                    <MenuItem onClick={read}>
-                      <Volume2Icon />
-                      {gt`Read from here`}
-                    </MenuItem>
-                  )}
-                  {(onAskInSideChat || readable) && <MenuSeparator />}
-                  <MenuItem disabled={tooLong} onClick={() => openSaveEditor("helpful")}>
-                    <ThumbsUpIcon />
-                    {gt`Mark as helpful`}
-                  </MenuItem>
-                  <MenuItem disabled={tooLong} onClick={() => openSaveEditor("unhelpful")}>
-                    <ThumbsDownIcon />
-                    {gt`Mark as unhelpful`}
-                  </MenuItem>
-                </MenuPopup>
-              </Menu>
-            </PortalContainerContext>
+                  <MenuTrigger
+                    aria-label={gt`More actions`}
+                    className="flex h-full w-[25px] items-center justify-center"
+                  >
+                    <EllipsisIcon className="size-3.5" />
+                  </MenuTrigger>
+                  <MenuPopup
+                    width="content"
+                    side={menuSide}
+                    align="end"
+                    collisionBoundary={selection.external ? undefined : (viewport ?? undefined)}
+                  >
+                    {supports("sideChat") && (
+                      <MenuItem disabled={tooLong} onClick={askInSideChat}>
+                        <MessagesSquareIcon />
+                        {gt`Ask in side chat`}
+                      </MenuItem>
+                    )}
+                    {readable && (
+                      <MenuItem onClick={read}>
+                        <Volume2Icon />
+                        {gt`Read from here`}
+                      </MenuItem>
+                    )}
+                    {supports("rate") && (
+                      <>
+                        {(onAskInSideChat || readable) && <MenuSeparator />}
+                        <MenuItem disabled={tooLong} onClick={() => openSaveEditor("helpful")}>
+                          <ThumbsUpIcon />
+                          {gt`Mark as helpful`}
+                        </MenuItem>
+                        <MenuItem disabled={tooLong} onClick={() => openSaveEditor("unhelpful")}>
+                          <ThumbsDownIcon />
+                          {gt`Mark as unhelpful`}
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuPopup>
+                </Menu>
+              </PortalContainerContext>
+            )}
           </div>
         </TooltipProvider>
       )}
       <div ref={setMenuHost} className="contents" />
     </div>,
-    portalContainer ?? document.body,
+    selection.external?.closest<HTMLElement>("[data-citation-portal]") ??
+      portalContainer ??
+      view.document.body,
   );
 }

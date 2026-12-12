@@ -552,7 +552,7 @@ export interface GhosttyTerminalSurfaceOptions {
   /** The terminal's own answers to queries from the PTY (DA, DSR, DECRQM), never typed input. */
   readonly onReply: (data: string) => void;
   readonly onResize: (cols: number, rows: number) => void;
-  readonly onSelectionChange: () => void;
+  readonly onSelectionChange: (phase: "drag" | "settled" | "clear") => void;
   readonly beforeKey: (event: KeyboardEvent) => boolean;
   readonly onLinkActivate: (text: string, event: MouseEvent) => void;
   readonly canActivateLink?: (text: string) => boolean;
@@ -1072,7 +1072,7 @@ export class GhosttyTerminalSurface {
     this.selectionMode = "cell";
     this.selectionBase = null;
     this.setSelectionAutoscroll(0);
-    this.options.onSelectionChange();
+    this.options.onSelectionChange("settled");
     this.forceFullRender = true;
     this.requestRender();
   }
@@ -1087,6 +1087,22 @@ export class GhosttyTerminalSurface {
     return before ? { start, end } : { start: end, end: start };
   }
 
+  selectionAnchorRect(): DOMRect {
+    const bounds = this.canvas.getBoundingClientRect();
+    const range = this.getSelectionPosition();
+    if (!range) return bounds;
+    const cell =
+      this.core.screenPointToViewport(range.start.x, range.start.y) ??
+      this.core.screenPointToViewport(range.end.x, range.end.y);
+    if (!cell) return bounds;
+    return new DOMRect(
+      bounds.left + CONTENT_PADDING + cell.x * this.metrics.width,
+      bounds.top + this.originY + cell.y * this.metrics.height,
+      this.metrics.width,
+      this.metrics.height,
+    );
+  }
+
   clearSelection({ source = "user" }: { source?: "user" | "output" } = {}): void {
     if (source === "user") this.linkActivationRequestId += 1;
     this.clearPrimedCopy();
@@ -1096,10 +1112,47 @@ export class GhosttyTerminalSurface {
     this.selectionMode = "cell";
     this.selectionBase = null;
     this.setSelectionAutoscroll(0);
-    this.options.onSelectionChange();
+    this.options.onSelectionChange("clear");
     // Selection highlights span rows Ghostty may not mark dirty for this change.
     this.forceFullRender = true;
     this.requestRender();
+  }
+
+  revealSelection({ start, end }: GhosttySelectionPosition, text: string): boolean {
+    const state = this.core.scrollbarState();
+    const total = state?.total ?? this.rows;
+    for (const { x, y } of [start, end]) {
+      if (
+        !Number.isInteger(x) ||
+        x < 0 ||
+        x >= this.cols ||
+        !Number.isInteger(y) ||
+        y < 0 ||
+        y >= total
+      )
+        return false;
+    }
+    if (start.y > end.y || (start.y === end.y && start.x > end.x)) return false;
+    const previous = this.core.selectionRange();
+    this.core.setSelection({ ...start, tag: 2 }, { ...end, tag: 2 });
+    if (this.core.selectionText() !== text) {
+      if (previous) {
+        this.core.setSelection({ ...previous.start, tag: 2 }, { ...previous.end, tag: 2 });
+      } else {
+        this.core.clearSelection();
+      }
+      return false;
+    }
+    this.clearPrimedCopy();
+    this.selectionAnchorScreen = start;
+    this.selectionEnd = null;
+    this.selectionMode = "cell";
+    this.selectionBase = null;
+    this.setSelectionAutoscroll(0);
+    if (state) this.scrollViewport(start.y - state.offset - Math.floor(state.len / 3));
+    this.forceFullRender = true;
+    this.requestRender();
+    return true;
   }
 
   scrollToBottom(): void {
@@ -1504,7 +1557,7 @@ export class GhosttyTerminalSurface {
       this.selectionBase = range.screen;
       this.selectionEnd = range.viewport.end;
       this.selectionAnchorScreen = range.screen.start;
-      this.options.onSelectionChange();
+      this.options.onSelectionChange("drag");
     } else {
       this.selectionMode = "cell";
       this.selectionBase = null;
@@ -1625,7 +1678,7 @@ export class GhosttyTerminalSurface {
     const end = range === null ? cellScreen : beforeBase ? range.screen.start : range.screen.end;
     this.selectionAnchorScreen = anchor;
     this.core.setSelection({ ...anchor, tag: 2 }, { ...end, tag: 2 });
-    this.options.onSelectionChange();
+    this.options.onSelectionChange("drag");
     this.forceFullRender = true;
     this.requestRender();
   }
@@ -1809,7 +1862,7 @@ export class GhosttyTerminalSurface {
     if (!this.selectionMoved && this.selectionMode === "cell") {
       this.clearSelection();
     }
-    this.options.onSelectionChange();
+    this.options.onSelectionChange("settled");
   };
 
   private readonly onWheel = (event: WheelEvent) => {

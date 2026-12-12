@@ -172,7 +172,9 @@ function observeAssistantCitationSource({
     const state = list.getState();
     const index = state.indexByKey(itemKey);
     if (index === undefined || !(state.sizeAtIndex(index) > 0)) return;
-    const range = resolveAssistantCitationRange(root, request.citation);
+    const isFrameQuote =
+      request.citation.source?.kind === "html" || request.citation.source?.kind === "app";
+    const range = isFrameQuote ? null : resolveAssistantCitationRange(root, request.citation);
     const rect = (range ?? root).getBoundingClientRect();
     if (rect.height <= 0 || scrollNode.clientHeight <= 0) {
       clear();
@@ -221,7 +223,20 @@ function observeAssistantCitationSource({
       ) {
         root.focus({ preventScroll: true });
       }
-      if (!range) {
+      if (isFrameQuote) {
+        void import("~/lib/frameQuotes")
+          .then(({ revealFrameQuote }) => revealFrameQuote(root, request.citation))
+          .catch(() => false)
+          .then((found) => {
+            if (!found && root.isConnected && !activation.dismissed)
+              toastManager.add({
+                type: "warning",
+                title: m(msg("The quoted text has changed")),
+                description: m(msg("The selected text is still saved in your citation.")),
+              });
+            finishHighlight();
+          });
+      } else if (!range) {
         toastManager.add({
           type: "warning",
           title: m(msg("The quoted text has changed")),
@@ -229,6 +244,7 @@ function observeAssistantCitationSource({
         });
       }
     }
+    if (isFrameQuote) return;
     if (!range) {
       finishHighlight();
       return;
@@ -351,6 +367,7 @@ function observeAssistantCitationSource({
 
 export function AssistantCitationSource({
   messageId,
+  kind,
   threadRef,
   itemKey,
   request,
@@ -358,6 +375,7 @@ export function AssistantCitationSource({
   children,
 }: {
   messageId: MessageId;
+  kind?: "user" | "html" | "app";
   threadRef?: ScopedThreadRef;
   itemKey: string;
   request: AssistantCitationTarget | null;
@@ -370,6 +388,22 @@ export function AssistantCitationSource({
     const root = rootRef.current;
     const list = listRef.current;
     if (!root || !list || !request || request.citation.messageId !== messageId) return;
+    const source = request.citation.source;
+    if (source && (source.kind === "card" || source.kind === "draft" || source.kind === "tool")) {
+      let disposed = false;
+      let stop: (() => void) | undefined;
+      void import("~/lib/cardRegions")
+        .then(({ revealCardRegion }) =>
+          disposed ? undefined : revealCardRegion(root, source.region ?? ""),
+        )
+        .finally(() => {
+          if (!disposed) stop = observeAssistantCitationSource({ root, itemKey, request, list });
+        });
+      return () => {
+        disposed = true;
+        stop?.();
+      };
+    }
     return observeAssistantCitationSource({ root, itemKey, request, list });
   }, [itemKey, listRef, messageId, request]);
 
@@ -378,6 +412,7 @@ export function AssistantCitationSource({
       ref={rootRef}
       tabIndex={-1}
       className="outline-none"
+      data-citation-kind={kind}
       data-assistant-citation-source={messageId}
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}

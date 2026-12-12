@@ -1,4 +1,6 @@
-import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { page } from "vite-plus/test/browser";
+import { subscribeExternalSelection } from "~/lib/externalSelection";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -67,6 +69,50 @@ import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 
 describe("McpAppFrame", () => {
+  it("binds a sandbox selection to its conversation and projected row without running an app action", async () => {
+    setup(injectMcpAppDocumentBootstrap("<span>Selected</span>", DOCUMENT_PROOF));
+    const thread = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("conversation"),
+    };
+    const report = vi.fn();
+    using _listener = {
+      [Symbol.dispose]: subscribeExternalSelection(document.body, thread, report),
+    };
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={thread.environmentId}
+        threadId={ThreadId.make("source")}
+        conversationThreadId={thread.threadId}
+        itemId={TurnItemId.make("item")}
+        citationMessageId={MessageId.make("mcp-app:projected")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const frame = screen.getByTitle("Demo app");
+    await page.frameLocator(frame).getByText("Selected").dblClick();
+    await vi.waitFor(() =>
+      expect(report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          element: frame.element(),
+          citation: expect.objectContaining({
+            ...thread,
+            messageId: "mcp-app:projected",
+            text: "Selected",
+            source: { kind: "app", title: "Demo", revision: "1" },
+          }),
+        }),
+      ),
+    );
+    expect(commands.labels).toEqual([]);
+  });
   it("stops the bridge when the app navigates away", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (

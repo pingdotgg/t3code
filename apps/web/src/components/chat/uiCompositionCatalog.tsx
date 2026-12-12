@@ -1,3 +1,5 @@
+import { use } from "react";
+import { CardRegion, ReadOnlyCard } from "./CardRegions";
 import type { ComponentRenderProps } from "@openuidev/react-lang";
 import { openuiLibrary } from "@openuidev/react-ui/genui-lib";
 
@@ -76,8 +78,15 @@ export const localCatalog = {
   components: Object.fromEntries(
     Object.entries(openuiLibrary.components).map(([name, definition]) => {
       const Original = definition.component;
-      function LocalComponent(args: ComponentRenderProps) {
-        const { props } = args;
+      function Presentation(args: ComponentRenderProps) {
+        const readOnly = use(ReadOnlyCard);
+        const props =
+          readOnly && (name.endsWith("CardBlock") || name === "ListBlock")
+            ? mapItems({ ...args.props, action: undefined }, (item) => ({
+                ...item,
+                action: undefined,
+              }))
+            : args.props;
         switch (name) {
           case "Image":
           case "ImageBlock":
@@ -99,12 +108,19 @@ export const localCatalog = {
             return <Original {...args} props={presentationProps(name, props)} />;
         }
       }
+      function LocalComponent(args: ComponentRenderProps) {
+        return (
+          <CardRegion name={name} args={args}>
+            <Presentation {...args} />
+          </CardRegion>
+        );
+      }
       return [name, { ...definition, component: LocalComponent }] as const;
     }),
   ),
 };
 
-// An inert ancestor does not contain the upstream Modal's document.body portal.
+// Keep read-only content in the source tree rather than a focus-stealing body portal.
 export const readOnlyCatalog = {
   ...localCatalog,
   components: {
@@ -112,7 +128,7 @@ export const readOnlyCatalog = {
     Modal: {
       ...openuiLibrary.components.Modal!,
       component: ({ props, renderNode }: ComponentRenderProps) => (
-        <section inert>
+        <section>
           <h4>{String(props.title ?? "")}</h4>
           {renderNode(props.children)}
         </section>

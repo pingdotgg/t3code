@@ -37,28 +37,52 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "subagent" && (row.subagents?.length ?? 1) > 1) {
     return <V2SubagentGroup key={row.id} row={row} />;
   }
-  if (item.type === "ui_request") {
-    const card = (
-      <Suspense fallback={<p>{item.view.title}</p>}>
-        <UiRequestCard
-          environmentId={ctx.activeThreadEnvironmentId}
-          item={item}
-          visibility={visibility}
-        />
-      </Suspense>
-    );
-    return item.view.type === "draft" ? (
-      <AssistantCitationSource
-        messageId={MessageId.make(item.id)}
-        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-        itemKey={row.id}
-        request={ctx.citationRequest}
-        listRef={ctx.listRef}
+  if (
+    item.type === "ui_request" ||
+    item.type === "link_request" ||
+    item.type === "handoff_request"
+  ) {
+    const view = item.type === "ui_request" ? item.view : null;
+    return (
+      <div
+        data-citation-kind={view ? (view.type === "draft" ? "draft" : "card") : "tool"}
+        data-citation-title={view?.title ?? item.type}
+        data-citation-revision={
+          item.type === "ui_request" && item.view.type === "draft"
+            ? (item.draftEdit?.revision ?? 0)
+            : undefined
+        }
       >
-        {card}
-      </AssistantCitationSource>
-    ) : (
-      card
+        <AssistantCitationSource
+          messageId={MessageId.make(item.id)}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
+        >
+          {item.type === "ui_request" ? (
+            <Suspense fallback={<p data-card-loading="">{item.view.title}</p>}>
+              <UiRequestCard
+                environmentId={ctx.activeThreadEnvironmentId}
+                item={item}
+                visibility={visibility}
+              />
+            </Suspense>
+          ) : item.type === "link_request" ? (
+            <LinkRequestCard
+              environmentId={ctx.activeThreadEnvironmentId}
+              item={item}
+              visibility={visibility}
+            />
+          ) : (
+            <HandoffRequestCard
+              environmentId={ctx.activeThreadEnvironmentId}
+              item={item}
+              visibility={visibility}
+            />
+          )}
+        </AssistantCitationSource>
+      </div>
     );
   }
   if (item.type === "secret_request") {
@@ -73,24 +97,6 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   if (item.type === "feedback_request") {
     return (
       <FeedbackRequestCard
-        environmentId={ctx.activeThreadEnvironmentId}
-        item={item}
-        visibility={visibility}
-      />
-    );
-  }
-  if (item.type === "handoff_request") {
-    return (
-      <HandoffRequestCard
-        environmentId={ctx.activeThreadEnvironmentId}
-        item={item}
-        visibility={visibility}
-      />
-    );
-  }
-  if (item.type === "link_request") {
-    return (
-      <LinkRequestCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
         visibility={visibility}

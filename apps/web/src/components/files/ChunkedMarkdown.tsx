@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { useQuoteJump } from "~/lib/documentQuotes";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
@@ -234,6 +235,11 @@ export function ChunkedMarkdown(props: {
   }
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
+  useQuoteJump(containerRef, (index) => {
+    if (!listRef.current || index >= items.length) return false;
+    void listRef.current.scrollToIndex({ index, viewPosition: 0, animated: false });
+    return true;
+  });
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
@@ -355,6 +361,7 @@ export function ChunkedMarkdown(props: {
   const list = (
     <div
       ref={containerRef}
+      data-quote-viewer
       // Clicking the text focuses the preview, so Select All stays inside it.
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
@@ -411,7 +418,11 @@ export function ChunkedMarkdown(props: {
         renderItem={({ item }) => {
           if (item.kind === "footnotes") {
             return (
-              <div className="pb-5" data-markdown-find-row={item.index}>
+              <div
+                className="pb-5"
+                data-assistant-citation-source=""
+                data-markdown-find-row={item.index}
+              >
                 <FileMarkdownPreview
                   text={item.section.text}
                   cwd={props.cwd}
@@ -435,7 +446,11 @@ export function ChunkedMarkdown(props: {
           }
           if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
             return (
-              <div className="pb-5" data-markdown-find-row={item.index}>
+              <div
+                className="pb-5"
+                data-assistant-citation-source=""
+                data-markdown-find-row={item.index}
+              >
                 {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
                 <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
                   {item.chunk.text}
@@ -456,7 +471,11 @@ export function ChunkedMarkdown(props: {
                 ? CHUNK_FOOTNOTES_OMIT
                 : undefined;
           return (
-            <div className="pb-5" data-markdown-find-row={item.index}>
+            <div
+              className="pb-5"
+              data-assistant-citation-source=""
+              data-markdown-find-row={item.index}
+            >
               <FileMarkdownPreview
                 text={prepared.text}
                 cwd={props.cwd}

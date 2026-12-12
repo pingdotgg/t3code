@@ -38,7 +38,7 @@ const notLoaded = {
 
 describe("loadCitedHistory", () => {
   it("pages history toward a response outside the loaded window", async () => {
-    const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, message: "assistant" }]);
+    const history = scriptedHistory([notLoaded, notLoaded, { ...notLoaded, message: "matched" }]);
     await expect(history.run()).resolves.toEqual({ _tag: "found" });
     expect(history.loads).toBe(2);
   });
@@ -209,6 +209,21 @@ describe("resolveCitationPhase", () => {
       entries: input.entries ?? [],
       rows: input.rows ?? [],
     });
+
+  it("routes a user quote to its own row without retargeting a legacy assistant link", () => {
+    const message = { ...entry.message, role: "user" as const };
+    const input = {
+      messageId,
+      history: { _tag: "found" as const },
+      entries: [{ ...entry, message }],
+      rows: [{ ...row, message } as MessagesTimelineRow],
+    };
+    expect(resolveCitationPhase({ ...input, kind: "user" })).toEqual({
+      _tag: "ready",
+      rowId: "cited-row",
+    });
+    expect(resolveCitationPhase(input)._tag).not.toBe("ready");
+  });
 
   it("expands the turn that folds the cited response", () => {
     expect(phase({ entries: [entry] })).toEqual({ _tag: "expanding" });

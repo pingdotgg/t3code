@@ -4,8 +4,12 @@ import { page } from "vite-plus/test/browser";
 import { it, expect, vi } from "vite-plus/test";
 import { useState } from "react";
 import { render } from "../../../test/render";
+import { revealCardRegion } from "~/lib/cardRegions";
 import { DraftDocument } from "./DraftDocument";
-import { captureAssistantTextSelection } from "../../lib/assistantTextSelection";
+import {
+  captureAssistantTextSelection,
+  resolveAssistantCitationRange,
+} from "../../lib/assistantTextSelection";
 import "../../index.css";
 const initial =
   "Hi team,\n\nThe release is scheduled for Tuesday. The release code is PINE-34.\n\nThanks,\nMaya";
@@ -18,7 +22,11 @@ function Example() {
       data-assistant-citation-viewport=""
       style={{ width: 600, background: "var(--background)", padding: 16 }}
     >
-      <section data-assistant-citation-source="draft:release">
+      <section
+        data-assistant-citation-source="draft:release"
+        data-citation-kind="draft"
+        data-citation-revision={draft.revision}
+      >
         <DraftDocument
           title="Release update"
           {...draft}
@@ -62,9 +70,20 @@ it("walks one draft from original to final", async () => {
   await s.getByRole("heading").click();
   await expect.element(s.getByText(/Hi release team,/)).toBeVisible();
   await expect.poll(() => s.getByRole("status").element().textContent).toBe("");
-  await button("Review suggestions").click();
+  await revealCardRegion(s.container, "suggestion:0:after");
   await expect.element(s.getByText("Friday at 9am", { exact: true })).toBeVisible();
   await s.getByText("Friday at 9am", { exact: true }).dblClick();
+  expect(
+    captureAssistantTextSelection(s.container, document.getSelection())?.selector.source,
+  ).toEqual({ kind: "draft", revision: "1", region: "suggestion:0:after" });
+  const captured = captureAssistantTextSelection(s.container, document.getSelection())!;
+  expect(resolveAssistantCitationRange(captured.source, captured.selector)).not.toBeNull();
+  expect(
+    resolveAssistantCitationRange(captured.source, {
+      ...captured.selector,
+      source: { ...captured.selector.source!, revision: "0" },
+    }),
+  ).toBeNull();
   await expect.element(page.getByRole("button", { name: "Cite selection" })).toBeVisible();
   await page.getByRole("button", { name: "Cite selection" }).click();
   expect(cite).toHaveBeenCalledTimes(1);

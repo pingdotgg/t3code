@@ -7,8 +7,38 @@ export const ASSISTANT_CITATION_CONTEXT_LENGTH = 32;
 // Provider message IDs nest and re-encode their thread and turn IDs, so they outgrow a few hundred characters.
 export const ASSISTANT_CITATION_MAX_ID_LENGTH = 4_096;
 
+const sourceField = Schema.optional(
+  Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)),
+);
+const position = Schema.optional(
+  NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
+);
+export const CitationSource = Schema.Struct({
+  kind: Schema.Literals([
+    "user",
+    "card",
+    "draft",
+    "html",
+    "file",
+    "diff",
+    "terminal",
+    "pdf",
+    "app",
+    "tool",
+  ]),
+  title: sourceField,
+  region: sourceField,
+  revision: sourceField,
+  path: sourceField,
+  line: position,
+  page: position,
+});
+export type CitationSource = typeof CitationSource.Type;
+
 /** Positions are UTF-16 offsets, not Markdown offsets. */
 export const AssistantCitation = Schema.Struct({
+  // Omitted on legacy assistant messages. Never use this metadata as authorization.
+  source: Schema.optional(CitationSource),
   version: Schema.Literal(1),
   environmentId: EnvironmentId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
   threadId: ThreadId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),

@@ -1,6 +1,13 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
+import { cardCatalogCoverage } from "./CardRegions";
+import { localCatalog } from "./uiCompositionCatalog";
+import {
+  captureAssistantTextSelection,
+  resolveAssistantCitationRange,
+} from "~/lib/assistantTextSelection";
+import { revealCardRegion } from "~/lib/cardRegions";
 import UiComposition from "./UiComposition";
 
 function card(source: string, readOnly: boolean, mode: "display" | "question" = "display") {
@@ -60,4 +67,38 @@ it("strips resources consumed by parent cards without disabling local choices", 
   await radio.click();
   await expect.element(radio).toBeChecked();
   expect(screen.container.querySelector("img[src], [style*='nested-catalog-media']")).toBeNull();
+});
+
+it("requires a selection policy for every installed OpenUI component", () => {
+  expect(
+    Object.values(cardCatalogCoverage)
+      .flatMap((names) => names.split(" "))
+      .sort(),
+  ).toEqual(Object.keys(localCatalog.components).sort());
+});
+
+it("reopens a cited chart value in the correct tab after remount, including read-only cards", async () => {
+  const source =
+    'root = Stack([Tabs([TabItem("a", "Home", [TextContent("Welcome")]), TabItem("b", "Metrics", [BarChart(["Mar", "Apr"], [Series("Orders", [23, 32])])])])])';
+  const scene = (key: string) => (
+    <section key={key} data-assistant-citation-source="item" data-citation-kind="card">
+      {card(source, true)}
+    </section>
+  );
+  await using screen = await render(scene("first"));
+  await screen.getByRole("tab", { name: "Metrics" }).click();
+  await screen.getByText("Details").click();
+  const value = screen.getByText("Apr: Orders: 32");
+  await expect.element(value).toBeVisible();
+  const selection = document.getSelection()!;
+  selection.selectAllChildren(value.element());
+  const saved = captureAssistantTextSelection(screen.container, selection)!.selector;
+  expect(saved.source?.kind).toBe("card");
+  selection.removeAllRanges();
+  await screen.rerender(scene("second"));
+  await expect.element(screen.getByText("Welcome")).toBeVisible();
+  const root = screen.container.querySelector<HTMLElement>("section")!;
+  await revealCardRegion(root, saved.source!.region!);
+  await expect.element(value).toBeVisible();
+  expect(resolveAssistantCitationRange(root, saved)?.toString()).toBe("Apr: Orders: 32");
 });

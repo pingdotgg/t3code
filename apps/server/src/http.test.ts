@@ -45,7 +45,11 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import {
+  FILE_PREVIEW_SCROLL_SCRIPT,
+  FRAME_QUOTE_SCRIPT,
+  HTML_RENDER_ESCAPE_SCRIPT,
+} from "@t3tools/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -144,6 +148,13 @@ describe("workspace page preview responses", () => {
       expect(yield* Effect.promise(() => response.text())).toBe(expected);
       expect(yield* read({ path: page, renderIntent: "file-preview", download: true })).toBe(html);
       expect(yield* read({ path: page })).toBe(html);
+      expect(yield* read({ path: page, forwardHtmlSelection: true })).toBe(
+        html + FRAME_QUOTE_SCRIPT,
+      );
+      expect(yield* read({ path: page, forwardHtmlSelection: true, forwardHtmlEscape: true })).toBe(
+        html + HTML_RENDER_ESCAPE_SCRIPT + FRAME_QUOTE_SCRIPT,
+      );
+      expect(yield* read({ path: page, forwardHtmlSelection: true, download: true })).toBe(html);
       expect(yield* read({ path: style, renderIntent: "file-preview" })).toBe("body{}");
     }).pipe(Effect.provide(layerFileResponse)),
   );

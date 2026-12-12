@@ -151,3 +151,40 @@ describe("assistant citation references", () => {
     );
   });
 });
+
+describe("source-aware citations", () => {
+  it("keeps provenance through copy, annotation, clearing and provider expansion", () => {
+    const user = { ...citation, source: { kind: "user" as const } };
+    const draft = {
+      ...citation,
+      source: { kind: "draft" as const, title: "A & B", revision: "2", region: "p/1 #a" },
+    };
+    const annotated = withAssistantCitationComment(draft, "  Try this  ");
+    const prompt = [citation, user, annotated].map(serializeAssistantCitation).join(" ");
+    expect(collectAssistantCitations(prompt).map((x) => x.citation)).toEqual([
+      citation,
+      user,
+      { ...draft, comment: "Try this" },
+    ]);
+    expect(withAssistantCitationComment(annotated, " ")).toEqual(draft);
+    const expanded = expandAssistantCitationsForProvider(prompt);
+    expect(expanded).not.toContain("from earlier assistant responses");
+    expect(expanded).toContain('"kind": "user"');
+    expect(expanded).toContain('"revision": "2"');
+    expect(renderAssistantCitationsAsText(serializeAssistantCitation(user))).not.toContain(
+      "Assistant quote",
+    );
+  });
+  it("rejects unknown, duplicated and malformed origins", () => {
+    for (const value of [
+      '{"kind":"unknown"}',
+      '{"kind":"pdf","page":-1}',
+      "{}",
+      "null",
+      "{",
+      '{"kind":"user"}&source={}',
+    ]) {
+      expect(parseAssistantCitationHref(`${legacyHref}&source=${value}`)).toBeNull();
+    }
+  });
+});

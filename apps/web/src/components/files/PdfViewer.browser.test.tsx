@@ -1,3 +1,5 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { captureDocumentQuote } from "~/lib/documentQuotes";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -134,6 +136,15 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     selection.removeAllRanges();
     selection.addRange(range);
     expect(selection.toString()).toBe("Budget and risks");
+    expect(
+      captureDocumentQuote(region, {
+        thread: { environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("planning") },
+        path: "planning.pdf",
+      })?.citation,
+    ).toMatchObject({
+      text: "Budget and risks",
+      source: { kind: "pdf", path: "planning.pdf", page: 2, revision: expect.any(String) },
+    });
     selection.removeAllRanges();
 
     await userEvent.keyboard("{Escape}");

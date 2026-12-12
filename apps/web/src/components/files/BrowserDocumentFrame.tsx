@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type MessageId,
   type KeybindingCommand,
   type KeybindingShortcut,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
@@ -28,6 +29,8 @@ import {
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
 import {
+  createContext,
+  useContext,
   lazy,
   type ReactNode,
   Suspense,
@@ -37,6 +40,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { attachFrameSelection, receiveFrameSelection } from "~/lib/frameQuotes";
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
@@ -105,6 +109,9 @@ function PdfDocument(props: {
   );
 }
 
+// Native PDF plugins do not expose selections to their embedding document.
+export const SelectablePdf = createContext(false);
+
 // Keep signed URL renewals from reloading the same revision.
 function PdfDocumentRevision(props: {
   src: string;
@@ -120,7 +127,9 @@ function PdfDocumentRevision(props: {
   const openLink = useOpenLink(props.threadRef);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
+  const selectable = useContext(SelectablePdf);
   const native =
+    !selectable &&
     props.isLocalFile &&
     !isElectron &&
     navigator.pdfViewerEnabled &&
@@ -307,6 +316,8 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly citationMessageId?: MessageId | undefined;
+  readonly citationRevision?: string | undefined;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -314,6 +325,7 @@ export function HtmlRenderDocument(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
   readonly onUnhandledEscape?: () => void;
+  readonly onCitationAccepted?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
@@ -424,6 +436,18 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(height);
       return;
     }
+    if (
+      receiveFrameSelection(
+        frame,
+        event.data,
+        props.threadRef,
+        props.citationMessageId,
+        "html",
+        props.title,
+        props.citationRevision,
+      )
+    )
+      return;
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -452,6 +476,7 @@ export function HtmlRenderDocument(props: {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
     }
   });
+  const accepted = useEffectEvent(() => props.onCitationAccepted?.());
   // Attach at commit because a fast page may post its initial height before passive effects run.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
   useLayoutEffect(() => {
@@ -463,12 +488,19 @@ export function HtmlRenderDocument(props: {
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
-    return () => view.removeEventListener("message", onMessage);
+    const detach = attachFrameSelection(frame, () => accepted());
+    return () => {
+      detach();
+      view.removeEventListener("message", onMessage);
+    };
   }, [frameRef]);
   return (
     <>
       <iframe
         ref={frameRef}
+        data-quote-frame={props.citationMessageId ? "html" : undefined}
+        data-quote-message={props.citationMessageId}
+        data-quote-revision={props.citationRevision}
         src={src}
         title={props.title}
         // Never allow-same-origin: the opaque origin keeps the page out of the app's session.

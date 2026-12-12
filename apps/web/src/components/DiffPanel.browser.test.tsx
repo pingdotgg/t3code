@@ -1,3 +1,6 @@
+import { subscribeExternalSelection } from "~/lib/externalSelection";
+import { revealDocumentQuote } from "~/lib/documentQuotes";
+import type { AssistantCitation } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -707,7 +710,7 @@ it("defers listRefs queries until the base-ref picker is opened", async () => {
   expect(remoteRefReads).toBeGreaterThan(0);
 });
 
-it("preserves unsaved annotation drafts across hide and reopen without reading while hidden", async () => {
+it("quotes the deletion side and preserves unsaved annotation drafts across hide and reopen without reading while hidden", async () => {
   using context = setup("origin/orphan");
   const path = "annotated.ts";
   const metadata = preview();
@@ -743,6 +746,36 @@ it("preserves unsaved annotation drafts across hide and reopen without reading w
 
   const addedLine = screen.getByText("after", { exact: true });
   await expect.element(addedLine).toBeVisible();
+  const quotes: AssistantCitation[] = [];
+  const stop = subscribeExternalSelection(screen.container, context.threadRef, ({ citation }) => {
+    if (citation) quotes.push(citation);
+  });
+  try {
+    const row = screen.container
+      .querySelector("diffs-container")!
+      .shadowRoot!.querySelector('[data-line-type="change-deletion"][data-line]')!;
+    document.getSelection()!.selectAllChildren(row);
+    const quote = await vi.waitFor(() => {
+      expect(quotes.at(-1)).toMatchObject({
+        ...context.threadRef,
+        text: "before",
+        source: { kind: "diff", path, line: 1, region: "deletions", revision: expect.any(String) },
+      });
+      return quotes.at(-1)!;
+    });
+    expect(await revealDocumentQuote(quote)).toBe(true);
+
+    useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+    await expect
+      .element(screen.getByRole("button", { name: /Diff scope: Uncommitted/i }))
+      .toBeVisible();
+    expect(await revealDocumentQuote(quote)).toBe(true);
+    await expect.element(screen.getByText("before", { exact: true })).toBeVisible();
+  } finally {
+    stop();
+    document.getSelection()!.removeAllRanges();
+  }
+
   await userEvent.hover(addedLine);
   const gutterButton = await vi.waitFor(() => {
     const button = screen.container

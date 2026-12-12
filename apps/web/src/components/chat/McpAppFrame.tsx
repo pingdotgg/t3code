@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
   makeMcpAppHost,
   McpAppHostRefusal,
@@ -42,6 +42,7 @@ import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
+import { attachFrameSelection, receiveFrameSelection } from "~/lib/frameQuotes";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -90,6 +91,7 @@ export function McpAppFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly conversationThreadId: ThreadId;
+  readonly citationMessageId?: MessageId;
   readonly itemId: TurnItemId;
   readonly revision: string;
   readonly app: McpAppReference;
@@ -275,10 +277,26 @@ export function McpAppFrame(props: {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
       }
     };
+    const detachSelection = attachFrameSelection(frame, () => setDisplayMode("inline"));
     const documentLink = attachMcpAppDocumentLink(
       frame,
       appDocument.proof,
-      (data) => host.receive(data),
+      (data) => {
+        const { props } = readLive();
+        if (
+          receiveFrameSelection(
+            frame,
+            data,
+            { environmentId: props.environmentId, threadId: props.conversationThreadId },
+            props.citationMessageId,
+            "app",
+            props.app.server,
+            props.revision,
+          )
+        )
+          return;
+        host.receive(data);
+      },
       (reason) => {
         hostRef.current = null;
         host.dispose();
@@ -432,6 +450,7 @@ export function McpAppFrame(props: {
       frameRef.current = null;
       void host.teardown();
       host.dispose();
+      detachSelection();
       documentLink.dispose();
     };
   });
@@ -504,6 +523,7 @@ export function McpAppFrame(props: {
         {...(fullscreenSupported
           ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
           : {})}
+        data-citation-portal={fullscreen ? "" : undefined}
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
         className={cn(
           "relative size-full overflow-hidden",
@@ -539,6 +559,9 @@ export function McpAppFrame(props: {
         ) : appDocument !== null ? (
           <iframe
             ref={attachFrame}
+            data-quote-frame={props.citationMessageId ? "app" : undefined}
+            data-quote-message={props.citationMessageId}
+            data-quote-revision={props.revision}
             src={appDocument.src}
             referrerPolicy="no-referrer"
             title={gt`${{ server: app.server }} app`}

@@ -400,7 +400,7 @@ export function AttachmentFilePreview(props: {
     ) : kind === "markdown" && rendered ? (
       <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
         <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-          <div data-markdown-find-row={0}>
+          <div data-assistant-citation-source="" data-markdown-find-row={0}>
             <ChatMarkdown
               text={maskMarkdownFrontmatter(content.text)}
               cwd={undefined}

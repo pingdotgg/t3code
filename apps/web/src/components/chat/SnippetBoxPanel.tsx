@@ -46,6 +46,7 @@ import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { CitationPreview, useCitationSourceLabel } from "./CitationPreview";
 import { SnippetTitleField } from "./SnippetTitleField";
 import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
 
@@ -53,11 +54,11 @@ const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const CitationJumpBody = memo(function CitationJumpBody({
   citation,
-  hasTitle,
+  title,
   wrap = false,
 }: {
   readonly citation: AssistantCitation;
-  readonly hasTitle: boolean;
+  readonly title?: string | undefined;
   readonly wrap?: boolean;
 }) {
   const gt = useGT();
@@ -65,6 +66,7 @@ const CitationJumpBody = memo(function CitationJumpBody({
   const sourceThread = useQuietThreadShell(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
+  const sourceLabel = useCitationSourceLabel(citation);
   const quote = flat(citation.text);
   const comment = citation.comment?.trim();
 
@@ -76,41 +78,46 @@ const CitationJumpBody = memo(function CitationJumpBody({
   };
 
   return (
-    <button
-      type="button"
-      onClick={handleJump}
-      aria-label={comment ? gt`Jump to message: ${{ comment }}` : gt`Jump to message: ${{ quote }}`}
-      className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 text-left focus-visible:outline-none"
-    >
-      {comment ? (
-        <>
-          <span className="block truncate text-xs text-muted-foreground">
-            <T>
-              &ldquo;<Var>{quote}</Var>&rdquo;
-            </T>
-          </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-            <CornerDownRightIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className={wrap ? "whitespace-pre-wrap break-words min-w-0" : "truncate"}>
-              {comment}
+    <CitationPreview citation={citation} title={title}>
+      <button
+        type="button"
+        onClick={handleJump}
+        aria-label={gt`Jump to ${{ sourceLabel }}: ${{ quote: comment || quote }}`}
+        className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {comment ? (
+          <>
+            <span className="block truncate text-xs text-muted-foreground">
+              <T>
+                &ldquo;<Var>{quote}</Var>&rdquo;
+              </T>
             </span>
-          </span>
-        </>
-      ) : (
-        <>
-          {!hasTitle && (
-            <span className="block text-2xs font-medium text-muted-foreground">
-              <T>Message</T>
+            <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+              <CornerDownRightIcon
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+              <span className={wrap ? "whitespace-pre-wrap break-words min-w-0" : "truncate"}>
+                {comment}
+              </span>
             </span>
-          )}
-          <span className="block truncate text-sm text-foreground/90">
-            <T>
-              &ldquo;<Var>{quote}</Var>&rdquo;
-            </T>
-          </span>
-        </>
-      )}
-    </button>
+          </>
+        ) : (
+          <>
+            {!title && !wrap && (
+              <span className="block text-2xs font-medium text-muted-foreground">
+                {sourceLabel}
+              </span>
+            )}
+            <span className="block truncate text-sm text-foreground/90">
+              <T>
+                &ldquo;<Var>{quote}</Var>&rdquo;
+              </T>
+            </span>
+          </>
+        )}
+      </button>
+    </CitationPreview>
   );
 });
 
@@ -277,7 +284,7 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                     <XIcon />
                   </Button>
                 </div>
-                <CitationJumpBody citation={citation} hasTitle wrap />
+                <CitationJumpBody citation={citation} wrap />
               </article>
             ))}
           </div>
@@ -383,37 +390,40 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                   }
 
                   return (
-                    <PreviewCard key={snippet.id}>
-                      <article className="group relative rounded-xl bg-secondary/50 px-3 py-2 transition-colors hover:bg-secondary/80">
-                        {snippet.title && (
-                          <div
-                            className={
-                              editingTitle === snippet.id
-                                ? ""
-                                : "group-hover:pe-28 group-focus-within:pe-28"
-                            }
-                          >
-                            <SnippetTitleField
-                              title={snippet.title}
-                              pending={snippet.id in naming}
-                              doubleClick
-                              editing={editingTitle === snippet.id}
-                              onEditing={(editing) => setEditingTitle(editing ? snippet.id : null)}
-                              onCommit={(title) => updateSnippet(threadRef, snippet.id, { title })}
-                            />
-                          </div>
-                        )}
-                        <PreviewCardTrigger
-                          delay={250}
-                          closeDelay={80}
-                          render={<div className="min-w-0 pr-1" />}
+                    <article
+                      key={snippet.id}
+                      className="group relative rounded-xl bg-secondary/50 px-3 py-2 transition-colors hover:bg-secondary/80"
+                    >
+                      {snippet.title && (
+                        <div
+                          className={
+                            editingTitle === snippet.id
+                              ? ""
+                              : "group-hover:pe-28 group-focus-within:pe-28"
+                          }
                         >
-                          {snippet.citation ? (
-                            <CitationJumpBody
-                              citation={snippet.citation}
-                              hasTitle={!!snippet.title}
-                            />
-                          ) : (
+                          <SnippetTitleField
+                            title={snippet.title}
+                            pending={snippet.id in naming}
+                            doubleClick
+                            editing={editingTitle === snippet.id}
+                            onEditing={(editing) => setEditingTitle(editing ? snippet.id : null)}
+                            onCommit={(title) => updateSnippet(threadRef, snippet.id, { title })}
+                          />
+                        </div>
+                      )}
+                      {snippet.citation ? (
+                        <CitationJumpBody
+                          citation={snippet.citation}
+                          title={snippet.title ?? undefined}
+                        />
+                      ) : (
+                        <PreviewCard>
+                          <PreviewCardTrigger
+                            delay={250}
+                            closeDelay={100}
+                            render={<div tabIndex={0} className="min-w-0 pr-1" />}
+                          >
                             <div className="flex flex-col gap-0.5">
                               {!snippet.title && (
                                 <span className="block text-2xs font-medium text-muted-foreground">
@@ -424,165 +434,140 @@ export const SnippetBoxPanel = memo(function SnippetBoxPanel({
                                 {flat(snippet.text)}
                               </span>
                             </div>
-                          )}
-                        </PreviewCardTrigger>
+                          </PreviewCardTrigger>
+                          <PreviewCardPopup className="w-80 max-w-[calc(100vw-1.5rem)]">
+                            <div className="max-h-[50dvh] overflow-y-auto p-3 text-xs leading-relaxed wrap-anywhere">
+                              <div className="mb-1 text-2xs font-medium text-muted-foreground">
+                                {snippet.title ?? <T>Note</T>}
+                              </div>
+                              <div className="whitespace-pre-wrap">{snippet.text}</div>
+                            </div>
+                          </PreviewCardPopup>
+                        </PreviewCard>
+                      )}
 
-                        {/* In-card hover action controls (V3 style) */}
-                        <div
-                          className={cn(
-                            "absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity",
-                            editingTitle === snippet.id
-                              ? "hidden"
-                              : isEditingThis
-                                ? "opacity-100"
-                                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
-                          )}
-                        >
-                          {snippet.citation ? (
-                            <Popover
-                              open={editingCitationId === snippet.id}
-                              onOpenChange={(open) =>
-                                setEditingCitationId(open ? snippet.id : null)
-                              }
-                            >
-                              <SharedTooltipTrigger
-                                render={
-                                  <PopoverTrigger
-                                    render={
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        aria-label={comment ? gt`Edit caption` : gt`Add caption`}
-                                      />
-                                    }
-                                  />
-                                }
-                                label={comment ? gt`Edit caption` : gt`Add caption`}
-                              >
-                                <PencilIcon className="size-3" aria-hidden />
-                              </SharedTooltipTrigger>
-                              {editingCitationId === snippet.id ? (
-                                <PopoverPopup
-                                  side="bottom"
-                                  align="end"
-                                  width="md"
-                                  padding="compact"
-                                  aria-label={gt`Edit snippet caption`}
-                                >
-                                  <AssistantCitationCommentEditor
-                                    citation={snippet.citation}
-                                    onSubmit={(nextComment) => {
-                                      updateSnippet(threadRef, snippet.id, {
-                                        comment: nextComment,
-                                      });
-                                      setEditingCitationId(null);
-                                      return true;
-                                    }}
-                                    onCancel={() => setEditingCitationId(null)}
-                                  />
-                                </PopoverPopup>
-                              ) : null}
-                            </Popover>
-                          ) : snippet.messageId ? null : (
+                      {/* In-card hover action controls (V3 style) */}
+                      <div
+                        className={cn(
+                          "absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity",
+                          editingTitle === snippet.id
+                            ? "hidden"
+                            : isEditingThis
+                              ? "opacity-100"
+                              : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+                        )}
+                      >
+                        {snippet.citation ? (
+                          <Popover
+                            open={editingCitationId === snippet.id}
+                            onOpenChange={(open) => setEditingCitationId(open ? snippet.id : null)}
+                          >
                             <SharedTooltipTrigger
                               render={
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  aria-label={gt`Edit note`}
-                                  onClick={() => startManualEdit(snippet)}
+                                <PopoverTrigger
+                                  render={
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-xs"
+                                      aria-label={comment ? gt`Edit caption` : gt`Add caption`}
+                                    />
+                                  }
                                 />
                               }
-                              label={gt`Edit note`}
+                              label={comment ? gt`Edit caption` : gt`Add caption`}
                             >
                               <PencilIcon className="size-3" aria-hidden />
                             </SharedTooltipTrigger>
-                          )}
-
+                            {editingCitationId === snippet.id ? (
+                              <PopoverPopup
+                                side="bottom"
+                                align="end"
+                                width="md"
+                                padding="compact"
+                                aria-label={gt`Edit snippet caption`}
+                              >
+                                <AssistantCitationCommentEditor
+                                  citation={snippet.citation}
+                                  onSubmit={(nextComment) => {
+                                    updateSnippet(threadRef, snippet.id, {
+                                      comment: nextComment,
+                                    });
+                                    setEditingCitationId(null);
+                                    return true;
+                                  }}
+                                  onCancel={() => setEditingCitationId(null)}
+                                />
+                              </PopoverPopup>
+                            ) : null}
+                          </Popover>
+                        ) : snippet.messageId ? null : (
                           <SharedTooltipTrigger
                             render={
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon-xs"
-                                aria-label={gt`Add to chat`}
-                                onClick={() => handleAddToChat(snippet)}
+                                aria-label={gt`Edit note`}
+                                onClick={() => startManualEdit(snippet)}
                               />
                             }
-                            label={gt`Add to chat`}
+                            label={gt`Edit note`}
                           >
-                            <CornerDownLeftIcon className="size-3" aria-hidden />
+                            <PencilIcon className="size-3" aria-hidden />
                           </SharedTooltipTrigger>
+                        )}
 
-                          <SharedTooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={gt`Copy snippet`}
-                                onClick={() => void handleCopy(snippet)}
-                              />
-                            }
-                            label={copiedId === snippet.id ? gt`Copied` : gt`Copy`}
-                          >
-                            {copiedId === snippet.id ? (
-                              <CheckIcon className="size-3 text-success" aria-hidden />
-                            ) : (
-                              <CopyIcon className="size-3" aria-hidden />
-                            )}
-                          </SharedTooltipTrigger>
+                        <SharedTooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={gt`Add to chat`}
+                              onClick={() => handleAddToChat(snippet)}
+                            />
+                          }
+                          label={gt`Add to chat`}
+                        >
+                          <CornerDownLeftIcon className="size-3" aria-hidden />
+                        </SharedTooltipTrigger>
 
-                          <SharedTooltipTrigger
-                            render={
-                              <Button
-                                type="button"
-                                variant="ghost-destructive"
-                                size="icon-xs"
-                                aria-label={gt`Delete snippet`}
-                                onClick={() => removeSnippet(threadRef, snippet.id)}
-                              />
-                            }
-                            label={gt`Delete`}
-                          >
-                            <XIcon className="size-3" aria-hidden />
-                          </SharedTooltipTrigger>
-                        </div>
-                      </article>
-
-                      {/* Devin-style full-text hover reveal */}
-                      <PreviewCardPopup side="top" align="start" className="w-80">
-                        <div className="p-3 text-xs leading-relaxed">
-                          <div className="mb-1 text-2xs font-medium text-muted-foreground">
-                            {snippet.title ?? (snippet.citation ? <T>Message</T> : <T>Note</T>)}
-                          </div>
-                          {comment ? (
-                            <>
-                              <div className="mb-1.5 whitespace-pre-wrap text-sm font-medium text-foreground">
-                                {comment}
-                              </div>
-                              <div className="whitespace-pre-wrap text-xs text-muted-foreground">
-                                <T>
-                                  &ldquo;<Var>{snippet.citation?.text ?? snippet.text}</Var>&rdquo;
-                                </T>
-                              </div>
-                            </>
+                        <SharedTooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label={gt`Copy snippet`}
+                              onClick={() => void handleCopy(snippet)}
+                            />
+                          }
+                          label={copiedId === snippet.id ? gt`Copied` : gt`Copy`}
+                        >
+                          {copiedId === snippet.id ? (
+                            <CheckIcon className="size-3 text-success" aria-hidden />
                           ) : (
-                            <div className="whitespace-pre-wrap text-xs text-foreground/90">
-                              {snippet.citation ? (
-                                <T>
-                                  &ldquo;<Var>{snippet.citation.text}</Var>&rdquo;
-                                </T>
-                              ) : (
-                                snippet.text
-                              )}
-                            </div>
+                            <CopyIcon className="size-3" aria-hidden />
                           )}
-                        </div>
-                      </PreviewCardPopup>
-                    </PreviewCard>
+                        </SharedTooltipTrigger>
+
+                        <SharedTooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost-destructive"
+                              size="icon-xs"
+                              aria-label={gt`Delete snippet`}
+                              onClick={() => removeSnippet(threadRef, snippet.id)}
+                            />
+                          }
+                          label={gt`Delete`}
+                        >
+                          <XIcon className="size-3" aria-hidden />
+                        </SharedTooltipTrigger>
+                      </div>
+                    </article>
                   );
                 })}
               </div>

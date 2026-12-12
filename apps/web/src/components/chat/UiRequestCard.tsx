@@ -11,6 +11,7 @@ import { lazy, Suspense } from "react";
 import { UiDraftCard } from "./UiDraftCard";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { preventCardSelectionClick } from "~/lib/cardRegions";
 import { Checkbox } from "../ui/checkbox";
 import { UiRequestForm } from "./UiRequestForm";
 
@@ -47,11 +48,14 @@ export default function UiRequestCard({
   return (
     <section
       data-v2-item-type={item.type}
+      onClickCapture={preventCardSelectionClick}
       aria-label={view.title}
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="text-base font-semibold wrap-anywhere">{view.title}</h3>
+        <h3 data-citation-region="title" className="text-base font-semibold wrap-anywhere">
+          {view.title}
+        </h3>
         {result && result.status !== "displayed" && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {result.status === "cancelled" ? (
@@ -69,7 +73,7 @@ export default function UiRequestCard({
         )}
       </header>
       {view.type === "composition" ? (
-        <Suspense>
+        <Suspense fallback={<span data-card-loading="" />}>
           <Composition
             key={`${draftKey}:${result?.status ?? "pending"}:${visibility}:${permitted}`}
             draftKey={draftKey}
@@ -85,11 +89,15 @@ export default function UiRequestCard({
             <ul className="list-disc space-y-1 pl-5 text-sm wrap-anywhere">
               {view.type === "plan"
                 ? view.plans.map((plan) => (
-                    <li key={plan.id}>
+                    <li key={plan.id} data-citation-region={`option:${plan.id}`}>
                       <strong>{plan.title}</strong>: {plan.detail}
                     </li>
                   ))
-                : view.items.map((item) => <li key={item.id}>{item.label}</li>)}
+                : view.items.map((item) => (
+                    <li key={item.id} data-citation-region={`option:${item.id}`}>
+                      {item.label}
+                    </li>
+                  ))}
             </ul>
             <p className="text-sm text-muted-foreground">
               {visibility !== "local" ? (
@@ -104,7 +112,9 @@ export default function UiRequestCard({
         )
       ) : response?.type === "plan" && view.type === "plan" ? (
         <div className="space-y-1 text-sm wrap-anywhere">
-          <p>{view.plans.find((plan) => plan.id === response.planId)?.title}</p>
+          <p data-citation-region={`option:${response.planId}`}>
+            {view.plans.find((plan) => plan.id === response.planId)?.title}
+          </p>
           {response.note && (
             <p className="whitespace-pre-wrap text-muted-foreground">{response.note}</p>
           )}
@@ -112,7 +122,11 @@ export default function UiRequestCard({
       ) : response?.type === "checklist" && view.type === "checklist" ? (
         <ul className="space-y-1 text-sm">
           {view.items.map((option) => (
-            <li key={option.id} className="flex items-center gap-2 wrap-anywhere">
+            <li
+              key={option.id}
+              data-citation-region={`option:${option.id}`}
+              className="flex items-center gap-2 wrap-anywhere"
+            >
               <Checkbox
                 disabled
                 checked={response.checkedIds.includes(option.id)}

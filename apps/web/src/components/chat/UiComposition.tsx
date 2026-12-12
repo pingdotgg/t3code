@@ -10,6 +10,7 @@ import {
 } from "@openuidev/react-lang";
 import { EditableTable, type EditableTableColumn } from "@openuidev/react-ui/EditableTable";
 
+import { CardRegion, ReadOnlyCard } from "./CardRegions";
 import { localCatalog, readOnlyCatalog } from "./uiCompositionCatalog";
 import {
   ShowUiCompositionValues,
@@ -150,7 +151,7 @@ const questionLibrary = {
   ...localCatalog,
   components: Object.fromEntries(
     Object.entries(localCatalog.components).map(([name, definition]) => {
-      const Original = name === "EditableTable" ? QuestionTable : definition.component;
+      const Original = definition.component;
       function CaptureRoot(args: ComponentRenderProps) {
         const target = use(Capture);
         const read = useGetFieldValue();
@@ -158,13 +159,15 @@ const questionLibrary = {
           args.props,
           read,
         ]);
-        return target ? (
-          <Capture value={null}>
+        const rendered =
+          name === "EditableTable" ? (
+            <CardRegion name={name} args={args}>
+              <QuestionTable {...args} />
+            </CardRegion>
+          ) : (
             <Original {...args} />
-          </Capture>
-        ) : (
-          <Original {...args} />
-        );
+          );
+        return target ? <Capture value={null}>{rendered}</Capture> : rendered;
       }
       return [name, { ...definition, component: CaptureRoot }];
     }),
@@ -256,7 +259,7 @@ export default function UiComposition({
     return (
       <dl className="grid gap-2 text-sm">
         {Object.entries(result.answer.values).map(([name, value]) => (
-          <div key={name}>
+          <div key={name} data-citation-region={`answer:${name}`}>
             <dt className="font-medium wrap-anywhere">{name}</dt>
             <dd className="whitespace-pre-wrap wrap-anywhere">
               {typeof value === "string" ? value : JSON.stringify(value)}
@@ -268,33 +271,35 @@ export default function UiComposition({
   return (
     <>
       <div
-        inert={readOnly || sending}
+        inert={sending}
         className="min-w-0 overflow-x-auto"
         onClickCapture={stopExternal}
         onAuxClickCapture={stopExternal}
         onKeyDownCapture={stopExternal}
         onContextMenuCapture={stopExternal}
       >
-        <Capture value={editable ? capture : null}>
-          <Renderer
-            response={view.source}
-            library={
-              readOnly || sending ? readOnlyCatalog : editable ? questionLibrary : localCatalog
-            }
-            toolProvider={null}
-            publishObservability={false}
-            {...(initial ? { initialState: initial } : {})}
-            onError={(errors) => setInvalid(errors.some((e) => e.severity !== "warning"))}
-            onStateUpdate={(state) => {
-              if (!editable || busy.current) return;
-              try {
-                sessionStorage.setItem(draftKey, JSON.stringify(state, encodeDraftValue));
-              } catch {
-                /* Storage is optional. */
+        <ReadOnlyCard value={readOnly}>
+          <Capture value={editable ? capture : null}>
+            <Renderer
+              response={view.source}
+              library={
+                readOnly || sending ? readOnlyCatalog : editable ? questionLibrary : localCatalog
               }
-            }}
-          />
-        </Capture>
+              toolProvider={null}
+              publishObservability={false}
+              {...(initial ? { initialState: initial } : {})}
+              onError={(errors) => setInvalid(errors.some((e) => e.severity !== "warning"))}
+              onStateUpdate={(state) => {
+                if (!editable || busy.current) return;
+                try {
+                  sessionStorage.setItem(draftKey, JSON.stringify(state, encodeDraftValue));
+                } catch {
+                  /* Storage is optional. */
+                }
+              }}
+            />
+          </Capture>
+        </ReadOnlyCard>
       </div>
       {invalid && (
         <p role="alert">

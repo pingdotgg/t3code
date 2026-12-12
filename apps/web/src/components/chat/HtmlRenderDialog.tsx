@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { MessageId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFrameHeight,
@@ -7,6 +7,7 @@ import {
 import { useGT } from "gt-react";
 import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { observeResize } from "~/lib/observeResize";
 
@@ -15,6 +16,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
+  readonly citationMessageId?: MessageId;
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
@@ -23,6 +25,7 @@ export function HtmlRenderDialog(props: {
   const gt = useGT();
   const { title } = props.htmlRender;
   const [zoom, setZoom] = useState(1);
+  const cited = useRef(false);
   const previewRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   // A callback ref, since the popup can mount after this component's first commit.
@@ -43,8 +46,10 @@ export function HtmlRenderDialog(props: {
         variant="media"
         showCloseButton={false}
         bottomStickOnMobile={false}
-        className="row-start-1"
+        data-citation-portal=""
+        className="row-start-1 scale-none translate-none will-change-auto"
         initialFocus={previewRef}
+        finalFocus={() => !cited.current}
       >
         <DialogTitle className="sr-only">{gt`Expanded ${{ title }} preview`}</DialogTitle>
         {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
@@ -63,12 +68,18 @@ export function HtmlRenderDialog(props: {
               <div style={{ zoom, height }}>
                 <HtmlRenderDocument
                   frameRef={previewRef}
+                  citationMessageId={props.citationMessageId}
+                  citationRevision={props.htmlRender.attachmentId}
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
                   onContentHeight={setContentHeight}
                   onUnhandledEscape={props.onClose}
+                  onCitationAccepted={() => {
+                    cited.current = true;
+                    flushSync(props.onClose);
+                  }}
                 />
               </div>
             </div>

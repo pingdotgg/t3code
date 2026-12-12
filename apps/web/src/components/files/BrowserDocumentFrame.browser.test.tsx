@@ -1,10 +1,11 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
+  FRAME_QUOTE_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -12,6 +13,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 
+import { revealFrameQuote } from "~/lib/frameQuotes";
+import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 
@@ -33,6 +36,54 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
+  it.each([false, true])(
+    "cites only on host confirmation and verifies the quote on reveal (fullscreen: %s)",
+    async (fullscreen) => {
+      const html = injectHtmlRenderBootstrap(`<p><span>Passage</span></p>`) + FRAME_QUOTE_SCRIPT;
+      const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+      const viewport = document.createElement("div");
+      const onCite = vi.fn((_quote: AssistantCitation) => true);
+      const onClose = vi.fn();
+      const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+      const common = { src, threadRef, citationMessageId: MessageId.make("item") };
+      await using _screen = await render(
+        <>
+          {fullscreen ? (
+            <HtmlRenderDialog
+              {...common}
+              htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
+              onClose={onClose}
+            />
+          ) : (
+            <HtmlRenderDocument {...common} title="Report" citationRevision="report" />
+          )}
+          <AssistantSelectionToolbar viewport={viewport} threadRef={threadRef} onCite={onCite} />
+        </>,
+        { container: viewport },
+      );
+      const frame = page.getByTitle("Report");
+      await page.frameLocator(frame).getByText("Passage").dblClick();
+      const cite = page.getByRole("button", { name: "Cite selection" });
+      await expect.element(cite).toBeVisible();
+      expect(onCite).not.toHaveBeenCalled();
+      expect(Boolean(cite.element().closest('[role="dialog"]'))).toBe(fullscreen);
+      await cite.click();
+      expect(onCite).toHaveBeenCalledOnce();
+      const quote = onCite.mock.calls[0]![0];
+      expect(quote).toMatchObject({
+        ...threadRef,
+        messageId: "item",
+        text: "Passage",
+        source: { kind: "html", title: "Report", revision: "report" },
+      });
+      if (fullscreen) expect(onClose).toHaveBeenCalledOnce();
+      else {
+        expect(await revealFrameQuote(viewport, quote)).toBe(true);
+        expect(await revealFrameQuote(viewport, { ...quote, text: "Changed" })).toBe(false);
+      }
+    },
+  );
   it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();

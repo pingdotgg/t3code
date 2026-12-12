@@ -1,3 +1,7 @@
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
+import { environmentThreadDetails } from "~/state/threads";
+import type { AssistantCitation } from "@t3tools/contracts";
+import { findAssistantCitationText } from "@t3tools/shared/assistantCitations";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -31,6 +35,7 @@ import {
 } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
+import { useDocumentQuotes } from "~/lib/documentQuotes";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -1039,7 +1044,9 @@ export default function DiffPanel({
     !isRefreshingDiff && remainingFileCount === 0,
     remainingFileCount > 0 ? loadNextFiles : null,
   );
+  const quoteViewer = useRef<AnnotatableCodeViewHandle | null>(null);
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
+    quoteViewer.current = handle;
     codeViewScroll.attach(handle);
     codeViewReveal.attach(handle);
   });
@@ -1047,12 +1054,42 @@ export default function DiffPanel({
     codeViewScroll.flush();
     codeViewReveal.flush();
   });
-  const revealDiffFile = (filePath: string) => {
-    const index = renderableFileEntries.findIndex(
-      (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
+  const revealDiffFile = (
+    filePath: string,
+    range?: { start: number; end: number; side: "deletions" | "additions" },
+    citation?: AssistantCitation,
+  ) => {
+    const revision = citation?.source?.revision;
+    if (
+      range &&
+      lazySource &&
+      pendingFiles.some((file) => resolveFileDiffPath(file) === filePath)
+    ) {
+      requestFile(filePath);
+      return false;
+    }
+    const matches = renderableFileEntries.filter(
+      (candidate) =>
+        resolveFileDiffPath(candidate.fileDiff) === filePath &&
+        (!revision || String(candidate.fileVersion) === revision),
     );
-    const file = renderableFileEntries[index];
+    if (range && (!revision || matches.length !== 1)) return false;
+    const file = matches[0];
     if (!file) return false;
+    if (range && citation) {
+      const side = range.side === "deletions" ? "deletion" : "addition";
+      const hunk = file.fileDiff.hunks.find(
+        (h) =>
+          range.start >= h[`${side}Start`] && range.start < h[`${side}Start`] + h[`${side}Count`],
+      );
+      if (!hunk) return false;
+      const offset = hunk[`${side}LineIndex`] + range.start - hunk[`${side}Start`];
+      const text = file.fileDiff[`${side}Lines`]
+        .slice(offset, offset + citation.text.split("\n").length)
+        .join("")
+        .replace(/\r?\n$/, "");
+      if (!findAssistantCitationText(text, citation)) return false;
+    }
     codeViewScroll.discard();
     updateCollapsedDiffFiles((current) => {
       const next = new Set(current);
@@ -1060,9 +1097,56 @@ export default function DiffPanel({
       return next;
     });
     if (lazySource) requestFile(filePath);
-    codeViewReveal.request(file.fileKey);
+    codeViewReveal.request(file.fileKey, range);
     return true;
   };
+
+  const quoteRef = useDocumentQuotes(
+    panelThreadRef && visible
+      ? {
+          thread: panelThreadRef,
+          section: reviewSectionId,
+          restoreSection: (section) => {
+            const store = useDiffPanelStore.getState();
+            const turn = orderedTurnDiffSummaries.find((item) => `turn:${item.runId}` === section);
+            if (section.startsWith("tool-call:")) {
+              const items = atomRegistry.get(
+                environmentThreadDetails.quietVisibleTurnItemsAtom(panelThreadRef),
+              );
+              const row = items.find(
+                (item) => `tool-call:${item.sourceThreadId}:${item.sourceItemId}` === section,
+              );
+              if (row?.item.type !== "file_change") return false;
+              store.selectToolCall(panelThreadRef, {
+                threadId: row.sourceThreadId,
+                itemId: row.sourceItemId,
+                revision: turnItemDetailRevision(row.item),
+              });
+            } else if (turn) store.selectTurn(panelThreadRef, turn.runId);
+            else if (!turnDiffsOnly && (section === "branch" || section === "unstaged"))
+              store.selectGitScope(panelThreadRef, section);
+            else if (!turnDiffsOnly && /^commit:[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(section))
+              store.selectCommit(
+                panelThreadRef,
+                section.slice(7),
+                gitRepository?.repositoryPath ?? null,
+              );
+            else return false;
+            return true;
+          },
+          file: (host) => {
+            const item = quoteViewer.current
+              ?.getInstance()
+              ?.getRenderedItems()
+              .find((entry) => entry.element === host);
+            const file = item && codeViewFiles.find((entry) => entry.fileKey === item.id);
+            return file ? { path: file.filePath, revision: String(file.fileVersion) } : undefined;
+          },
+          reveal: (path, line, side, citation) =>
+            revealDiffFile(path, { start: line, end: line, side }, citation),
+        }
+      : null,
+  );
 
   // A file another view asked to reveal (a chat diff link): retried as the diff loads until it
   // holds the file, then not again until a new request, so it does not undo what the user did since.
@@ -1078,7 +1162,7 @@ export default function DiffPanel({
     if (revealDiffFile(selectedFilePath)) {
       externalRevealRef.current = key;
     }
-  }, [collapseScopeKey, selectedFilePath, selectedFileRevealRequestId, revealDiffFile]);
+  });
 
   // A tracked repository's file is named from the thread's folder; on disk it belongs to the
   // repository's own folder, which may sit outside the thread's.
@@ -1879,7 +1963,10 @@ export default function DiffPanel({
         )
       ) : (
         <>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <div
+            ref={quoteRef}
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+          >
             {preview?.incomplete && (selectedPatchError || !isLoadingSelectedPatch) && (
               <p className="shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground">
                 {selectedPatchError

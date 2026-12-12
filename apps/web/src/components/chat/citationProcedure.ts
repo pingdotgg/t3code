@@ -1,6 +1,11 @@
+import type { CitationSource } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  sentMessageFromToolItem,
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import type * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
@@ -24,7 +29,7 @@ export type CitationPhase =
   | { readonly _tag: "failed" };
 
 export interface CitedThreadSnapshot {
-  readonly message: "assistant" | "other" | null;
+  readonly message: "matched" | "other" | null;
   readonly hasMoreHistory: boolean;
   /** Loaded deferred turn folds; a page that opens one made progress toward the response. */
   readonly deferredTurnFolds: number;
@@ -75,11 +80,11 @@ export async function loadCitedHistory(input: {
     const thread = await input.readThread();
     if (thread === null || input.signal.aborted) return { _tag: "aborted" };
     if (thread.loadFailed) return COULD_NOT_LOAD;
-    if (thread.message === "assistant") return { _tag: "found" };
+    if (thread.message === "matched") return { _tag: "found" };
     if (thread.message === "other") {
       return {
         _tag: "failed",
-        title: msg("The citation does not refer to an assistant response"),
+        title: msg("This citation does not match the source"),
         description: msg("The selected text is still saved in your citation."),
       };
     }
@@ -98,29 +103,45 @@ export async function loadCitedHistory(input: {
   }
 }
 
+type SourceKind = CitationSource["kind"] | undefined;
+
+export function matchesCitation(
+  entry: TimelineEntry | MessagesTimelineRow,
+  id: string,
+  kind: SourceKind,
+) {
+  if (entry.kind === "message")
+    return (
+      entry.message.id === id &&
+      (kind === "user"
+        ? entry.message.role === "user"
+        : !kind && entry.message.role === "assistant")
+    );
+  if (entry.id !== id) return false;
+  if (entry.kind === "event") {
+    const item = entry.projectedItem.item;
+    if (item.type === "ui_request")
+      return item.view.type === "draft" ? !kind || kind === "draft" : kind === "card";
+    return kind === "tool" && (item.type === "link_request" || item.type === "handoff_request");
+  }
+  if (kind === "html") return entry.kind === "html-render";
+  if (kind === "app") return entry.kind === "mcp-app";
+  return !kind && (entry.kind === "sent-message" || entry.kind === "proposed-plan");
+}
+
 /** Where the citation stands for the rows the timeline currently shows. */
 export function resolveCitationPhase(input: {
   readonly history: CitedHistory;
   readonly messageId: string;
+  readonly kind?: SourceKind;
   readonly entries: ReadonlyArray<TimelineEntry>;
   readonly rows: ReadonlyArray<MessagesTimelineRow>;
 }): CitationPhase {
   if (input.history._tag === "failed") return { _tag: "failed" };
-  const source = input.entries.find(
-    (entry) =>
-      (entry.kind === "message" && entry.message.id === input.messageId) ||
-      ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
-        entry.id === input.messageId),
-  );
-  // The history store can hold the message a render before the entries do.
-  if (!source) return { _tag: "loading" };
-  if (source.kind === "message" && source.message.role !== "assistant") return { _tag: "failed" };
-  const row = input.rows.find(
-    (candidate) =>
-      (candidate.kind === "message" && candidate.message.id === input.messageId) ||
-      ((candidate.kind === "sent-message" || candidate.kind === "proposed-plan") &&
-        candidate.id === input.messageId),
-  );
+  const matches = (entry: TimelineEntry | MessagesTimelineRow) =>
+    matchesCitation(entry, input.messageId, input.kind);
+  if (!input.entries.some(matches)) return { _tag: "loading" };
+  const row = input.rows.find(matches);
   if (row) return { _tag: "ready", rowId: row.id };
   return { _tag: "expanding" };
 }
@@ -140,6 +161,7 @@ export function citedThreadSnapshot(input: {
   readonly status: ThreadDetail<"statusAtom">;
   readonly error: ThreadDetail<"errorAtom">;
   readonly messageId: string;
+  readonly kind?: SourceKind;
 }): CitedThreadSnapshot | null {
   if (input.history.loading) return null;
   if (input.thread === null) {
@@ -152,10 +174,28 @@ export function citedThreadSnapshot(input: {
   // Older pages merge into the visible turn items, not the message list.
   const item = input.thread.projection.visibleTurnItems.find(
     ({ item }) =>
-      (item.type === "proposed_plan" && item.id === input.messageId) ||
+      (item.type === "ui_request" &&
+        item.id === input.messageId &&
+        (item.view.type === "draft"
+          ? !input.kind || input.kind === "draft"
+          : input.kind === "card")) ||
+      (input.kind === "tool" &&
+        (item.type === "link_request" || item.type === "handoff_request") &&
+        item.id === input.messageId) ||
+      (input.kind === "html" &&
+        item.type === "dynamic_tool" &&
+        item.id === input.messageId &&
+        item.status === "completed" &&
+        htmlRenderFromToolItem(item) !== undefined) ||
+      (input.kind === "app" &&
+        item.type === "dynamic_tool" &&
+        `mcp-app:${item.id}` === input.messageId &&
+        mcpAppFromToolItem(item) !== undefined) ||
+      (!input.kind && item.type === "proposed_plan" && item.id === input.messageId) ||
       ((item.type === "assistant_message" || item.type === "user_message") &&
         item.messageId === input.messageId) ||
-      (item.type === "dynamic_tool" &&
+      (!input.kind &&
+        item.type === "dynamic_tool" &&
         item.id === input.messageId &&
         item.status === "completed" &&
         sentMessageFromToolItem(item) !== undefined),
@@ -164,7 +204,13 @@ export function citedThreadSnapshot(input: {
     (row) => row.item.deferredWork?.deferredTurn === true,
   ).length;
   return {
-    message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
+    message:
+      item === undefined
+        ? null
+        : (item.type === "user_message" && input.kind !== "user") ||
+            (item.type === "assistant_message" && input.kind)
+          ? "other"
+          : "matched",
     // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
     hasMoreHistory:
       input.history.hasMoreHistory ||
@@ -175,6 +221,7 @@ export function citedThreadSnapshot(input: {
 }
 
 interface CitedHistoryKey {
+  readonly kind: SourceKind;
   readonly key: string;
   readonly environmentId: AssistantCitationRequest["citation"]["environmentId"];
   readonly threadId: AssistantCitationRequest["citation"]["threadId"];
@@ -213,7 +260,7 @@ function waitForSettledThread(
  * Plain-object keys compare structurally, so one activation is one procedure.
  */
 const citedHistoryAtom = Atom.family(
-  ({ key, environmentId, threadId, messageId }: CitedHistoryKey) => {
+  ({ key, environmentId, threadId, messageId, kind }: CitedHistoryKey) => {
     const ref = { environmentId, threadId };
     const threadAtom = environmentThreadDetails.quietThreadAtom(ref);
     const historyAtom = environmentThreadDetails.historyAtom(ref);
@@ -226,6 +273,7 @@ const citedHistoryAtom = Atom.family(
         status: get(statusAtom),
         error: get(errorAtom),
         messageId,
+        kind,
       }),
     );
     return Atom.make((get): CitedHistory => {
@@ -238,7 +286,14 @@ const citedHistoryAtom = Atom.family(
           const result = await runAtomCommand(
             get.registry,
             threadEnvironment.loadEarlierHistory,
-            { environmentId, input: { threadId, throughEntryId: messageId, detach: true } },
+            {
+              environmentId,
+              input: {
+                threadId,
+                throughEntryId: kind === "app" ? messageId.slice(8) : messageId,
+                detach: true,
+              },
+            },
             { label: HISTORY_COMMAND_LABEL, reportFailure: false },
           );
           return result._tag === "Success"
@@ -269,6 +324,7 @@ export function useCitedHistory(request: AssistantCitationRequest | null): Cited
       ? NO_CITED_HISTORY_ATOM
       : citedHistoryAtom({
           key: request.key,
+          kind: request.citation.source?.kind,
           environmentId: request.citation.environmentId,
           threadId: request.citation.threadId,
           messageId: request.citation.messageId,

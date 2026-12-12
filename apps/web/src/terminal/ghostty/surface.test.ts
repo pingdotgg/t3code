@@ -4,6 +4,13 @@ import {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   nextTerminalAttachSeedState,
 } from "@t3tools/client-runtime/state/terminal";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  registerTerminalQuoteSource,
+  revealTerminalQuote,
+  terminalQuote,
+} from "../../lib/terminalQuotes";
+import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { synchronizeTerminalSession } from "../../components/ThreadTerminalDrawer";
 
 import { GhosttyTerminalCore, type GhosttyCell, type GhosttyRow } from "./core";
@@ -413,6 +420,51 @@ describe("GhosttyTerminalSurface visibility", () => {
       expect(harness.onData.mock.calls).toEqual([["echo hi"], ["echo hi"]]);
     },
   );
+
+  it("reveals a terminal excerpt from scrollback without sending input or selecting stale output", async () => {
+    const harness = createHarness();
+    const terminal = await harness.create();
+    const target = {
+      environmentId: EnvironmentId.make("local"),
+      threadId: ThreadId.make("quote-thread"),
+      terminalId: "term-1",
+      revision: "session-1",
+      terminal,
+    };
+    const drawer = useTerminalUiStateStore.getState();
+    drawer.ensureTerminal(target, target.terminalId, { open: false, active: true });
+    const unregister = registerTerminalQuoteSource(target);
+    try {
+      terminal.write("echo hello");
+      harness.flushFrame();
+      harness.pointer("pointerdown", 5, 1);
+      harness.pointer("pointermove", 77, 1);
+      harness.pointer("pointerup", 77, 0);
+      const quote = terminalQuote(target, "Shell")!;
+      expect(quote).toMatchObject({
+        text: "echo hello",
+        source: { kind: "terminal", title: "Shell", line: 1 },
+      });
+      terminal.clearSelection();
+      terminal.write("\r\nnext".repeat(25));
+      expect(await revealTerminalQuote(quote)).toBe(true);
+      expect(terminal.isAtBottom()).toBe(false);
+      expect(terminal.getSelection()).toBe("echo hello");
+      terminal.clearSelection();
+      expect(await revealTerminalQuote({ ...quote, text: "mismatched" })).toBe(false);
+      expect(
+        await revealTerminalQuote({
+          ...quote,
+          source: { ...quote.source!, revision: "another-session" },
+        }),
+      ).toBe(false);
+      expect(terminal.getSelection()).toBe("");
+      expect(harness.onData).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+      useTerminalUiStateStore.setState(drawer);
+    }
+  });
 
   it("keeps a selection through redraws until the selected text changes", async () => {
     const harness = createHarness();

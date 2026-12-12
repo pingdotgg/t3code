@@ -1,3 +1,4 @@
+import { registerCardDisclosure } from "~/lib/cardRegions";
 import { DraftBulkUndo } from "./DraftBulkUndo";
 import { Fragment, useRef, useState } from "react";
 import { CheckIcon, CopyIcon, XIcon } from "lucide-react";
@@ -77,11 +78,26 @@ export function DraftDocument({
     "block w-full whitespace-pre-wrap wrap-anywhere text-base leading-7 text-foreground";
   return (
     <article
+      data-card-disclosure=""
+      ref={registerCardDisclosure((region) => {
+        if (!editable || dirty || saving || cursor !== null || !pending.length) return false;
+        const wantsReview =
+          region === "review" ||
+          pending.some(
+            ({ index }) =>
+              region === `suggestion:${index}:before` || region === `suggestion:${index}:after`,
+          );
+        if ((!wantsReview && region !== "body") || review === wantsReview) return false;
+        setReview(wantsReview);
+        return true;
+      })}
       aria-label={title}
       className="min-w-0 overflow-hidden rounded-xl border border-border/60 bg-card"
     >
       <header className="flex items-center justify-between gap-3 border-b border-border/50 px-5 py-3">
-        <h3 className="truncate text-base font-semibold">{title}</h3>
+        <h3 data-citation-region="title" className="truncate text-base font-semibold">
+          {title}
+        </h3>
         <div className="flex items-center gap-2">
           {editable && pending.length > 0 && (
             <Toggle
@@ -147,17 +163,23 @@ export function DraftDocument({
       )}
       <div className="mx-auto max-w-prose px-6 py-6 sm:px-8">
         {showing ? (
-          <div className={typography}>
+          <div data-citation-region="review" className={typography}>
             {pending.map((change, i) => {
               const previousEnd = Math.max(0, ...pending.slice(0, i).map((other) => other.end));
               return (
                 <Fragment key={change.index}>
                   {body.slice(previousEnd, change.start)}
                   <span role="group" aria-label={`${change.before} → ${change.after}`}>
-                    <del className="bg-diff-deletion/15 text-diff-deletion-foreground">
+                    <del
+                      data-citation-region={`suggestion:${change.index}:before`}
+                      className="bg-diff-deletion/15 text-diff-deletion-foreground"
+                    >
                       {change.before}
                     </del>
-                    <ins className="bg-diff-addition/15 text-diff-addition-foreground">
+                    <ins
+                      data-citation-region={`suggestion:${change.index}:after`}
+                      className="bg-diff-addition/15 text-diff-addition-foreground"
+                    >
                       {change.after}
                     </ins>
                     <span className="mx-0.5 inline-flex select-none items-center rounded-full border border-border/60 align-middle">
@@ -225,6 +247,7 @@ export function DraftDocument({
           />
         ) : (
           <p
+            data-citation-region="body"
             className={`${typography} min-h-7 ${editable ? "cursor-text" : ""}`}
             tabIndex={editable ? 0 : undefined}
             onKeyDown={(e) => {
@@ -234,7 +257,7 @@ export function DraftDocument({
               }
             }}
             onClick={(e) => {
-              const selection = window.getSelection();
+              const selection = e.currentTarget.ownerDocument.getSelection();
               if (!editable || saving || selection?.isCollapsed === false) return;
               setCursor(
                 selection?.anchorNode === e.currentTarget.firstChild

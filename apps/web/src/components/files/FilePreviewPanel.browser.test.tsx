@@ -1,3 +1,7 @@
+import { useRightPanelStore } from "~/rightPanelStore";
+import { subscribeExternalSelection } from "~/lib/externalSelection";
+import { revealDocumentQuote } from "~/lib/documentQuotes";
+import { type AssistantCitation, MessageId } from "@t3tools/contracts";
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
@@ -652,6 +656,111 @@ describe("source file scroll", () => {
       expect(copied).toContain(`line ${expectedIncludedLine} markdown content`);
     },
   );
+});
+
+it("quotes code without gutters, preserves CRLF, and rejects changed text and unsafe pasted paths", async () => {
+  using _settings = setup();
+  const source = "one\r\ntwo\r\nthree";
+  await using screen = await render(markdownPreview(false, source, "code.txt"));
+  const quotes: AssistantCitation[] = [];
+  const stop = subscribeExternalSelection(screen.container, threadRef, ({ citation }) => {
+    if (citation) quotes.push(citation);
+  });
+  try {
+    const quote = await vi.waitFor(() => {
+      // Syntax highlighting replaces the initial rows, invalidating a selection on them.
+      const shadow = screen.container.querySelector("diffs-container")?.shadowRoot;
+      const row = (line: number) => shadow?.querySelector(`[data-line="${line}"]`);
+      const start = row(2);
+      const end = row(3);
+      expect(end).toBeTruthy();
+      if (start && end && !quotes.length && !document.getSelection()?.toString()) {
+        document.getSelection()!.setBaseAndExtent(start, 0, end, end.childNodes.length);
+      }
+      expect(quotes.at(-1)).toMatchObject({
+        ...threadRef,
+        text: "two\r\nthree",
+        source: { kind: "file", path: "code.txt", line: 2, revision: expect.any(String) },
+      });
+      return quotes.at(-1)!;
+    });
+    expect(await revealDocumentQuote(quote)).toBe(true);
+    expect(state.writeFile).not.toHaveBeenCalled();
+    await screen.rerender(markdownPreview(false, "changed", "code.txt"));
+    expect(await revealDocumentQuote(quote)).toBe(false);
+    const before = useRightPanelStore.getState();
+    for (const path of [
+      "/etc/passwd",
+      "../outside",
+      "src/../../bad",
+      "~/secret",
+      "C:\\private",
+      "%2e%2e/secret",
+      "file:///private",
+    ]) {
+      expect(
+        await revealDocumentQuote({
+          ...quote,
+          messageId: MessageId.make(`file:${path}`),
+          source: { ...quote.source!, path },
+        }),
+      ).toBe(false);
+    }
+    expect(useRightPanelStore.getState()).toBe(before);
+  } finally {
+    stop();
+    document.getSelection()!.removeAllRanges();
+  }
+});
+
+it("quotes rendered Markdown across formatting without changing tasks or writing the file", async () => {
+  using _settings = setup();
+  await using screen = await render(markdownPreview(false, "- [ ] Keep **this text** intact\n"));
+  await expect.element(screen.getByText("this text")).toBeVisible();
+  const quotes: AssistantCitation[] = [];
+  const stop = subscribeExternalSelection(screen.container, threadRef, ({ citation }) => {
+    if (citation) quotes.push(citation);
+  });
+  const other = vi.fn();
+  const stopOther = subscribeExternalSelection(
+    screen.container,
+    { ...threadRef, threadId: ThreadId.make("other") },
+    other,
+  );
+  try {
+    const item = screen.container.querySelector("li")!;
+    const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !node.textContent?.includes("Keep")) node = walker.nextNode();
+    document
+      .getSelection()!
+      .setBaseAndExtent(
+        node!,
+        node!.textContent!.indexOf("Keep"),
+        item.querySelector("strong")!.firstChild!,
+        9,
+      );
+    const quote = await vi.waitFor(() => {
+      expect(quotes.at(-1)).toMatchObject({
+        ...threadRef,
+        text: "Keep this text",
+        prefix: "",
+        suffix: "",
+        source: { kind: "file", path: "tasks.md", revision: expect.any(String) },
+      });
+      return quotes.at(-1)!;
+    });
+    expect(other).not.toHaveBeenCalled();
+    expect(await revealDocumentQuote(quote)).toBe(true);
+    expect(state.writeFile).not.toHaveBeenCalled();
+    expect(screen.container.querySelector<HTMLInputElement>("input[type=checkbox]")!.checked).toBe(
+      false,
+    );
+  } finally {
+    stopOther();
+    stop();
+    document.getSelection()!.removeAllRanges();
+  }
 });
 
 describe("rendered Markdown task saves", () => {

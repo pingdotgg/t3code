@@ -1,3 +1,4 @@
+import { useTimelineQuote } from "~/lib/quoteNavigation";
 import type { PlanCardSubmission } from "./chat/planCardScope";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -780,13 +781,13 @@ export default function ChatView(props: ChatViewProps) {
   const locationCitation =
     citationHref === null ? null : assistantCitationFromLocation(citationHref);
   const citationActivation = citationKey ?? citationHref ?? "";
-  const citationRequest = (
-    locationCitation &&
+  const citationRequest = useTimelineQuote(
+    (locationCitation &&
     locationCitation.environmentId === environmentId &&
     locationCitation.threadId === threadId
       ? { citation: locationCitation, key: citationActivation }
-      : null
-  ) as AssistantCitationRequest | null;
+      : null) as AssistantCitationRequest | null,
+  );
   useSideChatCitationReveal(embedded ? null : routeThreadRef, locationCitation, citationActivation);
   const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
