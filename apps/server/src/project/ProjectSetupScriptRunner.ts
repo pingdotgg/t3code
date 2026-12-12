@@ -646,12 +646,12 @@ export const make = Effect.gen(function* () {
             terminalId,
             // A shell that exited before this write would otherwise drop it without an error.
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
-            // macOS zsh garbles long typed-ahead multiline input; a live line editor takes it as one paste.
-            data: projectScriptTerminalInput(
-              shell === "ready" && completionShell === "posix" && commandLine.includes("\r")
-                ? `\x1b[200~${commandLine.replaceAll("\r", "\n")}\x1b[201~`
-                : commandLine,
-            ),
+            // A live line editor takes the whole line as one paste, so line-editor plugins
+            // (zsh-autopair) cannot rewrite typed keys and macOS zsh cannot garble long multiline input.
+            data:
+              shell === "ready" && completionShell === "posix"
+                ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
+                : projectScriptTerminalInput(commandLine),
           };
           if (input.canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);

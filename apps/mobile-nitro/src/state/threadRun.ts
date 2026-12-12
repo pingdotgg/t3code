@@ -148,6 +148,13 @@ export function removeQueuedRun(ref: ThreadRef, runId: RunId) {
   });
 }
 
+export function reorderQueuedRun(ref: ThreadRef, runId: RunId, beforeRunId: RunId | null) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.reorderQueuedRun, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runId, beforeRunId },
+  });
+}
+
 export interface QueuedRunEdit {
   readonly runId: RunId;
   readonly messageId: MessageId;

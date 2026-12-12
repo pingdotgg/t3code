@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- listing needs Dirents from readdir and Promise-based stat/realpath inside async scans
 import * as NodeFSP from "node:fs/promises";
 
 import * as Clock from "effect/Clock";
@@ -503,7 +503,7 @@ export const make = Effect.gen(function* () {
             const kinds: Array<ProjectEntry["kind"] | undefined> = [];
             for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
               kinds.push(
-                // @effect-diagnostics-next-line promiseAllInEffect:off -- already batched; resolveSymlinkKind shares this async function's memoized realpaths
+                // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- already batched; resolveSymlinkKind shares this async function's memoized realpaths
                 ...(await Promise.all(
                   children
                     .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)

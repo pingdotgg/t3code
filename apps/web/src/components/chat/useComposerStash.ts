@@ -904,10 +904,10 @@ export function useComposerStash(input: {
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
-    if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
     if (isContextMenuOpen() || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null)
       return;
-    if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (!embedded && view.document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
     if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
       event.target instanceof Element &&

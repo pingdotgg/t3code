@@ -156,7 +156,8 @@ const GITHUB_PREVIEW_MARKDOWN = {
   extensions: { githubEmoji: true },
 };
 
-const PREVIEW_BLOCK_TAGS = new Set([
+/** Tags whose text a one-line preview keeps apart from its neighbours. */
+export const PREVIEW_BLOCK_TAGS = new Set([
   "blockquote",
   "br",
   "dd",
@@ -186,7 +187,8 @@ const PREVIEW_BLOCK_TAGS = new Set([
 function commentPreviewText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "img") {
-    return typeof node.properties.alt === "string" ? node.properties.alt : "";
+    // An inline image separates the words around it.
+    return typeof node.properties.alt === "string" ? ` ${node.properties.alt} ` : " ";
   }
   if (!("children" in node)) return "";
   // Footnote markers and the footnote list are not part of the comment's prose.

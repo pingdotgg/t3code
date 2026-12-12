@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
+import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
@@ -94,6 +95,39 @@ const INLINE_PARENTS = new Set([
   "samp",
   "tt",
   "var",
+  // Raw HTML blocks that hold one run of text, like a paragraph.
+  "summary",
+  "dt",
+  "dd",
+  // Inline raw HTML the chat unwraps to its text.
+  "u",
+  "mark",
+  "small",
+  "big",
+  "abbr",
+  "cite",
+  "dfn",
+  "font",
+  "time",
+]);
+
+// Blocks stay apart even inside an element whose inline children run together, like paragraphs in a dd.
+const BLOCK_CHILDREN = new Set([
+  "p",
+  "div",
+  "pre",
+  "blockquote",
+  "ul",
+  "ol",
+  "dl",
+  "table",
+  "details",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
 ]);
 
 function markdownNodeText(node: Nodes): string {
@@ -121,8 +155,16 @@ function markdownNodeText(node: Nodes): string {
       opening.value = opening.value.slice(alert[0].length);
     }
   }
-  const separator = node.type === "element" && INLINE_PARENTS.has(node.tagName) ? "" : " ";
-  const text = node.children.map(markdownNodeText).join(separator);
+  const text =
+    node.type === "element" && INLINE_PARENTS.has(node.tagName)
+      ? node.children
+          .map((child) =>
+            child.type === "element" && BLOCK_CHILDREN.has(child.tagName)
+              ? ` ${markdownNodeText(child)} `
+              : markdownNodeText(child),
+          )
+          .join("")
+      : node.children.map(markdownNodeText).join(" ");
   // A thread autolink's only text is its URL.
   return node.type === "element" && node.tagName === "a" && parseThreadLinkHref(text) !== null
     ? "a thread"
@@ -134,7 +176,9 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  return markdownNodeText(markdownTree(markdown, options)).replace(/\s+/g, " ").trim();
+  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.

@@ -9,6 +9,7 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -80,7 +81,6 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
-  nextWholeHour,
   parseIntervalMinutes,
   scheduleFromDraft,
   type ScheduleDraft,
@@ -1017,7 +1017,7 @@ function ScheduledTaskEditor(props: {
                   mode,
                   runAt:
                     mode === "once" && !current.schedule.runAt
-                      ? nextWholeHour(Date.now())
+                      ? nextLocalHour(Date.now()).toISOString()
                       : current.schedule.runAt,
                 },
               }));
