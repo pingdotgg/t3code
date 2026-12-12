@@ -118,6 +118,9 @@ export const readAntigravityClientTextFile = Effect.fn("AntigravityClientFiles.r
     const lines = text.split("\n");
     const start = Math.max(0, (line ?? 1) - 1);
     const end = limit === undefined ? lines.length : Math.min(lines.length, start + limit);
-    return { content: lines.slice(start, end).join("\n") };
+    const content = lines.slice(start, end).join("\n");
+    return {
+      content: end < lines.length && content.endsWith("\r") ? content.slice(0, -1) : content,
+    };
   },
 );
