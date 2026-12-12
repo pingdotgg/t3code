@@ -16883,118 +16883,121 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   // Frame order captured from Claude Code 2.1.332: the fork's work arrives only after task_notification.
-  it.effect("shows a forked skill's commands and reply in its subagent thread", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-forked-skill-activity"),
-          text: "/fork-probe go",
-          attachments: [],
-        }),
-      );
-      const forkParent = "forked-command-fork-probe";
-      for (const frame of [
-        claudeSdkFrame({
-          type: "system",
-          subtype: "task_started",
-          task_id: "task-forked-activity",
-          description: "/fork-probe",
-          prompt: "go",
-          subagent_type: "general-purpose",
-          task_type: "local_agent",
-          skip_transcript: true,
-          ambient: true,
-          uuid: "00000000-0000-4000-8000-000000000a01",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        claudeSdkFrame({
-          type: "system",
-          subtype: "task_notification",
-          task_id: "task-forked-activity",
-          status: "completed",
-          summary: "/fork-probe",
-          output_file: "",
-          uuid: "00000000-0000-4000-8000-000000000a02",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        claudeSdkFrame({
-          type: "user",
-          parent_tool_use_id: forkParent,
-          message: { role: "user", content: [{ type: "text", text: "go" }] },
-          uuid: "00000000-0000-4000-8000-000000000a03",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        claudeSdkFrame({
-          type: "assistant",
-          parent_tool_use_id: forkParent,
-          message: {
-            model: "claude-haiku-5-5",
-            id: "msg_fork_bash",
-            type: "message",
-            role: "assistant",
-            content: [
-              {
-                type: "tool_use",
-                id: "toolu-fork-bash",
-                name: "Bash",
-                input: { command: "cat hello.txt", description: "Read hello.txt" },
-              },
-            ],
-          },
-          uuid: "00000000-0000-4000-8000-000000000a04",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        claudeSdkFrame({
-          type: "user",
-          parent_tool_use_id: forkParent,
-          message: {
-            role: "user",
-            content: [
-              { type: "tool_result", tool_use_id: "toolu-fork-bash", content: "greetings" },
-            ],
-          },
-          uuid: "00000000-0000-4000-8000-000000000a05",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        claudeSdkFrame({
-          type: "assistant",
-          parent_tool_use_id: forkParent,
-          message: {
-            model: "claude-haiku-5-5",
-            id: "msg_fork_reply",
-            type: "message",
-            role: "assistant",
-            content: [{ type: "text", text: "FORK-REPORT greetings" }],
-          },
-          uuid: "00000000-0000-4000-8000-000000000a06",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-        makeResultFrame({
-          uuid: "00000000-0000-4000-8000-000000000a07",
-          result: "FORK-REPORT greetings",
-        }),
-      ]) {
-        yield* Queue.offer(harness.sdkMessages, frame);
-      }
-      yield* Queue.take(harness.terminalReceipts);
+  // A reply that repeats the skill's name is still the report.
+  it.effect.each(["FORK-REPORT greetings", "/fork-probe"])(
+    "shows a forked skill's commands and reply %s in its subagent thread",
+    (reply) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-forked-skill-activity"),
+            text: "/fork-probe go",
+            attachments: [],
+          }),
+        );
+        const forkParent = "forked-command-fork-probe";
+        for (const frame of [
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: "task-forked-activity",
+            description: "/fork-probe",
+            prompt: "go",
+            subagent_type: "general-purpose",
+            task_type: "local_agent",
+            skip_transcript: true,
+            ambient: true,
+            uuid: "00000000-0000-4000-8000-000000000a01",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_notification",
+            task_id: "task-forked-activity",
+            status: "completed",
+            summary: "/fork-probe",
+            output_file: "",
+            uuid: "00000000-0000-4000-8000-000000000a02",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "user",
+            parent_tool_use_id: forkParent,
+            message: { role: "user", content: [{ type: "text", text: "go" }] },
+            uuid: "00000000-0000-4000-8000-000000000a03",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "assistant",
+            parent_tool_use_id: forkParent,
+            message: {
+              model: "claude-haiku-5-5",
+              id: "msg_fork_bash",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "toolu-fork-bash",
+                  name: "Bash",
+                  input: { command: "cat hello.txt", description: "Read hello.txt" },
+                },
+              ],
+            },
+            uuid: "00000000-0000-4000-8000-000000000a04",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "user",
+            parent_tool_use_id: forkParent,
+            message: {
+              role: "user",
+              content: [
+                { type: "tool_result", tool_use_id: "toolu-fork-bash", content: "greetings" },
+              ],
+            },
+            uuid: "00000000-0000-4000-8000-000000000a05",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          claudeSdkFrame({
+            type: "assistant",
+            parent_tool_use_id: forkParent,
+            message: {
+              model: "claude-haiku-5-5",
+              id: "msg_fork_reply",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: reply }],
+            },
+            uuid: "00000000-0000-4000-8000-000000000a06",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000a07",
+            result: reply,
+          }),
+        ]) {
+          yield* Queue.offer(harness.sdkMessages, frame);
+        }
+        yield* Queue.take(harness.terminalReceipts);
 
-      const routing = subagentRouting(harness.events, ["toolu-fork-bash"]);
-      assert.isDefined(routing.childThreadId);
-      assert.deepEqual(
-        [...(routing.toolThreadIds.get("toolu-fork-bash") ?? [])],
-        [routing.childThreadId],
-        "the fork's Bash call never reached its subagent thread",
-      );
-      assert.include(routing.assistantTexts(routing.childThreadId), "FORK-REPORT greetings");
-      const subagent = harness.events
-        .filter((event) => event.type === "subagent.updated")
-        .at(-1)?.subagent;
-      assert.notEqual(subagent?.result, "/fork-probe", "the skill's name became its result");
-    }).pipe(Effect.provide(layerAdapterTest)),
+        const routing = subagentRouting(harness.events, ["toolu-fork-bash"]);
+        assert.isDefined(routing.childThreadId);
+        assert.deepEqual(
+          [...(routing.toolThreadIds.get("toolu-fork-bash") ?? [])],
+          [routing.childThreadId],
+          "the fork's Bash call never reached its subagent thread",
+        );
+        assert.include(routing.assistantTexts(routing.childThreadId), reply);
+        const subagent = harness.events
+          .filter((event) => event.type === "subagent.updated")
+          .at(-1)?.subagent;
+        assert.equal(subagent?.result, reply);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
@@ -17174,6 +17177,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       expected: "First line.\nSecond line.",
     },
     {
+      label: "keeps a direct subagent result that matches the task title",
+      content: [{ type: "text", text: "Delegated task" }],
+      expected: "Delegated task",
+    },
+    {
       label: "unwraps Claude Code's hand-back frame and trailer from a subagent result",
       content: [
         {
@@ -17258,6 +17266,118 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       yield* harness.awaitTerminal(1);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("takes a forked skill's result from its Skill call, not the notification", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const [id, notificationFirst, outcome, background] of [
+          ["a", true, "completed", false],
+          ["b", false, "completed", false],
+          ["c", true, "stopped", false],
+          // A background fork's Skill result only acknowledges the launch.
+          ["d", false, "completed", true],
+        ] as const) {
+          const harness = yield* makeWakeHarness;
+          const subagents = () =>
+            harness.events.flatMap((event) =>
+              event.type === "subagent.updated" ? [event.subagent] : [],
+            );
+          const subagentResults = () => subagents().map((subagent) => subagent.result);
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-forked-skill-${id}`),
+              text: "/code-review",
+              attachments: [],
+            }),
+          );
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid: `00000000-0000-4000-8000-0000000009${id}1`,
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: `forked-skill-message-${id}`,
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: `toolu-skill-${id}`,
+                    name: "Skill",
+                    input: { skill: "code-review" },
+                  },
+                ],
+              },
+            }),
+          );
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              ...makeSubagentTaskStartedFrame({
+                taskId: `agent-forked-skill-${id}`,
+                toolUseId: `toolu-skill-${id}`,
+                uuid: `00000000-0000-4000-8000-0000000009${id}2`,
+              }),
+              description: "/code-review",
+              is_backgrounded: false,
+            }),
+          );
+          const notification = claudeSdkFrame({
+            ...makeSubagentNotificationFrame({
+              taskId: `agent-forked-skill-${id}`,
+              toolUseId: `toolu-skill-${id}`,
+              summary: "/code-review",
+              uuid: `00000000-0000-4000-8000-0000000009${id}3`,
+            }),
+            status: outcome,
+          });
+          const skillResult = claudeSdkFrame({
+            type: "user",
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: `toolu-skill-${id}`,
+                  content:
+                    'Skill "code-review" completed (forked execution).\n\nResult:\nNo findings.',
+                },
+              ],
+            },
+            tool_use_result: {
+              success: true,
+              commandName: "code-review",
+              status: "forked",
+              agentId: `agent-forked-skill-${id}`,
+              ...(background
+                ? { background, result: "Running in the background as @code-review" }
+                : { result: "No findings." }),
+            },
+            parent_tool_use_id: null,
+            uuid: `00000000-0000-4000-8000-0000000009${id}4`,
+            session_id: WAKE_NATIVE_SESSION,
+          });
+          for (const frame of notificationFirst
+            ? [notification, skillResult]
+            : [skillResult, notification]) {
+            yield* harness.offerAndWait(frame);
+          }
+          yield* harness.until(() => subagents().length === (background ? 2 : 3));
+          if (background) {
+            assert.notInclude(subagentResults(), "Running in the background as @code-review");
+          } else {
+            assert.equal(subagentResults().at(-1), "No findings.");
+          }
+          assert.notInclude(subagentResults(), "/code-review");
+          assert.equal(subagents().at(-1)?.status, outcome === "stopped" ? "cancelled" : outcome);
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+    ),
   );
 
   it.effect("releases the idle pin when a post-settle subagent stops without completing", () =>
