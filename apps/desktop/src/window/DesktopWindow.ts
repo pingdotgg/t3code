@@ -427,7 +427,34 @@ export const make = Effect.gen(function* () {
   const splashWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
+  const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  let tray: Electron.Tray | null = null;
+  const ensureTray = (window: Electron.BrowserWindow, icon: Option.Option<string>) => {
+    if (tray !== null && !tray.isDestroyed()) return;
+    // An unreadable icon would make an invisible, unreachable tray entry; skip hiding then.
+    const image = Option.match(icon, {
+      onNone: () => Electron.nativeImage.createEmpty(),
+      onSome: (path) => Electron.nativeImage.createFromPath(path),
+    });
+    if (image.isEmpty()) return;
+    const next = new Electron.Tray(image.resize({ width: 16, height: 16 }));
+    next.setToolTip(environment.displayName);
+    const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
+    next.setContextMenu(
+      Electron.Menu.buildFromTemplate([
+        { label: m(msg`Show ${{ appName: environment.displayName }}`), click: show },
+        { type: "separator" },
+        { label: m(msg("Quit")), click: () => runFork(electronApp.quit) },
+      ]),
+    );
+    next.on("click", show);
+    tray = next;
+  };
+  const destroyTray = () => {
+    if (tray !== null && !tray.isDestroyed()) tray.destroy();
+    tray = null;
+  };
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -1026,8 +1053,21 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      // macOS already keeps the app alive after the last window closes.
+      if (environment.platform === "darwin") return;
+      const shouldHideToTray = runSync(
+        Effect.gen(function* () {
+          if (yield* Ref.get(desktopState.quitting)) return false;
+          return (yield* desktopSettings.get).closeToTray;
+        }),
+      );
+      if (!shouldHideToTray) return;
+      ensureTray(window, environment.platform === "win32" ? iconPaths.ico : iconPaths.png);
+      if (tray === null) return;
+      event.preventDefault();
+      window.hide();
     });
 
     if (environment.platform === "darwin") {
@@ -1225,6 +1265,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      destroyTray();
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();

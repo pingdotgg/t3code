@@ -1580,6 +1580,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
   },
   {
+    id: "close-to-tray",
+    title: msg("Close to tray"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "minimize hide system tray notification area background close button exit quit windows linux",
+      ),
+    ],
+    desktopOnly: true,
+  },
+  {
     id: "local-environment",
     title: msg("Local environment"),
     to: "/settings/connections",
