@@ -6136,6 +6136,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
+            // Recovery only resumes on the limited instance, so a switch away disarms it.
+            ...(thread.limitRecovery?.autoResume &&
+            command.modelSelection.instanceId !== thread.providerInstanceId
+              ? { limitRecovery: { ...thread.limitRecovery, autoResume: false } }
+              : {}),
             updatedAt: now,
           };
       }
