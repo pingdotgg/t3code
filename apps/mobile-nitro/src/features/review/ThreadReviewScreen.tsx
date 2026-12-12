@@ -10,7 +10,7 @@ import {
 } from "@t3tools/shared/reviewCommentFormat";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -28,12 +28,12 @@ import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { reviewEnvironment } from "../../state/review.ts";
-import { pendingReviewCommentsAtom } from "../../state/reviewComments.ts";
+import { pendingReviewCommentsAtom, relocateReviewComments } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -54,6 +54,7 @@ import {
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
   resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
 } from "./reviewModel.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -134,7 +135,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     rootName: projectName,
     resolve: m,
   });
-  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId);
+  const defaultSection = useAtomValue(preferencesAtom, (p) => p.reviewDefaultSection);
+  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId, defaultSection);
   const checkpoint =
     checkpoints.find((item) => getReviewSectionIdForCheckpoint(item) === selectedId) ?? null;
 
@@ -177,6 +179,19 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     [diffText, files, truncated, sectionKey, m],
   );
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
+  const sectionId = section?.id;
+  // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
+  useEffect(() => {
+    if (sectionId === undefined || parsed.kind !== "files") return;
+    relocateReviewComments(
+      threadRef,
+      sectionId,
+      parsed.files.map((file) => ({
+        path: file.path,
+        lines: file.rows.filter((row) => row.kind === "line"),
+      })),
+    );
+  }, [parsed, sectionId, threadRef]);
   const comments = useMemo(
     () =>
       pending
@@ -429,6 +444,13 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             if (baseSections.some((option) => option.id === id)) {
               clearSelection();
               setStoredSectionId(id);
+              const reviewDefaultSection = reviewDefaultSectionFor(baseSections, id);
+              if (
+                reviewDefaultSection !== null &&
+                readPreferences().reviewDefaultSection !== reviewDefaultSection
+              ) {
+                void savePreferences({ reviewDefaultSection });
+              }
             }
           },
         }}

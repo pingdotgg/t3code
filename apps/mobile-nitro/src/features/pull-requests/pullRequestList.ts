@@ -246,9 +246,10 @@ export function pullRequestListNotices(
 }
 
 /**
- * Rows from every environment that answered. Two environments holding the same repository list
- * the same pull request; the first keeps it. Viewers and local-search hosts are keyed
- * `${environmentId} ${host}`, as client-runtime's `filterPullRequestList` reads them.
+ * Rows from every environment that answered. Each environment keeps its copy so client-runtime's
+ * `filterPullRequestList` can deduplicate while preferring connected rows and dropping stale
+ * offline rows for covered repositories. Viewers and local-search hosts are keyed
+ * `${environmentId} ${host}`, as `filterPullRequestList` reads them.
  */
 export function mergeEnvironmentPullRequestPages(
   sources: ReadonlyArray<{
@@ -256,14 +257,13 @@ export function mergeEnvironmentPullRequestPages(
     readonly pages: PullRequestListPages;
   }>,
 ) {
-  const entries = new Map<string, EnvironmentPullRequestListEntry>();
+  const entries: Array<EnvironmentPullRequestListEntry> = [];
   const errors: Array<{ readonly environmentId: EnvironmentId; readonly message: string }> = [];
   const viewers: Record<string, string> = {};
   const localSearchHosts = new Set<string>();
   for (const { environmentId, pages } of sources) {
     for (const entry of pages.entries) {
-      const key = pullRequestListKey(entry);
-      if (!entries.has(key)) entries.set(key, { ...entry, environmentId });
+      entries.push({ ...entry, environmentId });
     }
     for (const [host, viewer] of Object.entries(pages.head.viewers)) {
       viewers[`${environmentId} ${host}`] = viewer;
@@ -276,7 +276,7 @@ export function mergeEnvironmentPullRequestPages(
     }
   }
   return {
-    entries: [...entries.values()].sort(compareUpdatedAtDesc),
+    entries: entries.sort(compareUpdatedAtDesc),
     viewers,
     localSearchHosts,
     errors,
