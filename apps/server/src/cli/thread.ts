@@ -2,6 +2,7 @@ import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
@@ -1149,6 +1150,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   return requestId;
 });
 
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   thread: threadArgument,
@@ -1203,6 +1205,34 @@ const threadSendCommand = Command.make("send", {
           yield* flags.json
             ? printJson(sent)
             : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const threadStopCommand = Command.make("stop", {
+  thread: threadArgument,
+}).pipe(
+  Command.withDescription(
+    "Stop a thread like the Stop button: interrupt its active turn and hold queued messages. No effect when idle.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.stop")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_thread_interrupt",
+            { threadId, stop: true },
+            OrchestratorMcpThreadInterruptResult,
+          );
+          yield* Console.log(
+            result.status === "no_active_run"
+              ? "No active run; thread is idle."
+              : `Interrupt requested (status: ${result.status}).`,
+          );
         }),
       );
     }).pipe(reportThreadErrors),
@@ -1331,6 +1361,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadListCommand,
     threadStartCommand,
     threadSendCommand,
+    threadStopCommand,
     threadShowCommand,
     threadConfigureCommand,
   ]),
