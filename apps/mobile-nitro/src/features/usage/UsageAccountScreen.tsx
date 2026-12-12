@@ -17,7 +17,12 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  nextResetCreditExpiry,
+  resetCreditChoices,
+  resetCreditExpired,
+  resetCreditExpiredText,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -28,6 +33,7 @@ import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import {
   environmentSession,
   readEnvironmentScope,
@@ -84,6 +90,24 @@ function PillButton(props: {
   );
 }
 
+/**
+ * Choices priced at the later of `now` and a clock that advances exactly when a
+ * credit expires, so a minute tick or a report's frozen time never leaves an expired credit usable.
+ */
+function useResetCreditChoices(
+  ...args: Parameters<typeof resetCreditChoices>
+): ReturnType<typeof resetCreditChoices> {
+  const [credits, input, now, compact, resolve] = args;
+  const [seen, setSeen] = useState(() => Date.now());
+  const choices = resetCreditChoices(credits, input, Math.max(now, seen), compact, resolve);
+  const deadline = nextResetCreditExpiry(choices);
+  // Read the clock in the updater: the compiler would cache a bare Date.now() in render.
+  if (useDeadlinePassed(deadline) && deadline !== null) {
+    setSeen(() => Math.max(deadline, Date.now()));
+  }
+  return choices;
+}
+
 /** apps/mobile confirms in an alert; Nitro has none, so the confirmation opens in place. */
 export function ResetCredits(props: {
   readonly environmentId: EnvironmentId;
@@ -101,9 +125,15 @@ export function ResetCredits(props: {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
+  const choices = useResetCreditChoices(props.credits, props.input, props.now, false, m);
+
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
+    if (resetCreditExpired(choice, Date.now())) {
+      setStatus(resetCreditExpiredText(mNow));
+      return;
+    }
     setBusy(true);
     setStatus(null);
     const result = await runAtomCommand(
@@ -122,7 +152,7 @@ export function ResetCredits(props: {
 
   return (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>

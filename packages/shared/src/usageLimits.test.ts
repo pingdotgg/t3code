@@ -24,6 +24,11 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import {
+  nextResetCreditExpiry,
+  resetCreditChoices,
+  resetCreditExpired,
+} from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1231,5 +1236,69 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("resetCreditChoices", () => {
+  const input = { instanceId: ProviderInstanceId.make("claude") };
+  const expiresAt = "2026-09-03T12:00:00.000Z";
+
+  it("retires only the expired target, even when its count includes other grants", () => {
+    const full = {
+      creditId: "full",
+      label: "Full reset",
+      description: "Refills both limits.",
+      availableCount: 2,
+      expiresAt,
+    };
+    const credits = {
+      availableCount: 3,
+      options: [
+        full,
+        {
+          ...full,
+          creditId: "weekly",
+          label: "Weekly reset",
+          availableCount: 1,
+          expiresAt: "2026-09-03T12:01:00.000Z",
+        },
+      ],
+    };
+    expect(resetCreditChoices(credits, input, now - 1)[0]?.availableCount).toBe(2);
+    const [expired, live] = resetCreditChoices(credits, input, now);
+    expect(expired).toMatchObject({ availableCount: 0, summary: "Full reset · Expired" });
+    expect(live).toMatchObject({ availableCount: 1, input: { ...input, creditId: "weekly" } });
+  });
+
+  it("schedules each expiry in turn and rejects confirmation at the deadline", () => {
+    const options = [
+      { creditId: "a", label: "A", description: "", availableCount: 1, expiresAt },
+      {
+        creditId: "b",
+        label: "B",
+        description: "",
+        availableCount: 1,
+        expiresAt: "2026-09-03T12:00:30.000Z",
+      },
+      { creditId: "c", label: "C", description: "", availableCount: 1 },
+    ];
+    const credits = { availableCount: 3, options };
+    const before = resetCreditChoices(credits, input, now - 1);
+    expect(nextResetCreditExpiry(before)).toBe(now);
+    expect(nextResetCreditExpiry(resetCreditChoices(credits, input, now))).toBe(now + 30_000);
+    expect(nextResetCreditExpiry(resetCreditChoices(credits, input, now + 30_000))).toBeNull();
+    const [confirmed, , unlimited] = before;
+    expect(confirmed && resetCreditExpired(confirmed, now - 1)).toBe(false);
+    expect(confirmed && resetCreditExpired(confirmed, now)).toBe(true);
+    expect(unlimited && resetCreditExpired(unlimited, now + 30_000)).toBe(false);
+  });
+
+  it("does not offer a stale next credit or guess the remaining balance", () => {
+    const credits = { availableCount: 2, nextExpiresAt: expiresAt };
+    expect(resetCreditChoices(credits, input, now + 1, true)[0]).toMatchObject({
+      availableCount: 0,
+      summary: "Next reset credit expired. Refresh limits.",
+    });
+    expect(resetCreditChoices({ availableCount: 2 }, input, now)[0]?.availableCount).toBe(2);
   });
 });

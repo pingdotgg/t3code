@@ -13,6 +13,10 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
+import type {
+  ProviderConsumeResetCreditInput,
+  ServerProviderResetCredits,
+} from "@t3tools/contracts";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -39,14 +43,20 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import {
+  PaceIcon,
+  ResetCreditDialog,
+  barColor,
+  usePaceMark,
+  useResetCredit,
+  useResetCreditChoices,
+} from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
-  resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 
 function accountInitials(email: string): string {
@@ -162,10 +172,6 @@ function SegmentPopover({
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
-  const choices =
-    redeem && account.redeem && account.limits.resetCredits?.availableCount
-      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
-      : [];
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -230,26 +236,52 @@ function SegmentPopover({
           </Row>
         ) : null}
       </div>
-      {choices.length > 0 && redeem ? (
-        <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
-          {choices.map((choice) => (
-            <span key={choice.key} className="flex items-center gap-3">
-              <span className="tabular-nums">{choice.summary}</span>
-              {choice.availableCount > 0 ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={redeem.busy || !redeem.canManageProviders}
-                  className="ms-auto"
-                  onClick={() => onRedeem(choice)}
-                >
-                  {redeem.busy ? gt`Using…` : choice.actionLabel}
-                </Button>
-              ) : null}
-            </span>
-          ))}
-        </div>
+      {redeem && account.redeem && account.limits.resetCredits?.availableCount ? (
+        <SegmentResetCredits
+          credits={account.limits.resetCredits}
+          input={account.redeem.input}
+          now={now}
+          redeem={redeem}
+          onRedeem={onRedeem}
+        />
       ) : null}
+    </div>
+  );
+}
+
+function SegmentResetCredits({
+  credits,
+  input,
+  now,
+  redeem,
+  onRedeem,
+}: {
+  readonly credits: ServerProviderResetCredits;
+  readonly input: ProviderConsumeResetCreditInput;
+  readonly now: number;
+  readonly redeem: ReturnType<typeof useResetCredit>;
+  readonly onRedeem: (choice: ResetCreditChoice) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5 text-muted-foreground">
+      {useResetCreditChoices(credits, input, now, true, m).map((choice) => (
+        <span key={choice.key} className="flex items-center gap-3">
+          <span className="tabular-nums">{choice.summary}</span>
+          {choice.availableCount > 0 ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={redeem.busy || !redeem.canManageProviders}
+              className="ms-auto"
+              onClick={() => onRedeem(choice)}
+            >
+              {redeem.busy ? gt`Using…` : choice.actionLabel}
+            </Button>
+          ) : null}
+        </span>
+      ))}
     </div>
   );
 }

@@ -151,11 +151,26 @@ export function resetCreditChoices(
   compact = false,
   resolve: M = mFallback,
 ): ReadonlyArray<ResetCreditChoice> {
-  const expiresIn = (at: string | undefined) =>
-    at ? formatDuration(Date.parse(at) - now, resolve) : null;
+  // A count can cover multiple grants. Once the target expires, only a fresh
+  // snapshot can tell us which credit is usable next.
+  const expiredChoice = (key: string, label?: string): ResetCreditChoice => ({
+    key: `expired:${key}`,
+    summary: label
+      ? resolve(msg`${{ label }} · Expired`)
+      : resolve(msg("Next reset credit expired. Refresh limits.")),
+    availableCount: 0,
+    actionLabel: "",
+    confirmDescription: "",
+    input,
+    expiresAt: null,
+  });
   if (credits.options && "instanceId" in input) {
     return credits.options.map((option) => {
-      const expires = expiresIn(option.expiresAt);
+      const expiresAt = option.expiresAt ? Date.parse(option.expiresAt) : null;
+      if (expiresAt !== null && expiresAt <= now) {
+        return expiredChoice(option.creditId, option.label);
+      }
+      const expires = expiresAt === null ? null : formatDuration(expiresAt - now, resolve);
       const values = { label: option.label, count: option.availableCount };
       return {
         key: option.creditId,
@@ -170,11 +185,16 @@ export function resetCreditChoices(
         ),
         availableCount: option.availableCount,
         input: { ...input, creditId: option.creditId },
+        expiresAt,
       };
     });
   }
   const count = credits.availableCount;
-  const expires = expiresIn(credits.nextExpiresAt);
+  const expiresAt = credits.nextExpiresAt ? Date.parse(credits.nextExpiresAt) : null;
+  if (count > 0 && expiresAt !== null && expiresAt <= now) {
+    return [expiredChoice("next")];
+  }
+  const expires = expiresAt === null ? null : formatDuration(expiresAt - now, resolve);
   return [
     {
       key: "next",
@@ -212,8 +232,34 @@ export function resetCreditChoices(
       ),
       availableCount: count,
       input,
+      expiresAt,
     },
   ];
+}
+
+/** The earliest moment a redeemable choice expires, for a timer that retires it on time. */
+export function nextResetCreditExpiry(choices: ReadonlyArray<ResetCreditChoice>): number | null {
+  let next: number | null = null;
+  for (const { availableCount, expiresAt } of choices) {
+    if (
+      availableCount > 0 &&
+      expiresAt !== null &&
+      Number.isFinite(expiresAt) &&
+      (next === null || expiresAt < next)
+    ) {
+      next = expiresAt;
+    }
+  }
+  return next;
+}
+
+/** A confirmation can outlive its choice; redeeming must re-check against the current clock. */
+export function resetCreditExpired(choice: ResetCreditChoice, now: number): boolean {
+  return choice.expiresAt !== null && now >= choice.expiresAt;
+}
+
+export function resetCreditExpiredText(resolve: M = mFallback): string {
+  return resolve(msg("That reset credit expired. Refresh limits."));
 }
 
 /**
