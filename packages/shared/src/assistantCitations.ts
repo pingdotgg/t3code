@@ -174,6 +174,33 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
   return `${text}\n\n<assistant_citations>\n${description}\n${data}\n</assistant_citations>`;
 }
 
+const CITATIONS_BLOCK_OPEN = "<assistant_citations>\n";
+const CITATIONS_BLOCK_CLOSE = "\n</assistant_citations>";
+// JSON strings hold no raw newline, so only a real comment key can start a line this way.
+const CITATION_COMMENT_LINE = /^ {6}"comment": [^\n]*/gm;
+
+/** Ranges of an expanded prompt that quote assistant text: each citations block except user comments. */
+export function assistantCitationQuoteRanges(prompt: string): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  for (
+    let start = prompt.indexOf(CITATIONS_BLOCK_OPEN);
+    start !== -1;
+    start = prompt.indexOf(CITATIONS_BLOCK_OPEN, start + 1)
+  ) {
+    const close = prompt.indexOf(CITATIONS_BLOCK_CLOSE, start);
+    if (close === -1) break;
+    const end = close + CITATIONS_BLOCK_CLOSE.length;
+    let cursor = start;
+    for (const comment of prompt.slice(start, end).matchAll(CITATION_COMMENT_LINE)) {
+      ranges.push({ start: cursor, end: start + comment.index });
+      cursor = start + comment.index + comment[0].length;
+    }
+    ranges.push({ start: cursor, end });
+    start = end - 1;
+  }
+  return ranges;
+}
+
 function escapeMarkdownText(text: string): string {
   return text
     .replace(/&/g, "&amp;")
