@@ -137,6 +137,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private let notice = UILabel()
     private let add = UIButton(type: .system)
     private let models = UIButton(type: .system)
+    private lazy var largeModelWidth = models.widthAnchor.constraint(equalTo: input.widthAnchor)
+    private var measuredModelWidth: CGFloat?
     private let stop = UIButton(type: .system)
     private let send = UIButton(type: .system)
     private weak var messageIndex: UIButton?
@@ -980,9 +982,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             guard let self, !models.showsMenuAsPrimaryAction else { return }
             showModels()
         }, for: .touchUpInside)
-        models.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in
-            done(self?.modelItems() ?? [])
-        }])
         stop.accessibilityLabel = String(localized: "Stop turn")
         stop.configuration = actionButton("stop.fill", foreground: .white, background: .systemRed)
         stop.addAction(UIAction { [weak self] _ in self?.interrupt() }, for: .touchUpInside)
@@ -1091,13 +1090,14 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }
         models.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         models.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        largeModelWidth.priority = .init(998)
         models.clipsToBounds = true
         for child in [add, editor, actions] {
             child.translatesAutoresizingMaskIntoConstraints = false
             input.addSubview(child)
         }
         // Keep the same text view attached when the draft opens above the controls.
-        let typingRoom = editor.widthAnchor.constraint(greaterThanOrEqualTo: input.widthAnchor, multiplier: 0.27)
+        let typingRoom = editor.widthAnchor.constraint(greaterThanOrEqualTo: input.widthAnchor, multiplier: 0.25)
         typingRoom.priority = .defaultHigh
         inlineLayout = [
             editor.leadingAnchor.constraint(equalTo: add.trailingAnchor),
@@ -1131,31 +1131,57 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private func updateInputLayout() {
         let height = view.window?.bounds.height ?? .infinity
         let width = view.bounds.width - 24
-        let room = width - 96 - models.intrinsicContentSize.width - (stop.isHidden || send.isHidden ? 0 : 44)
+        // Reserve Jump before the first swipe. Even a fractional point of
+        // compression can make UIKit truncate the model or machine name.
+        let controls: CGFloat = 96 + (stop.isHidden || send.isHidden ? 0 : 44) + (threadID == nil ? 0 : 44)
+        let room = width - controls - ceil(models.intrinsicContentSize.width)
+        let minimum = ceil(max(width * 0.25, editor.placeholder.intrinsicContentSize.width + 8))
         let needsRoom: Bool
         if editor.textStorage.length == 0 {
-            needsRoom = width > 0 && max(width * 0.35, editor.placeholder.intrinsicContentSize.width + 12) > room
+            needsRoom = width > 0 && minimum > room
         } else if shortViewport, editor.textStorage.length <= 128, let font = editor.font {
             // A short draft can share the controls row above the Duo keyboard.
             let text = editor.textStorage.string
-            // Jump can appear mid-scroll. Make room for it without moving the timeline.
             let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
-            needsRoom = text.contains(where: \.isNewline) || textWidth + 16 > room - 44
+            needsRoom = text.contains(where: \.isNewline) || max(textWidth + 16, width * 0.25) > room
         } else {
             needsRoom = true
         }
-        let open = height >= 520 && (needsRoom || !files.isHidden || !existingFiles.isHidden ||
-            traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
+        let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let open = height >= 520 && (needsRoom || !files.isHidden || !existingFiles.isHidden || large)
+        if largeModelWidth.constant != -controls { largeModelWidth.constant = -controls }
+        largeModelWidth.isActive = open && large
+        if large { fitModelLabels(in: open ? width - controls : 0) }
         if let messageIndex {
-            // When the editor has its own row, only the two jump buttons need space here.
-            let fits = open ? room >= 88 : width >= 410 && room >= 196 && editor.textStorage.length == 0
-            let hide = !fits || traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            let fits = open ? room >= 44 : room >= minimum + 44 && editor.textStorage.length == 0
+            let hide = !fits || large
             if messageIndex.isHidden != hide { messageIndex.isHidden = hide }
         }
         guard open != expanded else { return }
         expanded = open
         NSLayoutConstraint.deactivate(open ? inlineLayout : expandedLayout)
         NSLayoutConstraint.activate(open ? expandedLayout : inlineLayout)
+    }
+
+    // Configured buttons ignore UILabel.numberOfLines. Allow a second line
+    // at larger sizes only when the full label fits in those two lines.
+    private func fitModelLabels(in width: CGFloat) {
+        guard width != measuredModelWidth, var config = models.configuration else { return }
+        measuredModelWidth = width
+        func mode(_ label: AttributedString?) -> NSLineBreakMode {
+            guard width > 44, let label, !label.characters.contains(where: \.isNewline) else { return .byTruncatingTail }
+            let text = NSAttributedString(label)
+            let line = text.size()
+            guard line.width < 2 * (width - 24) else { return .byTruncatingTail }
+            let size = CGSize(width: width - 24, height: .greatestFiniteMagnitude)
+            let rect = text.boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            return rect.height <= 2 * ceil(line.height) ? .byWordWrapping : .byTruncatingTail
+        }
+        let name = mode(config.attributedTitle), target = mode(config.attributedSubtitle)
+        guard config.titleLineBreakMode != name || config.subtitleLineBreakMode != target else { return }
+        config.titleLineBreakMode = name
+        config.subtitleLineBreakMode = target
+        models.configuration = config
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1546,16 +1572,20 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
         let offlineAccount = !enabled && provider == nil ? account : nil
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
+        measuredModelWidth = nil
         models.configuration = modelLabel(name, detail: detail ?? offlineAccount, plan: plan, fullAccess: access == "full-access")
         models.accessibilityLabel = needsChoice || name == String(localized: "Model") ? name : String(localized: "Model, \(name)")
         models.accessibilityValue = [account, needsChoice ? draft.modelHint?.name : detail,
-                                     plan ? String(localized: "Plan") : nil, accessLabel(access)]
+                                     plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         stop.isHidden = !running || draft.edit != nil
         stop.isEnabled = enabled && !stopping
         stop.accessibilityValue = destination
         editor.placeholder.text = running ? String(localized: "Follow up…") : plan ? String(localized: "What should we plan?") : String(localized: "Ask anything")
         editor.accessibilityLabel = destination.map { String(localized: "Message \($0)…") } ?? String(localized: "Message")
+        models.menu = UIMenu(title: destination ?? "", children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done(self?.modelItems() ?? [])
+        }])
         add.menu = UIMenu(title: destination ?? "", children: [UIDeferredMenuElement.uncached { [weak self] done in
             done(self?.addItems() ?? [])
         }])
@@ -1572,7 +1602,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func modelLabel(_ name: String, detail: String?, plan: Bool, fullAccess: Bool) -> UIButton.Configuration {
-        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 14, weight: .medium))
+        let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 14, weight: .medium), compatibleWith: traitCollection)
         let title = NSMutableAttributedString(string: "")
         func icon(_ image: UIImage) {
             let size = min(25, font.pointSize + 3)
@@ -1600,7 +1631,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         config.titleLineBreakMode = .byTruncatingTail
         if let destination {
             config.attributedSubtitle = AttributedString(destination, attributes: AttributeContainer()
-                .font(UIFont.preferredFont(forTextStyle: .caption2)).foregroundColor(UIColor.label.withAlphaComponent(0.8)))
+                .font(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection))
+                .foregroundColor(UIColor.label.withAlphaComponent(0.9)))
             config.subtitleLineBreakMode = .byTruncatingTail
             config.titleAlignment = .leading
         }
@@ -1608,9 +1640,9 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold))
         }
         config.imagePlacement = .trailing
-        config.imagePadding = 6
+        config.imagePadding = 2
         config.baseForegroundColor = .label
-        config.contentInsets = .init(top: 0, leading: 6, bottom: 0, trailing: 8)
+        config.contentInsets = .init(top: 0, leading: 3, bottom: 0, trailing: 3)
         return config
     }
 

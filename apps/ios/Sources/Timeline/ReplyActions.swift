@@ -3,7 +3,7 @@ import UIKit
 final class ReplyActions: UIView {
     private(set) var revision: UInt64?
     private let time = UILabel()
-    var timestamp: String? { time.text }
+    private(set) var timestamp: String?
     private var controls: [UIButton] = []
     private var actions: [UIAction] = []
 
@@ -24,6 +24,7 @@ final class ReplyActions: UIView {
         }
         actions.removeAll()
         time.text = nil
+        timestamp = nil
         revision = nil
         isHidden = true
     }
@@ -31,8 +32,9 @@ final class ReplyActions: UIView {
     func show(_ item: TimelineItem, actions: [UIAction]) {
         clear()
         revision = item.revision
-        let stamp = (item.raw["updatedAt"].workspaceDate ?? item.createdAt)?.formatted(date: .omitted, time: .shortened)
-        time.text = stamp
+        let date = item.raw["updatedAt"].workspaceDate ?? item.createdAt
+        time.text = date?.formatted(date: .omitted, time: .shortened)
+        timestamp = date?.formatted(date: .omitted, time: .standard)
         self.actions = actions
         while controls.count < actions.count {
             let button = UIButton(type: .system)
@@ -42,7 +44,7 @@ final class ReplyActions: UIView {
             controls.append(button)
         }
         for (button, action) in zip(controls, actions) {
-            button.accessibilityLabel = stamp.map { action.title + ", " + $0 } ?? action.title
+            button.accessibilityLabel = timestamp.map { action.title + ", " + $0 } ?? action.title
             button.setImage(action.image, for: .normal)
             button.addAction(action, for: .touchUpInside)
             button.isHidden = false

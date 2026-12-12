@@ -1109,16 +1109,25 @@ final class ChatController: UIViewController {
         var config = UIButton.Configuration.plain()
         config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
         config.titleAlignment = .leading
-        config.titleLineBreakMode = .byTruncatingTail
+        config.titleLineBreakMode = .byTruncatingMiddle
         config.subtitleLineBreakMode = .byTruncatingTail
         let size = UIFont.preferredFont(forTextStyle: .subheadline).pointSize
         config.attributedTitle = AttributedString(title, attributes: AttributeContainer()
             .font(UIFont.systemFont(ofSize: size, weight: .semibold)).foregroundColor(UIColor.label))
-        var caption = AttributedString(subtitle, attributes: AttributeContainer()
+        // On a compact phone the project already sits beside Send.
+        let detail: String
+        if let host, canCompose, !finding {
+            detail = host + " · " + (warning?.title ?? status ?? thread?.branch ?? project.title)
+        } else { detail = subtitle }
+        var caption = AttributedString(detail, attributes: AttributeContainer()
             .font(UIFont.preferredFont(forTextStyle: .footnote)).foregroundColor(UIColor.secondaryLabel))
         if let host { caption.emphasizeMachine(host) }
         config.attributedSubtitle = caption
         heading.configuration = config
+        for label in [heading.titleLabel, heading.subtitleLabel] {
+            label?.adjustsFontSizeToFitWidth = true
+            label?.minimumScaleFactor = 0.87
+        }
         // The navigation bar can keep the narrow draft title's frame after the first send.
         heading.sizeToFit()
         navigationController?.navigationBar.setNeedsLayout()

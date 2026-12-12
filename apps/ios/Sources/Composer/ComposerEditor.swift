@@ -19,7 +19,8 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
         super.init(frame: .zero, textContainer: nil)
         accessibilityIdentifier = "composer.editor"
         accessibilityLabel = String(localized: "Message")
-        backgroundColor = .clear
+        backgroundColor = .appPanel
+        textColor = .label
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateFont() }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFont), name: ReadingSizes.didChange, object: nil)
@@ -34,7 +35,7 @@ final class ComposerEditor: UITextView, UITextDropDelegate {
         textContainer.lineFragmentPadding = 0
         textContainerInset = UIEdgeInsets(top: 11, left: 4, bottom: 11, right: 4)
         placeholder.translatesAutoresizingMaskIntoConstraints = false
-        placeholder.textColor = .secondaryLabel
+        placeholder.textColor = .label.withAlphaComponent(0.68)
         placeholder.isAccessibilityElement = false
         addSubview(placeholder)
         NSLayoutConstraint.activate([
