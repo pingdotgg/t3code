@@ -165,6 +165,7 @@ const make = Effect.gen(function* () {
         args: ["config", "--no-includes", "--file", config, "--bool", "--get", "core.bare"],
         env: NON_REPO_PROBE_ENV,
         allowNonZeroExit: true,
+        routine: true,
       })
       .pipe(Effect.option);
     if (Option.isNone(bare) || bare.value.stdout.trim() === "true") return true;
@@ -233,7 +234,12 @@ const make = Effect.gen(function* () {
             ],
             (args) =>
               git
-                .execute({ operation: "WorkspaceRepositoryResolver.inspect", cwd: realCwd, args })
+                .execute({
+                  operation: "WorkspaceRepositoryResolver.inspect",
+                  cwd: realCwd,
+                  args,
+                  routine: true,
+                })
                 .pipe(Effect.map((result) => result.stdout.replace(/\r?\n$/, ""))),
           );
     const values = yield* Effect.forEach(paths, (value) => fs.realPath(value));
@@ -266,45 +272,49 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const inspect = Effect.fn("WorkspaceRepositoryResolver.inspect")(function* (cwd: string) {
-    const realCwd = yield* fs.realPath(cwd);
-    const combined = yield* git.execute({
-      operation: "WorkspaceRepositoryResolver.inspect",
-      cwd: realCwd,
-      args: INSPECT_ARGS,
-    });
-    return yield* resolveCheckoutIdentity(cwd, realCwd, combined);
-  }, wrapInspectError);
-
-  const inspectIfRepository = Effect.fn("WorkspaceRepositoryResolver.inspectIfRepository")(
+  const inspect = Effect.fn("WorkspaceRepositoryResolver.inspect", { attributes: routineSpan })(
     function* (cwd: string) {
       const realCwd = yield* fs.realPath(cwd);
-      // Pin the C locale so non-repository diagnostics match, and keep a non-repository cwd out of
-      // the failure spans that a non-zero exit would otherwise record. Tracing stays off so no
-      // inherited GIT_TRACE* setting can prepend a trace line to the diagnostic.
       const combined = yield* git.execute({
         operation: "WorkspaceRepositoryResolver.inspect",
         cwd: realCwd,
         args: INSPECT_ARGS,
-        env: NON_REPO_PROBE_ENV,
-        allowNonZeroExit: true,
+        routine: true,
       });
-      if (combined.exitCode !== 0) {
-        if (yield* isAbsentRepository(realCwd, combined.stderr)) return null;
-        return yield* new GitCommandError({
-          operation: "WorkspaceRepositoryResolver.inspect",
-          command: "git",
-          cwd: realCwd,
-          detail: "Git command exited with a non-zero status.",
-          exitCode: combined.exitCode,
-          stdoutLength: combined.stdout.length,
-          stderrLength: combined.stderr.length,
-        });
-      }
       return yield* resolveCheckoutIdentity(cwd, realCwd, combined);
     },
     wrapInspectError,
   );
+
+  const inspectIfRepository = Effect.fn("WorkspaceRepositoryResolver.inspectIfRepository", {
+    attributes: routineSpan,
+  })(function* (cwd: string) {
+    const realCwd = yield* fs.realPath(cwd);
+    // Pin the C locale so non-repository diagnostics match, and keep a non-repository cwd out of
+    // the failure spans that a non-zero exit would otherwise record. Tracing stays off so no
+    // inherited GIT_TRACE* setting can prepend a trace line to the diagnostic.
+    const combined = yield* git.execute({
+      operation: "WorkspaceRepositoryResolver.inspect",
+      cwd: realCwd,
+      args: INSPECT_ARGS,
+      env: NON_REPO_PROBE_ENV,
+      allowNonZeroExit: true,
+      routine: true,
+    });
+    if (combined.exitCode !== 0) {
+      if (yield* isAbsentRepository(realCwd, combined.stderr)) return null;
+      return yield* new GitCommandError({
+        operation: "WorkspaceRepositoryResolver.inspect",
+        command: "git",
+        cwd: realCwd,
+        detail: "Git command exited with a non-zero status.",
+        exitCode: combined.exitCode,
+        stdoutLength: combined.stdout.length,
+        stderrLength: combined.stderr.length,
+      });
+    }
+    return yield* resolveCheckoutIdentity(cwd, realCwd, combined);
+  }, wrapInspectError);
 
   const verify = Effect.fn("WorkspaceRepositoryResolver.verify")(function* (
     identity: WorkspaceCheckoutIdentity,
