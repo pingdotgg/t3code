@@ -53,6 +53,11 @@ export const ProjectCloneStartInput = Schema.Struct({
   provider: Schema.optional(SourceControlProviderKind),
   repository: Schema.optional(TrimmedNonEmptyString),
   remoteUrl: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * `remoteUrl` with its SSH host alias resolved on the machine it came from. Cloned from instead
+   * unless this machine's ssh config resolves the alias to the same URL. Older servers ignore it.
+   */
+  resolvedRemoteUrl: Schema.optional(TrimmedNonEmptyString),
   destinationPath: TrimmedNonEmptyString,
   protocol: Schema.optional(SourceControlCloneProtocol),
   /** `/`-separated folder below the repository root that the project opens at once cloned. */

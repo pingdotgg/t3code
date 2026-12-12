@@ -546,6 +546,7 @@ const layerGitWorkflow = GitWorkflowService.layer.pipe(
 const layerSourceControlRepositoryService = SourceControlRepositoryService.layer.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
+  Layer.provide(ProcessRunner.layer),
 );
 
 const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
