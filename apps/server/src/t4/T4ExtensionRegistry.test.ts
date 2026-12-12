@@ -56,6 +56,7 @@ describe("T4ExtensionRegistry", () => {
       "t4.company-channels",
       "t4.connectors",
       "t4.company-brain",
+      "t4.website-access",
     ]);
 
     const allToolNames = t4ExtensionRegistry
@@ -77,6 +78,11 @@ describe("T4ExtensionRegistry", () => {
       "t3_connector_tool",
       "t3_connectors_search",
       "t3_team_activity",
+      "t4_website_act",
+      "t4_website_list_grants",
+      "t4_website_recipe_list",
+      "t4_website_recipe_run",
+      "t4_website_recipe_save",
     ]);
 
     expect(t4ExtensionRegistry.listByDomain("brain").map((ext) => ext.id)).toEqual([
@@ -85,8 +91,12 @@ describe("T4ExtensionRegistry", () => {
     expect(t4ExtensionRegistry.listByDomain("machines").map((ext) => ext.id)).toEqual([
       "t4.company-brain",
     ]);
+    expect(t4ExtensionRegistry.listByDomain("browser").map((ext) => ext.id)).toEqual([
+      "t4.website-access",
+    ]);
     expect(t4ExtensionRegistry.listByDomain("policy").map((ext) => ext.id)).toEqual([
       "t4.agent-bridge",
+      "t4.website-access",
     ]);
 
     const teamBinding = t4ExtensionRegistry

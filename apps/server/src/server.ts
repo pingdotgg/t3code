@@ -113,6 +113,9 @@ import * as CompanyBrain from "./companyBrain/CompanyBrain.ts";
 import * as CompanyBrainSource from "./companyBrain/CompanyBrainSource.ts";
 import * as CompanyChannels from "./companyChannels/CompanyChannels.ts";
 import * as Connectors from "./connectors/Connectors.ts";
+import * as WebsiteAccessService from "./t4/websiteAccess/WebsiteAccessService.ts";
+import * as WebsiteActionExecutor from "./t4/websiteAccess/WebsiteActionExecutor.ts";
+import * as WebsiteGrantStore from "./t4/websiteAccess/WebsiteGrantStore.ts";
 import * as SignInCallbackRoute from "./connectors/signInCallbackRoute.ts";
 import * as MailTransport from "./companyChannels/MailTransport.ts";
 import * as MuseBridge from "./muse/MuseBridge.ts";
@@ -1017,8 +1020,16 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
     // Company channel accounts and sign-ins, shared by the Company hub (WebSocket) and agents (/mcp).
     Layer.provide(CompanyChannels.layer.pipe(Layer.provide(MailTransport.layer))),
-    // Connected MCP servers, shared by Settings (WebSocket) and agents (/mcp).
-    Layer.provide(Connectors.layer),
+    // Connected MCP servers and scoped website access grants, shared across agents (/mcp).
+    Layer.provide(
+      Layer.merge(
+        Connectors.layer,
+        WebsiteAccessService.layer.pipe(
+          Layer.provide(WebsiteGrantStore.layer),
+          Layer.provide(WebsiteActionExecutor.layerPreviewBroker),
+        ),
+      ),
+    ),
     // The Muse queue, shared by its thread (WebSocket) and Muse itself (/api/muse).
     Layer.provide(MuseBridge.layer),
     // Company records, shared by the Company hub (WebSocket) and agents (/mcp).

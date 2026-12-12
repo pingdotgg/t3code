@@ -14,6 +14,8 @@ import * as CompanyChannelsHandlers from "../mcp/toolkits/companyChannels/handle
 import { CompanyChannelsToolkit } from "../mcp/toolkits/companyChannels/tools.ts";
 import * as ConnectorsHandlers from "../mcp/toolkits/connectors/handlers.ts";
 import { ConnectorsToolkit } from "../mcp/toolkits/connectors/tools.ts";
+import * as WebsiteAccessHandlers from "../mcp/toolkits/websiteAccess/handlers.ts";
+import { WebsiteAccessToolkit } from "../mcp/toolkits/websiteAccess/tools.ts";
 
 /**
  * Callback supplied by `McpHttpServer` (`toolkitRegistration`) so T4 toolkits register
@@ -388,10 +390,36 @@ const companyBrainExtension = defineT4Extension({
   },
 });
 
+const websiteAccessExtension = defineT4Extension({
+  id: "t4.website-access",
+  name: "Website Access",
+  summary:
+    "Origin-locked signed-in website grants, scoped browser actions, human-signin privacy pause, and reusable site recipes.",
+  domain: "browser",
+  additionalDomains: ["policy"],
+  aliases: ["website", "websites", "login", "recipe", "recipes"],
+  mcpToolkits: [
+    defineT4McpToolkit({
+      id: "t4.website-access.mcp",
+      name: "Website Access Toolkit",
+      domain: "browser",
+      additionalDomains: ["policy"],
+      aliases: ["website", "websites", "login", "recipe", "recipes"],
+      summary: "List website grants, run origin-locked actions, and manage reusable site recipes.",
+      toolkit: WebsiteAccessToolkit,
+      handlers: WebsiteAccessHandlers.layer,
+    }),
+  ],
+  metadata: {
+    services: ["WebsiteGrantStore", "WebsiteActionExecutor", "WebsiteAccessService"],
+  },
+});
+
 /** Single composition point for all built-in T4 server extensions and MCP toolkits. */
 export const t4ExtensionRegistry = createT4ExtensionRegistry([
   agentBridgeExtension,
   companyChannelsExtension,
   connectorsExtension,
   companyBrainExtension,
+  websiteAccessExtension,
 ]);
