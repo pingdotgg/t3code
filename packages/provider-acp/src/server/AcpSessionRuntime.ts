@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- manages cgroup v2 directories and executable probes synchronously, with randomUUID cgroup names
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -1105,6 +1105,13 @@ function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
 
+export const acceptsHttpMcpServers = (
+  initializeResult: EffectAcpSchema.InitializeResponse,
+  acceptsUnadvertisedHttpMcp?: boolean,
+): boolean =>
+  initializeResult.agentCapabilities?.mcpCapabilities?.http === true ||
+  acceptsUnadvertisedHttpMcp === true;
+
 export interface AcpSessionRuntimeStartResult {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
@@ -1114,6 +1121,7 @@ export interface AcpSessionRuntimeStartResult {
     | EffectAcpSchema.NewSessionResponse
     | EffectAcpSchema.ResumeSessionResponse;
   readonly modelConfigId: string | undefined;
+  readonly acceptsHttpMcpServers?: boolean;
 }
 
 export interface AcpSessionActivationOptions {
@@ -1509,24 +1517,24 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
   }
-  const containedTargetCommand =
-    linuxCgroupLease === undefined || NodePath.isAbsolute(spawnCommand.command)
-      ? spawnCommand.command
-      : yield* Effect.gen(function* () {
-          const resolved = resolveLinuxCgroupTargetCommand(
-            spawnCommand.command,
-            options.spawn.cwd ?? options.cwd,
-            commandLookupEnv,
-          );
-          if (resolved !== undefined) return resolved;
-          return yield* new EffectAcpErrors.AcpSpawnError({
-            command: options.spawn.command,
-            cause: new Error("Contained ACP command was not found on PATH"),
-          });
-        });
+  let containedTargetCommand = spawnCommand.command;
+  if (linuxCgroupLease !== undefined && !NodePath.isAbsolute(spawnCommand.command)) {
+    const resolved = resolveLinuxCgroupTargetCommand(
+      spawnCommand.command,
+      options.spawn.cwd ?? options.cwd,
+      commandLookupEnv,
+    );
+    if (resolved === undefined) {
+      return yield* new EffectAcpErrors.AcpSpawnError({
+        command: options.spawn.command,
+        cause: new Error("Contained ACP command was not found on PATH"),
+      });
+    }
+    containedTargetCommand = resolved;
+  }
   const agentScope = yield* AgentScope;
   const scopedLaunch =
-    linuxCgroupLease !== undefined || spawnCommand.shell
+    linuxCgroupLease !== undefined
       ? undefined
       : yield* agentScope.wrap({
           command: spawnCommand.command,
@@ -1535,8 +1543,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           threadId: yield* AgentScopeThreadId,
           env: commandLookupEnv,
         });
+  // A shell launch (a Windows .cmd) keeps its command line; its scope can only hold it once it runs.
   const scopedSpawnCommand =
-    scopedLaunch === undefined ? spawnCommand : { ...scopedLaunch, shell: false };
+    scopedLaunch === undefined || spawnCommand.shell
+      ? spawnCommand
+      : { ...scopedLaunch, shell: false };
   // Finalizers run in reverse order: reap detached work after terminating the agent.
   const scopeUnit = scopedLaunch?.unit;
   const stopScope =
@@ -1586,6 +1597,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   // Detached children can keep stdout open, delaying protocol termination.
   if (scopeUnit !== undefined) {
+    yield* agentScope.hold(scopeUnit, child.pid);
     yield* child.exitCode.pipe(
       Effect.matchEffect({ onFailure: () => stopScope, onSuccess: () => stopScope }),
       Effect.forkIn(runtimeScope),
@@ -2059,6 +2071,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       initializeResult: current.initializeResult,
       sessionSetupResult,
       modelConfigId: nextModelConfigId,
+      acceptsHttpMcpServers: acceptsHttpMcpServers(
+        current.initializeResult,
+        options.acceptsUnadvertisedHttpMcp,
+      ),
     } satisfies AcpStartedState;
     yield* Ref.set(toolCallsRef, new Map());
     yield* Ref.set(assistantSegmentRef, { nextSegmentIndex: 0 });
@@ -2407,7 +2423,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
+    return acceptsHttpMcpServers(initializeResult, options.acceptsUnadvertisedHttpMcp)
       ? selected
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
@@ -2559,6 +2575,10 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       initializeResult,
       sessionSetupResult,
       modelConfigId: extractModelConfigId(sessionSetupResult),
+      acceptsHttpMcpServers: acceptsHttpMcpServers(
+        initializeResult,
+        options.acceptsUnadvertisedHttpMcp,
+      ),
     } satisfies AcpStartedState;
     return nextState;
   });

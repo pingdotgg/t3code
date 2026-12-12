@@ -428,7 +428,7 @@ export function LegalScreen() {
             paddingRight: 32,
           }}
         >
-          <Icon name="exclamationmark.triangle" size={32} color={theme.iconSubtle} />
+          <Icon name="exclamationmark.triangle" size={32} color={theme.icon} />
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text fontSize={18} fontWeight="bold" color={theme.foreground} textAlign="center">
               {m(msg("Couldn't load the legal documents"))}
@@ -440,7 +440,7 @@ export function LegalScreen() {
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Button
               label={m(msg("Try Again"))}
-              tone="primary"
+              tone="contrast"
               onPress={() => {
                 setError(null);
                 setLoaded(false);

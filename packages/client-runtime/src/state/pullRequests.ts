@@ -69,7 +69,6 @@ import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
-import { parsePullRequestQuery } from "../pullRequestQuery.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
@@ -237,6 +236,14 @@ function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unk
   );
 }
 
+function clearDisabledAutoMerge<
+  T extends Pick<PullRequestSummary, "autoMergeEnabled" | "autoMergeMethod" | "mergeQueue">,
+>(value: T) {
+  if (value.autoMergeEnabled !== false) return value;
+  const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...rest } = value;
+  return rest;
+}
+
 function withEdit<T extends object>(
   value: T,
   edit: PullRequestPendingEdit,
@@ -250,8 +257,11 @@ function withEdit<T extends object>(
     changed.length === 0
       ? held
       : { ...held, ...Object.fromEntries(changed.map((field) => [field, edit[field]])) };
-  if (edit.autoMergeEnabled === false && next.autoMergeMethod !== undefined) {
-    const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = next;
+  if (
+    edit.autoMergeEnabled === false &&
+    (next.autoMergeMethod !== undefined || next.mergeQueue !== undefined)
+  ) {
+    const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...withoutAutoMerge } = next;
     next = withoutAutoMerge;
   }
   return next as T;
@@ -525,7 +535,7 @@ function pickDefined<T extends object, K extends keyof T>(
 }
 
 function listAccepts(input: PullRequestListInput, state: string, isDraft: boolean | undefined) {
-  const draft = parsePullRequestQuery(input.query ?? "").filters.draft ?? input.filters?.draft;
+  const draft = input.filters?.draft;
   return (
     (input.state === "all" || input.state === state) &&
     (draft !== "only" || isDraft !== false) &&
@@ -1440,14 +1450,14 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       patch: (_input, value, _reference, reply) =>
         isStalePullRequestReply(value, reply)
           ? value
-          : {
+          : clearDisabledAutoMerge({
               ...value,
               ...reply,
               projectId: value.projectId,
               repository: value.repository,
               number: value.number,
               ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
-            },
+            }),
       edit: (_input, value, edits) =>
         edits.reduce(
           (current, edit) =>
@@ -1559,7 +1569,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       if (config?.environment.capabilities.linkedThreadRefreshes === true) {
         return [signal, get(linkedThreadSignals(environmentId))];
       }
-      // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
       const handle = setTimeout(() => get.refreshSelf(), 10_000);
       get.addFinalizer(() => clearTimeout(handle));
       return (legacyPollTick += 1);
@@ -1644,11 +1654,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "closedAt",
               "autoMergeEnabled",
               "autoMergeMethod",
+              "mergeQueue",
             ]),
           };
-          if (reply.autoMergeEnabled !== false) return patched;
-          const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = patched;
-          return withoutAutoMerge;
+          return clearDisabledAutoMerge(patched);
         },
         edit: (_input, value, edits) =>
           edits.reduce(

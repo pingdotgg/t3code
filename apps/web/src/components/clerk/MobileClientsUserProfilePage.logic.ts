@@ -3,6 +3,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { resolveHour12 } from "~/timestampFormat";
 
 const NOTIFICATION_PREFERENCES = [
   ["notifyOnApproval", msg("approvals")],
@@ -54,7 +55,7 @@ export function mobileClientUpdatedAtLabel(
           date: new Intl.DateTimeFormat(locale, {
             dateStyle: "medium",
             timeStyle: "short",
-            ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+            hour12: resolveHour12(timestampFormat),
           }).format(date),
         }}`,
       );
