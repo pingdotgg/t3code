@@ -632,8 +632,19 @@ export function deriveThreadSubagentsOverview(input: {
         : projected === null
           ? null
           : (workflowGroupsById.get(projected.id) ?? null);
-    const reconciled =
+    const shellReconciled =
       projected === null ? null : reconcileProjectedSubagentWithShell(projected, childShell);
+    const currentSelection =
+      shellReconciled?.origin === "app_owned" ? childShell?.modelSelection : undefined;
+    const reconciled =
+      shellReconciled !== null && currentSelection !== undefined
+        ? {
+            ...shellReconciled,
+            model: currentSelection.model,
+            modelSelection: currentSelection,
+            providerInstanceId: currentSelection.instanceId,
+          }
+        : shellReconciled;
     const status = workflowGroup
       ? normalizeSubagentStatus(workflowGroup.workflow.status)
       : reconciled !== null

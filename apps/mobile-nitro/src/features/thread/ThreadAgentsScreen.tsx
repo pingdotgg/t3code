@@ -294,15 +294,6 @@ function AgentRow(props: {
         }
       : null);
   if (displaySubagent === null) return null;
-  const current = row.subagent?.origin === "app_owned" ? row.childShell?.modelSelection : undefined;
-  const metadataSubagent = current
-    ? {
-        ...displaySubagent,
-        model: current.model,
-        modelSelection: current,
-        providerInstanceId: current.instanceId,
-      }
-    : displaySubagent;
 
   const target: SubagentThreadTarget | null =
     row.subagent !== null
@@ -338,7 +329,7 @@ function AgentRow(props: {
             </>
           )}
           <MetaSeparator />
-          <SubagentMetadataSegments environmentId={environmentId} subagent={metadataSubagent} />
+          <SubagentMetadataSegments environmentId={environmentId} subagent={displaySubagent} />
         </>
       }
       footer={
