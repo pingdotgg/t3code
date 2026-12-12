@@ -8,6 +8,8 @@
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
 interface LogicalFrame {
@@ -179,6 +181,50 @@ function permissionRejectedToolCallId(request: LogicalFrame, answer: unknown): s
   return rejected ? params.toolCall?.toolCallId : undefined;
 }
 
+interface SessionProgress {
+  readonly model: string;
+  readonly promptCount: number;
+}
+
+// Settling or restarting a thread ends this process, so progress outlives it to keep a
+// loaded session on its next recorded turn instead of replaying the first one.
+const PROGRESS_DIR = NodePath.join(NodeOS.tmpdir(), "t3-dev-replay-sessions");
+
+function progressPath(sessionId: string): string | undefined {
+  return /^[\w-]+$/.test(sessionId) ? NodePath.join(PROGRESS_DIR, `${sessionId}.json`) : undefined;
+}
+
+function readProgress(sessionId: string): SessionProgress | undefined {
+  const path = progressPath(sessionId);
+  if (path === undefined) return undefined;
+  try {
+    const saved = JSON.parse(NodeFS.readFileSync(path, "utf8")) as Partial<SessionProgress>;
+    if (
+      SCENARIOS.some((scenario) => scenario.id === saved.model) &&
+      typeof saved.promptCount === "number"
+    ) {
+      return { model: String(saved.model), promptCount: saved.promptCount };
+    }
+  } catch {
+    // A new session or a fresh machine has no saved progress.
+  }
+  return undefined;
+}
+
+function saveProgress(sessionId: string, progress: SessionProgress): void {
+  const path = progressPath(sessionId);
+  if (path === undefined) return;
+  try {
+    NodeFS.mkdirSync(PROGRESS_DIR, { recursive: true });
+    NodeFS.writeFileSync(
+      path,
+      JSON.stringify({ model: progress.model, promptCount: progress.promptCount }),
+    );
+  } catch {
+    process.stderr.write(`dev replay agent could not save session progress\n`);
+  }
+}
+
 function runAgent(): void {
   const turnsByScenario = new Map<string, ReadonlyArray<ReplayTurn>>();
   const loadTurns = (scenarioId: string) => {
@@ -299,11 +345,13 @@ function runAgent(): void {
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
         const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();
-        sessions.set(sessionId, { cwd, model: SCENARIOS[0].id, promptCount: 0, cancel: undefined });
+        const saved = message.method === "session/load" ? readProgress(sessionId) : undefined;
+        const progress = saved ?? { model: SCENARIOS[0].id, promptCount: 0 };
+        sessions.set(sessionId, { cwd, ...progress, cancel: undefined });
         return {
           ...(message.method === "session/new" ? { sessionId } : {}),
           models: {
-            currentModelId: SCENARIOS[0].id,
+            currentModelId: progress.model,
             availableModels: SCENARIOS.map((scenario) => ({
               modelId: scenario.id,
               name: scenario.name,
@@ -321,6 +369,7 @@ function runAgent(): void {
         if (session !== undefined && session.model !== params.modelId) {
           session.model = String(params.modelId);
           session.promptCount = 0;
+          saveProgress(String(params.sessionId), session);
         }
         return {};
       }
@@ -331,6 +380,7 @@ function runAgent(): void {
         const turns = loadTurns(session.model);
         const turn = turns[session.promptCount % Math.max(turns.length, 1)];
         session.promptCount += 1;
+        saveProgress(sessionId, session);
         const controller = new AbortController();
         session.cancel = () => controller.abort();
         let ended: "cancelled" | undefined;
