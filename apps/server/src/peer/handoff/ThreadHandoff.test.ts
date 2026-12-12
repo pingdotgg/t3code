@@ -34,6 +34,7 @@ import { FetchHttpClient } from "effect/http";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
+import { createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -300,7 +301,7 @@ const makeLaptop = (
   laptopRepo: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
-  lostImportReplies?: Ref.Ref<number>,
+  lostReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
   laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
   taskFolder?: TaskFolder,
@@ -321,35 +322,37 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostReplies === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
             Effect.gen(function* () {
               const peer = yield* PeerForwarding.PeerForwarding;
+              const loseReply = Ref.getAndUpdate(lostReplies, (count) =>
+                Math.max(0, count - 1),
+              ).pipe(
+                Effect.flatMap((count) =>
+                  count > 0
+                    ? Effect.fail(
+                        new OrchestratorMcpFailure({
+                          code: "orchestration_error",
+                          message: "The linked environment stopped answering.",
+                        }),
+                      )
+                    : Effect.void,
+                ),
+              );
               return PeerForwarding.PeerForwarding.of({
                 ...peer,
+                readThread: (...args) => peer.readThread(...args).pipe(Effect.tap(() => loseReply)),
                 call: (scope, tool, environmentId, input) =>
-                  peer.call(scope, tool, environmentId, input).pipe(
-                    Effect.tap(() =>
-                      tool.name === "t3_thread_import"
-                        ? Ref.getAndUpdate(lostImportReplies, (count) =>
-                            Math.max(0, count - 1),
-                          ).pipe(
-                            Effect.flatMap((count) =>
-                              count > 0
-                                ? Effect.fail(
-                                    new OrchestratorMcpFailure({
-                                      code: "orchestration_error",
-                                      message: "The linked environment stopped answering.",
-                                    }),
-                                  )
-                                : Effect.void,
-                            ),
-                          )
-                        : Effect.void,
+                  peer
+                    .call(scope, tool, environmentId, input)
+                    .pipe(
+                      Effect.tap(() =>
+                        tool.name === "t3_thread_import" ? loseReply : Effect.void,
+                      ),
                     ),
-                  ),
               });
             }),
           ).pipe(Layer.provide(PeerForwarding.layer));
@@ -432,6 +435,9 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      restartHandoff: Layer.build(layerHere).pipe(
+        Effect.map((context) => Context.get(context, ThreadHandoff.ThreadHandoff)),
+      ),
     };
   });
 
@@ -542,6 +548,7 @@ it.live("finishes the original thread move after disconnecting during packaging"
         .pipe(Effect.forkScoped);
       yield* Deferred.await(packaging);
       const source = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(source.thread.handoff).toMatchObject({ state: "departing", phase: "packing" });
       // A WebSocket disconnect interrupts its outstanding request.
       const disconnect = yield* Fiber.interrupt(request).pipe(
         Effect.forkScoped({ startImmediately: true }),
@@ -562,9 +569,9 @@ it.live("finishes the original thread move after disconnecting during packaging"
 it.live.each([
   { lost: 0, checkoutRemoved: false },
   { lost: 2, checkoutRemoved: false },
-  { lost: 2, checkoutRemoved: true },
+  { lost: 3, checkoutRemoved: true },
 ])(
-  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved)",
+  "a thread moves with its conversation and work after $lost lost replies (checkout removed: $checkoutRemoved)",
   ({ lost, checkoutRemoved }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -601,15 +608,16 @@ it.live.each([
           },
         ]);
         const start = a.handoff.start({ threadId, environmentId: box.environmentId });
-        if (lost > 0) {
-          yield* Effect.flip(start);
+        if (checkoutRemoved) {
+          // Both imports and the destination lookup lost their replies.
+          expect(yield* start).toMatchObject({ state: "departing", phase: "confirming" });
           const before = yield* a.orchestrator.getThreadProjection(threadId);
-          expect(before.thread.handoff?.state).toBe("departing");
-          if (checkoutRemoved) {
-            expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
-            yield* fileSystem.remove(laptopRepo, { recursive: true });
-          }
-          yield* a.handoff.settle(threadId);
+          expect(before.thread.handoff).toMatchObject({ state: "departing", phase: "confirming" });
+          expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
+          yield* fileSystem.remove(laptopRepo, { recursive: true });
+          // The new session can read the original import but cannot write through its old link.
+          yield* linkTo(a.links, b, "approval-required");
+          yield* (yield* a.restartHandoff).settle(threadId);
         } else {
           yield* start;
         }
@@ -668,7 +676,7 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases), yield* Ref.make(3));
       yield* linkTo(a.links, b, "full-access");
       const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
       const asked = (yield* until(a.orchestrator, threadId, (projection) =>
@@ -691,10 +699,9 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       // The thread's own turn ends; its subagent is still at work.
       yield* Queue.offer(releases, undefined);
       yield* Fiber.join(seeding);
-      const refused = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
-        .pipe(Effect.flip);
-      expect(refused.message).toContain("subagents are still working");
+      const waiting = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(waiting.state).toBe("pending");
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(0);
 
       yield* a.threads.stopDelegatedTasks({
         threadId,
@@ -724,13 +731,6 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
         ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
       )).subagents;
-      // Nothing here delivers the stop note to the thread, which is what clears the task.
-      yield* a.orchestrator.dispatch({
-        type: "delegated_task.completion-delivery.dispose",
-        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
-        parentThreadId: threadId,
-        taskId: stopped!.id,
-      });
       // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
       const newest = "結果".repeat(3900) + " NEWEST_RESULT";
       yield* a.sink.write({
@@ -760,8 +760,24 @@ it.live("a thread whose subagents were stopped moves with their task and their w
           })),
         ],
       });
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
-      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      yield* a.handoff.settle(threadId);
+      const branch = `t3code/moved/${waiting.handoffId.slice(0, 8)}/1-sub-bisect`;
+      const commit = (yield* git(boxRepo, ["rev-parse", branch])).trim();
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+        phase: "confirming",
+        sentBundle: { branches: [{ branch, commit, lfs: true }] },
+      });
+      // Confirm from the persisted upload. Only the import should need a peer probe.
+      yield* fileSystem.writeFileString(path.join(own, "bisect.md"), "# changed after upload\n");
+      const probes = yield* Ref.get(b.probes);
+      yield* (yield* a.restartHandoff).settle(threadId);
+      expect(yield* Ref.get(b.probes)).toBe(probes + 1);
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      const moved = source.thread.handoff;
+      expect(moved?.handoffId).toBe(waiting.handoffId);
+      expect(
+        source.subagents.find((task) => task.id === stopped!.id)?.completionDelivery?.state,
+      ).toBe("disposed");
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
       const there = yield* idle(b.orchestrator, moved.threadId);
       const reports = there.messages.find((message) =>
@@ -769,7 +785,6 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       );
       expect(reports?.role).toBe("assistant");
       expect(reports?.text).toContain("(interrupted)");
-      const branch = `t3code/moved/${moved.handoffId.slice(0, 8)}/1-sub-bisect`;
       expect(there.thread.movedSubagentBranches).toEqual([branch]);
       const first = (yield* Ref.get(turns)).find((turn) => turn.threadId === moved.threadId);
       expect(first?.text).toContain(`${branch} (Git LFS pointers)`);
@@ -1059,12 +1074,11 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live.each(["branch diverged"] as const)(
-  "a move refused because the %s releases the source thread",
-  (reason) =>
+it.live.each(["initial move", "retry after a lost import reply"] as const)(
+  "a refused %s releases the source thread",
+  (attempt) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { root, laptopRepo, boxRepo } = yield* makeRepos;
         const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
@@ -1072,35 +1086,46 @@ it.live.each(["branch diverged"] as const)(
         const a = yield* makeLaptop(laptopRepo, turns);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
-        if (reason === "branch diverged") {
-          // The box has its own commit on the branch the laptop's thread is on.
-          yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(
-            path.join(laptopRepo, "app.ts"),
-            "export const version = 2;\n",
-          );
-          yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-          yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
-          yield* git(boxRepo, ["add", "."]);
-          yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
-          yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+        yield* b.settings.updateSettings({ worktreesDirectory: "relative-path" });
+
+        if (attempt === "initial move") {
+          const failed = yield* a.handoff
+            .start({ threadId, environmentId: box.environmentId })
+            .pipe(Effect.flip);
+          expect(failed.message).toContain("worktree location is not usable");
         } else {
-          const checkoutParent = path.join(root, "blocked-checkout");
-          yield* fileSystem.writeFileString(checkoutParent, "not a directory");
-          yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
+          // The original attempt spent the upload under the import lock but lost its reply.
+          yield* a.orchestrator.dispatch({
+            type: "thread.handoff.update",
+            commandId: CommandId.make("command:handoff:fenced"),
+            threadId,
+            expected: null,
+            handoff: {
+              state: "departing",
+              handoffId: "fenced-move",
+              environmentId: box.environmentId,
+              label: "Box",
+              projectId: ProjectId.make("project:box"),
+              confirmingImport: true,
+              phase: "confirming",
+              sentBundle: {
+                attachmentId: createPendingAttachmentId("bundle"),
+                branch: null,
+                tip: "a".repeat(40),
+                snapshot: "b".repeat(40),
+              },
+            },
+          });
+          yield* a.handoff.settle(threadId);
         }
 
-        const failed = yield* a.handoff
-          .start({ threadId, environmentId: box.environmentId })
-          .pipe(Effect.flip);
-        expect(failed.message).toContain(
-          reason === "branch diverged"
-            ? "commits the handed-off work lacks"
-            : "A checkout already sits where this one would go.",
-        );
         const here = yield* a.orchestrator.getThreadProjection(threadId);
         expect(here.thread.handoff).toMatchObject({ state: "failed" });
+        expect(
+          (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+            shell.title.includes("Flaky"),
+          ),
+        ).toEqual([]);
         // Released: the thread takes turns here again.
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
@@ -1113,67 +1138,13 @@ it.live.each(["branch diverged"] as const)(
           attachments: [],
           dispatchMode: { type: "start_immediately" },
         });
-        // Nothing was created on the box.
+        // Dismissing the failure clears it on the thread, so it closes on every client.
+        yield* a.handoff.cancel({ threadId });
         expect(
-          (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
-            shell.title.includes("Flaky"),
-          ),
-        ).toEqual([]);
+          (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff,
+        ).toBeUndefined();
       }),
     ).pipe(Effect.provide(layerTestHost)),
-);
-
-it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
-      const a = yield* makeLaptop(laptopRepo, turns);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopRepo);
-      // The box has its own commit on the branch, so it refuses every import.
-      yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-      yield* fileSystem.writeFileString(path.join(laptopRepo, "app.ts"), "export const v = 2;\n");
-      yield* git(laptopRepo, ["commit", "--quiet", "-am", "laptop fix"]);
-      yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
-      yield* fileSystem.writeFileString(path.join(boxRepo, "box.ts"), "export const b = 1;\n");
-      yield* git(boxRepo, ["add", "."]);
-      yield* git(boxRepo, ["commit", "--quiet", "-m", "box fix"]);
-      yield* git(boxRepo, ["checkout", "--quiet", "main"]);
-      // What an earlier attempt whose import reply was lost leaves behind.
-      yield* a.orchestrator.dispatch({
-        type: "thread.handoff.update",
-        commandId: CommandId.make("command:handoff:fenced"),
-        threadId,
-        expected: null,
-        handoff: {
-          state: "departing",
-          handoffId: "fenced-move",
-          environmentId: box.environmentId,
-          label: "Box",
-          projectId: ProjectId.make("project:box"),
-          confirmingImport: true,
-        },
-      });
-
-      yield* a.handoff.settle(threadId);
-
-      const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.handoff).toMatchObject({ state: "failed" });
-      expect(
-        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
-          shell.title.includes("Flaky"),
-        ),
-      ).toEqual([]);
-
-      // Dismissing the failure clears it on the thread, so it closes on every client.
-      yield* a.handoff.cancel({ threadId, handoffId: "fenced-move" });
-      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a stalled upload does not block another thread's accepted move", () =>
@@ -1217,15 +1188,32 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
         ).pipe(Effect.provideContext(secondServer));
         const releases = yield* Queue.unbounded<void>();
         const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
-        yield* linkTo(a.links, b, "full-access");
+        yield* createThread(a, laptopRepo);
         yield* linkTo(a.links, c, "full-access");
+        // Pairing elsewhere updates the open picker. Only the selected machine gets a probe.
+        const picker = yield* Stream.toPull(a.handoff.subscribeOptions(threadId));
+        const healthyProbes = yield* Ref.get(c.probes);
+        expect(yield* picker).toMatchObject([[{ environmentId: healthy.environmentId }]]);
+        yield* linkTo(a.links, b, "full-access");
+        const boxProbes = yield* Ref.get(b.probes);
+        expect(yield* picker).toMatchObject([
+          [
+            { environmentId: box.environmentId, checking: true },
+            { environmentId: healthy.environmentId, checking: true },
+          ],
+        ]);
+        expect(yield* Ref.get(b.probes)).toBe(boxProbes);
+        expect(yield* a.handoff.options(threadId, box.environmentId)).toMatchObject([
+          { environmentId: box.environmentId, projectId: "project:box" },
+        ]);
+        expect(yield* Ref.get(b.probes)).toBeGreaterThan(boxProbes);
+        expect(yield* Ref.get(c.probes)).toBe(healthyProbes);
         yield* a.handoff.start_();
 
         const acceptDuringTurn = Effect.fnUntraced(function* (
           id: ThreadId,
           environmentId: EnvironmentId,
         ) {
-          yield* createThread(a, laptopRepo, id);
           yield* a.orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: "user",
@@ -1238,29 +1226,10 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
             dispatchMode: { type: "start_immediately" },
           });
           yield* until(a.orchestrator, id, (p) => p.runs.some((run) => run.status === "running"));
-          yield* a.handoff.propose(
-            {
-              environmentId: laptop.environmentId,
-              requestNamespace: id,
-              thread: {
-                threadId: id,
-                providerSessionId: id,
-                providerInstanceId: modelSelection.instanceId,
-              },
-              client: undefined,
-              capabilities: new Set(["orchestration"]),
-              issuedAt: 0,
-            },
-            { environmentId },
-          );
-          const { turnItems } = yield* a.orchestrator.getThreadProjection(id);
-          const card = turnItems.find((item) => item.type === "handoff_request");
-          if (card === undefined) return yield* Effect.die("No move card");
           const move = yield* a.handoff.start({
             threadId: id,
             environmentId,
             projectId: ProjectId.make("project:box"),
-            turnItemId: card.id,
           });
           expect(move.state).toBe("pending");
           yield* Queue.offer(releases, undefined);
@@ -1268,7 +1237,13 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
 
         yield* acceptDuringTurn(threadId, box.environmentId);
         yield* Effect.promise(() => uploadStarted.promise);
+        expect(yield* Ref.get(c.probes)).toBe(healthyProbes);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+          state: "departing",
+          phase: "uploading",
+        });
         const second = ThreadId.make("thread:laptop-other");
+        yield* createThread(a, laptopRepo, second);
         yield* acceptDuringTurn(second, healthy.environmentId);
         yield* idle(a.orchestrator, second);
         yield* until(a.orchestrator, second, (p) => p.thread.handoff?.state === "departed").pipe(

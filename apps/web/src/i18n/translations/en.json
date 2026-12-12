@@ -9695,22 +9695,11 @@
   "7a2d510eac9e4587": "Guest link expired",
   "a43197fc01c3931b": "The thread could not be moved.",
   "f8aff030f772cdeb": "Machine to continue on",
-  "95aa1ee493ef0d9d": "Asking linked machines…",
   "3142a6397a47397d": "Choose a machine",
-  "bd89fcb9c155edd4": [["machine"], " (not linked yet)"],
-  "abb2b1c0ab8a69cf": [
-    "This machine is not linked to ",
-    ["machine"],
-    " yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there."
-  ],
-  "0f07629ec19e8b16": "No project is available on this machine.",
   "ecda9fcf706022e0": "Add project and move",
   "f857fb59247dda45": "Move this thread to another machine?",
-  "1ad453f8658db1fe": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
   "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "21d0ab2cb7685f9c": "Not now",
-  "599ad83173ef7607": "Move",
-  "8d565e4ae2a09706": "Link and move",
   "7a8be2a02eeeb420": ["Expanded ", ["title"], " preview"],
   "d14a69aabac45068": "Zoom out",
   "f4dee37d2c7da429": "Reset zoom",
@@ -10564,7 +10553,6 @@
   ],
   "f98692d4248cd7c5": "Could not make it a normal thread",
   "7f7d9cafe0ef59ce": "Make it a normal thread",
-  "25acf871e04fd9e1": ["Moving to ", ["machine"], " when this turn ends"],
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "a7035bda0397843c": "Could not cancel the move",
   "7741c39a6118bd1b": "Keep it here",
@@ -10574,14 +10562,10 @@
   "be370e07948a1bd6": ["Open on ", ["machine"]],
   "8b89c0dbe806dc05": ["Could not move to ", ["machine"]],
   "54aa046892677e0e": "Try again",
-  "ad21c43bec138cbf": ["Could not move the thread to ", ["machine"]],
   "eb1ec0903b8ed338": "This machine has no linked machines.",
-  "36b67972144524cb": "Link one in Settings",
   "6984eaf8ef935d1e": "Move thread",
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
-  "5c22704c8f35eb62": "Continue on another machine",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
-  "619892264737e0aa": "Asking linked machines…",
   "560be3ec0622a04c": "running",
   "f854bef94bef8739": "failed",
   "5eec9a47686ed263": "stopped",
@@ -15761,7 +15745,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23136,5 +23129,36 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "be64b43efb012fe6": "Preparing changes",
+  "6b48d91c70ba4e08": "Sending files",
+  "c2af6f80f6ceb190": "Setting up the workspace",
+  "ff65777c76e4744c": "Waiting for confirmation. Keep both machines online. T3 Code will retry automatically.",
+  "0379e9fdf946043a": "Preparing the move",
+  "3787a341a2ee5ae4": "Starting move…",
+  "ca9ce21661722043": "Checking project…",
+  "4577a0c25a2dc442": "Add project, link and move",
+  "68f7cc6f696da917": "Relink and move",
+  "5876a5055aedbd50": "Link and move",
+  "338147cdb95ab166": "Continue on another machine",
+  "2aa56aef0e883fd7": ["Moving to ", ["machine"], " when work finishes"],
+  "8f36f5abcec7a7c5": "Loading machines…",
+  "4abd38c8e7bbcaa5": [
+    "Moving will replace the link to ",
+    ["machine"],
+    " with the access you choose."
+  ],
+  "b59c30add4cf755a": [
+    "Linking lets agents here work on ",
+    ["machine"],
+    ". You can revoke the link in Sharing & access."
+  ],
+  "080d893e7dea4aba": "Link again",
+  "da24253b975fc665": "Link another machine",
+  "49d1be29d40cbc2f": "Not linked yet",
+  "dfa08f9553455a5d": "No project is available on this machine.",
+  "98e49c7a31366df9": "The move will start when this turn and its subagents finish.",
+  "d95c0ec500affcbd": "Hide",
+  "470341a4a623a54a": "Send or remove queued messages before moving this thread.",
+  "98bbf65d736c002d": "Wait for work to finish before moving this thread on this server."
 }

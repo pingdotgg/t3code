@@ -9945,22 +9945,11 @@
   "7a2d510eac9e4587": "Gastlink abgelaufen",
   "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
   "f8aff030f772cdeb": "Rechner, auf dem fortgesetzt wird",
-  "95aa1ee493ef0d9d": "Verknüpfte Rechner werden abgefragt…",
   "3142a6397a47397d": "Rechner auswählen",
-  "bd89fcb9c155edd4": [["machine"], " (noch nicht verknüpft)"],
-  "abb2b1c0ab8a69cf": [
-    "Dieser Rechner ist noch nicht mit ",
-    ["machine"],
-    " verknüpft. Beim Verschieben werden beide zuerst verknüpft, mit einem Code, den dieses Gerät dort erstellt. Wähle, was Agenten von hier dort tun dürfen."
-  ],
-  "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
   "ecda9fcf706022e0": "Projekt hinzufügen und verschieben",
   "f857fb59247dda45": "Diesen Thread auf einen anderen Rechner verschieben?",
-  "1ad453f8658db1fe": "Er zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "6b2743e5e1d65c18": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Thread verschieben oder ablehnen.",
   "21d0ab2cb7685f9c": "Nicht jetzt",
-  "599ad83173ef7607": "Verschieben",
-  "8d565e4ae2a09706": "Verknüpfen und verschieben",
   "7a8be2a02eeeb420": ["Vergrößerte Vorschau von ", ["title"]],
   "d14a69aabac45068": "Verkleinern",
   "f4dee37d2c7da429": "Zoom zurücksetzen",
@@ -10856,7 +10845,6 @@
   ],
   "f98692d4248cd7c5": "Der Thread konnte nicht zu einem normalen Thread gemacht werden",
   "7f7d9cafe0ef59ce": "Zu normalem Thread machen",
-  "25acf871e04fd9e1": ["Wird nach ", ["machine"], " verschoben, sobald diese Runde endet"],
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
@@ -10866,14 +10854,10 @@
   "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
   "8b89c0dbe806dc05": ["Verschieben nach ", ["machine"], " fehlgeschlagen"],
   "54aa046892677e0e": "Erneut versuchen",
-  "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],
   "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
-  "36b67972144524cb": "Verknüpfe einen in den Einstellungen",
   "6984eaf8ef935d1e": "Thread verschieben",
   "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
-  "5c22704c8f35eb62": "Auf einem anderen Rechner fortsetzen",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
-  "619892264737e0aa": "Verknüpfte Rechner werden gefragt…",
   "560be3ec0622a04c": "läuft",
   "f854bef94bef8739": "fehlgeschlagen",
   "5eec9a47686ed263": "gestoppt",
@@ -16021,7 +16005,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23506,5 +23499,40 @@
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "be64b43efb012fe6": "Änderungen werden vorbereitet",
+  "6b48d91c70ba4e08": "Dateien werden gesendet",
+  "c2af6f80f6ceb190": "Arbeitsbereich wird eingerichtet",
+  "ff65777c76e4744c": "Warten auf Bestätigung. Lassen Sie beide Rechner online. T3 Code versucht es automatisch erneut.",
+  "0379e9fdf946043a": "Verschiebung wird vorbereitet",
+  "3787a341a2ee5ae4": "Verschiebung wird gestartet…",
+  "ca9ce21661722043": "Projekt wird geprüft…",
+  "4577a0c25a2dc442": "Projekt hinzufügen, verknüpfen und verschieben",
+  "68f7cc6f696da917": "Erneut verknüpfen und verschieben",
+  "5876a5055aedbd50": "Verknüpfen und verschieben",
+  "338147cdb95ab166": "Auf einem anderen Rechner fortsetzen",
+  "2aa56aef0e883fd7": [
+    "Wird auf ",
+    ["machine"],
+    " verschoben, sobald die Arbeit abgeschlossen ist"
+  ],
+  "8f36f5abcec7a7c5": "Rechner werden geladen…",
+  "4abd38c8e7bbcaa5": [
+    "Beim Verschieben wird die Verknüpfung mit ",
+    ["machine"],
+    " durch eine neue mit den gewählten Zugriffsrechten ersetzt."
+  ],
+  "b59c30add4cf755a": [
+    "Mit der Verknüpfung können Agenten von hier aus auf ",
+    ["machine"],
+    " arbeiten. Du kannst sie unter „Freigabe & Zugriff“ widerrufen."
+  ],
+  "080d893e7dea4aba": "Erneut verknüpfen",
+  "da24253b975fc665": "Anderen Rechner verknüpfen",
+  "49d1be29d40cbc2f": "Noch nicht verknüpft",
+  "dfa08f9553455a5d": "Auf diesem Rechner ist kein Projekt verfügbar.",
+  "98e49c7a31366df9": "Die Verschiebung beginnt, sobald diese Runde und ihre Subagenten fertig sind.",
+  "d95c0ec500affcbd": "Ausblenden",
+  "470341a4a623a54a": "Sende oder entferne Nachrichten in der Warteschlange, bevor du diesen Thread verschiebst.",
+  "98bbf65d736c002d": "Warte, bis die Arbeit abgeschlossen ist, bevor du diesen Thread auf diesem Server verschiebst."
 }

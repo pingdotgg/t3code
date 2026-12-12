@@ -641,6 +641,7 @@ export const WS_METHODS = {
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
+  threadHandoffSubscribeOptions: "threadHandoff.subscribeOptions",
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
@@ -1038,13 +1039,22 @@ const ThreadHandoffOption = Schema.Struct({
   label: Schema.String,
   projectId: Schema.NullOr(ProjectId),
   reason: Schema.NullOr(Schema.String),
+  checking: Schema.optionalKey(Schema.Literal(true)),
+  relink: Schema.optionalKey(Schema.Literal(true)),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
 });
 export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 
 const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
+  payload: Schema.Struct({ threadId: ThreadId, environmentId: Schema.optionalKey(EnvironmentId) }),
+  success: Schema.Struct({ options: Schema.Array(ThreadHandoffOption) }),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadHandoffSubscribeOptionsRpc = Rpc.make(WS_METHODS.threadHandoffSubscribeOptions, {
   payload: Schema.Struct({ threadId: ThreadId }),
+  stream: true,
   success: Schema.Struct({ options: Schema.Array(ThreadHandoffOption) }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
@@ -2747,6 +2757,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
+  WsThreadHandoffSubscribeOptionsRpc,
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,

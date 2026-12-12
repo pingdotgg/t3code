@@ -9890,22 +9890,11 @@
   "7a2d510eac9e4587": "Link de convidado expirado",
   "a43197fc01c3931b": "Não foi possível mover a conversa.",
   "f8aff030f772cdeb": "Máquina na qual continuar",
-  "95aa1ee493ef0d9d": "Consultando as máquinas vinculadas…",
   "3142a6397a47397d": "Escolha uma máquina",
-  "bd89fcb9c155edd4": [["machine"], " (ainda não vinculada)"],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina ainda não está vinculada a ",
-    ["machine"],
-    ". Ao mover a conversa, elas são vinculadas primeiro, com um código que este dispositivo cria lá. Escolha o que os agentes daqui podem fazer lá."
-  ],
-  "0f07629ec19e8b16": "Não há projetos disponíveis nesta máquina.",
   "ecda9fcf706022e0": "Adicionar projeto e mover",
   "f857fb59247dda45": "Mover esta conversa para outra máquina?",
-  "1ad453f8658db1fe": "Ela se move com a conversa e o código, incluindo alterações sem commit. Esta cópia passa a ser somente leitura.",
   "6b2743e5e1d65c18": "Somente quem pode executar agentes nesta máquina pode mover a conversa ou recusar.",
   "21d0ab2cb7685f9c": "Agora não",
-  "599ad83173ef7607": "Mover",
-  "8d565e4ae2a09706": "Vincular e mover",
   "7a8be2a02eeeb420": ["Pré-visualização expandida de ", ["title"]],
   "d14a69aabac45068": "Diminuir zoom",
   "f4dee37d2c7da429": "Redefinir zoom",
@@ -10761,7 +10750,6 @@
   ],
   "f98692d4248cd7c5": "Não foi possível torná-la uma conversa normal",
   "7f7d9cafe0ef59ce": "Tornar uma conversa normal",
-  "25acf871e04fd9e1": ["Será movida para ", ["machine"], " quando este turno terminar"],
   "baf64071cc2e04c5": "Enviar uma mensagem a mantém aqui.",
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
   "7741c39a6118bd1b": "Manter aqui",
@@ -10771,14 +10759,10 @@
   "be370e07948a1bd6": ["Abrir em ", ["machine"]],
   "8b89c0dbe806dc05": ["Não foi possível mover para ", ["machine"]],
   "54aa046892677e0e": "Tentar novamente",
-  "ad21c43bec138cbf": ["Não foi possível mover a thread para ", ["machine"]],
   "eb1ec0903b8ed338": "Esta máquina não tem máquinas vinculadas.",
-  "36b67972144524cb": "Vincule uma em Configurações",
   "6984eaf8ef935d1e": "Mover thread",
   "66e4b3e778f6dc5b": ["Mover para ", ["machine"]],
-  "5c22704c8f35eb62": "Continuar em outra máquina",
   "f174b5d3c91658f9": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
-  "619892264737e0aa": "Consultando as máquinas vinculadas…",
   "560be3ec0622a04c": "em execução",
   "f854bef94bef8739": "com falha",
   "5eec9a47686ed263": "parada",
@@ -15991,7 +15975,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23444,5 +23437,36 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "be64b43efb012fe6": "Preparando alterações",
+  "6b48d91c70ba4e08": "Enviando arquivos",
+  "c2af6f80f6ceb190": "Configurando o workspace",
+  "ff65777c76e4744c": "Aguardando confirmação. Mantenha as duas máquinas online. O T3 Code tentará de novo automaticamente.",
+  "0379e9fdf946043a": "Preparando a transferência",
+  "3787a341a2ee5ae4": "Iniciando a transferência…",
+  "ca9ce21661722043": "Verificando o projeto…",
+  "4577a0c25a2dc442": "Adicionar projeto, vincular e mover",
+  "68f7cc6f696da917": "Vincular novamente e mover",
+  "5876a5055aedbd50": "Vincular e mover",
+  "338147cdb95ab166": "Continuar em outra máquina",
+  "2aa56aef0e883fd7": ["Será movida para ", ["machine"], " quando o trabalho terminar"],
+  "8f36f5abcec7a7c5": "Carregando máquinas…",
+  "4abd38c8e7bbcaa5": [
+    "Ao mover a conversa, o vínculo com ",
+    ["machine"],
+    " será substituído por outro com as permissões que você escolher."
+  ],
+  "b59c30add4cf755a": [
+    "O vínculo permite que os agentes daqui trabalhem em ",
+    ["machine"],
+    ". Você pode revogá-lo em Compartilhamento e acesso."
+  ],
+  "080d893e7dea4aba": "Vincular novamente",
+  "da24253b975fc665": "Vincular outra máquina",
+  "49d1be29d40cbc2f": "Ainda não vinculada",
+  "dfa08f9553455a5d": "Não há projetos disponíveis nesta máquina.",
+  "98e49c7a31366df9": "A transferência começará quando este turno e seus subagentes terminarem.",
+  "d95c0ec500affcbd": "Ocultar",
+  "470341a4a623a54a": "Envie ou remova as mensagens na fila antes de mover esta conversa.",
+  "98bbf65d736c002d": "Neste servidor, espere o trabalho terminar para mover esta conversa."
 }

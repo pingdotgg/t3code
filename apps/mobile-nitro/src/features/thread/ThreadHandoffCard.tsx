@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { HANDOFF_PHASES, handoffProgress } from "@t3tools/client-runtime/handoff-request";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isAtomCommandInterrupted,
@@ -149,7 +150,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
       threadHandoffEnvironment.cancel,
       {
         environmentId: thread.environmentId,
-        input: { threadId: thread.id },
+        input: { threadId: thread.id, handoffId: handoff.handoffId },
       },
       { reportFailure: false },
     );
@@ -184,14 +185,18 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
 
   const title =
     handoff.state === "pending"
-      ? m(msg`Moving to ${{ machine }} when this turn ends`)
+      ? m(msg`Moving to ${{ machine }} when work finishes`)
       : handoff.state === "departing"
-        ? m(msg`Moving to ${{ machine }}…`)
+        ? m(msg`Moving to ${{ machine }}`)
         : handoff.state === "departed"
           ? connection.state.phase === "connecting"
             ? m(msg`Connecting to ${{ machine }}…`)
             : m(msg`This thread continues on ${{ machine }}`)
           : m(msg`Could not move to ${{ machine }}`);
+  const step =
+    handoff.state === "departing"
+      ? HANDOFF_PHASES.findIndex((phase) => phase === handoff.phase)
+      : -1;
   const detail =
     handoff.state === "pending"
       ? m(msg("Sending a message keeps it here instead."))
@@ -199,7 +204,7 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
         ? m(msg("This copy is read-only."))
         : handoff.state === "failed"
           ? handoff.lastError
-          : null;
+          : handoffProgress(handoff, m);
 
   return (
     <View
@@ -213,11 +218,25 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
       >
         {title}
       </Text>
-      {detail === null ? null : (
-        <Text fontSize={14} color={theme.secondary}>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {step >= 0 ? (
+          <View layout={{ flexDirection: "row", gap: 4 }}>
+            {HANDOFF_PHASES.map((phase, index) => (
+              <View
+                key={phase}
+                layout={{ height: 4, width: 20 }}
+                style={{
+                  cornerRadius: 2,
+                  background: index <= step ? theme.primary : theme.subtleStrong,
+                }}
+              />
+            ))}
+          </View>
+        ) : null}
+        <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
           {detail}
         </Text>
-      )}
+      </View>
       {handoff.state === "pending" ? (
         <Button
           label={cancelling ? m(msg("Cancelling…")) : m(msg("Keep it here"))}

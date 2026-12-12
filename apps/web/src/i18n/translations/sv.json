@@ -9806,22 +9806,11 @@
   "7a2d510eac9e4587": "Gästlänken har gått ut",
   "a43197fc01c3931b": "Tråden kunde inte flyttas.",
   "f8aff030f772cdeb": "Dator att fortsätta på",
-  "95aa1ee493ef0d9d": "Frågar länkade maskiner…",
   "3142a6397a47397d": "Välj en dator",
-  "bd89fcb9c155edd4": [["machine"], " (inte länkad än)"],
-  "abb2b1c0ab8a69cf": [
-    "Den här maskinen är inte länkad till ",
-    ["machine"],
-    " än. När tråden flyttas länkas de först, med en kod som den här enheten skapar där. Välj vad agenter här får göra där."
-  ],
-  "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
   "ecda9fcf706022e0": "Lägg till projekt och flytta",
   "f857fb59247dda45": "Flytta den här tråden till en annan maskin?",
-  "1ad453f8658db1fe": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
   "6b2743e5e1d65c18": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
   "21d0ab2cb7685f9c": "Inte nu",
-  "599ad83173ef7607": "Flytta",
-  "8d565e4ae2a09706": "Länka och flytta",
   "7a8be2a02eeeb420": ["Expanderad förhandsvisning av ", ["title"]],
   "d14a69aabac45068": "Zooma ut",
   "f4dee37d2c7da429": "Återställ zoom",
@@ -10686,7 +10675,6 @@
   ],
   "f98692d4248cd7c5": "Det gick inte att göra den till en vanlig tråd",
   "7f7d9cafe0ef59ce": "Gör till vanlig tråd",
-  "25acf871e04fd9e1": ["Flyttas till ", ["machine"], " när den här omgången är klar"],
   "baf64071cc2e04c5": "Om du skickar ett meddelande stannar den här i stället.",
   "a7035bda0397843c": "Det gick inte att avbryta flytten",
   "7741c39a6118bd1b": "Behåll den här",
@@ -10696,14 +10684,10 @@
   "be370e07948a1bd6": ["Öppna på ", ["machine"]],
   "8b89c0dbe806dc05": ["Det gick inte att flytta till ", ["machine"]],
   "54aa046892677e0e": "Försök igen",
-  "ad21c43bec138cbf": ["Det gick inte att flytta tråden till ", ["machine"]],
   "eb1ec0903b8ed338": "Den här datorn har inga länkade datorer.",
-  "36b67972144524cb": "Länka en i Inställningar",
   "6984eaf8ef935d1e": "Flytta tråd",
   "66e4b3e778f6dc5b": ["Flytta till ", ["machine"]],
-  "5c22704c8f35eb62": "Fortsätt på en annan dator",
   "f174b5d3c91658f9": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
-  "619892264737e0aa": "Frågar länkade datorer…",
   "560be3ec0622a04c": "körs",
   "f854bef94bef8739": "misslyckad",
   "5eec9a47686ed263": "stoppad",
@@ -15877,7 +15861,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23277,5 +23270,36 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "be64b43efb012fe6": "Förbereder ändringar",
+  "6b48d91c70ba4e08": "Skickar filer",
+  "c2af6f80f6ceb190": "Konfigurerar arbetsytan",
+  "ff65777c76e4744c": "Väntar på bekräftelse. Låt båda datorerna vara uppkopplade. T3 Code försöker igen automatiskt.",
+  "0379e9fdf946043a": "Förbereder flytten",
+  "3787a341a2ee5ae4": "Startar flytten…",
+  "ca9ce21661722043": "Kontrollerar projektet…",
+  "4577a0c25a2dc442": "Lägg till projekt, länka och flytta",
+  "68f7cc6f696da917": "Länka om och flytta",
+  "5876a5055aedbd50": "Länka och flytta",
+  "338147cdb95ab166": "Fortsätt på en annan dator",
+  "2aa56aef0e883fd7": ["Flyttas till ", ["machine"], " när arbetet är klart"],
+  "8f36f5abcec7a7c5": "Läser in datorer…",
+  "4abd38c8e7bbcaa5": [
+    "När du flyttar tråden ersätts länken till ",
+    ["machine"],
+    " med en ny länk med den åtkomst du väljer."
+  ],
+  "b59c30add4cf755a": [
+    "Länken låter agenter på den här datorn arbeta på ",
+    ["machine"],
+    ". Du kan återkalla länken under Delning och åtkomst."
+  ],
+  "080d893e7dea4aba": "Länka igen",
+  "da24253b975fc665": "Länka en annan dator",
+  "49d1be29d40cbc2f": "Inte länkad än",
+  "dfa08f9553455a5d": "Inget projekt är tillgängligt på den här datorn.",
+  "98e49c7a31366df9": "Flytten börjar när den här omgången och dess subagenter är klara.",
+  "d95c0ec500affcbd": "Dölj",
+  "470341a4a623a54a": "Skicka eller ta bort meddelandena i kön innan du flyttar tråden.",
+  "98bbf65d736c002d": "På den här servern måste du vänta tills arbetet är klart innan du flyttar tråden."
 }

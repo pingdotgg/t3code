@@ -2,15 +2,14 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
-  handoffLinkCandidates,
+  handoffActionLabel,
+  handoffDestinations,
   handoffRequestDisplay,
+  handoffWorkState,
   type HandoffRequestItem,
-  handoffRequestTarget,
 } from "@t3tools/client-runtime/handoff-request";
-import {
-  linkRequestFailureMessage,
-  type LinkableMachine,
-} from "@t3tools/client-runtime/link-request";
+import { linkBatchFailureLabel } from "@t3tools/client-runtime/link-batch";
+import { linkHandoffMachine, threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -22,33 +21,38 @@ import {
   type AuthMcpClientAccess,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
-  type ProjectId,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import {
   mintPairingCodeOn,
   peerLinkEnvironment,
   threadHandoffEnvironment,
   useCanMoveThreads,
-  useLinkableMachines,
+  useOtherMachines,
 } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert, impactHaptic } from "../../ui/uikit.ts";
 import { LINK_ACCESS_CHOICES } from "./LinkRequestCard.tsx";
 import { Card, RequestError, RequestNote, RequestOutcome } from "./RequestCards.tsx";
+import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
+import { readHandoffBlockReason } from "./readHandoffBlockReason.ts";
 import { useHandoffProject } from "./useHandoffProject.tsx";
 
 const TITLE = msg("Move this thread");
@@ -109,25 +113,53 @@ export function HandoffRequestCard(props: {
   if (item.type !== "handoff_request") return null;
   const display = handoffRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
-    return <PendingHandoffRequest environmentId={props.environmentId} item={item} />;
+    return (
+      <Card>
+        <HandoffForm
+          threadRef={{ environmentId: props.environmentId, threadId: item.threadId }}
+          item={item}
+        />
+      </Card>
+    );
   }
   const icon =
     display.kind === "pending-elsewhere" ? "lock" : display.accepted ? "checkmark" : "minus";
   return <RequestOutcome icon={icon} label={`${m(TITLE)} · ${display.label}`} />;
 }
 
-function PendingHandoffRequest(props: {
-  readonly environmentId: EnvironmentId;
-  readonly item: HandoffRequestItem;
+export function HandoffForm(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly item?: HandoffRequestItem;
+  readonly onClose?: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { item } = props;
-  const canMove = useCanMoveThreads(props.environmentId);
-  const optionsAtom = threadHandoffEnvironment.options({
-    environmentId: props.environmentId,
-    input: { threadId: item.threadId },
-  });
+  const navigation = useNavigation();
+  const { threadRef, item, onClose } = props;
+  const { environmentId, threadId } = threadRef;
+  const [picked, setPicked] = useState<EnvironmentId | null>(null);
+  const thread = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const handoff = thread?.handoff;
+  const focused = useIsFocused();
+  const finished = handoff?.state === "departed";
+  useEffect(() => {
+    if (focused && finished) onClose?.();
+  }, [focused, finished, onClose]);
+  const { waiting, blockedReason } = handoffWorkState(
+    thread,
+    useAtomValue(threadHandoffEnvironment.canDeferAtom(environmentId)),
+    item === undefined,
+    m,
+  );
+  const wanted =
+    picked ??
+    item?.environmentId ??
+    (handoff?.state === "failed" ? handoff.environmentId : undefined);
+  const canMove = useCanMoveThreads(environmentId);
+  const optionsAtom = threadHandoffEnvironment.options(
+    { environmentId, input: { threadId } },
+    wanted,
+  );
   const targetsResult = useAtomValue(optionsAtom);
   const refreshTargets = useAtomRefresh(optionsAtom);
   const targetsData = AsyncResult.getOrElse(targetsResult, () => null);
@@ -136,137 +168,148 @@ function PendingHandoffRequest(props: {
       ? (errorDisplayMessage(Cause.squash(targetsResult.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
-  const [picked, setPicked] = useState<EnvironmentId | null>(null);
   const [access, setAccess] = useState<AuthMcpClientAccess>(HANDOFF_LINK_DEFAULT_ACCESS);
-  const [busy, setBusy] = useState<"move" | "decline" | null>(null);
+  const [submitting, setSubmitting] = useState<"linking" | "moving" | "declining" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const fail = (message: string) => {
+    if (navigation.isFocused()) setError(message);
+    else alert(mNow(TITLE), message);
+  };
   const inFlight = useRef(false);
   const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
-    entries.some(
-      (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
-    ),
+    entries.some((entry) => entry.environmentId === environmentId && entry.threadId === threadId),
   );
   const options = targetsData?.options ?? [];
-  const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
-  const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
-    (machine) =>
-      targetsData !== null &&
-      mayLinkHere &&
-      !options.some((option) => option.environmentId === machine.environmentId),
+  const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(environmentId));
+  const machines = useOtherMachines(environmentId);
+  const {
+    unlinked,
+    chosen,
+    needsLink,
+    blocked,
+    projectId: suggestedProject,
+  } = handoffDestinations(
+    options,
+    targetsData !== null && mayLinkHere ? machines : [],
+    wanted,
+    item,
   );
-  const wanted = picked ?? item.environmentId;
-  const pickedLinkable = linkable.find((machine) => machine.environmentId === wanted);
-  const mayLink = useEnvironmentScope(pickedLinkable?.environmentId ?? null, AuthAccessWriteScope);
-  const toLink = mayLink ? pickedLinkable : undefined;
-  const chosen = pickedLinkable === undefined ? handoffRequestTarget(options, wanted) : undefined;
-  const target = toLink ?? chosen;
-  const suggestedProject =
-    target?.environmentId === item.environmentId ? item.projectId : undefined;
+  const select = (machine: EnvironmentId) => {
+    setError(null);
+    setAccess(HANDOFF_LINK_DEFAULT_ACCESS);
+    setPicked(machine);
+  };
+  const disabled = submitting !== null || !canMove || !threadCanStartHandoff(handoff);
+  const mayLink = useEnvironmentScope(needsLink?.environmentId ?? null, AuthAccessWriteScope);
+  const toLink = mayLink ? needsLink : undefined;
+  const target = toLink ?? (blocked ? undefined : chosen);
   const needsProject =
     suggestedProject === undefined &&
     (toLink !== undefined || chosen?.projectSelectionRequired === true);
   const project = useHandoffProject(
-    { environmentId: props.environmentId, threadId: item.threadId },
+    threadRef,
     target?.environmentId,
     needsProject,
-    busy !== null || !canMove,
+    disabled,
     chosen?.projectChoices,
-    item.id,
+    item?.id,
   );
-
-  const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
-    runAtomCommand(
+  const projectId = project.projectId ?? suggestedProject ?? chosen?.projectId ?? undefined;
+  const move = (destination: EnvironmentId) => {
+    const input = {
+      threadId,
+      environmentId: destination,
+      ...(item === undefined ? {} : { turnItemId: item.id }),
+      ...(projectId === undefined ? {} : { projectId }),
+    };
+    return runAtomCommand(
       appAtomRegistry,
       threadHandoffEnvironment.start,
-      {
-        environmentId: props.environmentId,
-        input: {
-          threadId: item.threadId,
-          environmentId,
-          turnItemId: item.id,
-          ...(projectId === undefined ? {} : { projectId }),
-        },
-      },
+      { environmentId, input },
       { reportFailure: false },
     );
+  };
 
   const answer = async (
-    key: "move" | "decline",
-    send: () => Promise<AtomCommandResult<unknown, unknown>>,
+    key: "moving" | "declining",
+    send: () => Promise<AtomCommandResult<object, unknown>>,
   ) => {
     if (inFlight.current) return;
     inFlight.current = true;
-    setBusy(key);
+    setSubmitting(key);
     setError(null);
     const result = await send().finally(() => {
       inFlight.current = false;
-      setBusy(null);
+      setSubmitting(null);
     });
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-    const failure = squashAtomCommandFailure(result);
-    setError(
-      failure instanceof Error ? failure.message : mNow(msg("The thread could not be moved.")),
-    );
-  };
-
-  const linkTo = async (machine: LinkableMachine): Promise<unknown> => {
-    const [url, ...alternateUrls] = machine.urls;
-    if (url === undefined) return "interrupted";
-    const code = await mintPairingCodeOn(machine.environmentId, access);
-    if (Result.isFailure(code)) return code.failure;
-    const linked = await runAtomCommand(
-      appAtomRegistry,
-      peerLinkEnvironment.link,
-      {
-        environmentId: props.environmentId,
-        input: {
-          url,
-          ...(alternateUrls.length === 0 ? {} : { alternateUrls }),
-          pairingCode: code.success,
-          access,
-          expectedEnvironmentId: machine.environmentId,
-          expectedLabel: machine.label,
-        },
-      },
-      { reportFailure: false, reportDefect: false },
-    );
-    if (linked._tag !== "Failure") return null;
-    return isAtomCommandInterrupted(linked) ? "interrupted" : squashAtomCommandFailure(linked);
-  };
-
-  const linkAndMove = async (machine: LinkableMachine) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusy("move");
-    setError(null);
-    const failure = await linkTo(machine);
-    inFlight.current = false;
-    setBusy(null);
-    if (failure !== null) {
-      if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, mNow));
+    if (result._tag === "Success") {
+      if ("state" in result.value && result.value.state === "pending") onClose?.();
       return;
     }
-    const stillQueued = appAtomRegistry
-      .get(threadOutboxAtom)
-      .some(
-        (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
-      );
-    if (stillQueued) return;
-    refreshTargets();
-    if (project.clone) project.clone();
-    else {
-      await answer("move", () =>
-        move(machine.environmentId, project.projectId ?? suggestedProject),
-      );
-    }
+    if (isAtomCommandInterrupted(result)) return;
+    const failure = squashAtomCommandFailure(result);
+    fail(failure instanceof Error ? failure.message : mNow(msg("The thread could not be moved.")));
   };
 
+  const submit = async () => {
+    if (inFlight.current || disabled || !target || blockedReason !== null || outboxWaiting) return;
+    impactHaptic();
+    if (toLink) {
+      inFlight.current = true;
+      setSubmitting("linking");
+      setError(null);
+      const outcome = await linkHandoffMachine({
+        environmentId,
+        machine: toLink,
+        access,
+        mint: mintPairingCodeOn,
+        link: (input) =>
+          runAtomCommand(appAtomRegistry, peerLinkEnvironment.link, input, {
+            reportFailure: false,
+            reportDefect: false,
+          }),
+      });
+      inFlight.current = false;
+      setSubmitting(null);
+      if (outcome.kind === "interrupted") return;
+      if (outcome.kind === "failed") {
+        fail(outcome.detail ?? linkBatchFailureLabel(outcome.failure, mNow));
+        return;
+      }
+    }
+    const reason = readHandoffBlockReason(threadRef, item === undefined);
+    if (reason) {
+      if (!navigation.isFocused()) fail(reason);
+      return;
+    }
+    if (project.clone) {
+      if (navigation.isFocused()) project.clone();
+    } else await answer("moving", () => move(target.environmentId));
+  };
+
+  if (onClose && finished) return null;
+  if (onClose && (thread?.handoff?.state === "pending" || thread?.handoff?.state === "departing")) {
+    return (
+      <>
+        <ThreadHandoffCard thread={thread} />
+        <Button label={m(msg("Hide"))} tone="text" fullWidth onPress={onClose} />
+      </>
+    );
+  }
+  const choices = [...options, ...unlinked];
+  const failure =
+    error ??
+    (handoff?.state === "failed" && (picked === null || picked === handoff.environmentId)
+      ? handoff.lastError
+      : null);
   return (
-    <Card>
+    <>
       <View layout={{ gap: 4 }}>
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-          {m(msg("Move this thread to another machine?"))}
-        </Text>
+        {item ? (
+          <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
+            {m(msg("Move this thread to another machine?"))}
+          </Text>
+        ) : null}
         <RequestNote>
           {outboxWaiting
             ? m(
@@ -275,75 +318,86 @@ function PendingHandoffRequest(props: {
                 ),
               )
             : targetsData === null
-              ? (targetsError ?? m(msg("Asking linked machines…")))
-              : options.length === 0 && linkable.length === 0
-                ? m(msg("This machine has no linked machines."))
+              ? (targetsError ?? m(msg("Loading machines…")))
+              : choices.length === 0
+                ? m(msg("No destination available. Connect another machine in Settings."))
                 : m(
                     msg(
-                      "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
+                      "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
                     ),
                   )}
         </RequestNote>
       </View>
-      {error !== null ? (
-        <RequestError message={error} />
+      {failure !== null ? (
+        <RequestError message={failure} />
       ) : !canMove ? (
         <RequestNote>
           {m(msg("Only someone who can run agents on this machine can move it or decline."))}
         </RequestNote>
+      ) : blockedReason ? (
+        <RequestNote>{blockedReason}</RequestNote>
+      ) : waiting ? (
+        <RequestNote>
+          {m(msg("The move will start when this turn and its subagents finish."))}
+        </RequestNote>
       ) : null}
-      {options.length > 0 || linkable.length > 0 ? (
+      {targetsError !== null || (targetsData !== null && (choices.length === 0 || blocked)) ? (
+        <Button
+          label={m(msg("Refresh"))}
+          tone="text"
+          disabled={submitting !== null || targetsResult.waiting}
+          onPress={refreshTargets}
+        />
+      ) : null}
+      {choices.length > 0 ? (
         <GroupedSection title={m(msg("Machine"))}>
-          {[
-            ...options.map((option) => (
-              <ChoiceRow
-                key={option.environmentId}
-                label={option.label}
-                {...(option.reason === null ? {} : { description: option.reason })}
-                selected={chosen?.environmentId === option.environmentId}
-                disabled={
-                  busy !== null ||
-                  (option.reason !== null && !option.projectSelectionRequired) ||
-                  !canMove
-                }
-                onPress={() => setPicked(option.environmentId)}
-              />
-            )),
-            ...linkable.map((machine) => (
+          {choices.map((machine) => {
+            const selected = (chosen ?? needsLink)?.environmentId === machine.environmentId;
+            const description =
+              "urls" in machine
+                ? m(msg("Not linked yet"))
+                : selected && machine.checking
+                  ? m(msg("Checking project…"))
+                  : machine.reason;
+            return (
               <ChoiceRow
                 key={machine.environmentId}
                 label={machine.label}
-                description={m(msg("Not linked yet"))}
-                selected={pickedLinkable?.environmentId === machine.environmentId}
-                disabled={busy !== null || !canMove}
-                onPress={() => setPicked(machine.environmentId)}
+                {...(description === null ? {} : { description })}
+                selected={selected}
+                disabled={disabled}
+                onPress={() => select(machine.environmentId)}
               />
-            )),
-          ]}
+            );
+          })}
         </GroupedSection>
       ) : null}
-      {pickedLinkable !== undefined && !mayLink ? (
+      {needsLink !== undefined && !mayLink ? (
         <RequestNote>
           {m(
-            msg`This device may not create a link on ${{ machine: pickedLinkable.label }}. Link it from Settings on a device that can.`,
+            msg`This device may not create a link on ${{ machine: needsLink.label }}. Link it from Settings on a device that can.`,
           )}
         </RequestNote>
       ) : null}
       {toLink !== undefined ? (
         <>
           <RequestNote>
-            {m(
-              msg`This machine is not linked to ${{ machine: toLink.label }} yet. Moving the thread links them first, with a code this device creates there. Choose what agents here may do there.`,
-            )}
+            {chosen?.relink
+              ? m(
+                  msg`Moving will replace the link to ${{ machine: toLink.label }} with the access you choose.`,
+                )
+              : m(
+                  msg`Linking lets agents here work on ${{ machine: toLink.label }}. You can revoke the link in Sharing & access.`,
+                )}
           </RequestNote>
-          <GroupedSection title={m(msg("What agents here may do there"))}>
+          <GroupedSection title={m(msg("Link access"))}>
             {LINK_ACCESS_CHOICES.filter((choice) => choice.access !== "read-only").map((choice) => (
               <ChoiceRow
                 key={choice.access}
                 label={m(choice.label)}
                 description={m(choice.description)}
                 selected={choice.access === access}
-                disabled={busy !== null}
+                disabled={disabled}
                 onPress={() => setAccess(choice.access)}
               />
             ))}
@@ -357,53 +411,40 @@ function PendingHandoffRequest(props: {
         </RequestNote>
       ) : null}
       <Button
-        label={
-          busy === "move"
-            ? m(msg("Moving…"))
-            : project.clone
-              ? m(msg("Add project and move"))
-              : toLink === undefined
-                ? m(msg("Move"))
-                : m(msg("Link and move"))
-        }
+        label={handoffActionLabel({ submitting, chosen, toLink, clone: Boolean(project.clone) }, m)}
         tone="primary"
         fullWidth
         disabled={
-          busy !== null ||
+          disabled ||
+          blockedReason !== null ||
           outboxWaiting ||
-          !canMove ||
           target === undefined ||
-          (needsProject && !project.projectId && !project.clone)
+          chosen?.checking === true ||
+          (needsProject && !projectId && !project.clone)
         }
-        onPress={() => {
-          if (toLink !== undefined) void linkAndMove(toLink);
-          else if (project.clone) project.clone();
-          else if (chosen !== undefined) {
-            void answer("move", () =>
-              move(chosen.environmentId, project.projectId ?? suggestedProject),
-            );
+        onPress={() => void submit()}
+      />
+      {item ? (
+        <Button
+          label={m(msg("Not now"))}
+          tone="text"
+          fullWidth
+          disabled={disabled}
+          onPress={() =>
+            void answer("declining", () =>
+              runAtomCommand(
+                appAtomRegistry,
+                threadHandoffEnvironment.cancel,
+                {
+                  environmentId,
+                  input: { threadId, turnItemId: item.id },
+                },
+                { reportFailure: false },
+              ),
+            )
           }
-        }}
-      />
-      <Button
-        label={m(msg("Not now"))}
-        tone="text"
-        fullWidth
-        disabled={busy !== null || !canMove}
-        onPress={() =>
-          void answer("decline", () =>
-            runAtomCommand(
-              appAtomRegistry,
-              threadHandoffEnvironment.cancel,
-              {
-                environmentId: props.environmentId,
-                input: { threadId: item.threadId, turnItemId: item.id },
-              },
-              { reportFailure: false },
-            ),
-          )
-        }
-      />
-    </Card>
+        />
+      ) : null}
+    </>
   );
 }

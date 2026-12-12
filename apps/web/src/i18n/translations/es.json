@@ -9850,22 +9850,11 @@
   "7a2d510eac9e4587": "El enlace de invitado caducó",
   "a43197fc01c3931b": "No se pudo mover el hilo.",
   "f8aff030f772cdeb": "Máquina en la que continuar",
-  "95aa1ee493ef0d9d": "Consultando las máquinas vinculadas…",
   "3142a6397a47397d": "Elige una máquina",
-  "bd89fcb9c155edd4": [["machine"], " (aún sin vincular)"],
-  "abb2b1c0ab8a69cf": [
-    "Esta máquina aún no está vinculada a ",
-    ["machine"],
-    ". Al mover el hilo, primero se vinculan con un código que este dispositivo crea allí. Elige qué pueden hacer allí los agentes de aquí."
-  ],
-  "0f07629ec19e8b16": "No hay ningún proyecto disponible en esta máquina.",
   "ecda9fcf706022e0": "Añadir proyecto y mover",
   "f857fb59247dda45": "¿Mover este hilo a otra máquina?",
-  "1ad453f8658db1fe": "Se mueve con su conversación y su código, incluidos los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "6b2743e5e1d65c18": "Solo quien pueda ejecutar agentes en esta máquina puede moverlo o rechazarlo.",
   "21d0ab2cb7685f9c": "Ahora no",
-  "599ad83173ef7607": "Mover",
-  "8d565e4ae2a09706": "Vincular y mover",
   "7a8be2a02eeeb420": ["Vista previa ampliada de ", ["title"]],
   "d14a69aabac45068": "Alejar",
   "f4dee37d2c7da429": "Restablecer zoom",
@@ -10721,7 +10710,6 @@
   ],
   "f98692d4248cd7c5": "No se pudo convertir en un hilo normal",
   "7f7d9cafe0ef59ce": "Convertir en hilo normal",
-  "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "7741c39a6118bd1b": "Dejarlo aquí",
@@ -10731,14 +10719,10 @@
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],
   "8b89c0dbe806dc05": ["No se pudo mover a ", ["machine"]],
   "54aa046892677e0e": "Volver a intentar",
-  "ad21c43bec138cbf": ["No se pudo mover el hilo a ", ["machine"]],
   "eb1ec0903b8ed338": "Esta máquina no tiene máquinas vinculadas.",
-  "36b67972144524cb": "Vincula una en Ajustes",
   "6984eaf8ef935d1e": "Mover hilo",
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
-  "5c22704c8f35eb62": "Continuar en otra máquina",
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
-  "619892264737e0aa": "Consultando las máquinas vinculadas…",
   "560be3ec0622a04c": "en curso",
   "f854bef94bef8739": "fallida",
   "5eec9a47686ed263": "detenida",
@@ -15952,7 +15936,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23436,5 +23429,36 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "be64b43efb012fe6": "Preparando cambios",
+  "6b48d91c70ba4e08": "Enviando archivos",
+  "c2af6f80f6ceb190": "Configurando el espacio de trabajo",
+  "ff65777c76e4744c": "Esperando confirmación. Mantén ambos equipos en línea. T3 Code volverá a intentarlo automáticamente.",
+  "0379e9fdf946043a": "Preparando el traslado",
+  "3787a341a2ee5ae4": "Iniciando el traslado…",
+  "ca9ce21661722043": "Comprobando el proyecto…",
+  "4577a0c25a2dc442": "Añadir proyecto, vincular y mover",
+  "68f7cc6f696da917": "Volver a vincular y mover",
+  "5876a5055aedbd50": "Vincular y mover",
+  "338147cdb95ab166": "Continuar en otra máquina",
+  "2aa56aef0e883fd7": ["Se moverá a ", ["machine"], " cuando termine el trabajo"],
+  "8f36f5abcec7a7c5": "Cargando máquinas…",
+  "4abd38c8e7bbcaa5": [
+    "Al mover el hilo, se sustituirá el vínculo con ",
+    ["machine"],
+    " por uno con los permisos que elijas."
+  ],
+  "b59c30add4cf755a": [
+    "El vínculo permite que los agentes de aquí trabajen en ",
+    ["machine"],
+    ". Puedes revocarlo en Compartir y acceso."
+  ],
+  "080d893e7dea4aba": "Volver a vincular",
+  "da24253b975fc665": "Vincular otra máquina",
+  "49d1be29d40cbc2f": "Sin vincular",
+  "dfa08f9553455a5d": "No hay ningún proyecto disponible en esta máquina.",
+  "98e49c7a31366df9": "El traslado comenzará cuando terminen este turno y sus subagentes.",
+  "d95c0ec500affcbd": "Ocultar",
+  "470341a4a623a54a": "Envía o elimina los mensajes en cola antes de mover este hilo.",
+  "98bbf65d736c002d": "Espera a que termine el trabajo antes de mover este hilo en este servidor."
 }

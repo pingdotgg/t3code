@@ -11475,6 +11475,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      if (thread.handoff?.handoffId !== command.expectedHandoffId) {
+        return yield* reject("This thread's move has changed.");
+      }
       if (
         next === "departing" &&
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
@@ -11482,6 +11485,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* reject("A thread moves only while no turn runs or waits on it.");
       }
       const now = yield* DateTime.now;
+      // The destination received these reports in the conversation. Only retire the
+      // source's undelivered wakes once the destination has confirmed the move.
+      if (next === "departed") {
+        for (const run of projection.runs) {
+          if (run.delegatedCompletion?.delivery == null) continue;
+          const { subagents } = yield* loadProjectionForCommand(command, ["subagents"], {
+            subagentRunIds: [run.id],
+            omitSettledSubagents: true,
+          });
+          yield* disposeDelegatedCompletionCohort({
+            command,
+            events,
+            projection: { runs: [run], subagents, messages: [], nodes: [], attempts: [] },
+            parentRunId: run.id,
+            disposition: "disposed",
+            now,
+          });
+        }
+      }
       if (command.acceptRequestId !== undefined) {
         const handoff = command.handoff;
         if (handoff?.state !== "pending" && handoff?.state !== "departing") {
@@ -18107,6 +18129,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
+        // An automatic subagent report must not queue behind a move and cancel it.
+        // Keep the delivery reserved so cancelling or failing the move can wake this copy.
+        if (command.delegatedCompletion && thread.handoff && thread.handoff.state !== "failed") {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            occurredAt: yield* DateTime.now,
+            payload: thread,
+          });
+          break;
+        }
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
           command.guestMessageId === undefined
@@ -18752,6 +18788,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "notification.delivery.accept" ||
+      (command.type === "thread.handoff.update" &&
+        (command.handoff?.state === "failed" ||
+          (command.expected === "pending" && command.handoff === null))) ||
       // A steer restart that settled a wake can reserve the next one for its siblings.
       ((command.type === "message.dispatch" ||
         command.type === "queued-message.promote-to-steer") &&

@@ -3657,9 +3657,6 @@
   "007de9a4cd3083c7": "Nie udało się wczytać połączonych maszyn.",
   "2a81ada236077479": "Przenieść ten wątek na inny komputer?",
   "a0f6a0dbc5d114e1": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
-  "95aa1ee493ef0d9d": "Odpytywanie powiązanych komputerów…",
-  "eb1ec0903b8ed338": "Ten komputer nie ma powiązanych komputerów.",
-  "e2037b82572fb3c6": "Przenosi się z rozmową i kodem, łącznie z niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "ef6e33947cebd566": "Tylko osoba, która może uruchamiać agentów na tym komputerze, może go przenieść lub odmówić.",
   "4a60f0faf05b4ef1": "Maszyna",
   "172369da3b8a662e": "Jeszcze niepowiązany",
@@ -3667,11 +3664,6 @@
     "To urządzenie nie może utworzyć powiązania na ",
     ["machine"],
     ". Powiąż go w Ustawieniach na urządzeniu, które może."
-  ],
-  "abb2b1c0ab8a69cf": [
-    "Ten komputer nie jest jeszcze powiązany z ",
-    ["machine"],
-    ". Przeniesienie wątku najpierw je powiąże, używając kodu, który to urządzenie tam utworzy. Wybierz, co agenci stąd mogą tam robić."
   ],
   "522b0a03d2b2eae6": "Co agenci tutaj mogą robić tam",
   "0f07629ec19e8b16": "Na tej maszynie nie ma dostępnego projektu.",
@@ -3872,8 +3864,6 @@
   ],
   "7f7d9cafe0ef59ce": "Zmień w zwykły wątek",
   "a7035bda0397843c": "Nie udało się anulować przeniesienia",
-  "25acf871e04fd9e1": ["Przeniesienie na ", ["machine"], " po zakończeniu tej tury"],
-  "9fc74d4e879282e0": ["Przenoszenie na ", ["machine"], "…"],
   "85c008045c774474": ["Łączenie z ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ten wątek jest kontynuowany na ", ["machine"]],
   "8b89c0dbe806dc05": ["Nie udało się przenieść na ", ["machine"]],
@@ -3886,9 +3876,7 @@
   "f58539dda26ef3a3": "Wątek przeniesiony",
   "bec2ae5558e973aa": "z innego komputera",
   "50f167ba2a9765f4": "Przekazanie kontekstu",
-  "5ba1a795e4ccbb92": "Nie udało się przenieść wątku.",
   "f3ea92a83471df49": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
-  "1c0a01f61338cfd9": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "0470729a34dd357e": [
     "Zajmuje ",
     ["usage"],
@@ -13781,9 +13769,6 @@
   "c0a91279ab9b7a3e": "Wyślij go jednej osobie. Działa raz i wygasa po 24 godzinach.",
   "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wyjściem poleceń i rozumowaniem agenta. Każda wiadomość, którą wyśle, czeka na Ciebie.",
   "11bb30071c8d00e4": "Link działa raz i wygasa po 24 godzinach.",
-  "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
-  "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
-  "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
   "195408eb265c7db4": "Zamknij pliki",
   "895fa5806e9d7771": ["Audio · ", ["size"]],
   "b25c8e5689b78802": "Audio",
@@ -15214,5 +15199,34 @@
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "8f36f5abcec7a7c5": "Wczytywanie komputerów…",
+  "f7dce25f7f12fdae": "Brak dostępnego miejsca docelowego. Połącz się z innym komputerem w Ustawieniach.",
+  "f92ffd707f5d4ad1": "Przenoszenie rozpocznie się po zakończeniu tej tury i pracy jej subagentów.",
+  "ca9ce21661722043": "Sprawdzanie projektu…",
+  "4abd38c8e7bbcaa5": [
+    "Przeniesienie zastąpi obecne powiązanie z ",
+    ["machine"],
+    " nowym, z wybranymi uprawnieniami."
+  ],
+  "b59c30add4cf755a": [
+    "Po powiązaniu agenci z tego komputera będą mogli pracować na ",
+    ["machine"],
+    ". Powiązanie możesz usunąć w sekcji „Udostępnianie i dostęp”."
+  ],
+  "de748d3e8a6fef1e": "Uprawnienia powiązania",
+  "2aa56aef0e883fd7": ["Przeniesienie na ", ["machine"], " po zakończeniu pracy"],
+  "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
+  "be64b43efb012fe6": "Przygotowywanie zmian",
+  "6b48d91c70ba4e08": "Wysyłanie plików",
+  "c2af6f80f6ceb190": "Konfigurowanie obszaru roboczego",
+  "ff65777c76e4744c": "Oczekiwanie na potwierdzenie. Pozostaw oba komputery online. T3 Code automatycznie ponowi próbę.",
+  "0379e9fdf946043a": "Przygotowywanie do przeniesienia",
+  "3787a341a2ee5ae4": "Rozpoczynanie przenoszenia…",
+  "4577a0c25a2dc442": "Dodaj projekt, powiąż i przenieś",
+  "68f7cc6f696da917": "Powiąż ponownie i przenieś",
+  "66e4b3e778f6dc5b": ["Przenieś na ", ["machine"]],
+  "98e49c7a31366df9": "Przenoszenie rozpocznie się po zakończeniu tej tury i pracy jej subagentów.",
+  "470341a4a623a54a": "Przed przeniesieniem tego wątku wyślij lub usuń wiadomości z kolejki.",
+  "98bbf65d736c002d": "Na tym serwerze przed przeniesieniem wątku poczekaj na zakończenie pracy."
 }

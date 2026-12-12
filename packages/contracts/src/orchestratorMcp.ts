@@ -37,6 +37,8 @@ import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
+  MAX_HANDOFF_SUBAGENT_BRANCHES,
+  ThreadHandoffBranch,
   ThreadGroup,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -765,8 +767,6 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 });
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
-export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
-
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
@@ -798,12 +798,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   ),
   // Older receivers reject unknown top-level arguments, but silently discard nested fields.
   subagentBranches: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        branch: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
-        commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
-      }),
-    ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
+    Schema.Array(ThreadHandoffBranch).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */
@@ -1191,5 +1186,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    /** The destination found no import under its lock and this upload cannot be used again. */
+    refusedHandoffId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   },
 ) {}

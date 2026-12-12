@@ -140,7 +140,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
 vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
 vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
-vi.mock("../../state/use-thread-outbox", () => ({ threadHasQueuedMessages: () => false }));
+vi.mock("../threads/readHandoffBlockReason", () => ({ readHandoffBlockReason: () => null }));
 // Only filesystem.browse of `~` answers, with the host's home as its parentPath.
 vi.mock("../../state/use-atom-query-runner", () => ({
   useAtomQueryRunner:
