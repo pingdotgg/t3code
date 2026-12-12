@@ -17174,6 +17174,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       expected: "First line.\nSecond line.",
     },
     {
+      label: "keeps a direct subagent result that matches the task title",
+      content: [{ type: "text", text: "Delegated task" }],
+      expected: "Delegated task",
+    },
+    {
       label: "unwraps Claude Code's hand-back frame and trailer from a subagent result",
       content: [
         {
