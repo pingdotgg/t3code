@@ -95,8 +95,10 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const VIEWED_IDLE_TIMEOUT_MS = 8 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -506,6 +508,7 @@ export const layerWithOptions = (
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | ProviderInstallationGate.ProviderInstallationGate
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | ThreadViewers.ThreadViewers
 > =>
   Layer.effect(
     ProviderSessionManagerV2,
@@ -554,6 +557,7 @@ export const layerWithOptions = (
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
@@ -709,16 +713,50 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+      const idleTimeoutFor = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        resumeTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+      ) =>
         Math.max(
           1,
           options.idleTimeoutMs ??
             runtime.idleTimeoutMs ??
             ((runtime.canResumeAfterRestart ??
             runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? DEFAULT_IDLE_TIMEOUT_MS
+              ? resumeTimeoutMs
               : NO_RESUME_IDLE_TIMEOUT_MS),
         );
+      // Both the shared process and the native thread must stay warm. Check by app thread
+      // because a fresh scheduled run can load a different native thread than the next reply uses.
+      const checkWhenIdle = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        check: Effect.Effect<void | "retry">,
+        threadId?: ThreadId,
+      ) {
+        const timeout = idleTimeoutFor(runtime);
+        const deadline =
+          (yield* Clock.currentTimeMillis) + idleTimeoutFor(runtime, VIEWED_IDLE_TIMEOUT_MS);
+        let delay = timeout;
+        while (true) {
+          yield* Effect.sleep(Duration.millis(delay));
+          const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
+          if (entry?.runtime !== runtime) return;
+          const remaining = deadline - (yield* Clock.currentTimeMillis);
+          if (
+            remaining > 0 &&
+            entry.supportsMultipleProviderThreads &&
+            runtime.driver === "codex" &&
+            (threadId === undefined
+              ? [...entry.attachedThreadIds].some(threadViewers.isViewed)
+              : threadViewers.isViewed(threadId))
+          ) {
+            delay = Math.min(timeout, remaining);
+            continue;
+          }
+          if ((yield* check) !== "retry") return;
+          delay = timeout;
+        }
+      });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1908,7 +1946,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
-        }): Effect.fn.Return<void> {
+        }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
@@ -1973,9 +2011,7 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
               });
-              // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
-              return yield* releaseIfStillIdle(input);
+              return "retry";
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
@@ -2044,10 +2080,10 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
-          Effect.forkIn(layerScope),
-        );
+        const idleFiber = yield* checkWhenIdle(
+          entry.runtime,
+          releaseIfStillIdle({ providerSessionId, generation }),
+        ).pipe(Effect.forkIn(layerScope));
         yield* Ref.update(sessions, (latest) => {
           const latestEntry = latest.get(key);
           if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
@@ -2403,17 +2439,16 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
-            Effect.andThen(
-              unloadIdleThread({
-                providerSessionId,
-                threadId: pending.threadId,
-                providerThreadId,
-                generation,
-              }),
-            ),
-            Effect.forkIn(layerScope),
-          );
+          const fiber = yield* checkWhenIdle(
+            entry.runtime,
+            unloadIdleThread({
+              providerSessionId,
+              threadId: pending.threadId,
+              providerThreadId,
+              generation,
+            }),
+            pending.threadId,
+          ).pipe(Effect.forkIn(layerScope));
           const previous = yield* updateIdleThreadUnload(
             providerSessionId,
             providerThreadId,
@@ -2537,7 +2572,7 @@ export const layerWithOptions = (
           readonly generation: number;
           /** Session release unloads only the threads it would archive, and never waits. */
           readonly archiveOnly?: boolean;
-        }): Effect.fn.Return<void> {
+        }): Effect.fn.Return<void | "retry"> {
           const outcome = yield* threadAttachment.withLock(
             threadAttachmentKey(input),
             Effect.gen(function* () {
@@ -2567,12 +2602,12 @@ export const layerWithOptions = (
                 (input.archiveOnly !== true &&
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return "retry" as const;
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return "retry" as const;
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
@@ -2693,11 +2728,7 @@ export const layerWithOptions = (
               });
             }
           }
-          // Wait outside the lock so the next attach is not blocked.
-          if (typeof outcome === "object" && input.archiveOnly !== true) {
-            yield* Effect.sleep(Duration.millis(outcome.retryAfterMs));
-            return yield* unloadIdleThread(input);
-          }
+          if (outcome === "retry") return "retry";
         },
       );
 
