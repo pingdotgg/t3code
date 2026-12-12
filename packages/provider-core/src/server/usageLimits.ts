@@ -63,9 +63,13 @@ export function applyUsageLimitsUpdate(input: {
   let changed = false;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
+    const usedPercent = clampPercent(window.usedPercent);
     const next: ServerProviderUsageWindow = {
       ...window,
-      usedPercent: clampPercent(window.usedPercent),
+      usedPercent:
+        existing !== undefined && sameResetPeriod(existing.resetsAt, window.resetsAt)
+          ? Math.max(usedPercent, existing.usedPercent)
+          : usedPercent,
       ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
         ? { resetsAt: existing.resetsAt }
         : {}),
@@ -89,6 +93,13 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
+}
+
+// Concurrent sessions stream readings out of order, and usage only grows until the window resets,
+// so a lower reading for the same reset is stale. Claude's usage read adds milliseconds its stream drops.
+function sameResetPeriod(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  return Math.abs(Date.parse(a) - Date.parse(b)) < 60_000;
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
