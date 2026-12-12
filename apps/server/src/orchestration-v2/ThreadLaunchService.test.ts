@@ -1154,6 +1154,41 @@ it.effect.each([
     }),
 );
 
+it.effect(
+  "starts on a local branch without publishing prompt text when naming is rate limited",
+  () => {
+    const harness = makeHarness({
+      serverSettings: { branchNamingMode: "static", branchNamePrefix: "team" },
+      generateBranchName: () =>
+        Effect.fail(
+          new TextGenerationError({
+            operation: "generateBranchName",
+            reason: "usage_limit",
+            detail: "Rate limited.",
+          }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const message = "Fix the parser for a private customer";
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "quota",
+          thread: "quota-thread",
+          message,
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        title: message,
+        generateTitle: true,
+      });
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.match(projection.thread.branch!, /^team\/task-[0-9a-f]{8}$/);
+      assert.equal(projection.runs[0]?.status, "starting");
+      assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
 it.effect("renames a temporary branch with a configured prefix when generation succeeds", () => {
   const harness = makeHarness({
     serverSettings: { branchNamingMode: "static", branchNamePrefix: "my-prefix" },

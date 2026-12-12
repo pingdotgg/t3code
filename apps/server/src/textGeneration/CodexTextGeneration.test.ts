@@ -1,6 +1,7 @@
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
+  TextGenerationError,
   ProviderDriverKind,
   type ModelSelection,
   type ServerProvider,
@@ -22,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -49,6 +51,7 @@ interface FakeCodexInput {
   lifecycle?: { port: number; command: "exec" | "mcp list" };
   exitCode?: number;
   stderr?: string;
+  reconnecting?: boolean;
   requireImage?: boolean;
   requireServiceTier?: string;
   requireReasoningEffort?: string;
@@ -211,6 +214,14 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "if (check.stdinMustNotContain !== null && stdinContent.includes(check.stdinMustNotContain)) {",
         '  fail("stdin contained forbidden content", 4);',
         "}",
+        ...(input.reconnecting
+          ? [
+              'console.log(JSON.stringify({ type: "error", message: "Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)" }))',
+              'const { createServer } = await import("node:net")',
+              'createServer().listen(0, "127.0.0.1")',
+              "await new Promise(() => {})",
+            ]
+          : []),
         'if (check.stderr !== null) process.stderr.write(check.stderr + "\\n");',
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
         "process.exitCode = check.exitCode;",
@@ -276,6 +287,21 @@ function withFakeCodexEnv<A, E, R>(
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect("stops Codex when a proxy rate limit puts it into a retry wait", () =>
+    withFakeCodexEnv({ output: "", reconnecting: true, requireArg: "--json" }, (generation) =>
+      Effect.gen(function* () {
+        const error = yield* generation
+          .generateBranchName({
+            cwd: process.cwd(),
+            message: "Fix the parser",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          })
+          .pipe(Effect.flip);
+        expect(error.reason).toBe("usage_limit");
+      }),
+    ),
+  );
+
   it.effect.each(["exec"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>
@@ -537,10 +563,14 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   );
 });
 
-const PREFLIGHT_PRIMARY_STATES = [
+const PRIMARY_STATES = [
   "ready",
   "pending",
   "exhausted",
+  "exhausted model, fallback disabled for project",
+  "rate limited during generation",
+  "rate limited, fallback disabled for project",
+  "rate limited, slow fallback",
   "not installed",
   "not installed, fallback disabled for project",
   "not installed, fallback model cannot generate text",
@@ -553,7 +583,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled, fallback disabled for project",
 ] as const;
 
-it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
+it.effect.each(PRIMARY_STATES)("text generation provider selection: %s", (primaryState) =>
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
@@ -629,11 +659,21 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(primaryState.startsWith("exhausted") && instanceId === primary
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
-                windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+                windows: [
+                  {
+                    id: "session",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 100,
+                    ...(primaryState.startsWith("exhausted model")
+                      ? { modelIds: [selection.model] }
+                      : {}),
+                  },
+                ],
               },
             }
           : {}),
@@ -649,12 +689,30 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
-          generateBranchName: () => Effect.die("unused"),
+          generateBranchName: (input) =>
+            Effect.gen(function* () {
+              calls.push(input.modelSelection);
+              if (instanceId === fallback) return yield* Effect.never;
+              return yield* Effect.fail(
+                new TextGenerationError({
+                  operation: "generateBranchName",
+                  reason: "usage_limit",
+                  detail: "Rate limited.",
+                }),
+              ).pipe(Effect.delay("15 seconds"));
+            }),
           generateReviewGuide: () => Effect.die("unused"),
           generateTranscriptionPostProcessing: () => Effect.die("unused"),
           generateThreadTitle: (input) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               calls.push(input.modelSelection);
+              if (primaryState.startsWith("rate limited") && instanceId === primary) {
+                return yield* new TextGenerationError({
+                  operation: "generateThreadTitle",
+                  reason: "usage_limit",
+                  detail: "Rate limited.",
+                });
+              }
               return { title: "Generated title" };
             }),
         }),
@@ -692,6 +750,21 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       ),
     );
+    if (primaryState === "rate limited, slow fallback") {
+      const result = yield* service
+        .generateBranchName({
+          cwd: "/tmp",
+          message: "hello",
+          modelSelection: selection,
+          projectId,
+          responseTimeout: "20 seconds",
+        })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("20 seconds");
+      expect(result.pollUnsafe()).toMatchObject({ value: { reason: "usage_limit" } });
+      expect(calls).toEqual([selection, threadDefault]);
+      return;
+    }
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",
@@ -704,13 +777,28 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
+    if (primaryState === "rate limited, fallback disabled for project") {
+      expect(Exit.isFailure(generated)).toBe(true);
+      expect(calls).toEqual([selection]);
+      return;
+    }
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
     }
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+    if (primaryState === "exhausted model, fallback disabled for project") {
+      expect(calls).toEqual([
+        {
+          instanceId: primary,
+          model: DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("codex")],
+        },
+      ]);
+      return;
+    }
     expect(calls).toEqual([
+      ...(primaryState === "rate limited during generation" ? [selection] : []),
       primaryState === "ready" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||
