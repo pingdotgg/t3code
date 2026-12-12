@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -2967,7 +2968,11 @@ export const DiffPanelNoDeps = Html.component({
         .attr("role", "treeitem")
         .attr("aria-selected", selected ? "true" : "false")
         .attr("title", row.path)
-        .class(rowClass, "text-foreground", selected ? "bg-sidebar-row-selected" : undefined)
+        .class(
+          rowClass,
+          "text-foreground",
+          selected ? `bg-sidebar-row-selected ${FORCED_COLORS_SELECTED}` : undefined,
+        )
         .style(indent)
         .children(
           FileTypeIcon(h, row.path, 16),

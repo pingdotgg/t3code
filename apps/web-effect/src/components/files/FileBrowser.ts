@@ -1,4 +1,5 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { EDITORS, EditorId, EnvironmentId, FileManagerRevealKind } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -999,6 +1000,7 @@ export const FileBrowserNoDeps = Html.component({
             // apps/web's tree theme: hover and selection tint the row with its own text colour.
             "flex h-6 w-full cursor-pointer items-center gap-[0.3rem] rounded-md pr-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-[color-mix(in_srgb,currentColor_7%,transparent)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-selected:bg-[color-mix(in_srgb,currentColor_12%,transparent)]",
             entry.ignored ? "opacity-55" : "",
+            selected ? FORCED_COLORS_SELECTED : "",
           )
           // Pierre's tree as apps/web draws it: 24px rows inset 16px, 18.7px a level.
           .style({ paddingLeft: `${6.4 + depth * 18.7}px` })

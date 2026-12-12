@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
+import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import {
   DEFAULT_CLIENT_SETTINGS,
@@ -2075,7 +2076,11 @@ export const PullRequestCodeTab = Html.component({
           .attr("role", "treeitem")
           .attr("aria-current", model.activePath === row.path ? "true" : undefined)
           .attr("title", row.path)
-          .class(rowClass, badgeColor, model.activePath === row.path ? "bg-accent" : "")
+          .class(
+            rowClass,
+            badgeColor,
+            model.activePath === row.path ? `bg-accent ${FORCED_COLORS_SELECTED}` : "",
+          )
           .style(indent)
           .children(
             FileTypeIcon(h, row.path, 16),
