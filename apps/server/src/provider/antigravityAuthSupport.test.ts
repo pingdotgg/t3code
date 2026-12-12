@@ -569,7 +569,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "replaces an old link from the profile's plugins folder to the user's, except on Windows",
+    "replaces the legacy user plugins link on Unix and leaves other directory links alone",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -589,6 +589,13 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
           '{"plugins":{"off":{"enabled":false}}}',
         );
         yield* fs.makeDirectory(path.dirname(profilePlugins), { recursive: true });
+        const sharedPlugins = path.join(temporaryDirectory, "shared-plugins");
+        yield* fs.makeDirectory(sharedPlugins);
+        yield* fs.symlink(sharedPlugins, profilePlugins);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
+        expect(yield* fs.readLink(profilePlugins)).toBe(sharedPlugins);
+        expect(yield* fs.readDirectory(sharedPlugins)).toEqual([]);
+        yield* fs.remove(profilePlugins);
         yield* fs.symlink(userPlugins, profilePlugins);
 
         yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "win32" });

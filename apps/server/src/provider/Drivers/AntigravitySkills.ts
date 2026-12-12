@@ -212,18 +212,18 @@ export const readAntigravityUserPluginLinkTarget = Effect.fn("readAntigravityUse
   },
 );
 
-/** Whether `link` points at the user's plugins folder itself, as an old workaround did. */
-export const isAntigravityUserPluginsLink = Effect.fn("isAntigravityUserPluginsLink")(function* (
-  link: string,
-  userPluginsDirectory: string,
-) {
-  const path = yield* Path.Path;
-  const target = yield* readAntigravityUserPluginLinkTarget(
-    link,
-    path.dirname(path.resolve(userPluginsDirectory)),
-  );
-  return target !== undefined && path.basename(target) === path.basename(userPluginsDirectory);
-});
+export const readAntigravityPluginDirectoryLink = Effect.fn("readAntigravityPluginDirectoryLink")(
+  function* (link: string, userPluginsDirectory: string) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    return yield* fileSystem.readLink(link).pipe(
+      Effect.map((target) =>
+        path.resolve(path.dirname(link), target) === userPluginsDirectory ? "legacy" : "foreign",
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+  },
+);
 
 interface AntigravityPluginEntry {
   readonly directory: string;
@@ -234,8 +234,9 @@ interface AntigravityPluginEntry {
 const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromConfig")(function* (
   configDirectory: string,
   options?: {
-    readonly inherited?: ReadonlyMap<string, AntigravityPluginEntry>;
-    readonly skipLinksInto?: string;
+    readonly inherited: ReadonlyMap<string, AntigravityPluginEntry>;
+    readonly userPluginsDirectory: string;
+    readonly replacesLegacyLink: boolean;
   },
   budget?: ScanBudget,
 ) {
@@ -255,17 +256,15 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
       if (preferences.get(name) === false) plugins.delete(name);
     }
   }
-  // The profile linker replaces this link with a folder before agy launches.
-  const names =
-    options?.skipLinksInto !== undefined &&
-    (yield* isAntigravityUserPluginsLink(pluginsDirectory, options.skipLinksInto))
-      ? undefined
-      : yield* readIfPresent(fileSystem.readDirectory(pluginsDirectory), pluginsDirectory);
+  const names = options?.replacesLegacyLink
+    ? undefined
+    : yield* readIfPresent(fileSystem.readDirectory(pluginsDirectory), pluginsDirectory);
   for (const name of names?.toSorted() ?? []) {
     const directory = path.join(pluginsDirectory, name);
     if (
-      options?.skipLinksInto !== undefined &&
-      (yield* readAntigravityUserPluginLinkTarget(directory, options.skipLinksInto)) !== undefined
+      options !== undefined &&
+      (yield* readAntigravityUserPluginLinkTarget(directory, options.userPluginsDirectory)) !==
+        undefined
     ) {
       continue;
     }
@@ -322,14 +321,23 @@ export const readAntigravityPlugins = Effect.fn("readAntigravityPlugins")(functi
   budget?: ScanBudget,
 ) {
   const path = yield* Path.Path;
-  // The profile linker skips Windows, so agy.exe loads the profile's plugins as they are.
+  const configDirectory = path.resolve(input.profileDirectory, "config");
+  const userPluginsDirectory = path.resolve(input.userHome, ".gemini", "config", "plugins");
+  const windows = (yield* HostProcess.Platform) === "win32";
+  const directoryLink = windows
+    ? undefined
+    : yield* readAntigravityPluginDirectoryLink(
+        path.join(configDirectory, "plugins"),
+        userPluginsDirectory,
+      );
   const plugins = yield* readAntigravityPluginsFromConfig(
-    path.resolve(input.profileDirectory, "config"),
-    (yield* HostProcess.Platform) === "win32"
+    configDirectory,
+    windows || directoryLink === "foreign"
       ? undefined
       : {
           inherited: yield* readAntigravityUserPlugins(input.userHome, budget),
-          skipLinksInto: path.resolve(input.userHome, ".gemini", "config", "plugins"),
+          userPluginsDirectory,
+          replacesLegacyLink: directoryLink === "legacy",
         },
     budget,
   );

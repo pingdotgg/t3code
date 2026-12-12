@@ -245,7 +245,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
-    "reads an old link from the profile's plugins folder to the user's",
+    "predicts which plugins load through a linked profile plugins directory",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -285,6 +285,19 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             [...expected],
           );
         }
+
+        const profilePlugins = path.join(input.profileDirectory, "config", "plugins");
+        const sharedPlugins = path.join(input.userHome, "shared-plugins");
+        yield* fileSystem.makeDirectory(path.join(sharedPlugins, "shared"), { recursive: true });
+        yield* fileSystem.writeFileString(path.join(sharedPlugins, "shared", "plugin.json"), "{}");
+        yield* fileSystem.remove(profilePlugins);
+        yield* fileSystem.symlink(sharedPlugins, profilePlugins);
+        assert.deepEqual(
+          (yield* readAntigravityPlugins(input).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          )).map(({ name }) => name),
+          ["shared"],
+        );
       }),
   );
 

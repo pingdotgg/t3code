@@ -22,8 +22,8 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityUserSkillDirectories,
-  isAntigravityUserPluginsLink,
   readAntigravityBoundedFile,
+  readAntigravityPluginDirectoryLink,
   readAntigravityUserPluginLinkTarget,
   readAntigravityUserPlugins,
   resolveAntigravityUserHome,
@@ -445,9 +445,11 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
     const profilePlugins = path.resolve(input.profileDirectory, "config", "plugins");
     const normalizeEntryName = (name: string) =>
       input.platform === "darwin" ? name.toLowerCase() : name;
+    const directoryLink = yield* readAntigravityPluginDirectoryLink(profilePlugins, userPlugins);
+    if (directoryLink === "foreign") return;
     const enabled = yield* readAntigravityUserPlugins(input.userHome);
     // An old workaround linked the whole folder, so new links would land in the user's plugins.
-    if (yield* isAntigravityUserPluginsLink(profilePlugins, userPlugins)) {
+    if (directoryLink === "legacy") {
       yield* fs.remove(profilePlugins, { force: true });
     }
     const entries = yield* fs
