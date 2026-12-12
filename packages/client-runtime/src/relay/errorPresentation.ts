@@ -98,6 +98,8 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
       return [msg("Relay rejected an expired agent activity publish proof.")];
     case "RelayAgentActivityPublishProofInvalidError":
       return [msg`Relay rejected the agent activity publish proof (${{ reason: error.reason }}).`];
+    case "RelayAgentActivityPublishRateLimitedError":
+      return [msg("Relay is limiting agent activity updates from this environment.")];
     case "RelayHostRequestInvalidError":
       return error.reason === "key_mismatch"
         ? [msg("This machine's key changed. Refresh and compare the code again.")]

@@ -1,4 +1,5 @@
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
+import { routineSpan } from "@t3tools/shared/observability";
 import { characterEntities } from "character-entities";
 import { characterEntitiesLegacy } from "character-entities-legacy";
 import * as Cache from "effect/Cache";
@@ -47,6 +48,9 @@ const FAVICON_CANDIDATES = [
   "public/favicon.svg",
   "public/favicon.ico",
   "public/favicon.png",
+  "web/public/favicon.svg",
+  "web/public/favicon.ico",
+  "web/public/favicon.png",
   "app/favicon.ico",
   "app/favicon.png",
   "app/icon.svg",
@@ -77,6 +81,7 @@ const ICON_SOURCE_FILES = [
   "app/root.tsx",
   "src/root.tsx",
   "src/index.html",
+  "web/index.html",
 ] as const;
 
 // A quote opens a value only right after `=`; the lookahead+backreference keeps it atomic so
@@ -95,6 +100,28 @@ const ICON_REL_RE = new RegExp(
 );
 const ICON_HREF_RE =
   /(?:^|[\s,{]|\*\/)(?:"href"|'href'|href)\s*:\s*(["'])((?:\\[^?#]|(?!\1)[^\\?#])+)/i;
+const JS_WORD_RE = /[\w$\u0080-\uffff]+/y;
+// After these words a `/` or `<` starts an operand; after any other word it is an operator.
+const JS_EXPRESSION_KEYWORDS = new Set([
+  "await",
+  "case",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+const JS_STATEMENT_HEAD_KEYWORDS = new Set(["for", "if", "while", "with"]);
+// A fragment or element name; `<T,>`, `<T = X>` and `<T extends X>` open a generic arrow instead.
+const JSX_OPEN_RE = /<(?:>|[A-Za-z_$][\w$.:-]*(?![\w$.:-])(?!\s*(?:[,=]|extends\s)))/y;
 // https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
 const HTML_C1_REPLACEMENTS: Readonly<Partial<Record<number, number>>> = {
   0x80: 0x20ac,
@@ -184,7 +211,157 @@ export function decodeHtmlAttribute(value: string, html: boolean): string {
   );
 }
 
-function* extractIconHrefs(source: string, html: boolean): Generator<string> {
+type JsLexFrame =
+  | { readonly kind: "code"; readonly closesOnBrace: boolean; depth: number }
+  | { readonly kind: "template" }
+  | { readonly kind: "tag"; readonly closing: boolean }
+  | { readonly kind: "children" };
+
+function quotedEnd(source: string, start: number, javascript: boolean): number {
+  const quote = source[start];
+  for (let index = start + 1; index < source.length; index++) {
+    const char = source[index];
+    if (char === quote) return index + 1;
+    if (!javascript) continue;
+    if (char === "\\") index++;
+    else if (char === "\n") return index;
+  }
+  return source.length;
+}
+
+function regexLiteralEnd(source: string, start: number): number {
+  let inClass = false;
+  for (let index = start + 1; index < source.length; index++) {
+    const char = source[index];
+    if (char === "\n") return -1;
+    if (char === "\\") index++;
+    else if (char === "[") inClass = true;
+    else if (char === "]") inClass = false;
+    else if (char === "/" && !inClass) return index + 1;
+  }
+  return -1;
+}
+
+// Replaces JS and JSX comments with a space, so a commented-out icon is not read as declared.
+// `//` and `/*` are ordinary text inside strings, templates, regex literals and JSX text, so the
+// scan tracks those; a `/` or `<` is a regex or JSX opener only where an expression can start.
+function maskJsComments(source: string): string {
+  const kept: Array<string> = [];
+  let keptUntil = 0;
+  let index = 0;
+  let expressionNext = true;
+  let lastWord: string | undefined;
+  // One entry per open `(`: whether it is a statement head such as `if (...)`, after which a
+  // statement, and so a regex, can start.
+  const statementHeads: Array<boolean> = [];
+  // A `/` that opened no regex on its line stops later ones there from rescanning the line.
+  let noRegexBefore = 0;
+  const stack: Array<JsLexFrame> = [{ kind: "code", closesOnBrace: false, depth: 0 }];
+  const openExpression = () => {
+    stack.push({ kind: "code", closesOnBrace: true, depth: 0 });
+    expressionNext = true;
+  };
+  const skipComment = (): boolean => {
+    const next = source[index + 1];
+    if (source[index] !== "/" || (next !== "/" && next !== "*")) return false;
+    const close = next === "/" ? source.indexOf("\n", index) : source.indexOf("*/", index + 2);
+    kept.push(source.slice(keptUntil, index), " ");
+    index = keptUntil = close === -1 ? source.length : next === "/" ? close : close + 2;
+    return true;
+  };
+
+  while (index < source.length) {
+    const frame = stack.at(-1)!;
+    const char = source[index]!;
+    if (frame.kind === "template") {
+      if (char === "`") {
+        stack.pop();
+        expressionNext = false;
+      } else if (char === "$" && source[index + 1] === "{") {
+        openExpression();
+        index++;
+      } else if (char === "\\") {
+        index++;
+      }
+      index++;
+    } else if (frame.kind === "children") {
+      if (char === "{") {
+        openExpression();
+      } else if (char === "<") {
+        const closing = source[index + 1] === "/";
+        stack.push({ kind: "tag", closing });
+        if (closing) index++;
+      }
+      index++;
+    } else if (frame.kind === "tag") {
+      if (skipComment()) continue;
+      if (char === '"' || char === "'") {
+        index = quotedEnd(source, index, false);
+        continue;
+      }
+      const selfClosing = char === "/" && source[index + 1] === ">";
+      if (char === "{") {
+        openExpression();
+      } else if (selfClosing || (char === ">" && frame.closing)) {
+        stack.pop();
+        if (!selfClosing && stack.at(-1)!.kind === "children") stack.pop();
+        expressionNext = false;
+        if (selfClosing) index++;
+      } else if (char === ">") {
+        stack[stack.length - 1] = { kind: "children" };
+      }
+      index++;
+    } else {
+      if (skipComment()) continue;
+      if (char === '"' || char === "'") {
+        index = quotedEnd(source, index, true);
+        expressionNext = false;
+        continue;
+      }
+      JS_WORD_RE.lastIndex = index;
+      const word = JS_WORD_RE.exec(source)?.[0];
+      if (word !== undefined) {
+        lastWord = source[index - 1] === "." ? undefined : word;
+        expressionNext = lastWord !== undefined && JS_EXPRESSION_KEYWORDS.has(lastWord);
+        index += word.length;
+        continue;
+      }
+      if (char === "/" && expressionNext && index >= noRegexBefore) {
+        const end = regexLiteralEnd(source, index);
+        if (end !== -1) {
+          index = end;
+          expressionNext = false;
+          continue;
+        }
+        const lineEnd = source.indexOf("\n", index);
+        noRegexBefore = lineEnd === -1 ? source.length : lineEnd;
+      }
+      JSX_OPEN_RE.lastIndex = index;
+      if (char === "`") {
+        stack.push({ kind: "template" });
+      } else if (char === "<" && expressionNext && JSX_OPEN_RE.test(source)) {
+        stack.push({ kind: "tag", closing: false });
+      } else if (char === "}" && frame.closesOnBrace && frame.depth === 0) {
+        stack.pop();
+        expressionNext = false;
+      } else if (!/\s/.test(char)) {
+        if (char === "{") frame.depth++;
+        else if (char === "}" && frame.depth > 0) frame.depth--;
+        else if (char === "(") {
+          statementHeads.push(lastWord !== undefined && JS_STATEMENT_HEAD_KEYWORDS.has(lastWord));
+        }
+        expressionNext = char === ")" ? (statementHeads.pop() ?? false) : char !== "]";
+        lastWord = undefined;
+      }
+      index++;
+    }
+  }
+  kept.push(source.slice(keptUntil));
+  return kept.join("");
+}
+
+function* extractIconHrefs(text: string, html: boolean): Generator<string> {
+  const source = html ? text : maskJsComments(text);
   for (const [tag] of source.matchAll(HTML_LINK_RE)) {
     if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
@@ -258,15 +435,20 @@ const make = Effect.gen(function* () {
     // A decoded NUL fails `stat` instead of missing.
     if (clean.includes("\0")) return [];
     const candidates = [path.join("public", clean), clean];
-    // A relative href in HTML resolves against that file's directory (e.g. Vite `root: "src"`).
+    // HTML in a subfolder is a Vite `root` (e.g. "src", "web"): a relative href resolves against
+    // that folder, and an absolute one is served from the folder's own `public/`.
     const htmlDir = sourceFile.endsWith(".html") ? path.dirname(sourceFile) : ".";
-    if (htmlDir !== "." && !href.trim().startsWith("/")) {
-      candidates.push(path.join(htmlDir, clean));
+    if (htmlDir !== ".") {
+      candidates.push(
+        path.join(htmlDir, href.trim().startsWith("/") ? path.join("public", clean) : clean),
+      );
     }
     return candidates;
   };
 
-  const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile")(function* (
+  const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile", {
+    attributes: routineSpan,
+  })(function* (
     projectCwd: string,
     relativeCandidates: ReadonlyArray<string>,
     candidateScope: "workspace" | "filesystem",
@@ -373,12 +555,13 @@ const make = Effect.gen(function* () {
   });
 
   // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
-  // A failure surfaces only if no earlier probe found a file; scope exit interrupts remaining probes.
+  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
+  // rest finish on their own after a hit rather than being interrupted into failed trace spans.
   const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
   ) {
-    const fibers = yield* Effect.forEach(items, (item) => Effect.forkScoped(probe(item)));
+    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
     for (const fiber of fibers) {
       const found = yield* Fiber.join(fiber);
       if (found) {
@@ -386,7 +569,7 @@ const make = Effect.gen(function* () {
       }
     }
     return null;
-  }, Effect.scoped);
+  });
 
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,

@@ -6,17 +6,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
-import {
-  formatSubagentDisplayTitle,
-  summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
+} from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
   threadReadTarget,
@@ -34,16 +33,20 @@ import {
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
+  getQuestionAnswerHistory,
+  userInputRequestQuestions,
+} from "@t3tools/client-runtime/work-log/user-input";
+import {
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   type AssistantCitation,
-  type ChatAttachment,
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScopedThreadRef,
@@ -54,7 +57,10 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -63,25 +69,25 @@ import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Image, Text, View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
+import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { fileIconName, Icon } from "../../ui/Icon.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
-import { openAttachment } from "../files/openAttachment.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import {
+  FileQuoteCard,
   openAssistantCitationSheet,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
@@ -96,11 +102,22 @@ import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
 import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
+  ContextDividerLabel,
   ThreadHandoffRow,
   ThreadModelSwitchDivider,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
+import {
+  AttachmentFileCard,
+  AttachmentImage,
+  isImageAttachment,
+  isMediaAttachment,
+  UserMessageMedia,
+} from "./MessageAttachments.tsx";
+import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
+import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
@@ -115,6 +132,7 @@ export interface TimelineActions {
   ) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
+  readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
 }
@@ -136,6 +154,8 @@ export interface TimelineRow {
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
+  /** The cached entry can be out of date while the thread checks in. */
+  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -241,6 +261,7 @@ const COPY_LAYOUT_30 = {
 } as const;
 const FLEX_ONE = { flex: 1 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
+const FLEX_GROW = { flexGrow: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
@@ -252,12 +273,6 @@ const USER_OUTER_LAYOUT = {
   gap: 6,
 } as const;
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
-const USER_IMAGES_LAYOUT = {
-  flexDirection: "row",
-  flexWrap: "wrap",
-  justifyContent: "flex-end",
-  gap: 8,
-} as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
   paddingLeft: 14,
@@ -387,86 +402,23 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
-function attachmentResource(attachment: ChatAttachment) {
-  return {
-    _tag: "attachment",
-    attachmentId: attachment.id,
-    fileName: attachment.name,
-    mimeType: attachment.mimeType,
-    disposition: "inline",
-  } as const;
-}
-
-function AttachmentImage(props: {
-  readonly environmentId: EnvironmentId;
-  readonly attachment: ChatAttachment;
-  readonly gallery?: ReadonlyArray<ChatAttachment>;
-  readonly width: number;
-  readonly height: number;
-}) {
-  const theme = useTheme();
-  const open = useOpenAttachment(props.attachment, props.gallery);
-  const url = useAssetUrl(props.environmentId, attachmentResource(props.attachment));
-  return (
-    <Pressable onPress={open}>
-      {url === null ? (
-        <View
-          layout={{ width: props.width, height: props.height }}
-          style={{ background: theme.subtle, cornerRadius: 14 }}
-        />
-      ) : (
-        <Image
-          image={imageLoaderFor(url)}
-          resizeMode="cover"
-          layout={{ width: props.width, height: props.height, overflow: "hidden" }}
-          style={{ background: theme.subtle, cornerRadius: 14 }}
-        />
-      )}
-    </Pressable>
+/** Attachments the message's text references as inline chips, which apps/mobile leaves out of its bubble. */
+function inlineReferencedAttachmentIds(message: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): ReadonlySet<string> {
+  const records = message.context?.records ?? [];
+  if (records.length === 0) return EMPTY_IDS;
+  const referenced = new Set(
+    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
+  );
+  return new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
+    ),
   );
 }
-
-function useOpenAttachment(attachment: ChatAttachment, gallery?: ReadonlyArray<ChatAttachment>) {
-  const { threadRef } = useActions();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  return () => openAttachment(navigation, threadRef, attachment, gallery);
-}
-
-function AttachmentFile(props: {
-  readonly attachment: ChatAttachment;
-  readonly onBubble: boolean;
-}) {
-  const theme = useTheme();
-  const open = useOpenAttachment(props.attachment);
-  const color = props.onBubble ? theme.userBubbleForeground : theme.foreground;
-  return (
-    <Pressable
-      onPress={open}
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 10,
-        paddingRight: 12,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-      style={{
-        background: props.onBubble ? `${theme.userBubbleForeground}26` : theme.subtle,
-        cornerRadius: 12,
-      }}
-    >
-      <Icon name={fileIconName(props.attachment.name)} size={16} color={color} />
-      <Text fontSize={14} color={color} numberOfLines={1} layout={{ flexShrink: 1 }}>
-        {props.attachment.name}
-      </Text>
-    </Pressable>
-  );
-}
-
-function isImage(attachment: ChatAttachment): boolean {
-  return attachment.type === "image" || attachment.mimeType.startsWith("image/");
-}
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -476,6 +428,9 @@ const UserMessage = memo(function UserMessage(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
+  // The column right of USER_OUTER_LAYOUT's 56 pt inset.
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
+  const bubbleViews = useState(() => new Map<string, NativeView>())[0];
   if (isThreadMoveMessage(message)) {
     return (
       <ThreadMovedDivider
@@ -489,19 +444,36 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const citations = collectAssistantCitations(presentation.text);
+  const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
+  const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(
-    presentation.text,
+    body.text,
     (reference) => reference.label || reference.kind,
   );
   const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
-  const markdown = text.length > 0 ? userMessageMarkdown(presentation.text, shown) : null;
+  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
-  const images = attachments.filter(isImage);
-  const files = attachments.filter((attachment) => !isImage(attachment));
+  // apps/mobile: media stands above the bubble, and a message of only files is file cards.
+  const standaloneMedia =
+    presentation.attribution !== "agent" && presentation.attribution !== "guest";
+  const media = standaloneMedia ? attachments.filter(isMediaAttachment) : [];
+  const fileCards = standaloneMedia
+    ? resolveUserMessageFileCards({
+        text: presentation.text,
+        attachments,
+        context: message.context,
+      })
+    : null;
+  const inlineAttachmentIds = inlineReferencedAttachmentIds(message);
+  const bubbleAttachments =
+    fileCards !== null
+      ? []
+      : // A referenced file reads as a plain label in the text, so its card stays to open it.
+        attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
+  const bubbleImages = bubbleAttachments.filter(isImageAttachment);
   return (
     <View>
       {modelSwitch ? (
@@ -523,21 +495,23 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
-        {images.length > 0 ? (
-          <View layout={USER_IMAGES_LAYOUT}>
-            {images.map((attachment) => (
-              <AttachmentImage
-                key={attachment.id}
-                environmentId={threadRef.environmentId}
-                attachment={attachment}
-                gallery={images}
-                width={180}
-                height={140}
-              />
-            ))}
-          </View>
+        {media.length > 0 ? (
+          <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
         ) : null}
-        {text.length > 0 || files.length > 0 || citations.length > 0 ? (
+        {fileCards?.map((attachment) => (
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={mediaWidth}
+            download
+          />
+        ))}
+        {fileCards === null &&
+        (text.length > 0 ||
+          bubbleAttachments.length > 0 ||
+          citations.length > 0 ||
+          body.quotes.length > 0) ? (
           <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
             {citations.length > 0 ? (
@@ -566,6 +540,7 @@ const UserMessage = memo(function UserMessage(props: {
                       fontWeight="medium"
                       color={theme.userBubbleForeground}
                       numberOfLines={1}
+                      iosRenderer="label"
                     >
                       {assistantCitationLabel(match.citation)}
                     </Text>
@@ -573,9 +548,31 @@ const UserMessage = memo(function UserMessage(props: {
                 ))}
               </View>
             ) : null}
-            {files.map((attachment) => (
-              <AttachmentFile key={attachment.id} attachment={attachment} onBubble />
-            ))}
+            {bubbleAttachments.map((attachment) =>
+              isImageAttachment(attachment) ? (
+                <AttachmentImage
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  gallery={bubbleImages}
+                  views={bubbleViews}
+                  size={
+                    inlineAttachmentIds.size > 0
+                      ? { width: 96, height: 96 }
+                      : { width: mediaWidth - 28, height: Math.round((mediaWidth - 28) / 1.3) }
+                  }
+                  cornerRadius={14}
+                  background={`${theme.userBubbleForeground}26`}
+                />
+              ) : (
+                <AttachmentFileCard
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  maxWidth={mediaWidth - 28}
+                />
+              ),
+            )}
             {markdown !== null ? (
               <MessageMarkdown threadRef={threadRef} text={markdown} variant="userBubble" />
             ) : text.length > 0 ? (
@@ -583,6 +580,9 @@ const UserMessage = memo(function UserMessage(props: {
                 {shown}
               </Text>
             ) : null}
+            {body.quotes.map(({ record, start }) => (
+              <FileQuoteCard key={start} record={record} />
+            ))}
           </View>
         ) : null}
         <View layout={USER_META_LAYOUT}>
@@ -605,6 +605,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const theme = useTheme();
   const { threadRef, canQuote, onQuote } = useActions();
   const { message } = props.entry;
+  const embedWidth = useTimelineEmbedWidth();
+  const views = useState(() => new Map<string, NativeView>())[0];
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
     message.streaming && itemId !== undefined
@@ -621,16 +623,24 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown threadRef={threadRef} text={text} streaming={message.streaming} />
       ) : null}
       {attachments.map((attachment) =>
-        isImage(attachment) ? (
+        isImageAttachment(attachment) ? (
           <AttachmentImage
             key={attachment.id}
-            environmentId={threadRef.environmentId}
+            threadRef={threadRef}
             attachment={attachment}
-            width={220}
-            height={170}
+            gallery={attachments.filter(isImageAttachment)}
+            views={views}
+            fitWidth={embedWidth}
+            cornerRadius={14}
+            background={theme.subtle}
           />
         ) : (
-          <AttachmentFile key={attachment.id} attachment={attachment} onBubble={false} />
+          <AttachmentFileCard
+            key={attachment.id}
+            threadRef={threadRef}
+            attachment={attachment}
+            maxWidth={embedWidth}
+          />
         ),
       )}
       {props.showMeta ? (
@@ -693,8 +703,21 @@ const RunFold = memo(function RunFold(props: {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { toggleFold } = useActions();
+  const { toggleFold, openAgents } = useActions();
   const { entry } = props;
+  const active = !entry.expanded && entry.agents?.active;
+  const count = !entry.expanded && (active || entry.agents?.total);
+  const agentsLabel = entry.agentsOnly
+    ? entry.label
+    : !count
+      ? null
+      : active
+        ? m(
+            msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
+          )
+        : m(
+            msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+          );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -714,24 +737,61 @@ const RunFold = memo(function RunFold(props: {
   return (
     <View layout={RUN_FOLD_OUTER}>
       <View layout={RUN_FOLD_ROW}>
-        <Pressable
-          onPress={() => {
-            if (!working) toggleFold(entry.runId, entry.deferredWorkItemIds);
-          }}
-          layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
-        >
-          <Text
-            fontSize={14}
-            fontWeight="medium"
-            color={theme.muted}
-            numberOfLines={1}
-            layout={FLEX_SHRINK}
+        {entry.agentsOnly ? null : (
+          <Pressable
+            onPress={() => {
+              if (!working || entry.agents) toggleFold(entry.runId, entry.deferredWorkItemIds);
+            }}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
           >
-            {label}
-          </Text>
-          {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
-        </Pressable>
-        {props.worktreeSetupFold ? <WorktreeSetupFoldChip {...props.worktreeSetupFold} /> : null}
+            <Text
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.muted}
+              numberOfLines={1}
+              iosRenderer="core-text"
+              layout={FLEX_SHRINK}
+            >
+              {label}
+            </Text>
+            {working && !entry.agents ? null : (
+              <Chevron expanded={entry.expanded} collapsed="right" size={13} />
+            )}
+          </Pressable>
+        )}
+        {agentsLabel ? (
+          <>
+            {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
+            <Pressable
+              onPress={openAgents}
+              layout={{
+                minHeight: 40,
+                maxWidth: "52%",
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              <Text
+                fontSize={14}
+                fontWeight="medium"
+                color={theme.muted}
+                numberOfLines={1}
+                iosRenderer="core-text"
+                layout={FLEX_SHRINK}
+              >
+                {agentsLabel}
+              </Text>
+              <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
+            </Pressable>
+          </>
+        ) : null}
+        {props.worktreeSetupFold ? (
+          <>
+            <View layout={FLEX_GROW} />
+            <WorktreeSetupFoldChip {...props.worktreeSetupFold} />
+          </>
+        ) : null}
       </View>
       {loading ? (
         <View layout={RUN_FOLD_SKELETON_OUTER}>
@@ -748,8 +808,61 @@ const RunFold = memo(function RunFold(props: {
   );
 });
 
-function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
+const SHIMMER_SLOT = { flex: 1, flexDirection: "row", alignItems: "center", minWidth: 0 } as const;
+const SHIMMER_CONTENT = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  flexShrink: 1,
+  minWidth: 0,
+} as const;
+const SHRINK = { flexShrink: 1 } as const;
+
+/** apps/mobile's ShimmeringWorkContent: a live row's icon and label, muted with a foreground sweep. */
+function ShimmerWorkContent(props: {
+  readonly active: boolean;
+  readonly label: string;
+  readonly icon: string;
+  /** Sits in the work log's fixed-width icon column. */
+  readonly iconSlot?: boolean;
+}) {
   const theme = useTheme();
+  const copy = (highlighted: boolean) => (
+    <View layout={SHIMMER_CONTENT}>
+      {props.iconSlot ? (
+        <View layout={ICON_SLOT}>
+          <Icon
+            name={props.icon}
+            size={14}
+            color={highlighted ? theme.foreground : theme.iconSubtle}
+          />
+        </View>
+      ) : (
+        <Icon
+          name={props.icon}
+          size={14}
+          color={highlighted ? theme.foreground : theme.iconSubtle}
+        />
+      )}
+      <Text
+        fontSize={14}
+        color={highlighted ? theme.foreground : theme.muted}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={SHRINK}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+  return (
+    <View layout={SHIMMER_SLOT}>
+      <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
+    </View>
+  );
+}
+
+function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
   const m = useMessages();
   const label = props.entry.providerStartingLabel ?? props.entry.label ?? m(msg("Thinking"));
   return (
@@ -763,10 +876,7 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
         paddingRight: 16,
       }}
     >
-      <Icon name="brain" size={14} color={theme.iconSubtle} />
-      <Text fontSize={14} color={theme.working} numberOfLines={1}>
-        {label}
-      </Text>
+      <ShimmerWorkContent active label={label} icon="brain" />
     </View>
   );
 }
@@ -794,21 +904,12 @@ const WorkToggle = memo(function WorkToggle(props: {
         </Pressable>
       ) : null}
       <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_ROW}>
-        <View layout={ICON_SLOT}>
-          <Icon
-            name={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
-            size={14}
-            color={theme.iconSubtle}
-          />
-        </View>
-        <Text
-          fontSize={14}
-          color={entry.shimmer ? theme.working : theme.secondary}
-          numberOfLines={1}
-          layout={FLEX_ONE}
-        >
-          {entry.summary}
-        </Text>
+        <ShimmerWorkContent
+          active={entry.shimmer}
+          label={entry.summary}
+          icon={entry.summaryToolIcon ? SUMMARY_TOOL_SYMBOL[entry.summaryToolIcon] : icon}
+          iconSlot
+        />
         <Chevron expanded={entry.expanded} collapsed="down" size={11} />
       </Pressable>
     </View>
@@ -871,6 +972,35 @@ function WorkRowDetail(props: {
   const { row } = props;
   const m = useMessages();
   const { threadRef } = useActions();
+  const theme = useTheme();
+  const answer = row.workEntry.questionAnswer;
+  if (answer) {
+    const questions = userInputRequestQuestions(row.projectedItem.item);
+    const { entries } = getQuestionAnswerHistory(answer, questions, m);
+    return (
+      <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
+        {entries.map(({ id, question, text, attachments }) => (
+          <View key={id} layout={{ gap: 4 }}>
+            {question ? (
+              <Text fontSize={14} color={theme.muted}>
+                {question}
+              </Text>
+            ) : null}
+            {text ? (
+              <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
+                {text}
+              </Text>
+            ) : null}
+            {attachments.map((attachment) => (
+              <Text key={attachment.id} fontSize={14} color={theme.foreground}>
+                {attachment.name}
+              </Text>
+            ))}
+          </View>
+        ))}
+      </View>
+    );
+  }
   const fetched = props.fetched ?? AsyncResult.initial();
   const fetchedItem =
     AsyncResult.isSuccess(fetched) && fetched.value !== null ? (fetched.value.item ?? null) : null;
@@ -906,7 +1036,7 @@ function WorkRowDetail(props: {
             ? toolCallLines({ args: { query: shown.patterns?.join(", ") } })
             : null;
   const fullDetail =
-    !call && !row.workEntry.questionAnswer && !(shown.type === "notification" && row.fetchesDetail)
+    !call && !(shown.type === "notification" && row.fetchesDetail)
       ? fetchedItem && !isRead
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
@@ -1083,6 +1213,10 @@ const WorkRow = memo(function WorkRow(props: {
   // A finished agent's notice opens that agent's thread instead of expanding.
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  const answer = row.workEntry.questionAnswer;
+  const answerPreview = answer
+    ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
+    : null;
   const label =
     readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
   const usageLimit =
@@ -1094,9 +1228,9 @@ const WorkRow = memo(function WorkRow(props: {
   const failed = row.status === "failure";
   const toolIcon = tool?.icon;
   const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
-  const tone = usageLimit ? theme.warningForeground : destructive ? theme.danger : undefined;
-  // A sign-in notice opens its sheet instead; signed in, it is an ordinary row again.
-  const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn;
+  const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
+  // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
+  const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
   const header = (
     <Pressable
@@ -1142,32 +1276,60 @@ const WorkRow = memo(function WorkRow(props: {
       }}
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
-      <View layout={ICON_SLOT}>
-        <Icon
-          name={icon}
-          size={14}
-          color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
-        />
-      </View>
-      <Text
-        fontSize={14}
-        color={tone ?? (row.live && !expanded ? theme.working : theme.secondary)}
-        numberOfLines={expanded ? 0 : 1}
-        layout={FLEX_ONE}
-      >
-        {label}
-      </Text>
+      {row.live && !expanded ? (
+        <ShimmerWorkContent active label={label} icon={icon} iconSlot />
+      ) : (
+        <>
+          <View layout={ICON_SLOT}>
+            <Icon
+              name={icon}
+              size={14}
+              color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
+            />
+          </View>
+          {answerPreview ? (
+            <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
+                {label}
+              </Text>
+              <Text
+                fontSize={14}
+                color={expanded ? theme.muted : theme.foreground}
+                numberOfLines={1}
+                layout={{ maxWidth: "50%" }}
+              >
+                {answerPreview}
+              </Text>
+            </View>
+          ) : (
+            <Text
+              fontSize={14}
+              color={tone ?? theme.muted}
+              numberOfLines={expanded ? 0 : 1}
+              layout={FLEX_ONE}
+            >
+              {label}
+            </Text>
+          )}
+        </>
+      )}
       {copied ? (
-        <Text fontSize={10} fontWeight="medium" color={theme.done}>
+        <Text fontSize={10} fontWeight="medium" color={theme.online}>
           {m(msg("Copied"))}
         </Text>
       ) : mcpSignIn !== null ? (
         <Text
           fontSize={14}
           fontWeight="medium"
-          color={mcpSignIn.signedIn ? theme.done : theme.primary}
+          color={
+            mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
+          }
         >
-          {mcpSignIn.signedIn ? m(msg("Signed in")) : m(msg("Sign in"))}
+          {mcpSignIn.signedIn
+            ? m(msg("Signed in"))
+            : mcpSignIn.turnedOff
+              ? m(msg("Turned off"))
+              : m(msg("Sign in"))}
         </Text>
       ) : null}
       {failed ? <Icon name="xmark" size={11} color={`${theme.danger}66`} /> : null}
@@ -1289,120 +1451,83 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
   );
 }
 
-function Subagents(props: {
-  readonly activities: ReadonlyArray<ThreadFeedActivity>;
-  readonly expanded: boolean;
-  readonly anchorId: string;
+function AgentMark(props: {
+  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
+}) {
+  const { threadRef } = useActions();
+  return (
+    <SubagentProviderMark
+      provider={useSubagentProvider(threadRef.environmentId, props.item)}
+      size={16}
+    />
+  );
+}
+
+function Subagents({
+  entry,
+}: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "activity-group" }>;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { toggleRow, threadRef } = useActions();
+  const { threadRef, toggleGroup } = useActions();
   const openAgentThread = useOpenAgentThread();
-  const agents = props.activities.flatMap(({ projectedItem }) =>
+  const toggle = entry.agentToggle;
+  const agents = entry.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
   const reach = useLinkedThreadReach(threadRef.environmentId, agents);
-  const grouped = agents.length > 1;
-  const summary = summarizeSubagentStatuses(
-    agents.map((agent) => agent.status),
-    m,
-  );
   return (
-    <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 4, gap: 4 }}>
-      {grouped ? (
-        <Pressable
-          onPress={() => toggleRow(props.anchorId)}
-          layout={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12 }}
-        >
-          <Icon name="person.2" size={16} color={theme.iconMuted} />
-          <View layout={{ flex: 1, gap: 2 }}>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
-              {m(
-                msg`${plural({ count: agents.length }, { one: part`${{ count: agents.length }} subagent`, other: part`${{ count: agents.length }} subagents` })}`,
-              )}
-            </Text>
+    <View layout={ACTIVITY_GROUP_END}>
+      {agents.map((agent) => {
+        const target = subagentThreadTarget(
+          agent,
+          threadRef.environmentId,
+          reach.ownConnection,
+          reach.isLinked,
+        );
+        const presentation = resolveSubagentRowPresentation(agent, target !== null, m);
+        return (
+          <Pressable
+            key={agent.id}
+            onPress={() => {
+              if (target) openAgentThread(target, presentation.title);
+            }}
+            layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
+          >
+            <View layout={ICON_SLOT}>
+              <AgentMark item={agent} />
+            </View>
             <Text
-              fontSize={11}
-              color={
-                agents.some((agent) => isActiveSubagentStatus(agent.status))
-                  ? theme.working
-                  : theme.muted
-              }
+              fontSize={14}
+              fontWeight="medium"
+              color={theme.foreground}
               numberOfLines={1}
+              iosRenderer="label"
+              layout={{ flex: 1 }}
             >
-              {summary}
+              {presentation.title}
             </Text>
-          </View>
-          <Icon
-            name={props.expanded ? "chevron.up" : "chevron.down"}
-            size={11}
-            color={theme.iconSubtle}
-          />
-        </Pressable>
-      ) : null}
-      {!grouped || props.expanded ? (
-        <View
-          layout={{ gap: 1, padding: 4, borderWidth: 1 }}
-          style={{ cornerRadius: 12, borderColor: theme.border }}
+            <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+              {presentation.statusLabel}
+            </Text>
+            <SubagentStatusDot tone={presentation.tone} />
+          </Pressable>
+        );
+      })}
+      {toggle ? (
+        <Pressable
+          onPress={() => toggleGroup(toggle.groupId)}
+          layout={{ minHeight: 44, justifyContent: "center", paddingLeft: 26 }}
         >
-          {agents.map((agent) => {
-            // A task in a linked environment opens there, if this app is connected to it.
-            const target = subagentThreadTarget(
-              agent,
-              threadRef.environmentId,
-              reach.ownConnection,
-              reach.isLinked,
-            );
-            const live = isActiveSubagentStatus(agent.status);
-            return (
-              <Pressable
-                key={agent.id}
-                onPress={() => {
-                  if (target === null) return;
-                  openAgentThread(
-                    target,
-                    formatSubagentDisplayTitle(agent.title || m(msg("Subagent"))),
-                  );
-                }}
-                layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 12 }}
-              >
-                <View
-                  layout={{ width: 8, height: 8 }}
-                  style={{
-                    background: live
-                      ? theme.working
-                      : agent.status === "failed"
-                        ? theme.danger
-                        : agent.status === "completed"
-                          ? theme.done
-                          : theme.muted,
-                    cornerRadius: 4,
-                  }}
-                />
-                <Text
-                  fontSize={14}
-                  fontWeight="medium"
-                  color={theme.foreground}
-                  numberOfLines={1}
-                  layout={{ flexShrink: 1 }}
-                >
-                  {formatSubagentDisplayTitle(agent.title || m(msg("Subagent")))}
-                </Text>
-                <Text
-                  fontSize={12}
-                  color={live ? theme.working : theme.muted}
-                  layout={{ flex: 1 }}
-                  numberOfLines={1}
-                >
-                  {summarizeSubagentStatuses([agent.status], m)}
-                </Text>
-                {target === null ? null : (
-                  <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
+          <Text fontSize={14} color={theme.muted} iosRenderer="label">
+            {toggle.expanded
+              ? m(msg("Show less"))
+              : m(
+                  msg`${plural({ count: toggle.count }, { one: part`Show ${{ count: toggle.count }} more`, other: part`Show ${{ count: toggle.count }} more` })}`,
                 )}
-              </Pressable>
-            );
-          })}
-        </View>
+          </Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -1414,7 +1539,7 @@ function ContextDivider(props: {
   readonly active: boolean;
 }) {
   const theme = useTheme();
-  const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
+  const color = props.failed ? theme.danger : theme.muted;
   return (
     <View
       layout={{
@@ -1427,16 +1552,14 @@ function ContextDivider(props: {
         paddingBottom: 8,
       }}
     >
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
       <Icon
         name={props.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
         size={12}
-        color={color}
+        color={theme.iconSubtle}
       />
-      <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
-        {props.label}
-      </Text>
-      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+      <ContextDividerLabel label={props.label} color={color} active={props.active} />
+      <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
     </View>
   );
 }
@@ -1471,13 +1594,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   if (item.type === "proposed_plan")
     return <ProposedPlan planId={item.id} markdown={item.markdown} />;
   if (item.type === "subagent") {
-    return (
-      <Subagents
-        activities={entry.activities}
-        expanded={expanded.has(entry.id)}
-        anchorId={entry.id}
-      />
-    );
+    return <Subagents entry={entry} />;
   }
   if (isContextCompactionActivityGroup(entry)) {
     const failure =
@@ -1505,8 +1622,20 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   );
 });
 
+const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
+const UNDIMMED_STYLE = { opacity: 1 } as const;
+
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  // Always wrapped, so a sync that starts or ends does not rebuild the cell.
+  return (
+    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+      <TimelineEntryContent row={props.row} />
+    </View>
+  );
+});
+
+function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":
@@ -1538,7 +1667,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     case "mcp-app":
       return <McpAppEntry entry={entry} />;
   }
-});
+}
 
 function SentMessageEntry(props: { readonly text: string }) {
   const { threadRef } = useActions();
@@ -1591,6 +1720,8 @@ export function PendingGuestMessageRow(props: {
   readonly message: ThreadGuestMessage;
 }) {
   const { threadRef } = useActions();
+  // Inside the pending bubble's 14 pt padding and 1 pt border.
+  const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40 - 30);
   return (
     <ThreadGuestPendingMessage
       threadRef={threadRef}
@@ -1598,26 +1729,22 @@ export function PendingGuestMessageRow(props: {
       message={props.message}
       renderAttachments={(attachments) => {
         if (attachments.length === 0) return null;
-        const images = attachments.filter(isImage);
-        const files = attachments.filter((attachment) => !isImage(attachment));
+        const media = attachments.filter(isMediaAttachment);
         return (
-          <View layout={{ gap: 6 }}>
-            {images.length > 0 ? (
-              <View layout={USER_IMAGES_LAYOUT}>
-                {images.map((attachment) => (
-                  <AttachmentImage
-                    key={attachment.id}
-                    environmentId={threadRef.environmentId}
-                    attachment={attachment}
-                    width={180}
-                    height={140}
-                  />
-                ))}
-              </View>
+          <View layout={{ gap: 6, alignItems: "flex-end" }}>
+            {media.length > 0 ? (
+              <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
             ) : null}
-            {files.map((attachment) => (
-              <AttachmentFile key={attachment.id} attachment={attachment} onBubble={false} />
-            ))}
+            {attachments
+              .filter((attachment) => !isMediaAttachment(attachment))
+              .map((attachment) => (
+                <AttachmentFileCard
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  maxWidth={mediaWidth}
+                />
+              ))}
           </View>
         );
       }}

@@ -59,6 +59,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -106,6 +107,17 @@ function renderedToggleLabel(
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
+}
+
+// Removing a video leaves its download open. React can reattach the ref in the same commit.
+function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return;
+  return () =>
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+      video.removeAttribute("src");
+      video.load();
+    });
 }
 
 export function AttachmentFilePreview(props: {
@@ -397,13 +409,17 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-        <ChatMarkdown
-          text={maskMarkdownFrontmatter(content.text)}
-          cwd={undefined}
-          className="mx-auto max-w-4xl px-6 py-5"
-        />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(content.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )
@@ -455,6 +471,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
+        ref={cancelDetachedVideo}
         controls
         playsInline
         src={url}

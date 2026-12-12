@@ -73,7 +73,13 @@ export function deriveThreadCheckpointSummaries(
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;
   return projection.checkpoints.flatMap((checkpoint) => {
-    if (checkpoint.appRunOrdinal === null || checkpoint.runId === null) return [];
+    // A revert keeps the checkpoints of the turns it discarded, marked stale.
+    if (
+      checkpoint.appRunOrdinal === null ||
+      checkpoint.runId === null ||
+      checkpoint.status === "stale"
+    )
+      return [];
     const messages = projection.messages;
     if (assistantMessageIdsByRun === undefined) {
       assistantMessageIdsByRun = new Map();

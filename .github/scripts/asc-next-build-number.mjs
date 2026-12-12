@@ -53,7 +53,14 @@ export function readPbxprojMaxBuildNumber(pbxprojText) {
   return max;
 }
 
-export function computeNextBuildNumber({ ascBuildNumbers = [], pbxprojMax = 0, override = "" }) {
+// App Store Connect lists an upload only minutes after it finishes, so the number of the
+// last upload this workflow recorded counts as well.
+export function computeNextBuildNumber({
+  ascBuildNumbers = [],
+  pbxprojMax = 0,
+  lastUploaded = "",
+  override = "",
+}) {
   const trimmedOverride = String(override ?? "").trim();
   if (trimmedOverride !== "") {
     if (!POSITIVE_INT_RE.test(trimmedOverride)) {
@@ -65,7 +72,7 @@ export function computeNextBuildNumber({ ascBuildNumbers = [], pbxprojMax = 0, o
   }
 
   let maxBuild = Number.isSafeInteger(pbxprojMax) && pbxprojMax > 0 ? pbxprojMax : 0;
-  for (const raw of ascBuildNumbers) {
+  for (const raw of [...ascBuildNumbers, lastUploaded]) {
     const trimmed = String(raw ?? "").trim();
     if (!POSITIVE_INT_RE.test(trimmed)) continue;
     const parsed = Number.parseInt(trimmed, 10);
@@ -115,6 +122,7 @@ export async function fetchAscBuildNumbers({
 export async function resolveNextBuildNumber({
   bundleId = DEFAULT_BUNDLE_ID,
   pbxprojPath = DEFAULT_PBXPROJ_PATH,
+  lastUploaded = "",
   override = "",
   keyId,
   issuerId,
@@ -137,7 +145,7 @@ export async function resolveNextBuildNumber({
     fetchImpl,
     apiBaseUrl,
   });
-  return computeNextBuildNumber({ ascBuildNumbers, pbxprojMax });
+  return computeNextBuildNumber({ ascBuildNumbers, pbxprojMax, lastUploaded });
 }
 
 function parseArgs(argv) {
@@ -161,6 +169,7 @@ async function main() {
   const bundleId = args["bundle-id"] ?? process.env.ASC_BUNDLE_ID ?? DEFAULT_BUNDLE_ID;
   const pbxprojPath = args.pbxproj ?? process.env.PBXPROJ_PATH ?? DEFAULT_PBXPROJ_PATH;
   const override = args.override ?? process.env.BUILD_NUMBER_OVERRIDE ?? "";
+  const lastUploaded = args["last-uploaded"] ?? process.env.LAST_UPLOADED_BUILD ?? "";
   const keyId = args["key-id"] ?? process.env.APPLE_API_KEY_ID ?? "";
   const issuerId = args["issuer-id"] ?? process.env.APPLE_API_ISSUER ?? "";
   const keyPath = args["key-path"] ?? process.env.APPLE_API_KEY_PATH ?? "";
@@ -171,6 +180,7 @@ async function main() {
   const nextBuild = await resolveNextBuildNumber({
     bundleId,
     pbxprojPath,
+    lastUploaded,
     override,
     keyId,
     issuerId,

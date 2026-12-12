@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadTitleMatchesQuery,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   trimAsciiWhitespace,
   type EnvironmentId,
@@ -9,7 +12,7 @@ import {
   type VcsListRefsResult,
   type VcsRef,
 } from "@t3tools/contracts";
-import { foldRefSearchText, sanitizeNewRefName } from "@t3tools/shared/git";
+import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -179,9 +182,9 @@ export function ScheduledTaskBranchScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = foldRefSearchText(query.trim());
+  const needle = query.trim();
   const visibleBranches = pages.branches.filter(
-    (branch) => !branch.isRemote && foldRefSearchText(branch.name).includes(needle),
+    (branch) => !branch.isRemote && refSearchMatches(branch.name, needle),
   );
   const selectedBranchName =
     trimAsciiWhitespace(session.draft.baseRef) || sanitizedQuery.length > 0 || !pages.loaded
@@ -260,17 +263,18 @@ export function ScheduledTaskBranchScreen() {
                       fontSize={16}
                       color={theme.foreground}
                       numberOfLines={1}
+                      iosRenderer="label"
                       ellipsizeMode="tail"
                     >
                       {branch.name}
                     </Text>
                     {subtitle === undefined ? null : (
-                      <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                      <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
                         {subtitle}
                       </Text>
                     )}
                   </View>
-                  {selected ? <Icon name="checkmark" size={16} color={theme.primary} /> : null}
+                  {selected ? <Icon name="checkmark" size={16} color={theme.icon} /> : null}
                 </View>
               </Pressable>
             );
@@ -307,12 +311,12 @@ export function ScheduledTaskThreadScreen() {
 
   if (session === null) return <MissingDraft />;
 
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = query.trim();
   const rows = [
     ...(needle
       ? []
       : [{ key: "new-thread", title: m(NEW_THREAD_DESTINATION_LABEL), thread: null }]),
-    ...(threadId !== null && currentLabel.toLocaleLowerCase().includes(needle)
+    ...(threadId !== null && threadTitleMatchesQuery(currentLabel, needle)
       ? [{ key: threadId, title: currentLabel, thread: null }]
       : []),
     ...filterSearchableThreads(shells)
@@ -321,7 +325,7 @@ export function ScheduledTaskThreadScreen() {
           thread.environmentId === environmentId &&
           thread.projectId === projectId &&
           thread.id !== threadId &&
-          thread.title.toLocaleLowerCase().includes(needle),
+          threadTitleMatchesQuery(thread.title, needle),
       )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map((thread) => ({

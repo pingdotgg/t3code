@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -99,10 +100,22 @@ function PickerRow(props: {
         {props.leading}
       </View>
       <View layout={{ flex: 1, gap: 1 }}>
-        <Text fontSize={16} fontWeight="bold" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.title}
         </Text>
-        <Text fontSize={12} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+        <Text
+          fontSize={12}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="label"
+          ellipsizeMode="tail"
+        >
           {middleEllipsis(props.subtitle)}
         </Text>
       </View>
@@ -154,17 +167,18 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
       ),
   );
-  const needle = query.trim().toLowerCase();
+  const fold = (text: string) => foldLatinDiacritics(text).toLowerCase();
+  const needle = fold(query.trim());
   const visible =
     needle === ""
       ? listed
       : listed.filter(
           (scope) =>
-            scope.title.toLowerCase().includes(needle) ||
+            fold(scope.title).includes(needle) ||
             scope.projects.some(
               (project) =>
-                project.title.toLowerCase().includes(needle) ||
-                project.workspaceRoot.toLowerCase().includes(needle),
+                fold(project.title).includes(needle) ||
+                fold(project.workspaceRoot).includes(needle),
             ),
         );
   const connected = new Set(

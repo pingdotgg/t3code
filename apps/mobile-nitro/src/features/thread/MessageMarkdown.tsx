@@ -20,9 +20,10 @@ import {
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
+import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
@@ -33,6 +34,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentSession } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -45,6 +47,7 @@ import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
@@ -136,7 +139,7 @@ function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId):
  * apps/mobile's useOpenThreadLink: the thread a link names opens in place where this app is
  * connected to its environment, else read-only through the linking thread's environment.
  */
-function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
+export function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: ThreadLink) {
   const ref = linkedThreadRef(link, via.environmentId);
   const state = navigation.getState();
   const step = threadLinkStep(state.routes, state.index, ref);
@@ -251,6 +254,14 @@ function openThreadLink(navigation: Navigation, via: ScopedThreadRef, link: Thre
   );
 }
 
+// The environment's own server serves T3 Code, so its thread routes open in the app.
+function readEnvironmentAppOrigins(environmentId: EnvironmentId): ReadonlyArray<string> {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return connection._tag === "Some" ? [connection.value.httpBaseUrl] : [];
+}
+
 /**
  * apps/mobile's message link handling: thread links open their thread, change request links
  * their PR screen when a project here reads them, files the file viewer, other links the browser.
@@ -262,10 +273,17 @@ function openMessageLink(
   directory: string | null,
   openInspectorPreview: ((target: ThreadInspectorPreviewTarget) => void) | null,
 ) {
-  const target = messageLinkTarget(href, readEnvironmentPreviewTunnelOff(threadRef.environmentId));
+  const target = messageLinkTarget(
+    href,
+    readEnvironmentPreviewTunnelOff(threadRef.environmentId),
+    readEnvironmentAppOrigins(threadRef.environmentId),
+  );
   switch (target.kind) {
     case "thread":
       openThreadLink(navigation, threadRef, target.link);
+      return;
+    case "workflowRun":
+      navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
       return;
     case "loopback":
       // Safari would open the phone's own localhost, so these open through the environment's tunnel.
@@ -402,9 +420,10 @@ function threadLinkMenusJson(
   }
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   const menus = [];
   for (const [url, kindUrl] of urls) {
-    const target = messageLinkTarget(kindUrl, tunnelOff);
+    const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
     const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
     if (ids.length === 0) continue;
     menus.push({
@@ -423,12 +442,15 @@ function runLinkMenuAction(
   open: (url: string) => void,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   // A bare thread URL can arrive with the sentence's punctuation still on it (see the menus).
   const trimmed = url.replace(/[.,;:!?]+$/, "");
-  const written = messageLinkTarget(url, tunnelOff);
+  const written = messageLinkTarget(url, tunnelOff, appOrigins);
   const target =
-    written.kind !== "thread" && trimmed !== url && parseThreadLinkHref(trimmed) !== null
-      ? messageLinkTarget(trimmed, tunnelOff)
+    written.kind !== "thread" &&
+    trimmed !== url &&
+    parseThreadLinkHref(trimmed, appOrigins) !== null
+      ? messageLinkTarget(trimmed, tunnelOff, appOrigins)
       : written;
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":
@@ -505,31 +527,29 @@ function openImageInPreview(
     readonly uri?: string;
     readonly resource?: AssetResource;
   },
+  thumbnail?: NativeView | null,
 ) {
   const index = gallery.indexByUrl.get(url);
   if (gallery.items.length > 1 && index !== undefined) {
-    navigation.push("ImagePreview", {
-      environmentId,
-      title: fallback.title,
-      items: gallery.items,
-      initialIndex: index,
-    });
+    openImagePreview(
+      navigation,
+      { environmentId, title: fallback.title, items: gallery.items, initialIndex: index },
+      gallery.items.map((_, itemIndex) => (itemIndex === index ? thumbnail : undefined)),
+    );
     return;
   }
   if (fallback.resource !== undefined) {
-    navigation.push("ImagePreview", {
-      environmentId,
-      title: fallback.title,
-      resource: fallback.resource,
-    });
+    openImagePreview(
+      navigation,
+      { environmentId, title: fallback.title, resource: fallback.resource },
+      [thumbnail],
+    );
     return;
   }
   if (fallback.uri !== undefined) {
-    navigation.push("ImagePreview", {
-      environmentId,
-      title: fallback.title,
-      url: fallback.uri,
-    });
+    openImagePreview(navigation, { environmentId, title: fallback.title, url: fallback.uri }, [
+      thumbnail,
+    ]);
   }
 }
 
@@ -644,8 +664,8 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkd
 });
 
 function LiveLinkMarkdown(props: MessageMarkdownProps) {
-  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId);
-  const mentions = useMentionLinks(props.threadRef, props.text);
+  const chips = useThreadLinkChips(props.text, props.threadRef.environmentId, props.variant);
+  const mentions = useMentionLinks(props.threadRef, props.text, props.variant);
   return (
     <MessageMarkdownContent
       {...props}
@@ -766,7 +786,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         return;
       }
       if (WEB_URL.test(href) || /^data:image\//i.test(href)) {
-        navigation.push("ImagePreview", {
+        openImagePreview(navigation, {
           environmentId: threadRef.environmentId,
           title: m(msg("Image")),
           url: href.startsWith("//") ? `https:${href}` : href,
@@ -886,7 +906,7 @@ function MessageImage(props: {
   if (resolved.kind === "file-link") {
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
-        <Text fontSize={15} lineHeight={22} color={theme.primary}>
+        <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
           {resolved.label}
         </Text>
       </Pressable>
@@ -899,7 +919,7 @@ function MessageImage(props: {
 
   if (resolved.kind === "direct-video") {
     return (
-      <View layout={IMAGE_BLOCK_LAYOUT}>
+      <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width }}>
         <VideoFilePreview
           url={resolved.uri}
           inline
@@ -919,6 +939,7 @@ function MessageImage(props: {
         name={resolved.name}
         mimeType={resolved.mimeType}
         alt={resolved.alt}
+        width={width}
       />
     );
   }
@@ -963,11 +984,12 @@ function EnvironmentVideoEmbed(props: {
   readonly name: string;
   readonly mimeType: string;
   readonly alt: string;
+  readonly width: number;
 }) {
   const state = useAssetUrlState(props.environmentId, props.resource);
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   return (
-    <View layout={IMAGE_BLOCK_LAYOUT}>
+    <View layout={{ gap: IMAGE_BLOCK_LAYOUT.gap, width: props.width }}>
       <VideoFilePreview url={url} inline media={{ name: props.name, mimeType: props.mimeType }} />
       <ImageCaption alt={props.alt} />
     </View>
@@ -990,6 +1012,7 @@ function EnvironmentMessageImage(props: {
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
+  const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.resource);
   const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
@@ -1070,10 +1093,14 @@ function EnvironmentMessageImage(props: {
               title: props.title,
               resource: props.resource,
             },
+            thumbnail.current,
           )
         }
       >
         <Image
+          ref={(view: NativeView | null) => {
+            thumbnail.current = view;
+          }}
           image={loader}
           resizeMode="contain"
           layout={size}
@@ -1098,6 +1125,7 @@ function DirectMessageImage(props: {
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
+  const thumbnail = useRef<NativeView | null>(null);
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
@@ -1170,10 +1198,14 @@ function DirectMessageImage(props: {
                 ? { resource: props.forgeResource }
                 : { uri: effectiveUrl }),
             },
+            thumbnail.current,
           )
         }
       >
         <Image
+          ref={(view: NativeView | null) => {
+            thumbnail.current = view;
+          }}
           image={loader}
           resizeMode="contain"
           layout={size}
