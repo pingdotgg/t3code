@@ -2162,30 +2162,36 @@ function CheckoutGitActionsControl({
               <T>Push to which remote?</T>
             </DialogTitle>
           </DialogHeader>
-          <DialogFooter variant="bare" className="sm:items-center">
+          {/* A list, so any number of remotes scrolls above Abort at any width. */}
+          <DialogPanel>
+            <div className="flex flex-col gap-2">
+              {pendingPushRemoteAction?.choices.map((remoteName) => (
+                <Button
+                  key={remoteName}
+                  className="w-full wrap-anywhere"
+                  variant="outline"
+                  size="sm-multiline"
+                  disabled={!canWriteSourceControl}
+                  onClick={() => {
+                    const { input } = pendingPushRemoteAction;
+                    setPendingPushRemoteAction(null);
+                    void runGitActionWithToast({ ...input, pushRemote: remoteName });
+                  }}
+                >
+                  {remoteName}
+                </Button>
+              ))}
+            </div>
+          </DialogPanel>
+          <DialogFooter variant="bare">
             <Button
-              className="w-full sm:mr-auto sm:w-auto"
+              className="w-full sm:w-auto"
               variant="outline"
               size="sm"
               onClick={() => setPendingPushRemoteAction(null)}
             >
               <T>Abort</T>
             </Button>
-            {pendingPushRemoteAction?.choices.map((remoteName) => (
-              <Button
-                key={remoteName}
-                className="w-full max-w-full sm:w-auto"
-                size="sm-multiline"
-                disabled={!canWriteSourceControl}
-                onClick={() => {
-                  const { input } = pendingPushRemoteAction;
-                  setPendingPushRemoteAction(null);
-                  void runGitActionWithToast({ ...input, pushRemote: remoteName });
-                }}
-              >
-                {remoteName}
-              </Button>
-            ))}
           </DialogFooter>
         </DialogPopup>
       </Dialog>

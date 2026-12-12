@@ -4946,6 +4946,16 @@ export const make = Effect.gen(function* () {
           );
         }
 
+        // Settle where the push goes before committing, so a remote that needs choosing, or a
+        // choice that no longer applies, fails with nothing committed.
+        if (commitAction && wantsPush && currentBranch) {
+          yield* gitCore.resolvePushTarget(input.cwd, {
+            branch: currentBranch,
+            hasUpstream: input.featureBranch ? false : initialStatus.hasUpstream,
+            chosenRemoteName: input.pushRemote,
+          });
+        }
+
         const commitStep = commitAction
           ? yield* Ref.set(currentPhase, Option.some("commit")).pipe(
               Effect.flatMap(() =>

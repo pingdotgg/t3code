@@ -6,6 +6,7 @@ import {
   createVcsStatusRevalidationAtomFamily,
   type DefaultBranchConfirmableAction,
   type GitActionRequestInput,
+  pushRemoteChoicesFor,
   requiresDefaultBranchConfirmation,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
@@ -48,7 +49,7 @@ import {
   threadEnvironment,
 } from "../../../state/threads.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
-import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
+import { chooseOption, hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
 
@@ -347,11 +348,42 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
   });
 }
 
-export function runThreadGitAction(
+/**
+ * Asks where a push goes when the branch has no remote to push to and the repository has several;
+ * resolves to the action to run, or null when the user cancels.
+ */
+export async function withChosenPushRemote<Input extends GitActionRequestInput>(
+  input: Input,
+  status: VcsStatusResult | null,
+): Promise<Input | null> {
+  const choices = pushRemoteChoicesFor(input, status);
+  if (!choices) return input;
+  const index = await chooseOption(
+    m(msg("Push to which remote?")),
+    choices.map((title) => ({ title, selected: false })),
+  );
+  const pushRemote = choices[index];
+  if (pushRemote === undefined) return null;
+  // The choice waited on the user, so the push stays on the branch they started from.
+  const expectedBranch = input.expectedBranch ?? status?.refName ?? undefined;
+  return { ...input, pushRemote, ...(expectedBranch ? { expectedBranch } : {}) };
+}
+
+export async function runThreadGitAction(
   target: ThreadGitTarget,
-  input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
+  requestedInput: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
   navigation: Navigation,
 ): Promise<GitRunStackedActionResult | null> {
+  const input = await withChosenPushRemote(
+    requestedInput,
+    AsyncResult.getOrElse(
+      appAtomRegistry.get(
+        vcsEnvironment.status({ environmentId: target.environmentId, input: { cwd: target.cwd } }),
+      ),
+      () => null,
+    ),
+  );
+  if (!input) return null;
   return mutate(
     target,
     "run_change_request",
@@ -370,6 +402,7 @@ export function runThreadGitAction(
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(input.pushRemote ? { pushRemote: input.pushRemote } : {}),
           threadId: target.threadId,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         },

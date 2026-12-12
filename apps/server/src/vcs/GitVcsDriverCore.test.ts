@@ -9960,6 +9960,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.equal(pushed.upstreamBranch, "fork/topic");
         assert.deepEqual(yield* pushedTo(), ["fork"]);
+        const stale = yield* driver
+          .pushCurrentBranch(cwd, null, { chosenRemoteName: "upstream" })
+          .pipe(Effect.flip);
+        assert.include(stale.detail, "now pushes to fork");
+        assert.deepEqual(yield* pushedTo(), ["fork"]);
         assert.deepEqual(
           yield* driver.resolvePushRemoteChoices(cwd, { branch: "topic", hasUpstream: true }),
           { remoteNames: ["fork", "upstream"], currentRemoteName: "fork" },

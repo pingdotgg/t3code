@@ -197,7 +197,7 @@ const LIST_REFS_SNAPSHOT_CACHE_TTL = Duration.minutes(2);
 const LIST_REFS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const LIST_REFS_REFRESH_FAILURE_COOLDOWN = Duration.seconds(30);
 const STATUS_DEFAULT_BRANCH_CACHE_TTL = Duration.minutes(5);
-const STATUS_ORIGIN_EXISTS_CACHE_TTL = Duration.minutes(5);
+const STATUS_REMOTE_NAMES_CACHE_TTL = Duration.minutes(5);
 const BASE_BRANCH_CACHE_TTL = Duration.minutes(5);
 const STATUS_UPSTREAM_REFRESH_ENV = Object.freeze({
   GCM_INTERACTIVE: "never",
@@ -2699,24 +2699,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     },
   );
-  const primaryRemoteExistsCache = yield* Cache.makeWith(
+  const remoteNamesCache = yield* Cache.makeWith(
     (gitCommonDir: string) =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         const fetchCwd =
           path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
         return yield* executeGit(
-          "GitVcsDriver.statusDetails.primaryRemoteExists",
+          "GitVcsDriver.statusDetails.remoteNames",
           fetchCwd,
           ["--git-dir", gitCommonDir, "remote"],
           { allowNonZeroExit: true },
-        ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0));
+        ).pipe(
+          Effect.map((result) =>
+            result.exitCode === 0 ? parseRemoteNamesInGitOrder(result.stdout) : [],
+          ),
+        );
       }),
     {
       capacity: 2_048,
-      // A remote added outside T3 Code must show on the next status read, so only a hit is kept.
+      // A first remote added outside T3 Code must show on the next status read, so only a hit is
+      // kept. Pushes revalidate remotes themselves and invalidate this.
       timeToLive: Exit.match({
-        onSuccess: (exists) => (exists ? STATUS_ORIGIN_EXISTS_CACHE_TTL : Duration.zero),
+        onSuccess: (names) => (names.length > 0 ? STATUS_REMOTE_NAMES_CACHE_TTL : Duration.zero),
         onFailure: () => Duration.zero,
       }),
     },
@@ -2731,7 +2736,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : gitCommonDir;
       const cacheKey = commonDir ?? normalizeRepositoryPathsCacheKey(cwd);
       yield* Cache.invalidate(defaultBranchCache, cacheKey);
-      yield* Cache.invalidate(primaryRemoteExistsCache, cacheKey);
+      yield* Cache.invalidate(remoteNamesCache, cacheKey);
     },
   );
 
@@ -2972,15 +2977,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolvePublishBranchName = (branchName: string, remoteName: string) =>
     parseRemoteRefWithRemoteNames(branchName, [remoteName])?.branchName ?? branchName;
 
-  const hasAnyRemote = (cwd: string) =>
+  const cachedRemoteNames = (cwd: string) =>
     resolveRepositoryPaths(cwd).pipe(
       Effect.orElseSucceed(() => null),
       Effect.flatMap((paths) =>
-        paths === null
-          ? listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
-          : Cache.get(primaryRemoteExistsCache, paths.gitCommonDir),
+        paths === null ? listRemoteNames(cwd) : Cache.get(remoteNamesCache, paths.gitCommonDir),
       ),
     );
+  const hasAnyRemote = (cwd: string) =>
+    cachedRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0));
 
   // Local-only repositories are normal and status polls them, so the span succeeds with null.
   // Callers that need a remote fail in their own span.
@@ -4293,10 +4298,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }),
           Effect.result,
         ),
-        (statusCacheKey
-          ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
-          : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
-        ).pipe(
+        (statusCacheKey ? Cache.get(remoteNamesCache, statusCacheKey) : listRemoteNames(cwd)).pipe(
+          Effect.map((remoteNames) => remoteNames.length > 0),
           Effect.orElseSucceed(() => false),
           Effect.flatMap((hasRemote) =>
             (hasRemote
@@ -5443,10 +5446,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  // A remote picked from older status must still be where the push goes: Git config, or an
+  // upstream set since, may name another one by now.
+  const resolveChosenPushDestination = Effect.fn("resolveChosenPushDestination")(function* (
+    cwd: string,
+    branch: string,
+    hasUpstream: boolean,
+    chosenRemoteName: string | undefined,
+  ) {
+    const destination = yield* resolvePushDestination(
+      cwd,
+      branch,
+      hasUpstream,
+      chosenRemoteName ?? null,
+    );
+    if (!chosenRemoteName || destination?.remoteName === chosenRemoteName) return destination;
+    return yield* new GitCommandError({
+      ...gitCommandContext({
+        operation: "GitVcsDriver.resolvePushDestination",
+        cwd,
+        args: ["push"],
+      }),
+      detail: `${branch} now pushes to ${destination?.remoteName ?? "no remote"}, not ${chosenRemoteName}. Nothing was pushed.`,
+    });
+  });
+
   const resolvePushTarget: GitVcsDriver.GitVcsDriver["Service"]["resolvePushTarget"] = Effect.fn(
     "resolvePushTarget",
   )(function* (cwd, current) {
-    const destination = yield* resolvePushDestination(
+    const destination = yield* resolveChosenPushDestination(
       cwd,
       current.branch,
       current.hasUpstream,
@@ -5463,7 +5491,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const resolvePushRemoteChoices: GitVcsDriver.GitVcsDriver["Service"]["resolvePushRemoteChoices"] =
     Effect.fn("resolvePushRemoteChoices")(function* (cwd, current) {
-      const remoteNames = yield* listRemoteNames(cwd);
+      // Status polls this, so ordinary repositories stop at the cached remote names.
+      const remoteNames = yield* cachedRemoteNames(cwd);
       if (remoteNames.length < 2 || remoteNames.includes("origin")) return null;
       if (yield* readConfigValue(cwd, "remote.pushDefault")) return null;
       const destination = yield* resolvePushDestination(
@@ -5524,7 +5553,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
-    const destination = yield* resolvePushDestination(
+    const destination = yield* resolveChosenPushDestination(
       cwd,
       branch,
       details.hasUpstream,
