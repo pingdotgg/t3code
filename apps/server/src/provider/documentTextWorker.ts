@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- isolated CLI worker; no server runtime is loaded here.
+// oxlint-disable effecttsgo/node-builtin-import -- isolated CLI worker; no server runtime is loaded here.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeStreamConsumers from "node:stream/consumers";
@@ -61,9 +61,11 @@ const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
+const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
+const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
 type TextPart =
   | string
@@ -113,7 +115,7 @@ const HIDDEN = new Set([
   "bibliography-source",
 ]);
 
-// @effect-diagnostics-next-line extendsNativeError:off - this worker loads no Effect runtime; Truncation is a local throw sentinel.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- this worker loads no Effect runtime; Truncation is a local throw sentinel.
 class Truncation extends Error {}
 
 interface XmlNode {
@@ -190,8 +192,14 @@ function separateRubyReadings(ruby: XmlNode) {
   const isFallback = (part: XmlNode | string | undefined) =>
     typeof part !== "string" && part?.name === "rp";
   for (const [index, part] of parts.entries()) {
-    if (typeof part === "string" || part.name !== "rt" || !part.hasText) continue;
-    if (isFallback(parts[index - 1]) || isFallback(parts[index + 1])) continue;
+    if (typeof part === "string" || (part.name !== "rt" && part.name !== "rtc") || !part.hasText)
+      continue;
+    const rtc = part.name === "rtc";
+    if (rtc && part.children.some(isFallback)) continue;
+    const before = isFallback(parts[index - 1]);
+    const after = isFallback(parts[index + 1]);
+    // A lone <rp> beside an <rtc> closes or opens the <rt> brackets next to it.
+    if (rtc ? before && after : before || after) continue;
     part.children.unshift("(");
     part.children.push(")");
   }
@@ -410,7 +418,7 @@ function xml(
       children: [],
     };
     if (extension === ".epub" && node.name === "table") node.epubTable = true;
-    if (odf && node.name === "s") node.spaceCount = repeatCount(node.attrs.c);
+    if (odf && node.name === "s") node.spaceCount = repeatCount(node.attrs.c, 0);
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
@@ -711,7 +719,12 @@ function xml(
           ["root", "sld", "AlternateContent", "Choice", "Fallback"].includes(ancestor.name),
         )) ||
       (extension === ".odp" &&
-        node.name === "page-thumbnail" &&
+        (node.name === "page-thumbnail" ||
+          (node.name === "frame" &&
+            namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS &&
+            ODP_NOTES_PLACEHOLDERS.has(
+              odfAttribute(tag.attributes, "class", [...stack, node], ODF_PRESENTATION_NS) ?? "",
+            ))) &&
         stack.some((ancestor) => ancestor.name === "notes")) ||
       // Drawings anchored in a cell, even inline in its text, are not cell data.
       (extension === ".ods" &&
@@ -1219,10 +1232,11 @@ function* inCell(parts: Iterable<TextPart>): Generator<TextPart, void> {
   yield* parts;
   yield CELL_END;
 }
-function repeatCount(value: string | undefined): number {
+// Table repeats are positiveInteger; a space count (`text:c`) is nonNegativeInteger.
+function repeatCount(value: string | undefined, min = 1): number {
   if (value === undefined) return 1;
   const count = Number(value);
-  if (!/^[ \t\r\n]*\+?[0-9]+[ \t\r\n]*$/.test(value) || count < 1)
+  if (!/^[ \t\r\n]*\+?[0-9]+[ \t\r\n]*$/.test(value) || count < min)
     throw new Error("Invalid repeat count");
   return count;
 }

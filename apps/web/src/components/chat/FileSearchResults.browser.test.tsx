@@ -46,4 +46,18 @@ describe("FileSearchResults", () => {
     );
     expect(marks(screen.container)).toEqual(["TODO", "todo", "Todo"]);
   });
+  it("highlights the way ripgrep reads Unicode in the pattern", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern={"[🚀✨]|\\p{Emoji_Presentation}"}
+        workspaceRoot={undefined}
+        results={[
+          { fileName: "src/a.ts", line: 2, preview: 'label: "🚀 Launch"' },
+          { fileName: "src/b.ts", line: 5, preview: 'done: "🎉"' },
+        ]}
+      />,
+      { router: false },
+    );
+    expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
+  });
 });
