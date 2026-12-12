@@ -25,6 +25,7 @@ import {
   type ProviderEventRoutingState,
   routeProviderEvent,
   selectInheritedBackgroundTurnItems,
+  snapshotJoinsSharedCommit,
 } from "./RunExecutionService.ts";
 
 type Event = ProviderAdapter.ProviderAdapterV2Event;
@@ -266,6 +267,35 @@ describe("RunExecutionService provider event routing", () => {
     const terminal = rootTerminal(first, firstTurnId);
     assert.isTrue(accepts(terminal, first, firstAfterTurn));
     assert.isFalse(accepts(terminal, second, secondAfterTurn));
+  });
+
+  it("keeps other runs' snapshots on a shared session out of the shared commit", () => {
+    // 50 concurrent runs on one shared Codex session: each snapshot reaches every run's
+    // subscription, but only its own run may queue it for the shared commit.
+    const runs = Array.from({ length: 50 }, (_, index) => identityFor(`fanout:${index}`));
+    const routing = runs.map((identity) =>
+      makeProviderEventRoutingState({ identity, providerTurnId: null }),
+    );
+    let joined = 0;
+    let asked = 0;
+    for (const [owner, ownerIdentity] of runs.entries()) {
+      const message = assistantMessage(ownerIdentity.threadId, ownerIdentity.runId);
+      for (const [index, identity] of runs.entries()) {
+        const joins = snapshotJoinsSharedCommit(message, identity, routing[index]!, () => {
+          asked++;
+          return true;
+        });
+        if (joins) joined++;
+        assert.equal(joins, index === owner);
+      }
+    }
+    // One commit job per snapshot, not one per snapshot per open run (50 * 50).
+    assert.equal(joined, runs.length);
+    // The run's own write filter is asked only for its own snapshots.
+    assert.equal(asked, runs.length);
+    // A snapshot of its own run that the filter holds back still stays out.
+    const own = assistantMessage(runs[0]!.threadId, runs[0]!.runId);
+    assert.isFalse(snapshotJoinsSharedCommit(own, runs[0]!, routing[0]!, () => false));
   });
 
   it("routes only enrolled workflow members after the root turn ends", () => {

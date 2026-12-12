@@ -406,6 +406,20 @@ export function makeProviderEventRoutingState(input: {
   };
 }
 
+/**
+ * Whether a streamed snapshot joins the shared commit (a hint; ingestion routes it again). A shared
+ * session delivers each snapshot to every open run, so another run's snapshot stays out rather
+ * than being encoded and queued once per open run.
+ */
+export function snapshotJoinsSharedCommit(
+  event: ProviderAdapter.ProviderAdapterV2Event,
+  identity: ProviderEventRouteIdentity,
+  routing: ProviderEventRoutingState,
+  writesHere: () => boolean,
+): boolean {
+  return routeProviderEvent(event, identity, routing)[0] && writesHere();
+}
+
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterV2Event,
   input: ProviderEventRouteIdentity,
@@ -2073,13 +2087,17 @@ export const layer: Layer.Layer<
               event: ProviderAdapter.ProviderAdapterV2Event | { readonly type: "idle_flush" },
             ) {
               if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
-              // The first held snapshot of a turn item still reserves its position.
-              if (
-                event.type === "turn_item.updated" &&
-                !reservedHeldTurnItemIds.has(event.turnItem.id)
-              )
-                return true;
-              return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
+              const now = DateTime.toEpochMillis(yield* DateTime.now);
+              return snapshotJoinsSharedCommit(
+                event,
+                routeIdentity,
+                yield* Ref.get(eventRouting),
+                () =>
+                  // The first held snapshot of a turn item still reserves its position.
+                  (event.type === "turn_item.updated" &&
+                    !reservedHeldTurnItemIds.has(event.turnItem.id)) ||
+                  !assistantStreaming.holds(event, now),
+              );
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
