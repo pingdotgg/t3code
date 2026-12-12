@@ -45,19 +45,14 @@ const OPENCODE_PRESENTATION = {
   showInteractionModeToggle: false,
 } as const;
 
-export class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()(
-  "OpenCodeProbeError",
-  {
-    cause: Schema.optional(Schema.Defect()),
-    detail: Schema.String,
-  },
-) {
+class OpenCodeProbeError extends Schema.TaggedError<OpenCodeProbeError>()("OpenCodeProbeError", {
+  cause: Schema.optional(Schema.Defect()),
+  detail: Schema.String,
+}) {
   override get message(): string {
     return this.detail;
   }
 }
-
-const isOpenCodeProbeError = Schema.is(OpenCodeProbeError);
 
 function normalizeProbeMessage(message: string): string | undefined {
   const trimmed = message.trim();
@@ -74,10 +69,6 @@ function normalizeProbeMessage(message: string): string | undefined {
 }
 
 function normalizedErrorMessage(cause: unknown): string | undefined {
-  if (isOpenCodeProbeError(cause)) {
-    return normalizeProbeMessage(cause.detail);
-  }
-
   if (!(cause instanceof Error)) {
     return undefined;
   }
