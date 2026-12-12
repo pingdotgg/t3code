@@ -104,6 +104,14 @@ describe("composer attachment files", () => {
     ]);
   });
 
+  it("sends JPEG photos with a generic MIME type as images, whatever their extension", () => {
+    for (const name of ["Photo.jpg", "Photo.jfif"]) {
+      expect(classifyComposerAttachmentFile({ name, type: "application/octet-stream" })).toBe(
+        "image",
+      );
+    }
+  });
+
   it("preserves text paste when an application adds a synthetic generic file", () => {
     const file = new File(["clipboard"], "clipboard.rtf", { type: "application/rtf" });
 
