@@ -253,6 +253,19 @@ it.effect("labs' MCP gateway switch saves the server setting and is searchable",
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("labs' background compaction switch saves the server setting, as apps/web (#52992)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));
+    const saved = () =>
+      Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
+        Stream.runHead(api.serverState),
+      ).pipe(Effect.map((state) => Option.getOrThrow(state).settings.backgroundCompactionEnabled));
+    assert.strictEqual(yield* saved(), false);
+    yield* play.click(HtmlLocator.label("Background compaction"));
+    assert.strictEqual(yield* saved(), true);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("Tools shows in the rail and search once the MCP gateway is on", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("labs"));

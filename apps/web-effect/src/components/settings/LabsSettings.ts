@@ -1,3 +1,4 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { msg } from "gt-i18n";
 import {
   AgentFeedbackMode,
@@ -49,7 +50,8 @@ type BooleanServerKey =
   | "workflowsEnabled"
   | "mcpGatewayEnabled"
   | "simlockDeviceHostsEnabled"
-  | "fastWorktreeCheckout";
+  | "fastWorktreeCheckout"
+  | "backgroundCompactionEnabled";
 
 function ServerSwitch(
   h: CoreFormH,
@@ -249,6 +251,20 @@ function LabsSettingsView(
                 }),
             })
           : null,
+        Settings.Row(h, {
+          id: "background-compaction-beta",
+          title: settingTitle("background-compaction-beta", m),
+          badge: layers("backgroundCompactionEnabled"),
+          disabled: unavailable,
+          description: m(backgroundCompactionDescription),
+          control: ServerSwitch(
+            h,
+            server,
+            "backgroundCompactionEnabled",
+            m(msg("Background compaction")),
+            model.savingServer,
+          ),
+        }),
         Settings.Row(h, {
           id: "mcp-gateway-beta",
           title: settingTitle("mcp-gateway-beta", m),
