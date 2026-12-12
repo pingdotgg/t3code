@@ -165,7 +165,7 @@ describe("watchAntigravityPromptOutcome", () => {
       const turn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
-        options?: { readonly retired?: boolean },
+        options?: { readonly retired?: boolean; readonly receivedOutput?: boolean },
       ) =>
         Effect.gen(function* () {
           const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
@@ -534,6 +534,63 @@ describe("watchAntigravityPromptOutcome", () => {
           code: "QUOTA_EXHAUSTED",
           retryable: true,
         }),
+      );
+      // After 60 minutes in Agent Platform ADC mode, agy's OAuth refresh fails with
+      // context canceled and resolves session/prompt with only USER_INPUT and no output.
+      assert.deepEqual(
+        yield* turn([[USER_INPUT, input]], { stopReason: "end_turn" }, { receivedOutput: false }),
+        reusable({
+          class: "provider_error",
+          message:
+            "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
+          code: null,
+          retryable: true,
+        }),
+      );
+      // Local replies, reported usage, inactivity-retired prompts, and steers after a
+      // model reply must not trip the silent-drop check.
+      assert.isUndefined(
+        yield* turn([[USER_INPUT, input]], { stopReason: "end_turn" }, { receivedOutput: true }),
+      );
+      assert.isUndefined(
+        yield* turn(
+          [[USER_INPUT, input]],
+          {
+            stopReason: "end_turn",
+            usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
+          },
+          { receivedOutput: false },
+        ),
+      );
+      assert.isUndefined(
+        yield* turn(
+          [[USER_INPUT, input]],
+          { stopReason: "end_turn" },
+          { retired: true, receivedOutput: false },
+        ),
+      );
+      assert.isUndefined(
+        yield* turn(
+          [
+            [ERROR_MESSAGE, new TextEncoder().encode("transient warning")],
+            [USER_INPUT, input],
+          ],
+          { stopReason: "end_turn" },
+          { receivedOutput: false },
+        ),
+      );
+      assert.isUndefined(
+        yield* steered(
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+          ],
+          [[USER_INPUT, input]],
+        ),
+      );
+      assert.equal(
+        (yield* steered([[USER_INPUT, input]], [[USER_INPUT, input]]))?.failure.retryable,
+        true,
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

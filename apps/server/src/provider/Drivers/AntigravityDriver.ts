@@ -111,6 +111,17 @@ import { readProviderStatusCache, resolveProviderStatusCachePath } from "../prov
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
+// agy acp in Agent Platform ADC mode fails OAuth refresh with context canceled at 60 minutes;
+// recycling between turns at 45 minutes keeps sessions on a fresh token without hitting the cliff.
+const ANTIGRAVITY_ADC_MAX_RUNTIME_AGE = "45 minutes" as const;
+
+export function antigravityMaxRuntimeAgeBeforeTurn(
+  auth: Pick<AntigravityAuthConfig, "authMethod" | "apiKey">,
+): typeof ANTIGRAVITY_ADC_MAX_RUNTIME_AGE | undefined {
+  return auth.authMethod === "agent-platform" && !auth.apiKey.trim()
+    ? ANTIGRAVITY_ADC_MAX_RUNTIME_AGE
+    : undefined;
+}
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -1172,6 +1183,7 @@ export const AntigravityDriver: ProviderDriver<
             ?.slug ?? catalog?.defaultChatModel,
       ),
     );
+    const maxRuntimeAgeBeforeTurn = antigravityMaxRuntimeAgeBeforeTurn(auth);
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
@@ -1184,6 +1196,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       profileDirectory,
+      ...(maxRuntimeAgeBeforeTurn === undefined ? {} : { maxRuntimeAgeBeforeTurn }),
       onSessionStarted: (started, cwd, session) =>
         provider
           .onSessionStarted(started, cwd, session)

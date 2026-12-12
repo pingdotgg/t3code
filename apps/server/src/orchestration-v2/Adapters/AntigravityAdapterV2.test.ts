@@ -4771,7 +4771,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
         new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
       );
       type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
-      const activations: Array<"load" | "resume"> = [];
+      const activations: Array<"load" | "resume" | "cancel"> = [];
       let terminate: AntigravityAdapterV2RuntimeInput["onTermination"];
       const instanceId = ProviderInstanceId.make("antigravity-restart-test");
       const adapter = yield* makeAntigravityAdapterV2({
@@ -4779,6 +4779,7 @@ describe("AntigravityAdapterV2 runtime restart", () => {
         selfInvocation: yield* resolveSelfInvocation(),
         makeRuntime: (input) => {
           terminate = input.onTermination;
+          if (input.resumeSessionId !== undefined) activations.push("resume");
           return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
@@ -4800,6 +4801,9 @@ describe("AntigravityAdapterV2 runtime restart", () => {
                 Effect.sync(() => void activations.push("resume")).pipe(
                   Effect.andThen(runtime.resumeSession(sessionId, options)),
                 ),
+              cancel: Effect.sync(() => void activations.push("cancel")).pipe(
+                Effect.andThen(runtime.cancel),
+              ),
             })),
           );
         },
@@ -4829,10 +4833,10 @@ describe("AntigravityAdapterV2 runtime restart", () => {
         modelSelection,
         runtimePolicy,
       });
-      const send = (ordinal: number) =>
+      const send = (ordinal: number, restartContinuation = false) =>
         Effect.gen(function* () {
-          yield* session.startTurn(
-            makeTurnInput({
+          yield* session.startTurn({
+            ...makeTurnInput({
               threadId,
               providerThread,
               instanceId,
@@ -4841,7 +4845,10 @@ describe("AntigravityAdapterV2 runtime restart", () => {
               now: yield* DateTime.now,
               ordinal,
             }),
-          );
+            ...(restartContinuation
+              ? { restartContinuationOfRunId: RunId.make("run:cut-short") }
+              : {}),
+          });
           const terminal = yield* Stream.fromQueue(events).pipe(
             Stream.filter((event) => event.type === "turn.terminal"),
             Stream.runHead,
@@ -4870,6 +4877,14 @@ describe("AntigravityAdapterV2 runtime restart", () => {
       assert.instanceOf(rejected, ProviderAdapter.ProviderAdapterTurnStartError);
       assert.deepEqual(yield* thread.send(3), Option.some("completed"));
       assert.deepEqual(thread.activations, ["resume", "resume"]);
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+
+  it.effect("cancels agy's auto-resume before continuing a run the agent exit cut short", () =>
+    Effect.gen(function* () {
+      const thread = yield* threadAfterAgentExit({});
+      assert.deepEqual(yield* thread.send(2, true), Option.some("completed"));
+      assert.deepEqual(thread.activations, ["resume", "cancel"]);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 });
@@ -5293,6 +5308,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
           defaultModel: Effect.undefined,
           makeRuntime: (input) => {
             const runtimeOrdinal = ++runtimeCount;
+            if (input.resumeSessionId !== undefined) resumedSessions.push(input.resumeSessionId);
             return makeAntigravityAcpRuntime({
               ...input,
               childProcessSpawner,
@@ -5710,6 +5726,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         defaultModel: Effect.undefined,
         makeRuntime: (input) => {
           const runtimeOrdinal = ++runtimeCount;
+          if (input.resumeSessionId !== undefined) resumedSessions.push(input.resumeSessionId);
           return makeAntigravityAcpRuntime({
             ...input,
             childProcessSpawner,
@@ -6001,6 +6018,216 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
       );
       assert.equal(secondTerminal.status, "completed");
       assert.deepEqual(ops, [...expectedOps]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 silent ADC drop recovery", () => {
+  it.effect("fails a silent USER_INPUT-only turn and restarts the runtime on the next send", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-adc-drop-",
+      });
+      const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fileSystem.makeDirectory(conversations, { recursive: true });
+      const appendStep = (type: number, status: number, payload: string) => {
+        const database = new NodeSqlite.DatabaseSync(path.join(conversations, "mock-session-1.db"));
+        try {
+          database.exec(
+            "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          database
+            .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
+            .run(type, status, Buffer.from(payload));
+        } finally {
+          database.close();
+        }
+      };
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      let runtimeOrdinal = 0;
+      let promptCount = 0;
+      const promptRuntimes: Array<number> = [];
+      const resumeIds: Array<string | undefined> = [];
+      const instanceId = ProviderInstanceId.make("antigravity-adc-drop-test");
+      const threadId = ThreadId.make("thread-antigravity-adc-drop");
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        profileDirectory,
+        maxRuntimeAgeBeforeTurn: "45 minutes",
+        makeRuntime: (input) => {
+          const currentRuntime = ++runtimeOrdinal;
+          resumeIds.push(input.resumeSessionId);
+          let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime): RuntimeService => ({
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  sessionUpdate = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: () =>
+                Effect.gen(function* () {
+                  promptCount += 1;
+                  promptRuntimes.push(currentRuntime);
+                  appendStep(14, 3, `Prompt ${promptCount} on runtime ${currentRuntime}`);
+                  // A local slash reply emits text with only USER_INPUT and no usage; it must not trip silent-drop detection.
+                  if (promptCount === 1) {
+                    yield* sessionUpdate!(
+                      normalizeAntigravitySessionUpdate({
+                        sessionId: "mock-session-1",
+                        update: {
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: "Local reply" },
+                        },
+                      }),
+                    );
+                    return { stopReason: "end_turn" as const };
+                  }
+                  // Simulate agy's 60m ADC OAuth failure: only USER_INPUT is recorded and
+                  // session/prompt resolves cleanly with no output or usage.
+                  if (promptCount === 2) {
+                    return { stopReason: "end_turn" as const };
+                  }
+                  yield* sessionUpdate!(
+                    normalizeAntigravitySessionUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: `Reply from runtime ${currentRuntime}` },
+                      },
+                    }),
+                  );
+                  appendStep(15, 3, `Reply from runtime ${currentRuntime}`);
+                  return {
+                    stopReason: "end_turn" as const,
+                    usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+                  };
+                }),
+            })),
+          );
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-adc-drop"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const runTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* session.startTurn({
+            appThread: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project-antigravity-adc-drop"),
+              title: "Antigravity ADC drop",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: runtimePolicy.runtimeMode,
+              interactionMode: runtimePolicy.interactionMode,
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: providerThread.id,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: threadId,
+              },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+            threadId,
+            runId: RunId.make(`run-antigravity-adc-drop-${ordinal}`),
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            attemptId: RunAttemptId.make(`attempt-antigravity-adc-drop-${ordinal}`),
+            rootNodeId: NodeId.make(`node-antigravity-adc-drop-${ordinal}`),
+            providerThread,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make(`msg-antigravity-adc-drop-${ordinal}`),
+              text: `Hello ${ordinal}`,
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+          const events = Array.from(
+            yield* session.events.pipe(
+              Stream.takeUntil((event) => event.type === "turn.terminal"),
+              Stream.runCollect,
+            ),
+          );
+          return events.at(-1);
+        });
+
+      const localReplyTerminal = yield* runTurn(1);
+      assert.equal(
+        localReplyTerminal?.type === "turn.terminal" ? localReplyTerminal.status : null,
+        "completed",
+      );
+
+      const silentDropTerminal = yield* runTurn(2);
+      assert.equal(silentDropTerminal?.type, "turn.terminal");
+      assert.equal(
+        silentDropTerminal?.type === "turn.terminal" ? silentDropTerminal.status : null,
+        "failed",
+      );
+      assert.equal(
+        silentDropTerminal?.type === "turn.terminal" && silentDropTerminal.status === "failed"
+          ? silentDropTerminal.failure.retryable
+          : null,
+        true,
+      );
+
+      const recoveredTerminal = yield* runTurn(3);
+      assert.equal(
+        recoveredTerminal?.type === "turn.terminal" ? recoveredTerminal.status : null,
+        "completed",
+      );
+
+      assert.deepEqual(promptRuntimes, [1, 1, 2]);
+      assert.deepEqual(resumeIds, [undefined, "mock-session-1"]);
     }).pipe(Effect.provide(layerSession)),
   );
 });

@@ -49,7 +49,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import { resolveProviderCompatibility } from "../providerCompatibility.ts";
 import { writeProviderStatusCache } from "../providerStatusCache.ts";
-import { AntigravityDriver } from "./AntigravityDriver.ts";
+import { AntigravityDriver, antigravityMaxRuntimeAgeBeforeTurn } from "./AntigravityDriver.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 
@@ -1345,6 +1345,18 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.assertClosed;
       }),
   );
+
+  it("enables runtime recycling only for Agent Platform ADC auth", () => {
+    expect(
+      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "" }),
+    ).toBeDefined();
+    expect(
+      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "AIza-test" }),
+    ).toBeUndefined();
+    expect(
+      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "oauth-personal", apiKey: "" }),
+    ).toBeUndefined();
+  });
 
   const usageLimitsMatching = Effect.fn("usageLimitsMatching")(function* (
     h: {
