@@ -238,6 +238,7 @@ describe("IssueDetailPanel", () => {
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
   });
+
   it("lays a right-to-left issue title out right to left", async () => {
     setComments([]);
     const title = detail.title;
