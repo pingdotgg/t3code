@@ -13295,6 +13295,7 @@
     " % des Kontingents wieder her"
   ],
   "427c46cf712e8cb6": "Reset-Guthaben",
+  "c8e21366d4707da4": [["environment"], " (", ["reason"], ")"],
   "79846f578813afa9": "Kontobezeichnung ausblenden",
   "405bf172f0f71621": "Kontobezeichnung anzeigen",
   "fd121a8a212b5242": "Diese Verbindung kann keine Anbieterkonten verwalten.",
