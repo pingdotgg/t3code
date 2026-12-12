@@ -71,13 +71,15 @@ export function runLauncher(
   options: {
     readonly marker?: unknown;
     readonly archive?: boolean;
+    readonly hostT3?: boolean;
     readonly clearMarkerOnReady?: boolean;
     readonly recordedKind?: "managed" | "external";
     readonly clockJump?: number;
     readonly readyAt?: number;
     readonly initialPort?: number;
-    // How ps reports the recorded server: exited but unreaped, or run by another account.
+    // A stale PID, an exited but unreaped process, or a process run by another account.
     readonly recordedServer?: {
+      readonly pid?: number;
       readonly stat?: string;
       readonly uid?: number;
       readonly ruid?: number;
@@ -215,7 +217,10 @@ PATH=/usr/bin:/bin exec ps "$@"`,
     if (options.recordedKind) {
       const state = NodePath.join(home, ".t3/ssh-launch/test-target");
       NodeFS.mkdirSync(state, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(state, "pid"), String(process.pid));
+      NodeFS.writeFileSync(
+        NodePath.join(state, "pid"),
+        String(options.recordedServer?.pid ?? process.pid),
+      );
       NodeFS.writeFileSync(NodePath.join(state, "port"), "5999");
       NodeFS.writeFileSync(NodePath.join(state, "managed"), options.recordedKind);
       const runner = script.split("cat >\"$RUNNER_NEXT\" <<'SH'\n")[1]?.split("\nSH\n")[0];
@@ -241,7 +246,7 @@ await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(
         NodePath.join(version, "t3"),
         `#!/bin/sh
 set -eu
-if [ "$1" = --version ]; then printf 1.2.3; exit; fi
+if [ "$1" = --version ]; then printf 't3 v1.2.3'; exit; fi
 [ "$1" = __ssh-helper ]
 case "$2" in
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
@@ -252,6 +257,19 @@ esac
 `,
         { mode: 0o755 },
       );
+      if (options.hostT3) {
+        // The IPv4-only helper takes the port and two timeouts.
+        executable(
+          "t3",
+          `if [ "\${2:-}" = wait-ready ]; then [ "$#" = 5 ]; fi
+exec "$HOME/.t3/runtime/versions/1.2.3/t3" "$@"`,
+        );
+        executable("uname", 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac');
+        executable("curl", 'echo download >> "$HOME/events"; exit 22');
+        const userdata = NodePath.join(home, ".t3/userdata");
+        NodeFS.mkdirSync(userdata, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(userdata, "server-runtime.json"), "{}");
+      }
     }
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))

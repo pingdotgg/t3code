@@ -680,12 +680,7 @@ cat >"$RUNNER_NEXT" <<'SH'
 SH
 chmod 700 "$RUNNER_NEXT"
 T3_ARCHIVE_MODE=@@T3_ARCHIVE_MODE@@
-if [ "$T3_ARCHIVE_MODE" = "1" ]; then
-  # The archive ships the helpers below inside the executable; the remote
-  # needs no Node at all. Resolving the runner once here also downloads the
-  # archive before the port and readiness probes rely on it.
-  "$RUNNER_NEXT" --version >/dev/null
-elif ! ensure_remote_node_path; then
+if [ "$T3_ARCHIVE_MODE" != "1" ] && ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
   fi
@@ -715,8 +710,9 @@ launch_pid_alive() {
 # Hold the lock from comparing the runner until the server is recorded and
 # ready, so a waiting launch reuses that server instead of starting or
 # replacing one.
-LAUNCH_BREAK_UNOWNED=0
 LAUNCH_LOCK_WAITED=0
+acquire_launch_lock() {
+LAUNCH_BREAK_UNOWNED=0
 LAUNCH_LOCK_UNOWNED=0
 while ! claim_launch_lock "$LAUNCH_LOCK"; do
   LAUNCH_LOCK_OWNER="$(cat "$LAUNCH_LOCK" 2>/dev/null || true)"
@@ -761,6 +757,8 @@ while ! claim_launch_lock "$LAUNCH_LOCK"; do
   sleep 1
   LAUNCH_LOCK_WAITED=$((LAUNCH_LOCK_WAITED + 1))
 done
+}
+publish_runner() {
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
@@ -776,6 +774,7 @@ if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER
 elif [ -n "$LAUNCHER_ID" ]; then
   printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
 fi
+}
 pick_port() {
   if [ "$T3_ARCHIVE_MODE" = "1" ]; then
     "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@"
@@ -909,13 +908,24 @@ try {
 } catch {}
 NODE
 }
-REMOTE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-REMOTE_PORT="$(cat "$PORT_FILE" 2>/dev/null || true)"
-REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
-# The loopback address the server listens on: 127.0.0.1, or ::1 for an adopted server.
-REMOTE_HOST="127.0.0.1"
-adopt_default_server() {
-DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
+read_launch_record() {
+  REMOTE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  REMOTE_PORT="$(cat "$PORT_FILE" 2>/dev/null || true)"
+  REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
+  REMOTE_HOST="127.0.0.1"
+}
+find_managed_sibling() {
+  [ -n "$LAUNCHER_ID" ] || return 1
+  for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
+    [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
+    [ "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" = "$1" ] && managed_server_running "$1" || continue
+    [ "$(cat "$SIBLING_DIR/launcher" 2>/dev/null || true)" = "$LAUNCHER_ID" ] || return 1
+    return 0
+  done
+  return 1
+}
+parse_default_runtime() {
+DEFAULT_RUNTIME_INFO="$1"
 DEFAULT_RUNTIME_PID=""
 DEFAULT_REMOTE_PORT=""
 DEFAULT_REMOTE_HOST="127.0.0.1"
@@ -935,6 +945,19 @@ else
   # Once its server is gone, another OS account can listen on the recorded port.
   DEFAULT_RUNTIME_INFO=""
 fi
+}
+record_external_server() {
+  if [ "$REMOTE_MANAGED" = "managed" ]; then rm -f "$PID_FILE"; fi
+  REMOTE_PID=""
+  REMOTE_MANAGED="external"
+  REMOTE_PORT="$DEFAULT_REMOTE_PORT"
+  REMOTE_HOST="$DEFAULT_REMOTE_HOST"
+  ADOPTED_PID="$DEFAULT_RUNTIME_PID"
+  printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
+  printf 'external\\n' >"$MANAGED_FILE"
+}
+adopt_default_server() {
+parse_default_runtime "$(resolve_default_runtime_port 2>/dev/null || true)"
 # The managed server runs on the default home, so it writes the default
 # runtime file too. When that file names the PID this launcher recorded as
 # managed, it describes our own server and its real port, not one to adopt.
@@ -945,58 +968,79 @@ if [ -n "$DEFAULT_REMOTE_PORT" ] && [ "$REMOTE_MANAGED" = "managed" ] && [ "$DEF
 elif [ -n "$DEFAULT_REMOTE_PORT" ]; then
   REMOTE_PORT="$DEFAULT_REMOTE_PORT"
   if wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
-    ADOPTED_PID="$DEFAULT_RUNTIME_PID"
-    if [ "$REMOTE_MANAGED" = "managed" ]; then
-      if managed_server_running "$REMOTE_PID"; then
-        kill "$REMOTE_PID" 2>/dev/null || true
-        wait_for_pid_exit "$REMOTE_PID"
-      fi
-      REMOTE_PID=""
-      REMOTE_PORT="$DEFAULT_REMOTE_PORT"
-      REMOTE_MANAGED="external"
-      rm -f "$PID_FILE"
-      printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
-      printf 'external\\n' >"$MANAGED_FILE"
-    else
-      printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
-      printf 'external\\n' >"$MANAGED_FILE"
-      REMOTE_PID=""
-      REMOTE_MANAGED="external"
+    if [ "$REMOTE_MANAGED" = "managed" ] && managed_server_running "$REMOTE_PID"; then
+      kill "$REMOTE_PID" 2>/dev/null || true
+      wait_for_pid_exit "$REMOTE_PID"
     fi
+    record_external_server
     return 0
   else
-    REMOTE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
-    REMOTE_PORT="$(cat "$PORT_FILE" 2>/dev/null || true)"
-    REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
-    REMOTE_HOST="127.0.0.1"
+    read_launch_record
   fi
 fi
 return 1
 }
+report_server() {
+  REMOTE_HOST_FIELD=""
+  if [ "$REMOTE_HOST" = "::1" ]; then
+    REMOTE_HOST_FIELD='"remoteHost":"::1",'
+  fi
+  printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}"
+}
+probe_host_server() {
+  [ -f "$DEFAULT_RUNTIME_FILE" ] && command -v t3 >/dev/null || return 1
+  PROBED_RECORD="$(cat "$DEFAULT_RUNTIME_FILE")" && [ -n "$PROBED_RECORD" ] || return 1
+  HOST_INFO="$(t3 __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE")" || return 1
+  case "$HOST_INFO" in [1-9]*" "*) ;; *) return 1 ;; esac
+  parse_default_runtime "$HOST_INFO"
+  case "$DEFAULT_REMOTE_HOST" in 127.0.0.1 | ::1) ;; *) return 1 ;; esac
+  case "$DEFAULT_REMOTE_PORT" in "" | 0* | *[!0-9]*) return 1 ;; esac
+  [ "$DEFAULT_REMOTE_PORT" -le 65535 ] || return 1
+  # Older helpers only support IPv4 and reject a fourth argument.
+  set -- "$DEFAULT_REMOTE_PORT" "@@T3_REUSE_READY_TIMEOUT_MS@@" "@@T3_READY_PROBE_TIMEOUT_MS@@"
+  if [ "$DEFAULT_REMOTE_HOST" = "::1" ]; then set -- "$@" "$DEFAULT_REMOTE_HOST"; fi
+  t3 __ssh-helper wait-ready "$@"
+}
+if [ "$T3_ARCHIVE_MODE" = "1" ]; then
+  # A different host version can probe an external server. Recheck the record
+  # under the home lock, leaving managed updates to the requested runner.
+  if probe_host_server </dev/null >/dev/null 2>&1; then
+    acquire_launch_lock
+    read_launch_record
+    if [ "$PROBED_RECORD" = "$(cat "$DEFAULT_RUNTIME_FILE" 2>/dev/null)" ] &&
+      pid_ours "$DEFAULT_RUNTIME_PID" &&
+      { [ "$REMOTE_MANAGED" != "managed" ] || ! managed_server_running "$REMOTE_PID"; } &&
+      ! find_managed_sibling "$DEFAULT_RUNTIME_PID"; then
+      record_external_server
+      report_server
+      exit 0
+    fi
+    rm -f "$LAUNCH_LOCK"
+  fi
+  # A cold install can outlast the home lock's wait budget.
+  "$RUNNER_NEXT" --version >/dev/null
+fi
+acquire_launch_lock
+publish_runner
+read_launch_record
 # Editing a connection's alias, host, user or port changes its key, so the
 # adopted server may be one this desktop started under another key. Ownership
 # then moves here, leaving one managed record, so updates keep replacing it.
 # Another desktop's server stays external. Only this first adoption runs
 # before the replace decision, which the previous key's runner settles.
-if adopt_default_server && [ -n "$ADOPTED_PID" ] && [ -n "$LAUNCHER_ID" ]; then
-  for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
-    [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
-    [ "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" = "$ADOPTED_PID" ] && managed_server_running "$ADOPTED_PID" || continue
-    [ "$(cat "$SIBLING_DIR/launcher" 2>/dev/null || true)" = "$LAUNCHER_ID" ] || break
-    REMOTE_PID="$ADOPTED_PID"
-    REMOTE_MANAGED="managed"
-    printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
-    printf 'managed\\n' >"$MANAGED_FILE"
-    printf 'external\\n' >"$SIBLING_DIR/managed"
-    rm -f "$SIBLING_DIR/pid"
-    printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
-    FOREIGN_LAUNCHER=0
-    RUNNER_CHANGED=1
-    if cmp -s "$RUNNER_FILE" "$SIBLING_DIR/run-t3.sh"; then
-      RUNNER_CHANGED=0
-    fi
-    break
-  done
+if adopt_default_server && [ -n "$ADOPTED_PID" ] && find_managed_sibling "$ADOPTED_PID"; then
+  REMOTE_PID="$ADOPTED_PID"
+  REMOTE_MANAGED="managed"
+  printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
+  printf 'managed\\n' >"$MANAGED_FILE"
+  printf 'external\\n' >"$SIBLING_DIR/managed"
+  rm -f "$SIBLING_DIR/pid"
+  printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
+  FOREIGN_LAUNCHER=0
+  RUNNER_CHANGED=1
+  if cmp -s "$RUNNER_FILE" "$SIBLING_DIR/run-t3.sh"; then
+    RUNNER_CHANGED=0
+  fi
 fi
 if [ "$REMOTE_MANAGED" = "external" ]; then
   # A server adopted above has just answered. While it is still alive, probing
@@ -1168,11 +1212,7 @@ if [ -z "$REMOTE_PORT" ]; then
     sleep 0.1
   done
 fi
-REMOTE_HOST_FIELD=""
-if [ "$REMOTE_HOST" = "::1" ]; then
-  REMOTE_HOST_FIELD='"remoteHost":"::1",'
-fi
-printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}"
+report_server
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
