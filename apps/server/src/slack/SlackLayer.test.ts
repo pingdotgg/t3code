@@ -4,11 +4,11 @@ import {
   applySlackStreamEvent,
   SlackChannelId,
   SlackError,
+  type SlackSendUnconfirmed,
   SlackTs,
   type ServerSettings,
   type ServerSettingsPatch,
   type SlackActivityState,
-  type SlackListTab,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -18,29 +18,21 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as PubSub from "effect/PubSub";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as SlackActivity from "./SlackActivity.ts";
-import * as SlackDirectory from "./SlackDirectory.ts";
-import {
-  SlackGateway,
-  type SlackReadTool,
-  type SlackToolArgs,
-  type SlackToolResponse,
-} from "./SlackGateway.ts";
 import { layer, SLACK_FIXTURE_ENV } from "./SlackLayer.ts";
-import * as SlackLocalState from "./SlackLocalState.ts";
 import * as SlackReads from "./SlackReads.ts";
-import * as SlackSearchBudget from "./SlackSearchBudget.ts";
+import * as SlackSender from "./SlackSender.ts";
 import * as SlackService from "./SlackService.ts";
+import * as SlackStore from "./SlackStore.ts";
 import * as SlackWriter from "./SlackWriter.ts";
 
 const connected = { _tag: "connected", userId: "U0000000001", teamId: "T0000000001" };
@@ -97,11 +89,14 @@ function setup(
   );
   const dependencies = Layer.mergeAll(
     serverConfig,
+    SqlitePersistence.layerMemory,
     Layer.succeed(ProcessRunner.ProcessRunner, {
       run: (input) =>
-        Effect.sync(() => calls.push(input)).pipe(
-          Effect.andThen(() => (options.run ?? missingExecutable)(input)),
-        ),
+        Effect.sync(() => {
+          // The directory loads people in the background on build; these tests cover the live
+          // stream and the writer.
+          if (input.args?.[1] !== "slack_get_users") calls.push(input);
+        }).pipe(Effect.andThen(() => (options.run ?? missingExecutable)(input))),
     }),
     Layer.succeed(
       HttpClient.HttpClient,
@@ -122,6 +117,7 @@ function setup(
     openWriterWithSettings: Layer.build(slackLayer).pipe(
       Effect.map(Context.get(SlackWriter.SlackWriter)),
     ),
+    openContext: Layer.build(slackLayer.pipe(Layer.provide(ServerSettingsService.layerTest()))),
   };
 }
 
@@ -171,7 +167,6 @@ const stubActivity = (overrides: Partial<SlackActivity.SlackActivity["Service"]>
   SlackActivity.SlackActivity.of({
     status: Effect.succeed(idle),
     events: Stream.empty,
-    invalidations: Stream.empty,
     identity: Stream.empty,
     restart: Effect.succeed(idle),
     markSeen: () => Effect.void,
@@ -197,7 +192,6 @@ const dispatching = Effect.gen(function* () {
         search: failing("reads.search"),
         readConversation: failing("reads.readConversation"),
         readThread: failing("reads.readThread"),
-        invalidate: () => Effect.void,
         setIdentity: () => Effect.void,
       }),
     ),
@@ -210,13 +204,17 @@ const dispatching = Effect.gen(function* () {
         undismiss: failing("activity.undismiss"),
       }),
     ),
+    Effect.provideService(
+      SlackSender.SlackSender,
+      SlackSender.SlackSender.of({ send: failing("sender.send") }),
+    ),
   );
   return { calls, slack };
 });
 
 const dispatch = (
   name: string,
-  call: (slack: Service) => Effect.Effect<unknown, SlackError>,
+  call: (slack: Service) => Effect.Effect<unknown, SlackError | SlackSendUnconfirmed>,
   ...args: ReadonlyArray<unknown>
 ) => ({ name, call, args });
 
@@ -248,27 +246,98 @@ const dispatches = [
   dispatch("activity.markUnseen", (slack) => slack.markUnseen({ channelId }), { channelId }),
   dispatch("activity.dismiss", (slack) => slack.dismiss(activityKey), activityKey),
   dispatch("activity.undismiss", (slack) => slack.undismiss(activityKey), activityKey),
+  dispatch("sender.send", (slack) => slack.sendMessage({ channelId, threadTs, text: "Agreed" }), {
+    channelId,
+    threadTs,
+    text: "Agreed",
+  }),
 ];
 
-const searchGateway = Effect.sync(() => {
-  const searches: Array<unknown> = [];
-  const gateway = SlackGateway.of({
-    call: <T extends SlackReadTool>(tool: T, args: SlackToolArgs[T]) =>
-      tool === "slack_search"
-        ? Effect.sync(() => searches.push(args)).pipe(
-            Effect.as({ results: { messages: [] } } as SlackToolResponse<T>),
-          )
-        : Effect.die(new Error(`Unexpected Slack tool: ${tool}`)),
-  });
-  return { gateway, searches };
-});
-
 it.layer(NodeServices.layer)("Slack layer", (it) => {
-  it.effect("provides the writer alongside fixture reads and uses the current command", () =>
+  it.effect("provides the local copy alongside the service and the writer", () =>
+    Effect.gen(function* () {
+      const context = yield* setup({ dev: true, fixture: "connected" }).openContext;
+      const store = Context.get(context, SlackStore.SlackStore);
+      expect(Option.isSome(Context.getOption(context, SlackService.SlackService))).toBe(true);
+      expect(Option.isSome(Context.getOption(context, SlackWriter.SlackWriter))).toBe(true);
+
+      yield* store.setDirectoryLoadedAt(1_700_000_000_000);
+      expect(yield* store.directoryLoadedAt).toEqual(Option.some(1_700_000_000_000));
+    }),
+  );
+
+  it.effect("posts the fixture writer's messages into the fixture instead of running the CLI", () =>
+    Effect.gen(function* () {
+      const runtime = setup({ dev: true, fixture: "connected" });
+      const context = yield* runtime.openContext;
+      const writer = Context.get(context, SlackWriter.SlackWriter);
+      const slack = Context.get(context, SlackService.SlackService);
+      const ada = SlackChannelId.make("D0000000001");
+      const post = writer.postMessage;
+      const posted = yield* post({ channelId: ada, text: "Fixture note" });
+      expect(posted.ts).toMatch(/^\d+\.\d{6}$/);
+      const conversation = yield* slack.readConversation({ channelId: ada });
+      expect(conversation.messages.map(({ text }) => text)).toContain("Fixture note");
+      expect(runtime.calls).toEqual([]);
+    }),
+  );
+
+  it.effect("sends through the service as the connected fixture user and stores the message", () =>
+    Effect.gen(function* () {
+      const runtime = setup({ dev: true, fixture: "connected" });
+      const context = yield* runtime.openContext;
+      const slack = Context.get(context, SlackService.SlackService);
+      const store = Context.get(context, SlackStore.SlackStore);
+      const ada = SlackChannelId.make("D0000000001");
+      expect(yield* firstSnapshot(slack)).toMatchObject({ _tag: "snapshot", status: connected });
+
+      const { message } = yield* slack.sendMessage({ channelId: ada, text: "Sent from RuCode" });
+
+      expect(message).toMatchObject({
+        author: { id: "U0000000001", name: "Morgan Vale" },
+        text: "Sent from RuCode",
+        files: [],
+      });
+      const stored = yield* store.messages({ channelId: ada, threadTs: null, limit: 50 });
+      expect(stored.map(({ ts, userId, text }) => [ts, userId, text])).toContainEqual([
+        message.ts,
+        "U0000000001",
+        "Sent from RuCode",
+      ]);
+      const conversation = yield* slack.readConversation({ channelId: ada });
+      expect(conversation.messages.map(({ text }) => text)).toContain("Sent from RuCode");
+      expect(runtime.calls).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "fails the first send in the send-fails fixture as unconfirmed and stores nothing",
+    () =>
+      Effect.gen(function* () {
+        const runtime = setup({ dev: true, fixture: "send-fails" });
+        const context = yield* runtime.openContext;
+        const slack = Context.get(context, SlackService.SlackService);
+        const store = Context.get(context, SlackStore.SlackStore);
+        const ben = SlackChannelId.make("D0000000002");
+        yield* firstSnapshot(slack);
+
+        const error = yield* slack
+          .sendMessage({ channelId: ben, text: "Dropped once" })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("SlackSendUnconfirmed");
+        const texts = store
+          .messages({ channelId: ben, threadTs: null, limit: 50 })
+          .pipe(Effect.map((messages) => messages.map(({ text }) => text)));
+        expect(yield* texts).not.toContain("Dropped once");
+
+        yield* slack.sendMessage({ channelId: ben, text: "Dropped once" });
+        expect(yield* texts).toContain("Dropped once");
+      }),
+  );
+
+  it.effect("uses the CLI writer with the current command outside the fixture", () =>
     Effect.gen(function* () {
       const runtime = setup({
-        dev: true,
-        fixture: "connected",
         run: () =>
           Effect.succeed({
             code: ChildProcessSpawner.ExitCode(0),
@@ -287,13 +356,14 @@ it.layer(NodeServices.layer)("Slack layer", (it) => {
       const writer = yield* runtime.openWriterWithSettings.pipe(
         Effect.provideService(ServerSettingsService, settings),
       );
-      expect(runtime.calls).toEqual([]);
       yield* settings.updateSettings({ slack: { command: "updated-gateway" } });
-      expect(yield* writer.postMessage({ channelId: "C0000000001", text: "Review?" })).toEqual({
+      const before = runtime.calls.length;
+      const post = writer.postMessage;
+      expect(yield* post({ channelId: "C0000000001", text: "Review?" })).toEqual({
         ts: "1700000001.000002",
         permalink: null,
       });
-      expect(runtime.calls.map(({ command, args }) => [command, args[1]])).toEqual([
+      expect(runtime.calls.slice(before).map(({ command, args }) => [command, args[1]])).toEqual([
         ["updated-gateway", "slack_post_message"],
       ]);
     }),
@@ -554,53 +624,6 @@ it.layer(NodeServices.layer)("Slack layer", (it) => {
       const error = yield* Effect.flip(call(slack).pipe(Effect.asVoid));
       expect(error.message).toBe(name);
       expect(calls).toEqual([[name, ...args]]);
-    }),
-  );
-
-  it.effect("refetches only the tabs Activity invalidates", () =>
-    Effect.gen(function* () {
-      const { gateway, searches } = yield* searchGateway;
-      const directory = yield* SlackDirectory.make.pipe(
-        Effect.provideService(SlackGateway, gateway),
-      );
-      const reads = yield* SlackReads.make.pipe(
-        Effect.provideService(SlackGateway, gateway),
-        Effect.provideService(SlackDirectory.SlackDirectory, directory),
-        Effect.provideService(SlackSearchBudget.SlackSearchBudget, yield* SlackSearchBudget.make),
-        Effect.provideService(
-          SlackLocalState.SlackLocalState,
-          yield* SlackLocalState.make.pipe(Effect.provide(KeyValueStore.layerMemory)),
-        ),
-      );
-      const invalidations = yield* Queue.unbounded<ReadonlyArray<SlackListTab>>();
-      const forwarded = yield* Queue.unbounded<ReadonlyArray<SlackListTab>>();
-      const slack = yield* SlackService.make.pipe(
-        Effect.provideService(
-          SlackReads.SlackReads,
-          SlackReads.SlackReads.of({
-            ...reads,
-            invalidate: (tabs) =>
-              reads.invalidate(tabs).pipe(Effect.andThen(Queue.offer(forwarded, tabs))),
-          }),
-        ),
-        Effect.provideService(
-          SlackActivity.SlackActivity,
-          stubActivity({ invalidations: Stream.fromQueue(invalidations) }),
-        ),
-      );
-
-      yield* slack.listConversations({ tab: "dms" });
-      expect(searches).toHaveLength(1);
-
-      yield* Queue.offer(invalidations, ["threads"]);
-      expect(yield* Queue.take(forwarded)).toEqual(["threads"]);
-      yield* slack.listConversations({ tab: "dms" });
-      expect(searches).toHaveLength(1);
-
-      yield* Queue.offer(invalidations, ["dms"]);
-      expect(yield* Queue.take(forwarded)).toEqual(["dms"]);
-      yield* slack.listConversations({ tab: "dms" });
-      expect(searches).toHaveLength(2);
     }),
   );
 });

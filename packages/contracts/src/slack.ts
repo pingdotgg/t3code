@@ -7,6 +7,8 @@ const SLACK_PREVIEW_MAX_CHARS = 160;
 export const SLACK_SEARCH_PER_MINUTE = 10;
 export const SLACK_SEARCH_PER_DAY = 500;
 export const SLACK_LIST_STALE_MS = 300_000;
+export const SLACK_LOCAL_HISTORY_DAYS = 30;
+const SLACK_SEND_MAX_CHARS = 40_000;
 
 export const SlackChannelId = TrimmedNonEmptyString.check(
   Schema.isPattern(/^[CDG][A-Z0-9]{2,}$/),
@@ -69,6 +71,12 @@ export class SlackError extends Schema.TaggedError<SlackError>()("SlackError", {
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+/** The write may have reached Slack, and a read-back did not find the message. */
+export class SlackSendUnconfirmed extends Schema.TaggedError<SlackSendUnconfirmed>()(
+  "SlackSendUnconfirmed",
+  { message: Schema.String },
+) {}
+
 export const SlackConversationRef = Schema.Struct({
   channelId: SlackChannelId,
   threadTs: Schema.optional(SlackTs),
@@ -79,6 +87,8 @@ export const SlackPerson = Schema.Struct({
   id: Schema.optional(SlackUserId),
   name: Schema.NullOr(Schema.String),
   isBot: Schema.Boolean,
+  /** Slack's `image_72` URL; absent when the person has no photo. */
+  avatarUrl: Schema.optional(Schema.String),
 });
 export type SlackPerson = typeof SlackPerson.Type;
 
@@ -113,6 +123,13 @@ export const SlackRow = Schema.Struct({
 });
 export type SlackRow = typeof SlackRow.Type;
 
+export const SlackReaction = Schema.Struct({
+  name: Schema.String,
+  count: NonNegativeInt,
+  mine: Schema.Boolean,
+});
+export type SlackReaction = typeof SlackReaction.Type;
+
 export const SlackMessage = Schema.Struct({
   ts: SlackTs,
   threadTs: Schema.optional(SlackTs),
@@ -120,6 +137,9 @@ export const SlackMessage = Schema.Struct({
   text: Schema.String,
   replyCount: Schema.optional(NonNegativeInt),
   latestReplyTs: Schema.optional(SlackTs),
+  reactions: Schema.optional(Schema.Array(SlackReaction)),
+  /** At most three people, most recent replier first. */
+  replyPeople: Schema.optional(Schema.Array(SlackPerson)),
   files: Schema.Array(
     Schema.Struct({ name: Schema.String, permalink: Schema.optional(Schema.String) }),
   ),
@@ -186,6 +206,7 @@ export const SlackStreamEvent = Schema.Union([
   Schema.TaggedStruct("activity-upsert", { row: SlackRow }),
   Schema.TaggedStruct("activity-remove", { key: Schema.String }),
   Schema.TaggedStruct("lists-invalidated", { tabs: Schema.Array(SlackListTab) }),
+  Schema.TaggedStruct("conversation-changed", { ref: SlackConversationRef, latestTs: SlackTs }),
 ]);
 export type SlackStreamEvent = typeof SlackStreamEvent.Type;
 
@@ -193,6 +214,8 @@ export interface SlackActivityState {
   readonly status: SlackConnectionStatus;
   readonly rows: ReadonlyArray<SlackRow>;
   readonly listsVersion: Readonly<Record<SlackListTab, number>>;
+  /** The newest change seen per conversation, keyed by `slackConversationKey`. */
+  readonly conversationVersions?: Readonly<Record<string, SlackTs>>;
 }
 
 export const SlackListInput = Schema.Struct({ tab: SlackListTab });
@@ -227,6 +250,16 @@ export const SlackMarkSeenInput = Schema.Struct({
   ts: SlackTs,
 });
 export type SlackMarkSeenInput = typeof SlackMarkSeenInput.Type;
+
+export const SlackSendMessageInput = Schema.Struct({
+  channelId: SlackChannelId,
+  threadTs: Schema.optional(SlackTs),
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(SLACK_SEND_MAX_CHARS)),
+});
+export type SlackSendMessageInput = typeof SlackSendMessageInput.Type;
+
+export const SlackSendMessageResult = Schema.Struct({ message: SlackMessage });
+export type SlackSendMessageResult = typeof SlackSendMessageResult.Type;
 
 export const SlackActivityKeyInput = Schema.Struct({ key: Schema.String });
 export type SlackActivityKeyInput = typeof SlackActivityKeyInput.Type;
@@ -330,6 +363,9 @@ export function applySlackStreamEvent(
       status: event.status,
       rows: event.activity,
       listsVersion: state?.listsVersion ?? { dms: 0, threads: 0, channels: 0 },
+      ...(state?.conversationVersions === undefined
+        ? {}
+        : { conversationVersions: state.conversationVersions }),
     };
   }
   if (state === undefined) return undefined;
@@ -350,6 +386,14 @@ export function applySlackStreamEvent(
       for (const tab of event.tabs) listsVersion[tab]++;
       return { ...state, listsVersion };
     }
+    case "conversation-changed":
+      return {
+        ...state,
+        conversationVersions: {
+          ...state.conversationVersions,
+          [slackConversationKey(event.ref)]: event.latestTs,
+        },
+      };
   }
 }
 

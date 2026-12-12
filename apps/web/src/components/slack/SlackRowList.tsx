@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { SlackConversationRow } from "./SlackConversationRow";
 import { groupSlackRows } from "./slackPresentation.logic";
+import { useSlackActivity } from "./useSlackActivity";
 import { useSlackDismiss } from "./useSlackDismiss";
 
 interface SlackRowListProps {
@@ -30,6 +31,9 @@ export function SlackRowList({
 }: SlackRowListProps) {
   const gt = useGT();
   const dismissal = useSlackDismiss(environmentId);
+  const status = useSlackActivity(environmentId).state?.status;
+  const viewerId =
+    status?._tag === "connected" || status?._tag === "reconnecting" ? status.userId : undefined;
   if (rows.length === 0) return <>{empty}</>;
 
   const onDismiss = dismissible && dismissal.allowed ? dismissal.dismiss : undefined;
@@ -44,6 +48,7 @@ export function SlackRowList({
             selectedConversationKey !== null &&
             slackConversationKey(row.ref) === selectedConversationKey
           }
+          viewerId={viewerId}
           onOpen={onOpenRow}
           onDismiss={onDismiss}
         />

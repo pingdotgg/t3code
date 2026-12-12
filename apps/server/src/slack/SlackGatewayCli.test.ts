@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +13,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Tracer from "effect/Tracer";
+import { HttpClient } from "effect/http";
 
 import * as ProcessRunner from "../processRunner.ts";
 import type { SlackReadTool } from "./SlackGateway.ts";
@@ -27,6 +29,16 @@ const expectedSearchArgv = [
   "--timeout",
   "20s",
 ];
+
+// No HOME in config means no credentials file, so every call goes through the CLI.
+const cliOnly = Layer.mergeAll(
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make(() => Effect.die("Unexpected gateway HTTP request")),
+  ),
+  FileSystem.layerNoop({}),
+  ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+);
 
 const output = (code: number | null, stdout = "", stderr = ""): ProcessRunner.ProcessRunOutput => ({
   code: code === null ? null : ChildProcessSpawner.ExitCode(code),
@@ -49,6 +61,7 @@ function fakeGateway(
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: (input) => Effect.sync(() => calls.push(input)).pipe(Effect.andThen(result)),
       }),
+      Effect.provide(cliOnly),
     );
     return { gateway, calls };
   });
@@ -552,6 +565,7 @@ describe("SlackGatewayCli", () => {
               return output(0, "{}");
             }),
         }),
+        Effect.provide(cliOnly),
       );
       const calls = yield* Effect.forEach(
         ["first", "second", "third", "fourth", "fifth"],
@@ -612,7 +626,9 @@ describe("SlackGatewayCli", () => {
           }),
         );
         const error = yield* Effect.gen(function* () {
-          const gateway = yield* SlackGatewayCli.make({ command: Effect.succeed(command) });
+          const gateway = yield* SlackGatewayCli.make({ command: Effect.succeed(command) }).pipe(
+            Effect.provide(cliOnly),
+          );
           return yield* Effect.flip(gateway.call("slack_search", { query: "-a --dry-run" }));
         }).pipe(
           Effect.provide(
@@ -674,9 +690,10 @@ describe("SlackGatewayCli", () => {
               Effect.provideService(ProcessRunner.ProcessRunner, {
                 run: (input) => runner.run({ ...input, spawnCwd: directory }),
               }),
+              Effect.provide(cliOnly),
             );
           })
-        : SlackGatewayCli.make({ command: Effect.succeed(launcher) });
+        : SlackGatewayCli.make({ command: Effect.succeed(launcher) }).pipe(Effect.provide(cliOnly));
       expect(yield* gateway.call("slack_search", { query: "-a --dry-run" })).toStrictEqual({
         results: {
           messages: [

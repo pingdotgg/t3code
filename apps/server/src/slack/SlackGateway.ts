@@ -100,6 +100,12 @@ const SearchMessage = Schema.Struct({
   team_id: Schema.optional(Schema.String),
 });
 
+const HistoryReaction = Schema.Struct({
+  name: Schema.String,
+  count: NonNegativeInt,
+  users: Schema.optional(Schema.Array(Schema.String)),
+});
+
 const HistoryMessage = Schema.Struct({
   ts: Schema.String,
   thread_ts: Schema.optional(Schema.String),
@@ -110,6 +116,9 @@ const HistoryMessage = Schema.Struct({
   text_resolved: Schema.optional(Schema.String),
   reply_count: Schema.optional(NonNegativeInt),
   latest_reply: Schema.optional(Schema.String),
+  reply_users: Schema.optional(Schema.Array(Schema.String)),
+  reactions: Schema.optional(Schema.Array(HistoryReaction)),
+  edited: Schema.optional(Schema.Struct({ ts: Schema.optional(Schema.String) })),
   last_read: Schema.optional(Schema.String),
   files: Schema.optional(
     Schema.Array(
@@ -189,7 +198,14 @@ export const SlackToolResponses = {
           profile: Schema.optional(
             Schema.Struct({
               display_name: Schema.optional(Schema.String),
+              real_name: Schema.optional(Schema.String),
               email: Schema.optional(Schema.String),
+              image_24: Schema.optional(Schema.String),
+              image_32: Schema.optional(Schema.String),
+              image_48: Schema.optional(Schema.String),
+              image_72: Schema.optional(Schema.String),
+              image_192: Schema.optional(Schema.String),
+              image_512: Schema.optional(Schema.String),
             }),
           ),
         }),

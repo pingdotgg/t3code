@@ -1,5 +1,6 @@
 import {
   SlackChannelId,
+  SlackUserId,
   type SlackConversationRef,
   type SlackConversationSummary,
   type SlackMessage,
@@ -16,9 +17,10 @@ import {
   newestSlackTs,
   shouldMarkSlackSeen,
   slackConversationRefreshes,
-  slackNewMessagesDivider,
-  slackPersonInitials,
   slackReadMarker,
+  slackRowFaces,
+  slackRowPreviewSender,
+  slackRowTitle,
   slackTsToIso,
 } from "./slackPresentation.logic";
 
@@ -95,37 +97,6 @@ describe("slackReadMarker", () => {
     expect(slackReadMarker({ seenTs: ts("5.000000") })).toBe("5.000000");
     expect(slackReadMarker({ slackLastReadTs: ts("5.000000") })).toBe("5.000000");
     expect(slackReadMarker({})).toBeUndefined();
-  });
-});
-
-describe("slackNewMessagesDivider", () => {
-  const messages = [message("8.000000"), message("9.000001"), message("10.000000")];
-
-  it("compares numerically: 9.000001 is older than 10.000000", () => {
-    expect(slackNewMessagesDivider(messages, ts("9.000001"))).toEqual({ index: 2, count: 1 });
-  });
-
-  it("places the divider before the first newer message and counts to the end", () => {
-    expect(slackNewMessagesDivider(messages, ts("8.000000"))).toEqual({ index: 1, count: 2 });
-  });
-
-  it("orders the microseconds within the same second", () => {
-    const close = [message("5.000001"), message("5.000002"), message("5.000010")];
-    expect(slackNewMessagesDivider(close, ts("5.000002"))).toEqual({ index: 2, count: 1 });
-  });
-
-  it("returns null when no message is newer than the marker", () => {
-    expect(slackNewMessagesDivider(messages, ts("10.000000"))).toBeNull();
-    expect(slackNewMessagesDivider(messages, ts("11.000000"))).toBeNull();
-  });
-
-  it("returns null when everything is new, since a divider above the first message says nothing", () => {
-    expect(slackNewMessagesDivider(messages, ts("7.999999"))).toBeNull();
-  });
-
-  it("returns null without a marker or without messages", () => {
-    expect(slackNewMessagesDivider(messages, undefined)).toBeNull();
-    expect(slackNewMessagesDivider([], ts("1.000000"))).toBeNull();
   });
 });
 
@@ -242,20 +213,115 @@ describe("slackTsToIso", () => {
   });
 });
 
-describe("slackPersonInitials", () => {
-  it("takes the first letters of the first two words, uppercased", () => {
-    expect(slackPersonInitials("Ada Lovelace")).toBe("AL");
-    expect(slackPersonInitials("grace brewster hopper")).toBe("GB");
+describe("slack row presentation", () => {
+  const viewer = "U0000000009";
+  const rowOf = (
+    kind: SlackConversationSummary["kind"],
+    name: string | null,
+    author: SlackRow["author"],
+  ): SlackRow => ({
+    key: "k",
+    ref: { channelId },
+    conversation: { id: channelId, kind, name },
+    author,
+    ts: ts("1700000000.000100"),
+    preview: "hello",
+    unread: false,
+    unreadCount: null,
+    readable: true,
+    permalink: "",
+  });
+  const priya = { id: SlackUserId.make("U0000000001"), name: "Priya Raman", isBot: false };
+  const me = { id: SlackUserId.make(viewer), name: "Biruk", isBot: false };
+
+  describe("slackRowTitle", () => {
+    it("names a channel with a hash, falling back to its id", () => {
+      expect(slackRowTitle(rowOf("channel", "deploys", priya), viewer)).toBe("#deploys");
+      expect(slackRowTitle(rowOf("private-channel", null, priya), viewer)).toBe("#C0123ABC");
+    });
+
+    it("names a DM after its author, and after the conversation when the author is the viewer", () => {
+      expect(slackRowTitle(rowOf("dm", "Priya Raman", priya), viewer)).toBe("Priya Raman");
+      expect(slackRowTitle(rowOf("dm", "Priya Raman", me), viewer)).toBe("Priya Raman");
+      expect(slackRowTitle(rowOf("dm", null, me), viewer)).toBeNull();
+      expect(slackRowTitle(rowOf("dm", null, null), viewer)).toBeNull();
+    });
+
+    it("treats the author as someone else while the viewer is unknown", () => {
+      expect(slackRowTitle(rowOf("dm", null, me), undefined)).toBe("Biruk");
+    });
+
+    it("names a group DM after the conversation only", () => {
+      expect(slackRowTitle(rowOf("group-dm", "Priya, Theo", priya), viewer)).toBe("Priya, Theo");
+      expect(slackRowTitle(rowOf("group-dm", null, priya), viewer)).toBeNull();
+    });
   });
 
-  it("takes up to two letters from a single word", () => {
-    expect(slackPersonInitials("Madonna")).toBe("MA");
-    expect(slackPersonInitials("x")).toBe("X");
+  describe("slackRowPreviewSender", () => {
+    it("says You for the viewer's own message in every kind of conversation", () => {
+      for (const kind of ["dm", "group-dm", "channel"] as const) {
+        expect(slackRowPreviewSender(rowOf(kind, null, me), viewer)).toEqual({ kind: "you" });
+      }
+    });
+
+    it("gives the first name of another author outside a DM, and none inside one", () => {
+      expect(slackRowPreviewSender(rowOf("group-dm", "x", priya), viewer)).toEqual({
+        kind: "person",
+        name: "Priya",
+      });
+      expect(slackRowPreviewSender(rowOf("channel", "x", priya), viewer)).toEqual({
+        kind: "person",
+        name: "Priya",
+      });
+      expect(slackRowPreviewSender(rowOf("dm", null, priya), viewer)).toBeNull();
+    });
+
+    it("gives no sender for an unnamed or missing author", () => {
+      expect(slackRowPreviewSender(rowOf("group-dm", "x", null), viewer)).toBeNull();
+      expect(
+        slackRowPreviewSender(rowOf("group-dm", "x", { name: "  ", isBot: false }), viewer),
+      ).toBeNull();
+    });
+
+    it("does not call anyone You while the viewer is unknown", () => {
+      expect(slackRowPreviewSender(rowOf("dm", null, me), undefined)).toBeNull();
+    });
   });
 
-  it("returns ? for null, empty and blank names", () => {
-    expect(slackPersonInitials(null)).toBe("?");
-    expect(slackPersonInitials("")).toBe("?");
-    expect(slackPersonInitials("   ")).toBe("?");
+  describe("slackRowFaces", () => {
+    const photo = { ...priya, avatarUrl: "https://avatars.slack-edge.com/p_72.png" };
+
+    it("gives a channel no face", () => {
+      expect(slackRowFaces(rowOf("channel", "deploys", photo), viewer)).toBeNull();
+      expect(slackRowFaces(rowOf("private-channel", "deploys", photo), viewer)).toBeNull();
+    });
+
+    it("shows the other person's photo in a DM", () => {
+      expect(slackRowFaces(rowOf("dm", null, photo), viewer)).toEqual([
+        { key: "U0000000001", name: "Priya Raman", imageUrl: photo.avatarUrl },
+      ]);
+    });
+
+    it("shows the conversation's name, without the viewer's photo, when the viewer wrote last", () => {
+      expect(
+        slackRowFaces(rowOf("dm", "Priya Raman", { ...me, avatarUrl: "https://x/me.png" }), viewer),
+      ).toEqual([{ key: "C0123ABC", name: "Priya Raman", imageUrl: undefined }]);
+    });
+
+    it("shows two faces for a group DM and a photo only for the member who wrote", () => {
+      expect(slackRowFaces(rowOf("group-dm", "Priya, Theo, Sam", photo), viewer)).toEqual([
+        { key: "0:Priya", name: "Priya", imageUrl: photo.avatarUrl },
+        { key: "1:Theo", name: "Theo", imageUrl: undefined },
+      ]);
+    });
+
+    it("falls back to the author as the one face of a group DM with no names", () => {
+      expect(slackRowFaces(rowOf("group-dm", null, photo), viewer)).toEqual([
+        { key: "U0000000001", name: "Priya Raman", imageUrl: photo.avatarUrl },
+      ]);
+      expect(slackRowFaces(rowOf("group-dm", " , ", null), viewer)).toEqual([
+        { key: "author", name: null, imageUrl: undefined },
+      ]);
+    });
   });
 });

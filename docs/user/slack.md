@@ -1,8 +1,8 @@
 # Slack
 
 RuCode can show what needs you in Slack and hand a Slack conversation to an agent, without leaving the
-app. You can read your mentions, direct messages, threads and recent channels, and search your
-messages. On web and desktop, you can also ask for a code review in Slack.
+app. You can read your mentions, direct messages, threads and recent channels, search your messages,
+and send messages and replies. On web and desktop, you can also ask for a code review in Slack.
 
 ## Connect
 
@@ -48,6 +48,24 @@ conversation you are working in. **Needs you** shows mentions and direct message
 replies in threads you are in. Select a row to read it in the panel, then **Back** returns to the
 list.
 
+## Send and reply
+
+The reader on the Slack page and in the panel has a message box at the bottom. Press Enter to send,
+or Shift+Enter for a new line. In a thread, the box replies in that thread. RuCode sends from your
+Slack account. You can keep writing while a message is on its way.
+
+A message shows **Sending** until Slack answers, then **Sent**. If it fails, the message stays in the
+conversation marked **Not sent**, and a notice above the box says why, with **Retry** and **Discard**.
+A message that was not sent stays on this device only: it does not appear in your lists or on your
+other devices, and it is gone if you reload.
+
+Sometimes Slack does not confirm a message even though it may have gone through. RuCode then shows
+"Slack didn't confirm this message". Check the conversation before you choose **Retry**, or you may
+post it twice. If the message turns up, RuCode clears the notice on its own.
+
+The message box does not appear when Slack is not connected or when your connection to this
+environment is read-only.
+
 ## Seen and dismissed
 
 RuCode keeps its own record of what you have seen and dismissed. It never changes Slack's unread
@@ -92,8 +110,8 @@ it from Slack, within 24 hours of saving it.
 
 ## Limits
 
-- Slack tools for agents can read conversations. Posting review requests requires your action in
-  **Ask for review**.
+- Agents can read Slack conversations but cannot post. Only you can post, from the message box or
+  **Ask for review**. You cannot edit, delete or react to messages from RuCode.
 - **Channels** lists only channels you have been active in recently, not every channel you belong to.
 - Search is shared with agents and limited, and lists refresh only every few minutes. When the limit is
   reached, a list says it may be out of date while it shows what RuCode last had. If Slack says it is

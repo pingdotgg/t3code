@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import type * as SqlClient from "effect/sql/SqlClient";
 import type { HttpClient } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
@@ -21,7 +22,9 @@ import * as SlackGatewayCli from "./SlackGatewayCli.ts";
 import * as SlackLocalState from "./SlackLocalState.ts";
 import * as SlackReads from "./SlackReads.ts";
 import * as SlackSearchBudget from "./SlackSearchBudget.ts";
+import * as SlackSender from "./SlackSender.ts";
 import * as SlackService from "./SlackService.ts";
+import * as SlackStore from "./SlackStore.ts";
 import * as SlackWriter from "./SlackWriter.ts";
 
 export const SLACK_FIXTURE_ENV = "T3CODE_DEV_SLACK_FIXTURE";
@@ -30,8 +33,9 @@ const decodeFixture = Schema.decodeUnknownOption(SlackFixture.SlackFixtureState)
 const fixtureConfig = Config.option(Config.String(SLACK_FIXTURE_ENV));
 
 export const layer: Layer.Layer<
-  SlackService.SlackService | SlackWriter.SlackWriter,
+  SlackService.SlackService | SlackWriter.SlackWriter | SlackStore.SlackStore,
   never,
+  | SqlClient.SqlClient
   | ServerConfig.ServerConfig
   | ServerSettingsService
   | ProcessRunner.ProcessRunner
@@ -76,9 +80,10 @@ export const layer: Layer.Layer<
 
     const ports = Option.isSome(fixture)
       ? SlackFixture.layer(fixture.value)
-      : Layer.merge(
+      : Layer.mergeAll(
           Layer.effect(SlackGateway, SlackGatewayCli.make({ command })),
           Layer.effect(SlackEventSource, SlackEventSourceHttp.make),
+          SlackWriter.layer({ command }),
         );
     const readsAndActivity = Layer.merge(
       Layer.effect(SlackReads.SlackReads, SlackReads.make),
@@ -92,6 +97,12 @@ export const layer: Layer.Layer<
         ),
       ),
       Layer.provide(ports),
+      Layer.provide(SlackStore.layer),
+    );
+    const sender = Layer.effect(SlackSender.SlackSender, SlackSender.make).pipe(
+      Layer.provide(readsAndActivity),
+      Layer.provide(ports),
+      Layer.provide(SlackStore.layer),
     );
 
     return Layer.effect(
@@ -116,6 +127,14 @@ export const layer: Layer.Layer<
         );
         return service;
       }),
-    ).pipe(Layer.provide(readsAndActivity), Layer.merge(SlackWriter.layer({ command })));
+    ).pipe(
+      Layer.provide(Layer.merge(readsAndActivity, sender)),
+      Layer.merge(
+        Layer.effect(SlackWriter.SlackWriter, Effect.service(SlackWriter.SlackWriter)).pipe(
+          Layer.provide(ports),
+        ),
+      ),
+      Layer.provideMerge(SlackStore.layer),
+    );
   }),
 );

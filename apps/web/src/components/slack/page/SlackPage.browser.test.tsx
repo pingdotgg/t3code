@@ -13,7 +13,6 @@ import {
   type SlackActivityState,
   type SlackConnectionStatus,
   type SlackConversationList,
-  type SlackConversationRef,
   type SlackConversationSummary,
   type SlackListTab,
   type SlackRow,
@@ -28,6 +27,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -51,6 +51,9 @@ const state = vi.hoisted(() => ({
     readonly search: (query: string) => unknown;
   },
   dismiss: null as unknown as ReturnType<typeof vi.fn>,
+  realReader: false,
+  conversation: null as unknown,
+  send: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
 vi.mock(import("~/state/slack"), async () => {
@@ -82,6 +85,7 @@ vi.mock(import("~/state/slack"), async () => {
     }
     return atom;
   };
+  const conversation = A.make(() => state.conversation).pipe(A.keepAlive);
   state.atoms = { activity, list, search };
   return {
     slackEnvironment: {
@@ -94,6 +98,9 @@ vi.mock(import("~/state/slack"), async () => {
       refreshStatus: { label: "refresh-status", permissionAtom: always },
       dismiss: { label: "dismiss", permissionAtom: always },
       undismiss: { label: "undismiss", permissionAtom: always },
+      conversation: () => conversation,
+      markSeen: { label: "mark-seen", permissionAtom: always },
+      markUnseen: { label: "mark-unseen", permissionAtom: always },
     } as never,
   };
 });
@@ -102,8 +109,17 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
   useAtomCommand: ((command: { readonly label: string }) =>
     command.label === "dismiss"
       ? state.dismiss
-      : vi.fn(async () => AsyncResult.success(undefined))) as never,
+      : command.label === "send-message"
+        ? state.send
+        : vi.fn(async () => AsyncResult.success(undefined))) as never,
 }));
+vi.mock(import("../slackSend"), async () => {
+  const { Atom: A } = await import("effect/reactivity");
+  const allowed = A.make(true).pipe(A.keepAlive);
+  return {
+    sendSlackMessage: { label: "send-message", permissionAtom: () => allowed } as never,
+  };
+});
 vi.mock(import("./useSlackPageEnvironmentId"), () => ({
   useSlackPageEnvironmentId: () => state.environmentId as EnvironmentId | null,
   useSlackPageEnvironment: () => ({
@@ -111,21 +127,22 @@ vi.mock(import("./useSlackPageEnvironmentId"), () => ({
     unavailable: state.unavailable,
   }),
 }));
-vi.mock(import("../SlackConversationReader"), async () => {
+vi.mock(import("../SlackConversationReader"), async (original) => {
   const { slackConversationKey: key } = await import("@t3tools/contracts");
+  const { SlackConversationReader: Reader } = await original();
   return {
-    SlackConversationReader: ({
-      conversation,
-      placement,
-    }: {
-      readonly conversation: SlackConversationRef;
-      readonly placement: string;
-    }) => <div data-testid="slack-reader">{`${placement} ${key(conversation)}`}</div>,
+    SlackConversationReader: (props: Parameters<typeof Reader>[0]) =>
+      state.realReader ? (
+        <Reader {...props} />
+      ) : (
+        <div data-testid="slack-reader">{`${props.placement} ${key(props.conversation)}`}</div>
+      ),
   } as never;
 });
 
 import { ToastProvider } from "../../ui/toast";
 import { SlackPage } from "./SlackPage";
+import { SLACK_LIST_WIDTH_STORAGE_KEY } from "./slackListWidth";
 import { slackPageSearchFromUrl } from "./slackPage.logic";
 
 const environmentId = EnvironmentId.make("environment");
@@ -245,6 +262,10 @@ function setup(initial: Result<SlackActivityState> = activity(activityRows)) {
   state.searchReads = [];
   state.conversations.mockClear();
   state.dismiss = vi.fn(async () => AsyncResult.success(undefined));
+  state.realReader = false;
+  state.conversation = AsyncResult.initial(true);
+  state.send = vi.fn(() => new Promise(() => {}));
+  localStorage.removeItem(SLACK_LIST_WIDTH_STORAGE_KEY);
   const registry = AtomRegistry.make();
   const atoms = state.atoms!;
   const refresh = (atom: unknown) =>
@@ -363,12 +384,12 @@ it("keeps the last unread count for each visited tab and hides zero counts", asy
   expect(tabTexts(screen)).toEqual(["Activity2", "DMs1", "Threads", "Channels"]);
 
   await userEvent.click(tab(screen, "Threads"));
-  await expect.element(screen.getByText("Elena Vasquez wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Elena: Elena Vasquez wrote this")).toBeVisible();
   expect(state.listReads).toEqual(["dms", "threads"]);
   expect(tabTexts(screen)).toEqual(["Activity2", "DMs1", "Threads1", "Channels"]);
 
   await userEvent.click(tab(screen, "Channels"));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   expect(tabTexts(screen)).toEqual(["Activity2", "DMs1", "Threads1", "Channels"]);
 
   await userEvent.click(tab(screen, "DMs"));
@@ -410,7 +431,7 @@ it("shows skeleton rows until the Activity snapshot arrives", async () => {
   expect(screen.container.textContent).not.toContain("Pick a conversation");
 
   await setActivity(activity(activityRows));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   expect(skeletons(screen)).toBe(0);
 });
 
@@ -471,7 +492,7 @@ it("shows Slack isn't available when the subscription fails, and Try again shows
 
   state.activity = activity(activityRows);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
 });
 
 it("keeps the chosen environment's unavailable state while it is down, then restores its open conversation and query", async () => {
@@ -562,7 +583,7 @@ it("says Slack is busy for a rate-limited list, and Try again shows the rows", a
 
   state.lists.threads = list("threads", threadRows);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await expect.element(screen.getByText("Elena Vasquez wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Elena: Elena Vasquez wrote this")).toBeVisible();
   expect(state.listReads.filter((read) => read === "threads")).toHaveLength(reads + 1);
 });
 
@@ -784,7 +805,7 @@ it("says Couldn't search Slack after a dropped connection, and Try again re-runs
 
   state.searches.deploys = searchResult("deploys", [dana]);
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   expect(state.searchReads).toEqual(["deploys", "deploys"]);
 });
 
@@ -800,7 +821,7 @@ it.each([
   state.searches.deploys = searchResult("deploys", [dana]);
   await using screen = await renderPage(registry, { path: "/slack?q=deploys" });
   await expect.element(searchBox(screen)).toHaveValue("deploys");
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
 
   await leave(screen);
   await expect.element(searchBox(screen)).toHaveValue("");
@@ -903,17 +924,17 @@ it("dismisses an Activity row with Undo, and offers no Dismiss on list rows", as
 it("shows the list or the reader on a narrow page, and Back returns to the list", async () => {
   const { registry } = setup();
   await using screen = await renderPage(registry, { width: 600 });
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   await expect.element(screen.getByText("Pick a conversation to read it here")).not.toBeVisible();
 
   const danaButton = listItem(screen, "Dana Okafor").querySelector("button")!;
   await userEvent.click(danaButton);
   await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
-  await expect.element(screen.getByText("Dana Okafor wrote this")).not.toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).not.toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Back" })).toHaveFocus();
 
   await userEvent.click(screen.getByRole("button", { name: "Back" }));
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   await expect.element(page.elementLocator(danaButton)).toHaveFocus();
   expect(screen.router.state.location.search).not.toHaveProperty("channel");
   await expect.element(screen.getByTestId("slack-reader")).not.toBeInTheDocument();
@@ -934,9 +955,329 @@ it("shows both columns on a wide page with no Back", async () => {
   const { registry } = setup();
   await using screen = await renderPage(registry, { path: `/slack?channel=${dana.ref.channelId}` });
   await expect.element(screen.getByTestId("slack-reader")).toBeVisible();
-  await expect.element(screen.getByText("Dana Okafor wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
   const back = [...screen.container.querySelectorAll("button")].find(
     (button) => button.textContent === "Back",
   );
   await expect.element(page.elementLocator(back!)).not.toBeVisible();
+});
+
+const separator = (screen: Screen) =>
+  screen.getByRole("separator", { name: "Resize list" }).element() as HTMLElement;
+const listWidth = (screen: Screen) =>
+  separator(screen).parentElement!.getBoundingClientRect().width;
+
+async function dragFrom(handle: HTMLElement, startX: number, endX: number) {
+  // Synthetic drag events have no active browser pointer to capture.
+  using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+  const pointer = { bubbles: true, pointerId: 1, button: 0 };
+  await act(() => {
+    handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: startX }));
+    handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: endX }));
+  });
+}
+
+it("gives the list 352 px when no width is saved", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  expect(listWidth(screen)).toBe(352);
+  expect(separator(screen).getAttribute("aria-valuenow")).toBe("352");
+  expect(separator(screen).getAttribute("aria-valuemin")).toBe("352");
+  expect(separator(screen).getAttribute("aria-valuemax")).toBe("560");
+});
+
+it("resizes the list by dragging, remembers the width and restores it on the next visit", async () => {
+  const { registry } = setup();
+  {
+    await using screen = await renderPage(registry);
+    await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+    await dragFrom(separator(screen), 400, 500);
+    expect(listWidth(screen)).toBe(452);
+    expect(localStorage.getItem(SLACK_LIST_WIDTH_STORAGE_KEY)).toBe("452");
+  }
+  await using revisit = await renderPage(registry);
+  await expect.element(revisit.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  expect(listWidth(revisit)).toBe(452);
+});
+
+it("stops the list at 560 px, and never leaves the reader under 480 px", async () => {
+  const { registry } = setup();
+  {
+    await using wide = await renderPage(registry, { width: 1200 });
+    await expect.element(wide.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+    await dragFrom(separator(wide), 400, 1100);
+    expect(listWidth(wide)).toBe(560);
+  }
+  localStorage.removeItem(SLACK_LIST_WIDTH_STORAGE_KEY);
+  await using tight = await renderPage(registry, { width: 1000 });
+  await expect.element(tight.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  await dragFrom(separator(tight), 400, 900);
+  expect(listWidth(tight)).toBe(520);
+  const page = separator(tight).parentElement!.parentElement!;
+  expect(page.getBoundingClientRect().width - listWidth(tight)).toBeGreaterThanOrEqual(480);
+});
+
+it("stops the list at 352 px when dragged narrower", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  await dragFrom(separator(screen), 400, 500);
+  await dragFrom(separator(screen), 500, 100);
+  expect(listWidth(screen)).toBe(352);
+});
+
+it("resets the list to 352 px on double-click and remembers that", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  await dragFrom(separator(screen), 400, 520);
+  expect(listWidth(screen)).toBe(472);
+
+  await userEvent.dblClick(separator(screen));
+  expect(listWidth(screen)).toBe(352);
+  expect(localStorage.getItem(SLACK_LIST_WIDTH_STORAGE_KEY)).toBe("352");
+});
+
+it("resizes the list from the keyboard", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  separator(screen).focus();
+  await userEvent.keyboard("{ArrowRight}");
+  expect(listWidth(screen)).toBe(368);
+  await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
+  expect(listWidth(screen)).toBe(352);
+  await userEvent.keyboard("{End}");
+  expect(listWidth(screen)).toBe(560);
+  await userEvent.keyboard("{Home}");
+  expect(listWidth(screen)).toBe(352);
+});
+
+it("has no handle on a narrow page, where the list fills the page", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { width: 600 });
+  await expect.element(screen.getByText("Dana: Dana Okafor wrote this")).toBeVisible();
+  const handle = screen.container.querySelector<HTMLElement>("[role=separator]")!;
+  expect(getComputedStyle(handle).display).toBe("none");
+  expect(handle.parentElement!.getBoundingClientRect().width).toBe(600);
+});
+
+const PHOTO = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+const BROKEN_PHOTO = "data:image/png;base64,AAAA";
+const person = (name: string, avatarUrl?: string) => ({
+  id: SlackUserId.make("U0000000042"),
+  name,
+  isBot: false,
+  ...(avatarUrl === undefined ? {} : { avatarUrl }),
+});
+const avatarOf = (item: HTMLElement) => item.querySelector<HTMLElement>("[data-person-avatar]")!;
+
+it("shows a person's photo, and their initials when there is no photo or it fails", async () => {
+  const withPhoto = row("Dana Okafor", dm("D0000000011"), 60, {
+    author: person("Dana Okafor", PHOTO),
+  });
+  const noPhoto = row("Marcus Lindqvist", dm("D0000000012"), 120, {
+    author: person("Marcus Lindqvist"),
+  });
+  const failedPhoto = row("Sam Whitaker", dm("D0000000013"), 180, {
+    author: person("Sam Whitaker", BROKEN_PHOTO),
+  });
+  const { registry } = setup(activity([withPhoto, noPhoto, failedPhoto]));
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Marcus Lindqvist wrote this")).toBeVisible();
+
+  await expect.poll(() => avatarOf(listItem(screen, "Dana Okafor")).textContent).toBe("");
+  expect(avatarOf(listItem(screen, "Dana Okafor")).querySelector("img")).not.toBeNull();
+  expect(avatarOf(listItem(screen, "Marcus Lindqvist")).textContent).toBe("ML");
+  expect(avatarOf(listItem(screen, "Marcus Lindqvist")).querySelector("img")).toBeNull();
+  await expect.poll(() => avatarOf(listItem(screen, "Sam Whitaker")).textContent).toBe("SW");
+  expect(avatarOf(listItem(screen, "Sam Whitaker")).querySelector("img")).toBeNull();
+});
+
+it("uses a 24 px avatar and no kind label on a direct message row", async () => {
+  const { registry } = setup(activity([marcus]));
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Marcus Lindqvist wrote this")).toBeVisible();
+  const avatar = avatarOf(listItem(screen, "Marcus Lindqvist"));
+  expect(avatar.getBoundingClientRect().width).toBe(24);
+  expect(screen.container.textContent).not.toContain("Direct message");
+});
+
+it("prefixes the preview with You for the viewer's own message and with a first name in a group", async () => {
+  const mine = row("Me Myself", channel("C0000000021", "launch"), 30, {
+    author: { id: userId, name: "Me Myself", isBot: false },
+  });
+  const group = row(
+    "Priya Raman",
+    {
+      id: SlackChannelId.make("G0000000022"),
+      kind: "group-dm",
+      name: "Priya Raman, Sam Whitaker",
+      teamId,
+    },
+    90,
+  );
+  const direct = row("Marcus Lindqvist", dm("D0000000023"), 150);
+  const { registry } = setup(activity([mine, group, direct]));
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("You: Me Myself wrote this")).toBeVisible();
+  await expect.element(screen.getByText("Priya: Priya Raman wrote this")).toBeVisible();
+  await expect
+    .element(screen.getByText("Marcus Lindqvist wrote this", { exact: true }))
+    .toBeVisible();
+});
+
+it("shows unread as a medium-weight name, a dot, Unread for screen readers and a count above one", async () => {
+  const many = row("Dana Okafor", channel("C0000000031", "deploys"), 60, { unreadCount: 3 });
+  const one = row("Marcus Lindqvist", dm("D0000000032"), 120, { unreadCount: 1 });
+  const seen = row("Priya Raman", channel("C0000000033", "ci-flaky"), 180, {
+    unread: false,
+    unreadCount: 0,
+  });
+  const { registry } = setup(activity([many, one, seen]));
+  await using screen = await renderPage(registry);
+  await expect.element(screen.getByText("Priya: Priya Raman wrote this")).toBeVisible();
+
+  const nameOf = (item: HTMLElement, text: string) =>
+    [...item.querySelectorAll<HTMLElement>("span")].find(
+      (element) => element.textContent === text && element.children.length === 0,
+    )!;
+  const dot = (item: HTMLElement) => item.querySelector(".rounded-full.bg-info");
+
+  const manyItem = listItem(screen, "Dana Okafor");
+  expect(nameOf(manyItem, "#deploys").className).toContain("font-medium");
+  expect(manyItem.textContent).toContain("Unread");
+  expect(manyItem.textContent).toContain("3 new messages");
+  expect(dot(manyItem)).not.toBeNull();
+
+  const oneItem = listItem(screen, "Marcus Lindqvist");
+  expect(nameOf(oneItem, "Marcus Lindqvist").className).toContain("font-medium");
+  expect(oneItem.textContent).toContain("Unread");
+  expect(oneItem.textContent).not.toContain("new message");
+  expect(dot(oneItem)).not.toBeNull();
+
+  const seenItem = listItem(screen, "Priya Raman");
+  expect(nameOf(seenItem, "#ci-flaky").className).not.toContain("font-medium");
+  expect(seenItem.textContent).not.toContain("Unread");
+  expect(dot(seenItem)).toBeNull();
+});
+
+it("keeps the rows of a list that refreshes, with no skeleton", async () => {
+  const { registry, setList } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+
+  await setList("dms", AsyncResult.waiting(list("dms", dmRows)));
+  expect(skeletons(screen)).toBe(0);
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+
+  await setList("dms", AsyncResult.initial(true));
+  expect(skeletons(screen)).toBe(0);
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+});
+
+it("keeps a visited tab's rows when it is shown again while reloading", async () => {
+  const { registry, setList } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+  await userEvent.click(tab(screen, "Threads"));
+  await expect.element(screen.getByText("Elena: Elena Vasquez wrote this")).toBeVisible();
+
+  await setList("dms", AsyncResult.initial(true));
+  await userEvent.click(tab(screen, "DMs"));
+  expect(skeletons(screen)).toBe(0);
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+});
+
+it("keeps the rows and offers Try again when a refresh fails with an unknown error", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+
+  state.lists.dms = AsyncResult.failWithPrevious(new Error("boom"), {
+    previous: Option.some(list("dms", dmRows)),
+  });
+  await act(() => registry.refresh(state.atoms!.list("dms") as Atom.Atom<Result<unknown>>));
+  await expect.element(screen.getByText("Couldn't load conversations")).toBeVisible();
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+
+  const reads = state.listReads.length;
+  state.lists.dms = list("dms", dmRows);
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await expect.poll(() => state.listReads.length).toBeGreaterThan(reads);
+  await expect.element(screen.getByText("Couldn't load conversations")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+});
+
+it("keeps the rows and says Slack is busy when a refresh is rate-limited", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+
+  state.lists.dms = AsyncResult.failWithPrevious(
+    new SlackError({ reason: "rate-limited", message: "busy", retryAfterSeconds: 30 }),
+    { previous: Option.some(list("dms", dmRows)) },
+  );
+  await act(() => registry.refresh(state.atoms!.list("dms") as Atom.Atom<Result<unknown>>));
+  await expect.element(screen.getByText("Slack is busy. Try again in 30 seconds.")).toBeVisible();
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+});
+
+it("adds no notice over the rows when the refresh failed because Slack is not connected", async () => {
+  const { registry } = setup();
+  await using screen = await renderPage(registry, { path: "/slack?tab=dms" });
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+
+  state.lists.dms = AsyncResult.failWithPrevious(
+    new SlackError({ reason: "unauthenticated", message: "signed out" }),
+    { previous: Option.some(list("dms", dmRows)) },
+  );
+  await act(() => registry.refresh(state.atoms!.list("dms") as Atom.Atom<Result<unknown>>));
+  await expect.element(screen.getByText("Sam Whitaker wrote this")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Couldn't load conversations");
+  expect(screen.container.textContent).not.toContain("Try again");
+});
+
+it("keeps a message that wasn't sent in the page reader and out of the conversation list", async () => {
+  const { registry } = setup();
+  const marcusDm = dmRows[0]!;
+  state.realReader = true;
+  state.conversation = AsyncResult.success({
+    ref: marcusDm.ref,
+    conversation: marcusDm.conversation,
+    messages: [
+      {
+        ts: marcusDm.ts,
+        author: { id: SlackUserId.make("U0000000002"), name: "Marcus Lindqvist", isBot: false },
+        text: "Marcus Lindqvist wrote this",
+        files: [],
+      },
+    ],
+    unread: false,
+    permalink: marcusDm.permalink,
+  });
+  state.send = vi.fn(async () => failure(new SlackError({ reason: "failed", message: "refused" })));
+  await using screen = await renderPage(registry);
+  await userEvent.click(tab(screen, "DMs"));
+  await userEvent.click(listItem(screen, "Marcus Lindqvist").querySelector("button")!);
+  const textbox = screen.getByRole("textbox", { name: "Message Marcus Lindqvist" });
+  await expect.element(textbox).toBeVisible();
+  const listReads = state.listReads.length;
+
+  await userEvent.fill(textbox, "Ship it");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("alert").getByText("Your reply to Marcus Lindqvist wasn't sent"))
+    .toBeVisible();
+  expect(state.send).toHaveBeenCalledWith({
+    environmentId,
+    input: { channelId: marcusDm.ref.channelId, text: "Ship it" },
+  });
+
+  const rows = [...screen.container.querySelectorAll("[role=listitem]")];
+  expect(rows.map((item) => item.textContent?.includes("Ship it"))).toEqual(rows.map(() => false));
+  expect(listItem(screen, "Marcus Lindqvist").textContent).toContain("Marcus Lindqvist wrote this");
+  expect(state.listReads).toHaveLength(listReads);
 });

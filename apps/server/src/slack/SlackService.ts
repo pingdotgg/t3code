@@ -11,6 +11,9 @@ import type {
   SlackReadThreadInput,
   SlackSearchInput,
   SlackSearchResult,
+  SlackSendMessageInput,
+  SlackSendMessageResult,
+  SlackSendUnconfirmed,
   SlackStreamEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -20,6 +23,7 @@ import * as Stream from "effect/Stream";
 
 import * as SlackActivity from "./SlackActivity.ts";
 import * as SlackReads from "./SlackReads.ts";
+import * as SlackSender from "./SlackSender.ts";
 
 export class SlackService extends Context.Service<
   SlackService,
@@ -44,18 +48,21 @@ export class SlackService extends Context.Service<
     readonly markUnseen: (input: SlackConversationRef) => Effect.Effect<void, SlackError>;
     readonly dismiss: (input: SlackActivityKeyInput) => Effect.Effect<void, SlackError>;
     readonly undismiss: (input: SlackActivityKeyInput) => Effect.Effect<void, SlackError>;
+    readonly sendMessage: (
+      input: SlackSendMessageInput,
+    ) => Effect.Effect<SlackSendMessageResult, SlackError | SlackSendUnconfirmed>;
   }
 >()("t3/slack/SlackService") {}
 
 export const make: Effect.Effect<
   SlackService["Service"],
   never,
-  SlackReads.SlackReads | SlackActivity.SlackActivity | Scope.Scope
+  SlackReads.SlackReads | SlackActivity.SlackActivity | SlackSender.SlackSender | Scope.Scope
 > = Effect.gen(function* () {
   const reads = yield* SlackReads.SlackReads;
   const activity = yield* SlackActivity.SlackActivity;
+  const sender = yield* SlackSender.SlackSender;
 
-  yield* activity.invalidations.pipe(Stream.runForEach(reads.invalidate), Effect.forkScoped);
   yield* activity.identity.pipe(Stream.runForEach(reads.setIdentity), Effect.forkScoped);
 
   return SlackService.of({
@@ -70,5 +77,6 @@ export const make: Effect.Effect<
     markUnseen: activity.markUnseen,
     dismiss: activity.dismiss,
     undismiss: activity.undismiss,
+    sendMessage: sender.send,
   });
 });

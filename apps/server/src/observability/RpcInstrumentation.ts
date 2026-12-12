@@ -236,6 +236,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.slackMarkUnseen]: "slack",
   [WS_METHODS.slackDismiss]: "slack",
   [WS_METHODS.slackUndismiss]: "slack",
+  [WS_METHODS.slackSendMessage]: "slack",
   [WS_METHODS.reviewAskSuggest]: "reviewAsk",
   [WS_METHODS.reviewAskSearchPeople]: "reviewAsk",
   [WS_METHODS.reviewAskSend]: "reviewAsk",

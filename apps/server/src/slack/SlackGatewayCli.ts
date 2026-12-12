@@ -17,6 +17,7 @@ import {
   type SlackToolArgs,
   type SlackToolResponse,
 } from "./SlackGateway.ts";
+import * as SlackGatewayHttp from "./SlackGatewayHttp.ts";
 
 export const decodeJson = decodeJsonResult(Schema.Unknown);
 const encodeJson = Schema.encodeResult(Schema.fromJsonString(Schema.Unknown));
@@ -156,13 +157,56 @@ export function exitError(code: number | null, message: string): SlackError {
   }
 }
 
+/** A gateway answer in the CLI's terms, whichever transport carried it. */
+export interface GatewayOutput {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly via: "cli" | "http";
+}
+
+export const outputFailureMessage = (tool: string, output: GatewayOutput) =>
+  output.via === "http"
+    ? `Slack gateway call to ${tool} failed.`
+    : `Slack CLI call to ${tool} failed (exit code ${output.code ?? "unavailable"}).`;
+
+// The gateway may wrap a whole tool body in one frame, and the body handling expects bare JSON.
+const readableBody = (text: string) => {
+  if (Result.isSuccess(decodeJson(text))) return text;
+  const stripped = stripGatewayFrames(text);
+  return typeof stripped === "string" && Result.isSuccess(decodeJson(stripped)) ? stripped : text;
+};
+
+// A tool error answers like a failed CLI exit, so both adapters map it the same way.
+const httpOutput = (text: string, isError: boolean): GatewayOutput => ({
+  code: isError ? 1 : 0,
+  stdout: readableBody(text),
+  stderr: "",
+  via: "http",
+});
+
 // The read and write adapters own the spans for gateway calls.
 export const makeProcess = Effect.fnUntraced(function* (options: {
   readonly command: Effect.Effect<string>;
   readonly tools: ReadonlyArray<string>;
+  /** Tools a repeat would post twice; their calls never move to the CLI once HTTP may have sent them. */
+  readonly oneShotTools?: ReadonlyArray<string>;
 }) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
+  const http = yield* SlackGatewayHttp.make;
   const spawns = yield* Semaphore.make(4);
+  const requests = yield* Semaphore.make(8);
+  const announced = new Set<GatewayOutput["via"]>();
+  const announce = (via: GatewayOutput["via"], reason?: string) =>
+    announced.has(via)
+      ? Effect.void
+      : Effect.sync(() => announced.add(via)).pipe(
+          Effect.andThen(
+            via === "http"
+              ? Effect.logInfo("Slack gateway calls go over MCP HTTP.")
+              : Effect.logInfo("Slack gateway calls go through the mcp-gateway CLI.", { reason }),
+          ),
+        );
   const resolveExecutable = yield* SpawnExecutableResolution;
   // ProcessRunner falls back to cmd.exe when Windows resolution returns a batch shim.
   const resolveDirectExecutable: SpawnExecutableResolver = (command, platform, env) => {
@@ -176,22 +220,7 @@ export const makeProcess = Effect.fnUntraced(function* (options: {
       : resolved.then(direct);
   };
 
-  return Effect.fnUntraced(function* (tool: string, args: unknown) {
-    if (!options.tools.includes(tool)) {
-      return yield* new SlackError({
-        reason: "failed",
-        message: "Slack CLI call refused for an unsupported tool (no exit code).",
-      });
-    }
-    yield* Effect.annotateCurrentSpan("slack.tool", tool);
-
-    const stdin = encodeJson(args);
-    if (Result.isFailure(stdin)) {
-      return yield* new SlackError({
-        reason: "failed",
-        message: `Slack CLI arguments for ${tool} could not be encoded (no exit code).`,
-      });
-    }
+  const runCli = Effect.fnUntraced(function* (tool: string, stdin: string) {
     const command = yield* options.command;
     if (windowsShellShim.test(command) && (yield* HostProcess.Platform) === "win32") {
       return yield* new SlackError({
@@ -203,7 +232,7 @@ export const makeProcess = Effect.fnUntraced(function* (options: {
       .run({
         command,
         args: ["call", tool, "--json", "-", "--max-output", "0", "--timeout", "20s"],
-        stdin: stdin.success,
+        stdin,
         timeout: "25 seconds",
         maxOutputBytes: 8 * 1024 * 1024,
         outputMode: "error",
@@ -220,7 +249,40 @@ export const makeProcess = Effect.fnUntraced(function* (options: {
         message: `Slack CLI call to ${tool} timed out (no exit code).`,
       });
     }
-    return output;
+    const { code, stdout, stderr } = output;
+    return { code, stdout, stderr, via: "cli" } satisfies GatewayOutput;
+  });
+
+  return Effect.fnUntraced(function* (
+    tool: string,
+    args: unknown,
+  ): Effect.fn.Return<GatewayOutput, SlackError> {
+    if (!options.tools.includes(tool)) {
+      return yield* new SlackError({
+        reason: "failed",
+        message: "Slack CLI call refused for an unsupported tool (no exit code).",
+      });
+    }
+    yield* Effect.annotateCurrentSpan("slack.tool", tool);
+
+    const stdin = encodeJson(args);
+    if (Result.isFailure(stdin)) {
+      return yield* new SlackError({
+        reason: "failed",
+        message: `Slack CLI arguments for ${tool} could not be encoded (no exit code).`,
+      });
+    }
+    const answer = yield* http({
+      tool,
+      args,
+      oneShot: options.oneShotTools?.includes(tool) ?? false,
+    }).pipe(requests.withPermits(1));
+    if (answer._tag === "Answered") {
+      yield* announce("http");
+      return httpOutput(answer.text, answer.isError);
+    }
+    yield* announce("cli", answer.reason);
+    return yield* runCli(tool, stdin.success);
   });
 });
 
@@ -235,7 +297,7 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
   ): Effect.fn.Return<SlackToolResponse<T>, SlackError> {
     const output = yield* run(tool, args);
     const { code } = output;
-    const message = `Slack CLI call to ${tool} failed (exit code ${code ?? "unavailable"}).`;
+    const message = outputFailureMessage(tool, output);
     const stdout = decodeJson(output.stdout);
     if (Result.isSuccess(stdout)) {
       const error = resultError(stdout.success, message);
