@@ -2221,3 +2221,76 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
 );
+
+const countGitObjects = Effect.fn("test.countGitObjects")(function* (cwd: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const walk = (dir: string): Effect.Effect<number> =>
+    Effect.gen(function* () {
+      let count = 0;
+      for (const name of yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []))) {
+        const full = path.join(dir, name);
+        const stat = yield* fs.lstat(full).pipe(Effect.orElseSucceed(() => null));
+        if (stat === null) continue;
+        if (stat.type === "Directory") count += yield* walk(full);
+        else if (stat.type === "File") count++;
+      }
+      return count;
+    });
+  return yield* walk(path.join(cwd, ".git", "objects"));
+});
+
+it.effect.each(["committed", "unborn"] as const)(
+  "checkpoint capture skips churned oversized data on every capture after the first (%s HEAD)",
+  (head) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape({
+        checkpointNewObjectsMaxBytes: 8_192,
+      });
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-budget-" });
+      yield* runGit(cwd, ["init", "-b", "main"]);
+      yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
+      yield* runGit(cwd, ["config", "user.name", "Test"]);
+      if (head === "committed") {
+        yield* fs.writeFileString(path.join(cwd, "README.md"), "hello\n");
+        yield* runGit(cwd, ["add", "."]);
+        yield* runGit(cwd, ["commit", "-m", "init"]);
+      }
+      const cacheFile = path.join(cwd, "cache.bin");
+      let state = 0x12345678;
+      const writeIncompressible = () => {
+        const bytes = new Uint8Array(32_768);
+        for (let i = 0; i < bytes.length; i++) {
+          state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+          bytes[i] = state >>> 24;
+        }
+        return fs.writeFile(cacheFile, bytes);
+      };
+      const ref = (ordinal: number) =>
+        CheckpointRef.make(`refs/t3/checkpoints/budget/turn/${ordinal}`);
+
+      // The scope's first checkpoint records a large file; unchanged, it costs nothing again.
+      yield* writeIncompressible();
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(0) });
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      const objectsBefore = yield* countGitObjects(cwd);
+
+      for (let ordinal = 2; ordinal < 5; ordinal++) {
+        yield* writeIncompressible();
+        const exit = yield* Effect.exit(
+          driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal) }),
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          const error = Cause.findErrorOption(exit.cause);
+          assert.isTrue(Option.isSome(error) && error.value._tag === "VcsCheckpointSizeLimitError");
+        }
+        assert.isFalse(
+          yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal) }),
+        );
+      }
+      assert.strictEqual(yield* countGitObjects(cwd), objectsBefore);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);

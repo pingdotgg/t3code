@@ -15,6 +15,7 @@ import { ChildProcessSpawner } from "effect/process";
 
 import {
   GitCommandError,
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -613,6 +614,7 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+const CHECKPOINT_NEW_OBJECTS_MAX_BYTES = 256 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
@@ -759,7 +761,11 @@ const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 36);
 };
 
-export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* () {
+export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (options?: {
+  readonly checkpointNewObjectsMaxBytes?: number;
+}) {
+  const checkpointNewObjectsMaxBytes =
+    options?.checkpointNewObjectsMaxBytes ?? CHECKPOINT_NEW_OBJECTS_MAX_BYTES;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
@@ -1356,6 +1362,58 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       (yield* filterIgnoredPaths(cwd, [`../${prefix.slice(0, -1).split("/").at(-1)}`])).length === 0
     );
   });
+
+  // Git skips objects the repository already has, so this measures only content no checkpoint holds.
+  const checkNewObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkNewObjectsBudget")(
+    function* (input: {
+      readonly cwd: string;
+      readonly privateObjects: string;
+      readonly checkpointRef: string;
+    }) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const directories = (yield* fileSystem
+        .readDirectory(input.privateObjects)
+        .pipe(Effect.orElseSucceed(() => []))).filter(
+        (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
+      );
+      let totalBytes = 0;
+      for (const directory of directories) {
+        const source = path.join(input.privateObjects, directory);
+        const names = yield* fileSystem.readDirectory(source).pipe(Effect.orElseSucceed(() => []));
+        const sizes = yield* Effect.forEach(
+          names,
+          (name) =>
+            fileSystem.lstat(path.join(source, name)).pipe(
+              Effect.map((stat) => (stat.type === "File" ? Number(stat.size) : 0)),
+              Effect.orElseSucceed(() => 0),
+            ),
+          { concurrency: 16 },
+        );
+        for (const size of sizes) totalBytes += size;
+        if (totalBytes > checkpointNewObjectsMaxBytes) break;
+      }
+      if (totalBytes <= checkpointNewObjectsMaxBytes) return;
+      // A scope's first checkpoint records the workspace as it is, so a large but stable file
+      // costs one copy instead of disabling checkpoints; later captures are budgeted.
+      const scopeRefs = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          "for-each-ref",
+          "--count=1",
+          "--format=%(refname)",
+          input.checkpointRef.slice(0, input.checkpointRef.lastIndexOf("/")),
+        ],
+      });
+      if (scopeRefs.stdout.trim() === "") return;
+      return yield* new VcsCheckpointSizeLimitError({
+        operation,
+        cwd: input.cwd,
+        limit: checkpointNewObjectsMaxBytes,
+        observed: totalBytes,
+      });
+    },
+  );
 
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & { readonly rebuildIndex?: true };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
@@ -2080,6 +2138,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
+        yield* checkNewObjectsBudget({
+          cwd: input.cwd,
+          privateObjects,
+          checkpointRef: input.checkpointRef,
+        });
         yield* publishLfsObjects;
         // Git writers have exited; bound publication by fanout directory.
         yield* fileSystem.readDirectory(privateObjects).pipe(
