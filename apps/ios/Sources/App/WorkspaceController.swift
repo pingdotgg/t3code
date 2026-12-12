@@ -796,8 +796,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             controller.threadTools = recentTools.remove(at: index).tools
         }
         controller.threadTools?.promote(from: controller)
-        if chat === controller { recordSelection(id) }
-        else if !openChats.contains(controller) { rememberTools(controller) }
+        if chat === controller {
+            recordSelection(id)
+            rememberTool()
+        } else if !openChats.contains(controller) { rememberTools(controller) }
     }
 
     func finishBackgroundLaunch(_ created: ThreadSummary, send: OfflineSend) {
@@ -881,7 +883,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         nav.source = source
         nav.select(action, context: .init(target: .init(source), directory: source.cwd), replacing: replacing, make: make)
         presentInspector(nav)
-        rememberTool()
     }
 
     func closeTool(from source: ChatController, completion: (() -> Void)? = nil) {
@@ -940,6 +941,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func presentInspector(_ nav: WorkspaceColumn) {
+        // Reattaching a cached stack during a machine switch can skip didShow.
+        defer { if nav is ThreadTools { rememberTool() } }
         parkedTool = nil
         if inspector === nav {
             columns?.showTool()
