@@ -4583,22 +4583,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               isProviderNativeImageAttachment(attachment) ||
               (attachment.type === "file" && attachment.name.toLowerCase().endsWith(".wav")),
           );
-          const audioBytes = attachments.reduce(
-            (total, attachment) => total + (attachment.type === "file" ? attachment.sizeBytes : 0),
-            0,
-          );
-          // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
           const sendAudio =
-            audioBytes > 0 &&
-            audioBytes <= 50 * 1024 * 1024 &&
+            attachments.some((attachment) => attachment.type === "file") &&
             adapterOptions.models !== undefined &&
             (yield* adapterOptions.models).some(
               (candidate) => candidate.slug === model && candidate.supportsAudioInput,
             );
+          let audioBytes = 0;
           for (const attachment of attachments) {
             if (attachment.type === "file" && !sendAudio) continue;
             const item = yield* resolveCodexAttachment(attachment);
-            if (item !== null) inputItems.push(item);
+            if (item === null) continue;
+            if (item.type === "localAudio") audioBytes += attachment.sizeBytes;
+            inputItems.push(item);
+          }
+          // Codex limits each local audio file to 50 MiB. Bound each request to that budget.
+          if (audioBytes > 50 * 1024 * 1024) {
+            return inputItems.filter((item) => item.type !== "localAudio");
           }
           if (inputItems.length === 0) {
             return yield* toProtocolError("Turn requires non-empty text or attachments.");

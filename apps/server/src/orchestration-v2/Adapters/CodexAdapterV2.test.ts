@@ -4543,11 +4543,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect.each([
     { supportsAudioInput: true, sizeBytes: 256, native: true },
+    { supportsAudioInput: true, sizeBytes: 50 * 1024 * 1024, native: true },
+    { supportsAudioInput: true, sizeBytes: 50 * 1024 * 1024, secondWav: true, native: false },
     { supportsAudioInput: undefined, sizeBytes: 256, native: false },
     { supportsAudioInput: true, sizeBytes: 50 * 1024 * 1024 + 1, native: false },
   ])(
     "sends WAVs as local audio ($native) with support $supportsAudioInput and $sizeBytes bytes",
-    ({ supportsAudioInput, sizeBytes, native }) =>
+    ({ supportsAudioInput, sizeBytes, secondWav, native }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -4568,7 +4570,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
         yield* fs.writeFileString(path, "RIFF0000WAVE");
-        yield* fs.writeFileString(other, "RIFF0000WEBP");
+        yield* fs.writeFileString(other, secondWav ? "RIFF0000WAVE" : "RIFF0000WEBP");
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: "codex-wav",
