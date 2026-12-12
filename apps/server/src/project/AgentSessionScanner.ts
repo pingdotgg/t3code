@@ -32,7 +32,7 @@ import * as Stream from "effect/Stream";
 
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isWindowsDrivePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 import * as ServerConfig from "../config.ts";
@@ -100,6 +100,8 @@ const MAX_IMPORT_RECORDS = 100_000;
  * arbitrary transcript cwds are read by a `cat` child we can kill instead.
  */
 const GIT_FILE_READ_DEADLINE = "2 seconds";
+const WSL_SHARE_PATH_PATTERN =
+  /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?wsl(?:\.localhost|\$)[\\/]([^\\/]+)(.*)$/i;
 const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // Reads run concurrently, so each phase waits one deadline per batch of this
 // many blocked files rather than one per blocked file.
@@ -1060,6 +1062,58 @@ export const make = Effect.gen(function* () {
   const isExcludedProjectPath = (candidatePath: string, t3Dirs = configuredT3Dirs) =>
     isScratchPath(candidatePath) || isT3OwnedPath(candidatePath, t3Dirs);
 
+  const runWslTool = Effect.fnUntraced(function* (command: string, args: ReadonlyArray<string>) {
+    const result = yield* processRunner
+      .run({ command, args, timeout: GIT_FILE_READ_DEADLINE, timeoutBehavior: "timedOutResult" })
+      .pipe(Effect.option);
+    return Option.isSome(result) && result.value.code === 0 ? result.value.stdout.trim() : "";
+  });
+
+  // Services started by systemd lack WSL_DISTRO_NAME, so wslpath names the distro instead.
+  let wslDistroName: string | null = null;
+  const resolveWslDistroName = Effect.fnUntraced(function* () {
+    if (wslDistroName !== null || platform !== "linux") return wslDistroName;
+    const fromEnvironment = hostEnvironment.WSL_DISTRO_NAME?.trim();
+    const name = fromEnvironment
+      ? fromEnvironment
+      : (WSL_SHARE_PATH_PATTERN.exec(yield* runWslTool("wslpath", ["-w", "/"]))?.[1] ?? "");
+    wslDistroName = name.length > 0 ? name.toLowerCase() : null;
+    return wslDistroName;
+  });
+
+  // On WSL, sessions from Claude Code for Windows record Windows paths: this distro's share path or a drive path.
+  const wslDrivePaths = new Map<string, string | null>();
+  const hostCwdPath = Effect.fnUntraced(function* (cwd: string) {
+    const expanded = expandHomePath(cwd.trim(), homeDir);
+    if (path.isAbsolute(expanded)) return path.resolve(expanded);
+    const share = WSL_SHARE_PATH_PATTERN.exec(expanded);
+    if (share !== null) {
+      const distroName = yield* resolveWslDistroName();
+      return distroName !== null && share[1]?.toLowerCase() === distroName
+        ? path.resolve("/", (share[2] ?? "").replaceAll("\\", "/"))
+        : null;
+    }
+    if (platform !== "linux" || !isWindowsDrivePath(expanded) || expanded.includes("\0")) {
+      return null;
+    }
+    const known = wslDrivePaths.get(expanded);
+    if (known !== undefined) return known;
+    // The automount root is configurable, so only wslpath knows where a drive is mounted.
+    const linuxPath = yield* runWslTool("wslpath", ["-u", expanded]);
+    const mapped = path.isAbsolute(linuxPath) ? path.resolve(linuxPath) : null;
+    wslDrivePaths.set(expanded, mapped);
+    return mapped;
+  });
+
+  // Claude Code for Windows keeps its sessions in the Windows profile, which only Windows can name.
+  let windowsProfile: string | null = null;
+  const resolveWindowsProfile = Effect.fnUntraced(function* () {
+    if (windowsProfile !== null || (yield* resolveWslDistroName()) === null) return windowsProfile;
+    const profile = yield* runWslTool("cmd.exe", ["/d", "/c", "echo", "%USERPROFILE%"]);
+    windowsProfile = isWindowsDrivePath(profile) ? yield* hostCwdPath(profile) : null;
+    return windowsProfile;
+  });
+
   const listDirectory = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
 
@@ -2012,6 +2066,7 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
+        const instanceHomes: Array<string> = [];
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -2031,6 +2086,13 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
+          const usesDefaultHome =
+            config.value.homePath.trim().length === 0 &&
+            !environmentHome("CLAUDE_CONFIG_DIR")?.trim();
+          const windowsProfilePath = usesDefaultHome ? yield* resolveWindowsProfile() : null;
+          if (windowsProfilePath !== null) {
+            instanceHomes.push(path.join(windowsProfilePath, ".claude"));
+          }
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
@@ -2047,10 +2109,12 @@ export const make = Effect.gen(function* () {
           homePath = layout.sharedHomePath;
         }
 
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
-        seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+        for (const instanceHome of [homePath, ...instanceHomes]) {
+          const homeKey = `${source}\0${yield* directoryIdentity(instanceHome)}`;
+          if (seenHomes.has(homeKey)) continue;
+          seenHomes.add(homeKey);
+          homes.push({ homePath: instanceHome, providerInstanceId: instanceId });
+        }
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];
@@ -2142,17 +2206,15 @@ export const make = Effect.gen(function* () {
         git: AgentSessionProjectGit | null;
       }
     >();
+    const candidatePaths = yield* Effect.forEach(raw, (candidate) => hostCwdPath(candidate.cwd));
     const directoryProjects = yield* resolveDirectoryProjects(
-      raw.flatMap((candidate) => {
-        const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
-        return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
-      }),
+      candidatePaths.filter((candidatePath) => candidatePath !== null),
     );
 
-    for (const candidate of raw) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
-      if (!path.isAbsolute(expanded)) continue;
-      const project = directoryProjects.get(path.resolve(expanded));
+    for (const [index, candidate] of raw.entries()) {
+      const candidatePath = candidatePaths[index];
+      if (candidatePath === null || candidatePath === undefined) continue;
+      const project = directoryProjects.get(candidatePath);
       if (project === undefined || project === null) continue;
 
       const existing = merged.get(project.key);
@@ -2246,11 +2308,12 @@ export const make = Effect.gen(function* () {
     const { candidates } = cachedCandidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
-    const candidateDirectories = candidates.flatMap((candidate) => {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
-      return path.isAbsolute(expanded) ? [path.resolve(expanded)] : [];
-    });
-    const directoryProjects = yield* resolveDirectoryProjects(candidateDirectories);
+    const candidatePaths = yield* Effect.forEach(candidates, (candidate) =>
+      hostCwdPath(candidate.cwd),
+    );
+    const directoryProjects = yield* resolveDirectoryProjects(
+      candidatePaths.filter((candidatePath) => candidatePath !== null),
+    );
     const belongsToRoot = Effect.fn("AgentSessionScanner.belongsToRoot")(function* (
       resolved: string,
     ) {
@@ -2303,10 +2366,9 @@ export const make = Effect.gen(function* () {
       readonly candidate: RawCandidate;
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
-    for (const candidate of candidates) {
-      const expanded = expandHomePath(candidate.cwd.trim(), homeDir);
-      if (!path.isAbsolute(expanded)) continue;
-      const resolved = path.resolve(expanded);
+    for (const [index, candidate] of candidates.entries()) {
+      const resolved = candidatePaths[index];
+      if (resolved === null || resolved === undefined) continue;
       if (!(yield* belongsToRoot(resolved))) continue;
 
       for (const transcript of candidate.transcripts) {
@@ -2471,14 +2533,13 @@ export const make = Effect.gen(function* () {
           if (Option.isNone(snapshot.cwd)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const expandedCwd = expandHomePath(
-            (yield* projectCwd(snapshot.cwd.value, transcript.projectRoots)).trim(),
-            homeDir,
+          const resolvedCwd = yield* hostCwdPath(
+            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
           );
-          if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
+          if (resolvedCwd === null || !(yield* belongsToRoot(resolvedCwd))) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+          const worktree = yield* rootWorktree(resolvedCwd);
 
           const inheritedRecords =
             candidate.source === "codex"
