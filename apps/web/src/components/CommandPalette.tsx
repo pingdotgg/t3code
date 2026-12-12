@@ -1807,8 +1807,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   if (
-    activeThread !== null &&
-    activeThread.archivedAt === null &&
+    activeThread?.archivedAt === null &&
     canMoveActiveThread &&
     threadCanStartHandoff(activeThread.handoff)
   ) {
