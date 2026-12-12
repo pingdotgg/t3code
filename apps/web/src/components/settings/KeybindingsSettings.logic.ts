@@ -25,6 +25,7 @@ import {
   shortcutKeyFromEvent,
 } from "../../keybindings";
 import { getKeyboardLayoutMap } from "../../keyboardLayout";
+import { projectScriptIdFromCommand } from "../../projectScripts";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
 
@@ -225,6 +226,9 @@ function keybindingRowId(command: KeybindingCommand, key: string, when: string):
   return `${command}\u0000${key}\u0000${when}`;
 }
 
+// Scripts belong to one project each, so different scripts can share keys across projects.
+const isScriptCommand = (command: string) => projectScriptIdFromCommand(command) !== null;
+
 function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
   if (leftWhen === "false" || rightWhen === "false") return false;
   // An empty condition and "true" are both always active.
@@ -234,11 +238,17 @@ function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
 
 export function keybindingConflictLabels(
   rows: ReadonlyArray<KeybindingRow>,
-  input: { readonly rowId: string; readonly key: string; readonly when: string },
+  input: {
+    readonly rowId: string;
+    readonly command?: KeybindingCommand | null;
+    readonly key: string;
+    readonly when: string;
+  },
   platform = navigator.platform,
   resolve: MessageResolver = m,
 ): ReadonlyArray<string> {
   if (input.key.trim().length === 0) return [];
+  const inputRunsScript = input.command != null && isScriptCommand(input.command);
   const shortcut = parseKeybindingShortcut(input.key);
   if (!shortcut) return [];
   // Compare resolved chords so mod+k and ctrl+k collide where mod is Ctrl.
@@ -247,6 +257,11 @@ export function keybindingConflictLabels(
   for (const candidate of rows) {
     if (
       candidate.id !== input.rowId &&
+      !(
+        inputRunsScript &&
+        isScriptCommand(candidate.command) &&
+        candidate.command !== input.command
+      ) &&
       shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
       conflictsWithWhen(candidate.when, input.when)
     ) {
@@ -328,6 +343,7 @@ export function buildKeybindingRows(
   const previewLabels = keybindings.map(() => new Set<string>());
   for (const composerRequiresModifier of modifierModes) {
     const laterBindings = new Set<string>();
+    const laterAppBindings = new Set<string>();
     for (let index = keybindings.length - 1; index >= 0; index--) {
       const binding = keybindings[index]!;
       const when = whenAstToExpression(binding.whenAst);
@@ -335,11 +351,14 @@ export function buildKeybindingRows(
       const shortcut = shortcutForContext(binding, { composerRequiresModifier });
       const key = shortcutConflictKey(shortcut, platform);
       const conditionKey = `${key}:${when === "true" ? "" : when}`;
+      const runsScript = isScriptCommand(binding.command);
+      const shadowing = runsScript ? laterAppBindings : laterBindings;
       // Distinct conditions may still apply in other focus contexts.
-      if (!laterBindings.has(`${key}:`) && !laterBindings.has(conditionKey)) {
+      if (!shadowing.has(`${key}:`) && !shadowing.has(conditionKey)) {
         previewLabels[index]!.add(formatShortcutLabel(shortcut, platform));
       }
       laterBindings.add(conditionKey);
+      if (!runsScript) laterAppBindings.add(conditionKey);
     }
   }
   const rowsById = new Map<string, KeybindingRow>();
@@ -372,6 +391,7 @@ export function buildKeybindingRows(
       rows,
       {
         rowId: row.id,
+        command: row.command,
         key: row.key,
         when: row.when,
       },

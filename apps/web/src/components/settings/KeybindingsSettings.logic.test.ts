@@ -307,5 +307,12 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+
+    const scriptRows = buildKeybindingRows([
+      { ...rows[0]!.binding, command: "script.artelo-dev.run", whenAst: undefined },
+      { ...rows[0]!.binding, command: "script.kodix-dev.run", whenAst: undefined },
+    ]);
+    expect(scriptRows.map((row) => row.conflicts)).toEqual([[], []]);
+    expect(scriptRows.map((row) => row.previewLabels.length)).toEqual([1, 1]);
   });
 });

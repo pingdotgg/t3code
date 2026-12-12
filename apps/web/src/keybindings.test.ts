@@ -17,6 +17,7 @@ import {
   isSidebarToggleShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
+  projectScriptShortcutLabel,
   resolveChatShortcutCommand,
   resolveShortcutCommand,
   shouldShowThreadJumpHintsForModifiers,
@@ -420,6 +421,32 @@ describe("resolveChatShortcutCommand", () => {
       resolveChatShortcutCommand(event({ key: "r", ctrlKey: true }), primary, active, {
         platform: "Linux",
       }),
+    );
+  });
+
+  it("lets each project bind the same keys to its own script", () => {
+    const keybindings = compile([
+      { shortcut: modShortcut("l"), command: "script.artelo-dev.run" },
+      { shortcut: modShortcut("l"), command: "script.kodix-dev.run" },
+    ]);
+    const inProject = (scriptId: string) => ({
+      platform: "Linux",
+      matchCommand: (command: string) => command === `script.${scriptId}.run`,
+    });
+    const ctrlL = event({ key: "l", ctrlKey: true });
+
+    assert.strictEqual(
+      resolveChatShortcutCommand(ctrlL, keybindings, keybindings, inProject("artelo-dev")),
+      "script.artelo-dev.run",
+    );
+    assert.strictEqual(
+      resolveChatShortcutCommand(ctrlL, keybindings, keybindings, inProject("kodix-dev")),
+      "script.kodix-dev.run",
+    );
+    assert.isNotNull(shortcutLabelForCommand(keybindings, "script.kodix-dev.run"));
+    assert.strictEqual(
+      projectScriptShortcutLabel(keybindings, [{ id: "artelo-dev" }], "artelo-dev"),
+      shortcutLabelForCommand(keybindings, "script.kodix-dev.run"),
     );
   });
 

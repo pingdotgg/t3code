@@ -1,8 +1,7 @@
 import type { ProjectScript, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { SettingsIcon } from "lucide-react";
-import { shortcutLabelForCommand } from "../../keybindings";
-import { commandForProjectScript } from "../../projectScripts";
+import { projectScriptShortcutLabel } from "../../keybindings";
 import { ScriptIcon } from "../projectScriptEditor";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
@@ -26,7 +25,7 @@ export function ProjectActionsList({
       </p>
     );
   return scripts.map((script) => {
-    const shortcutLabel = shortcutLabelForCommand(keybindings, commandForProjectScript(script.id));
+    const shortcutLabel = projectScriptShortcutLabel(keybindings, scripts, script.id);
     return (
       <SettingsRow
         key={script.id}

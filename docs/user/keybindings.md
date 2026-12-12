@@ -80,6 +80,8 @@ Combine with `!`, `&&`, `||`, and parentheses:
 
 The last matching rule in `keybindings.json` wins, even across different commands. Place more specific rules after general ones.
 
+Project script shortcuts only apply in their own project, so different projects can bind the same keys to their own scripts.
+
 ## Commands with special behavior
 
 - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
