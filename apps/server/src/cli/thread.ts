@@ -359,6 +359,12 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
+// path.resolve(cwd, "") is the current folder, which the user did not name.
+const requireProjectIdentifier = (identifier: string) =>
+  identifier.trim().length === 0
+    ? Effect.fail(new ThreadUsageError({ detail: "The project cannot be empty." }))
+    : Effect.void;
+
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
@@ -368,6 +374,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
   identifier: string,
 ) {
+  yield* requireProjectIdentifier(identifier);
   const projects = yield* listAllProjects(tools);
   const byId = projects.find((project) => project.id === identifier);
   if (byId !== undefined) return byId;
@@ -988,8 +995,11 @@ const threadListCommand = Command.make("list", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List a project's threads, newest first."),
-  Command.withHandler((flags) =>
-    withThreadTools(
+  Command.withHandler((flags) => {
+    if (flags.project.trim().length === 0) {
+      return requireProjectIdentifier(flags.project).pipe(reportThreadErrors);
+    }
+    return withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
         const project = yield* resolveProject(tools, flags.project);
@@ -1014,8 +1024,8 @@ const threadListCommand = Command.make("list", {
           yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
         }
       }),
-    ).pipe(reportThreadErrors),
-  ),
+    ).pipe(reportThreadErrors);
+  }),
 );
 
 const threadStartCommand = Command.make("start", {
@@ -1057,6 +1067,7 @@ const threadStartCommand = Command.make("start", {
   Command.withDescription("Start a thread in a project and print its id."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      yield* requireProjectIdentifier(flags.project);
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);

@@ -883,3 +883,65 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("refuses blank project identifiers instead of resolving the current directory", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-blank-project-" });
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-blank-base-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const project = {
+      id: ProjectId.make("project-cwd"),
+      title: "cwd",
+      workspaceRoot: cwd,
+    };
+
+    for (const identifier of ["", "   "]) {
+      const scripted = scriptedTools({
+        t3_project_list: [{ projects: [project], nextCursor: null }],
+      });
+      const resolveError = yield* resolveProject(scripted.tools, identifier).pipe(
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+        Effect.flip,
+      );
+      assert.strictEqual(resolveError._tag, "ThreadUsageError");
+      assert.strictEqual(resolveError.message, "The project cannot be empty.");
+      assert.deepStrictEqual(scripted.calls, []);
+
+      using session = vi
+        .spyOn(McpBridge, "mcpToolSession")
+        .mockReturnValue(Effect.die("no session should open"));
+
+      const startError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "start",
+        identifier,
+        "Inspect this project",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd), Effect.flip);
+      assert.strictEqual(startError._tag, "ThreadUsageError");
+      assert.strictEqual(startError.message, "The project cannot be empty.");
+
+      const listError = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--project",
+        identifier,
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.provideService(HostProcess.WorkingDirectory, cwd), Effect.flip);
+      assert.strictEqual(listError._tag, "ThreadUsageError");
+      assert.strictEqual(listError.message, "The project cannot be empty.");
+      assert.strictEqual(session.mock.calls.length, 0);
+    }
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  ),
+);
