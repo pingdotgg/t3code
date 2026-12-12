@@ -181,12 +181,15 @@ export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
       .children(row.label),
     row.fill !== null &&
       h.span
-        .class("relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20")
+        .class(
+          "relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline",
+        )
         .children(
           row.fill > 0 &&
             h.span
               .class(
                 "absolute inset-y-0 left-0 rounded-full",
+                "forced-colors:bg-[Highlight]",
                 row.tone === "error"
                   ? "bg-error"
                   : row.tone === "warning"
