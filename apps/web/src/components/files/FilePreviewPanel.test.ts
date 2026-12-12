@@ -182,11 +182,13 @@ describe("document preview contents", () => {
     }
   });
 
-  it("lets \\fcharset1 fonts follow the document code page", () => {
+  it("resolves RTF font and document code pages", () => {
     for (const [source, text] of [
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset1 A;}}\ansicpg1251\f0 \'cf\'f0\'e8}`, "При"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\fcharset204\fcharset1 A;}}\ansicpg1250\f0 \'e8}`, "č"],
       [String.raw`{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fcharset0 A;}}\f0 \'cf\'f0\'e8}`, "Ïðè"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg1251\fcharset1 A;}}\f0 \'df}`, "Я"],
+      [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg1251 A;}{\f0\fcharset0 B;}}\f0 \'df}`, "ß"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
