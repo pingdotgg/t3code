@@ -100,6 +100,7 @@ const GUEST_ACCESS_MESSAGES = {
   files_busy: GUEST_FAILURE.filesBusy,
   read_only: GUEST_FAILURE.readOnly,
   not_allowed: GUEST_FAILURE.notAllowed,
+  answer_too_long: GUEST_FAILURE.answerTooLong,
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -121,6 +122,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "files_busy",
       "read_only",
       "not_allowed",
+      "answer_too_long",
     ]),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -143,7 +145,9 @@ const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
             ? "read_only"
             : cause === GUEST_FAILURE.notAllowed
               ? "not_allowed"
-              : "rejected";
+              : cause === GUEST_FAILURE.answerTooLong
+                ? "answer_too_long"
+                : "rejected";
 
 const SessionClaims = Schema.Struct({
   kind: Schema.Literal("session"),
@@ -397,8 +401,7 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
-        // Until full-access guests can act, a full link is made as a propose link.
-        ...(input.access === "view" ? { access: input.access } : {}),
+        ...(input.access === undefined ? {} : { access: input.access }),
       })
       .pipe(
         // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on

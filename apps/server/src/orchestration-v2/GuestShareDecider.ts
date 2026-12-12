@@ -1,5 +1,6 @@
 import {
   type ChatAttachment,
+  GUEST_MESSAGE_MAX_LENGTH,
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
@@ -35,6 +36,7 @@ export const GUEST_FAILURE = {
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
   readOnly: "This link lets you watch the thread, not send messages.",
   notAllowed: "Only the owner can do this.",
+  answerTooLong: `Shorten your answer. Questions and answers together can contain up to ${GUEST_MESSAGE_MAX_LENGTH} characters.`,
 } as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>

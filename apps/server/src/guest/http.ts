@@ -70,6 +70,7 @@ const errorResponse = (error: GuestShareAccessError) =>
           : error.reason === "empty" ||
               error.reason === "too_many_files" ||
               error.reason === "too_large" ||
+              error.reason === "answer_too_long" ||
               error.reason === "unsupported_file"
             ? 400
             : 409,
