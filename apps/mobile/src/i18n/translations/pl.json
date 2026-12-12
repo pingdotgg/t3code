@@ -2520,6 +2520,7 @@
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
+  "bfe8496c33b2169d": "Kompaktowanie w tle",
   "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "115808deb6cce3ae": "Beta: Feedback agentów",
@@ -4617,6 +4618,11 @@
     "Polityka organizacji ",
     ["organization"],
     " nie pozwala na polecenia układu worktree projektów."
+  ],
+  "7f077a6f7a5a8548": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "9166fb07e13f1ba7": "Gdy wrócisz",
@@ -13244,6 +13250,7 @@
   "b97458947ebf9019": "klonuj do folderów hosta",
   "a9030c9eba6d00fd": "połącz maszynę",
   "1760c55a7a195c2c": "pamięć podręczna klonów",
+  "356b52cd742988fa": "kompaktowanie w tle",
   "e35396ecf826c594": "Nie udało się zaimportować udostępnionej treści",
   "e081de9587c0d7b0": "Nie udało się zapisać udostępnionej treści.",
   "d7bbfa130e6339e5": "Anuluj import",
