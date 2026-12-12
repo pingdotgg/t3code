@@ -10,14 +10,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { m } from "../../i18n/messages.ts";
 import {
   changeDraftProject,
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
   moveDraftToThread,
-  resolveWorktreeBranchLabel,
   scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
@@ -148,14 +146,5 @@ describe("scheduledTaskDraft", () => {
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);
-  });
-
-  it("formats worktree base branch labels with origin suffix", () => {
-    expect(resolveWorktreeBranchLabel({ branchName: "main", startFromOrigin: false }, m)).toBe(
-      "main",
-    );
-    expect(resolveWorktreeBranchLabel({ branchName: "main", startFromOrigin: true }, m)).toContain(
-      "main",
-    );
   });
 });
