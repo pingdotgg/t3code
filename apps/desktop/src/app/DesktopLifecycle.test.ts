@@ -17,6 +17,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopUpdateQuitWatchdog from "./DesktopUpdateQuitWatchdog.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 function layerElectronApp(
@@ -118,6 +119,7 @@ describe("DesktopLifecycle", () => {
     (platform) => {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
       let windowsDestroyed = false;
+      const watchdogs: Array<{ readonly graceMs: number; readonly afterWindows: boolean }> = [];
       const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
         platform,
         isDevelopment: false,
@@ -125,6 +127,12 @@ describe("DesktopLifecycle", () => {
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
 
       const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          Layer.succeed(DesktopUpdateQuitWatchdog.Arm, (graceMs) => {
+            watchdogs.push({ graceMs, afterWindows: windowsDestroyed });
+            return true;
+          }),
+        ),
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
         Layer.provideMerge(
@@ -161,6 +169,13 @@ describe("DesktopLifecycle", () => {
             "cancelling this event prevents the updater from completing its relaunch",
           );
           assert.isTrue(windowsDestroyed);
+          assert.deepEqual(
+            watchdogs,
+            platform === "win32"
+              ? [{ graceMs: DesktopUpdateQuitWatchdog.GRACE_MS, afterWindows: true }]
+              : [],
+            "a Windows main process that hangs in teardown keeps the install folder locked",
+          );
 
           const state = yield* DesktopState.DesktopState;
           assert.isTrue(yield* Ref.get(state.quitting));
