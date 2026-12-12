@@ -1,4 +1,4 @@
-import { T, Var, msg, useGT, useMessages } from "gt-react";
+import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
@@ -14,6 +14,8 @@ import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environ
 import { environmentThreadDetails } from "../../state/threads";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import ChatMarkdown from "../ChatMarkdown";
+import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
@@ -90,22 +92,29 @@ export function V2LifecycleRow(props: {
   const gt = useGT();
   const m = useMessages();
   if (item.type === "run_interrupt_result") {
+    const reason = runStopReasonLabel(item.message, m);
     return (
-      <>
-        <TimelineSystemDivider
-          label={gt("Run interrupted")}
-          detail={runStopReasonLabel(item.message, m)}
-          icon={CircleStopIcon}
-          wrapDetail
-        />
-        {props.onRetryWorkspacePreparation ? (
-          <div className="flex justify-center pb-2">
+      <WorkLogRow
+        wrapLabel
+        icon={
+          <span className="flex size-4 items-center justify-center text-icon-muted">
+            <CircleStopIcon aria-hidden className="block size-4 shrink-0 stroke-2" />
+          </span>
+        }
+        label={
+          <span className="wrap-anywhere">
+            {gt`Run interrupted`}
+            {reason ? <span className="whitespace-pre-wrap opacity-70"> {reason}</span> : null}
+          </span>
+        }
+        trailing={
+          props.onRetryWorkspacePreparation ? (
             <Button size="xs" variant="outline" onClick={props.onRetryWorkspacePreparation}>
               <T>Retry</T>
             </Button>
-          </div>
-        ) : null}
-      </>
+          ) : null
+        }
+      />
     );
   }
   if (item.type === "handoff") {
@@ -121,11 +130,9 @@ export function V2LifecycleRow(props: {
     const relatedThreadId = item.source.type === "run" ? item.source.threadId : item.targetThreadId;
     return (
       <TimelineSystemDivider
-        label={
-          item.source.type === "run" ? gt("Forked from conversation") : gt("Conversation fork")
-        }
+        label={item.source.type === "run" ? gt`Forked from conversation` : gt`Conversation fork`}
         icon={GitForkIcon}
-        actionLabel={item.source.type === "run" ? gt("Open source conversation") : gt("Open fork")}
+        actionLabel={item.source.type === "run" ? gt`Open source conversation` : gt`Open fork`}
         onAction={() => props.onOpenThread(relatedThreadId)}
       />
     );
@@ -141,15 +148,13 @@ export function V2LifecycleRow(props: {
             <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {item.title ?? gt("Created thread")}
+            {item.title ?? gt`Created thread`}
           </span>
           <Button
             size="xs"
             variant="outline"
             aria-label={
-              item.title != null
-                ? gt("Open {title}", { title: item.title })
-                : gt("Open created thread")
+              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
             }
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
@@ -174,9 +179,7 @@ export function V2LifecycleRow(props: {
         trailing={
           <InlineButton
             aria-label={
-              item.title != null
-                ? gt("Open {title}", { title: item.title })
-                : gt("Open created thread")
+              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
             }
             onClick={() => props.onOpenThread(item.targetThreadId)}
           >
@@ -195,7 +198,7 @@ export function V2LifecycleRow(props: {
         origin={item.origin}
         status={item.status}
         driver={item.driver}
-        title={formatSubagentDisplayTitle(item.title ?? gt("Subagent"))}
+        title={formatSubagentDisplayTitle(item.title ?? gt`Subagent`)}
         result={item.result}
         progress={item.progress}
         startedAt={item.startedAt}
@@ -211,24 +214,24 @@ export function V2LifecycleRow(props: {
 
 const STATUS_VISUALS: Record<
   OrchestrationV2TurnItem["status"],
-  { dotClass: string; label: string }
+  { dotClass: string; label: string | Msg }
 > = {
-  pending: { dotClass: "bg-info", label: msg("Queued", { $context: "subagent status" }) },
-  running: { dotClass: "bg-info", label: msg("Running", { $context: "subagent status" }) },
-  waiting: { dotClass: "bg-info", label: msg("Waiting", { $context: "subagent status" }) },
+  pending: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Queued` },
+  running: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Running` },
+  waiting: { dotClass: "bg-info", label: msg({ context: "subagent status" })`Waiting` },
   idle: {
     dotClass: "bg-muted-foreground/50",
-    label: msg("Idle · resumable", { $context: "subagent status" }),
+    label: msg({ context: "subagent status" })`Idle · resumable`,
   },
-  completed: { dotClass: "bg-success", label: msg("Completed", { $context: "subagent status" }) },
-  failed: { dotClass: "bg-destructive", label: msg("Failed", { $context: "subagent status" }) },
+  completed: { dotClass: "bg-success", label: msg({ context: "subagent status" })`Completed` },
+  failed: { dotClass: "bg-destructive", label: msg({ context: "subagent status" })`Failed` },
   cancelled: {
     dotClass: "bg-muted-foreground/60",
-    label: msg("Stopped", { $context: "subagent status" }),
+    label: msg({ context: "subagent status" })`Stopped`,
   },
   interrupted: {
     dotClass: "bg-muted-foreground/60",
-    label: msg("Stopped", { $context: "subagent status" }),
+    label: msg({ context: "subagent status" })`Stopped`,
   },
 };
 
@@ -379,12 +382,12 @@ const NOTIFICATION_OUTCOME_STATUS: Record<
   unknown: null,
 };
 
-const NOTIFICATION_OUTCOME_LABEL: Record<OrchestrationV2Notification["outcome"], string> = {
-  completed: msg("Finished", { $context: "subagent task outcome" }),
-  failed: msg("Failed", { $context: "subagent task outcome" }),
-  cancelled: msg("Stopped", { $context: "subagent task outcome" }),
-  updated: msg("Updated", { $context: "subagent task outcome" }),
-  unknown: msg("Finished", { $context: "subagent task outcome" }),
+const NOTIFICATION_OUTCOME_LABEL: Record<OrchestrationV2Notification["outcome"], string | Msg> = {
+  completed: msg({ context: "subagent task outcome" })`Finished`,
+  failed: msg({ context: "subagent task outcome" })`Failed`,
+  cancelled: msg({ context: "subagent task outcome" })`Stopped`,
+  updated: msg({ context: "subagent task outcome" })`Updated`,
+  unknown: msg({ context: "subagent task outcome" })`Finished`,
 };
 
 export function SubagentNotificationLink(props: {
@@ -425,7 +428,7 @@ export function SubagentNotificationLink(props: {
       origin={agent.origin}
       status={agent.status}
       driver={agent.driver}
-      title={formatSubagentDisplayTitle(agent.title ?? gt("Subagent"))}
+      title={formatSubagentDisplayTitle(agent.title ?? gt`Subagent`)}
       result={agent.result}
       progress={agent.progress}
       startedAt={agent.startedAt}
@@ -444,6 +447,8 @@ export function SubagentNotificationLink(props: {
     />
   );
 }
+
+const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
 function SubagentTimelineLink(props: {
   readonly parentRef: ScopedThreadRef;
@@ -520,7 +525,7 @@ function SubagentTimelineLink(props: {
           </span>
           {remote !== undefined ? (
             <span className="shrink-0 text-xs text-muted-foreground">
-              {gt("on {environment}", { environment: remote.label })}
+              {gt`on ${{ environment: remote.label }}`}
             </span>
           ) : null}
         </span>
@@ -535,7 +540,21 @@ function SubagentTimelineLink(props: {
           ) : detail.includes("/") && !detail.includes(" ") ? (
             <MiddleTruncate value={detail} showTitle={false} className="flex" />
           ) : (
-            <span className="block truncate">{detail}</span>
+            <span className="block truncate">
+              <ChatMarkdown
+                inline
+                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
+                cwd={undefined}
+                parseRawHtml={false}
+                extensions={{
+                  preview: {
+                    fallback: detail,
+                    maxLength: SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH,
+                    html: "text",
+                  },
+                }}
+              />
+            </span>
           )}
         </span>
       </span>
@@ -572,7 +591,7 @@ function SubagentTimelineLink(props: {
             <button
               type="button"
               data-v2-item-type="subagent"
-              aria-label={gt("Open {title}", { title: props.title })}
+              aria-label={gt`Open ${{ title: props.title }}`}
               aria-description={statusLabel}
               {...trigger(open, { panel })}
               className={cn(
@@ -665,7 +684,7 @@ function EnvironmentHandoffRow({
 /** Marks where `/clear` or an automation started a new provider session in this thread. */
 export function FreshSessionRow() {
   const gt = useGT();
-  return <TimelineSystemDivider label={gt("New session")} icon={EraserIcon} />;
+  return <TimelineSystemDivider label={gt`New session`} icon={EraserIcon} />;
 }
 
 /** A same-harness model or effort change. Shows only what changed. */
@@ -706,7 +725,7 @@ export function HandoffRow(props: {
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
   return (
     <TimelineSystemDivider
-      label={props.pending ? gt("Context handoff pending") : gt("Context handoff")}
+      label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
       icon={ArrowRightLeftIcon}
       showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}

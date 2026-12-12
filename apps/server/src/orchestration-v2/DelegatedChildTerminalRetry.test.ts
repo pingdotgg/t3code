@@ -142,7 +142,6 @@ const runDelegation = (input: {
       ProviderAdapterRegistry.layerSingle(adapter),
       {
         runEffectWorker: false,
-        runContinuationWorker: true,
         wrapProjectionStore: (store) => ({
           ...store,
           getThreadRecords: (threadId, fields, filter) =>
@@ -306,28 +305,6 @@ it.effect("a delegated child that fails to start reaches its parent after a fail
   }),
 );
 
-it.effect("an idle parent is woken when its wake fails after the task settles", () =>
-  runDelegation({
-    name: "delegated-child-terminal-wake-retry",
-    parentEndsFirst: true,
-    failRead: ({ store, threadId, fields, filter }) =>
-      threadId !== parentThreadId || fields.join() !== "runs" || filter?.runIds === undefined
-        ? Effect.succeed(false)
-        : store.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-            Effect.map((records) => records.subagents.some((task) => task.result !== null)),
-            Effect.orDie,
-          ),
-  }),
-);
-
-it.effect("a delegated child reaches its parent after its own delivery read fails", () =>
-  runDelegation({
-    name: "delegated-child-terminal-delivery-read",
-    parentEndsFirst: false,
-    failChildRunMessage: true,
-  }),
-);
-
 it.effect("stopping a delegated child with a queued message does not report the task ended", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("delegated-stop-race");
@@ -449,7 +426,7 @@ it.effect("stopping a delegated child with a queued message does not report the 
     const layerTest = ProviderReplayHarness.layerWithRegistry(
       { name: "delegated-stop-race" },
       ProviderAdapterRegistry.layerSingle(adapter),
-      { runEffectWorker: false, runContinuationWorker: true },
+      { runEffectWorker: false },
     );
 
     return yield* Effect.gen(function* () {

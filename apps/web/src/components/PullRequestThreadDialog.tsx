@@ -11,7 +11,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "../i18n/messages";
 import { useDebouncedValue } from "@tanstack/react-pacer";
 import { useRef, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, select, part } from "gt-react";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 
 import {
@@ -20,8 +20,13 @@ import {
   usePullRequestResolutionState,
 } from "~/state/sourceControlActions";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
-import { getSourceControlPresentation } from "~/sourceControlPresentation";
+import {
+  getSourceControlPresentation,
+  getSourceControlPresentationForKind,
+} from "~/sourceControlPresentation";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { vcsEnvironment } from "~/state/vcs";
@@ -97,7 +102,17 @@ export function PullRequestThreadDialog({
           input: { cwd },
         }),
   );
-  const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
+  // A pasted URL on another forge's public host (a TanStack Source PR in a GitHub checkout) is
+  // resolved by that forge, as the server does.
+  const referenceForge = sourceControlClients.parseChangeRequestUrl(
+    parsePullRequestReference(reference) ?? "",
+  );
+  const sourceControlPresentation =
+    referenceForge !== null &&
+    referenceForge.definition.publicHost === referenceForge.link.host &&
+    referenceForge.definition.kind !== gitStatus?.sourceControlProvider?.kind
+      ? getSourceControlPresentationForKind(referenceForge.definition.kind)
+      : getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const terminology = sourceControlPresentation.terminology;
   const term = changeRequestTermKind(terminology);
   const SourceControlIcon = sourceControlPresentation.Icon;
@@ -164,10 +179,14 @@ export function PullRequestThreadDialog({
           target: checkoutTarget,
           message:
             thrownErrorMessage(error, m) ??
-            gt(
-              "Failed to prepare {term, select, mr {merge request} cr {change request} other {pull request}} thread.",
+            gt`Failed to prepare ${select(
               { term },
-            ),
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} thread.`,
         });
       }
       return;
@@ -186,15 +205,23 @@ export function PullRequestThreadDialog({
   const validationMessage = !referenceDirty
     ? null
     : reference.trim().length === 0
-      ? gt(
-          "Paste a {term, select, mr {merge request} cr {change request} other {pull request}} URL, checkout command, or enter 123 / #123.",
+      ? gt`Paste a ${select(
           { term },
-        )
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )} URL, checkout command, or enter 123 / #123.`
       : parsedReference === null
-        ? gt(
-            "Use a {term, select, mr {merge request} cr {change request} other {pull request}} URL, checkout command, 123, or #123.",
+        ? gt`Use a ${select(
             { term },
-          )
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} URL, checkout command, 123, or #123.`
         : null;
   const errorMessage =
     validationMessage ??
@@ -221,34 +248,41 @@ export function PullRequestThreadDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center">
             <SourceControlIcon className="me-2 size-4" />
-            {gt(
-              "Checkout {term, select, mr {merge request} cr {change request} other {pull request}}",
+            {gt`Checkout ${select(
               { term },
-            )}
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )}`}
           </DialogTitle>
           <DialogDescription>
-            {gt(
-              "Resolve a {provider} {term, select, mr {merge request} cr {change request} other {pull request}}, then create the draft thread in the main repo or in a dedicated worktree.",
-              { provider: sourceControlPresentation.providerName, term },
-            )}
+            {gt`Resolve a ${{ provider: sourceControlPresentation.providerName }} ${select(
+              { term },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )}, then create the draft thread in the main repo or in a dedicated worktree.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <label className="grid gap-1.5">
             <span className="text-xs font-medium text-foreground capitalize">
-              {gt("{term, select, mr {merge request} cr {change request} other {pull request}}", {
-                term,
-                $context: "field label, capitalized by CSS",
-              })}
+              {gt({ context: "field label, capitalized by CSS" })`${select(
+                { term },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}`}
             </span>
             <Input
               ref={referenceInputRef}
-              placeholder={gt(
-                "{term, select, mr {MR} cr {change request} other {PR}} URL, checkout command, or #42",
-                {
-                  term,
-                },
-              )}
+              placeholder={gt`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`}
               value={reference}
               onChange={(event) => {
                 setReferenceDirty(true);
@@ -273,7 +307,12 @@ export function PullRequestThreadDialog({
             <div className="rounded-xl border border-border/70 bg-muted/24 p-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-sm">{resolvedPullRequest.title}</p>
+                  <p
+                    className="truncate font-medium text-sm"
+                    dir={textDirection(resolvedPullRequest.title)}
+                  >
+                    {resolvedPullRequest.title}
+                  </p>
                   <p className="truncate text-muted-foreground text-xs">
                     <T>
                       #<Var>{resolvedPullRequest.number}</Var> ·{" "}
@@ -283,13 +322,15 @@ export function PullRequestThreadDialog({
                   </p>
                 </div>
                 <span className={cn("shrink-0 text-xs capitalize", statusTone)}>
-                  {gt(
-                    "{state, select, open {open} closed {closed} merged {merged} other {{state}}}",
+                  {gt({ context: "pull request state, capitalized by CSS" })`${select(
+                    { state: resolvedPullRequest.state },
                     {
-                      state: resolvedPullRequest.state,
-                      $context: "pull request state, capitalized by CSS",
+                      open: "open",
+                      closed: "closed",
+                      merged: "merged",
+                      other: part`${{ state: resolvedPullRequest.state }}`,
                     },
-                  )}
+                  )}`}
                 </span>
               </div>
             </div>
@@ -298,10 +339,14 @@ export function PullRequestThreadDialog({
           {isResolving ? (
             <div className="flex items-center gap-2 text-muted-foreground text-xs">
               <Spinner size="sm" />
-              {gt(
-                "Resolving {term, select, mr {merge request} cr {change request} other {pull request}}...",
+              {gt`Resolving ${select(
                 { term },
-              )}
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}...`}
             </div>
           ) : null}
 
@@ -315,7 +360,7 @@ export function PullRequestThreadDialog({
             onClick={() => onOpenChange(false)}
             disabled={preparePullRequestThreadAction.isPending}
           >
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
           <Button
             type="button"
@@ -331,8 +376,8 @@ export function PullRequestThreadDialog({
             }
           >
             {preparingMode === "local"
-              ? gt("Preparing local...")
-              : gt("Local", { $context: "checkout in the main repo" })}
+              ? gt`Preparing local...`
+              : gt({ context: "checkout in the main repo" })`Local`}
           </Button>
           <Button
             type="button"
@@ -348,8 +393,8 @@ export function PullRequestThreadDialog({
             }
           >
             {preparingMode === "worktree"
-              ? gt("Preparing worktree...")
-              : gt("Worktree", { $context: "checkout in a new git worktree" })}
+              ? gt`Preparing worktree...`
+              : gt({ context: "checkout in a new git worktree" })`Worktree`}
           </Button>
         </DialogFooter>
       </DialogPopup>
