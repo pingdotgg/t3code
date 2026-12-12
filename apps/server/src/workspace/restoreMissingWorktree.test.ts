@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { type Project, ProjectId, type TaskFolder, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -160,24 +161,36 @@ it.effect("puts back what a stopped removal took from a task folder's checkout",
   }).pipe(Effect.provide(layerWithTaskFolder(() => Effect.sync(() => taskFolder))));
 });
 
-const layerWithRealTaskFolders = WorktreeRestore.layerThreadWorktreeRestore.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      Layer.effect(
-        GitWorkflowService.GitWorkflowService,
-        Effect.map(GitVcsDriver.GitVcsDriver, (git) =>
-          GitWorkflowService.GitWorkflowService.of({
-            createWorktree: git.createWorktree,
-            listLocalBranchNames: git.listLocalBranchNames,
-            pruneWorktrees: git.pruneWorktrees,
-          } as GitWorkflowService.GitWorkflowService["Service"]),
-        ),
-      ),
-      Layer.mock(ProjectService.ProjectService)({
-        getById: () => Effect.succeedSome({ id: taskFoldersTestProjectId } as Project),
-      }),
+const layerGitAndProject = Layer.mergeAll(
+  Layer.effect(
+    GitWorkflowService.GitWorkflowService,
+    Effect.map(GitVcsDriver.GitVcsDriver, (git) =>
+      GitWorkflowService.GitWorkflowService.of({
+        createWorktree: git.createWorktree,
+        listLocalBranchNames: git.listLocalBranchNames,
+        pruneWorktrees: git.pruneWorktrees,
+      } as GitWorkflowService.GitWorkflowService["Service"]),
     ),
   ),
+  Layer.effect(
+    ProjectService.ProjectService,
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { baseDir } = yield* ServerConfig.ServerConfig;
+      const project = {
+        id: taskFoldersTestProjectId,
+        workspaceRoot: path.join(baseDir, "project"),
+      } as Project;
+      return ProjectService.ProjectService.of({
+        getById: () => Effect.succeedSome(project),
+      } as unknown as ProjectService.ProjectService["Service"]);
+    }),
+  ),
+);
+const layerRestoreWithGit = WorktreeRestore.layerThreadWorktreeRestore.pipe(
+  Layer.provide(layerGitAndProject),
+);
+const layerWithRealTaskFolders = layerRestoreWithGit.pipe(
   Layer.provideMerge(
     layerTaskFoldersWithGit({ workspaceRoot: "", trackedFolders: [], thread: null }),
   ),
@@ -231,4 +244,123 @@ it.effect("leaves setup alone when only a plain task folder's repository is recr
     assert.isTrue(yield* fs.exists(path.join(api, ".git")));
     assert.isUndefined(yield* restore.pendingSetup(thread));
   }).pipe(Effect.provide(layerWithRealTaskFolders)),
+);
+
+it.effect.each([
+  "restart",
+  "restart in a task folder",
+  "setup marker write failure",
+  "cancel during setup marker write",
+] as const)("runs setup once in the checkout a failed post-checkout hook left (%s)", (scenario) =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    yield* git(workspaceRoot, ["branch", thread.branch]);
+    const hooks = path.join(workspaceRoot, ".git", "hooks");
+    const hook = path.join(hooks, "post-checkout");
+    yield* fs.makeDirectory(hooks, { recursive: true });
+    yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+    yield* fs.chmod(hook, 0o755);
+    if (scenario === "restart in a task folder") {
+      yield* (yield* TaskFolderStore.TaskFolderStore).put({
+        root: worktreePath,
+        projectId: taskFoldersTestProjectId,
+        projectRoot: workspaceRoot,
+        anchor: workspaceRoot,
+        projectPath: worktreePath,
+        projectIsWorktree: true,
+        repositories: [],
+      });
+    }
+    if (scenario === "setup marker write failure") {
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      yield* fs.writeFileString(path.join(stateDir, "pending-worktree-setup"), "not a folder");
+    }
+    if (scenario === "cancel during setup marker write") {
+      const writing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const recreate = yield* WorktreeRestore.makeRestoreMissingWorktree((checkout) =>
+        Deferred.succeed(writing, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(restore.markSetupPending(checkout)),
+        ),
+      ).pipe(Effect.provide(layerGitAndProject));
+      const restoring = yield* recreate(thread).pipe(Effect.forkChild());
+      yield* Deferred.await(writing);
+      const cancelling = yield* Fiber.interrupt(restoring).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(cancelling);
+      const stopped = yield* Fiber.await(restoring);
+      assert.isTrue(stopped._tag === "Failure" && Cause.hasInterrupts(stopped.cause));
+    } else {
+      const failed = yield* Effect.flip(restore.restore(thread));
+      assert.equal(failed._tag, "WorktreeRecreateError");
+    }
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
+
+    const retry = Effect.gen(function* () {
+      const service = yield* WorktreeRestore.ThreadWorktreeRestore;
+      yield* service.restore(thread);
+      assert.equal((yield* service.pendingSetup(thread))?.worktreePath, worktreePath);
+      let setups = 0;
+      const setup = service
+        .setupDone(worktreePath)
+        .pipe(Effect.andThen(Effect.sync(() => setups++)));
+      yield* service.runSetupOnce(worktreePath, setup, { recreated: false });
+      yield* service.restore(thread);
+      assert.isUndefined(yield* service.pendingSetup(thread));
+      yield* service.runSetupOnce(worktreePath, setup, { recreated: false });
+      assert.equal(setups, 1);
+    });
+    // A marker that could not be written is only remembered until the server stops.
+    yield* scenario === "setup marker write failure"
+      ? retry
+      : retry.pipe(Effect.provide(Layer.fresh(layerRestoreWithGit)));
+  }).pipe(Effect.provide(layerWithRealTaskFolders)),
+);
+
+it.effect.each(["worktree", "task folder"] as const)(
+  "a restore stopped after Git made the checkout leaves its setup pending (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+      yield* git(workspaceRoot, ["branch", thread.branch]);
+      if (scenario === "task folder") {
+        yield* (yield* TaskFolderStore.TaskFolderStore).put({
+          root: worktreePath,
+          projectId: taskFoldersTestProjectId,
+          projectRoot: workspaceRoot,
+          anchor: workspaceRoot,
+          projectPath: worktreePath,
+          projectIsWorktree: true,
+          repositories: [],
+        });
+      }
+      const checkedOut = yield* Deferred.make<void>();
+      const layerStuckGit = Layer.effect(
+        GitWorkflowService.GitWorkflowService,
+        Effect.map(GitWorkflowService.GitWorkflowService, (workflow) =>
+          GitWorkflowService.GitWorkflowService.of({
+            ...workflow,
+            createWorktree: (input) =>
+              workflow
+                .createWorktree(input)
+                .pipe(
+                  Effect.andThen(Deferred.succeed(checkedOut, undefined)),
+                  Effect.andThen(Effect.never),
+                ),
+          }),
+        ),
+      ).pipe(Layer.provideMerge(layerGitAndProject));
+      const recreate = yield* WorktreeRestore.makeRestoreMissingWorktree(
+        restore.markSetupPending,
+      ).pipe(Effect.provide(layerStuckGit));
+      const restoring = yield* recreate(thread).pipe(Effect.forkChild());
+      yield* Deferred.await(checkedOut);
+      yield* Fiber.interrupt(restoring);
+      assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
+      assert.equal((yield* restore.pendingSetup(thread))?.worktreePath, worktreePath);
+    }).pipe(Effect.provide(layerWithRealTaskFolders)),
 );
