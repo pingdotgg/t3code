@@ -496,6 +496,8 @@ function AboutVersionSection() {
   );
 }
 
+const DEFAULT_HISTORY_SWIPE = DEFAULT_UNIFIED_SETTINGS.historySwipeNavigation;
+
 export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
@@ -675,9 +677,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Delete confirmation`]
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
-    ...(settings.historySwipeNavigation !== DEFAULT_UNIFIED_SETTINGS.historySwipeNavigation
-      ? [gt`Swipe to navigate`]
-      : []),
+    ...(settings.historySwipeNavigation !== DEFAULT_HISTORY_SWIPE ? [gt`Swipe to navigate`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt`Thread title instructions`]
@@ -795,7 +795,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
-      historySwipeNavigation: DEFAULT_UNIFIED_SETTINGS.historySwipeNavigation,
+      historySwipeNavigation: DEFAULT_HISTORY_SWIPE,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
@@ -1039,24 +1039,17 @@ export function GeneralSettingsPanel() {
               <T>Swipe horizontally with two fingers on a trackpad to go back or forward.</T>
             }
             resetAction={
-              settings.historySwipeNavigation !==
-              DEFAULT_UNIFIED_SETTINGS.historySwipeNavigation ? (
+              settings.historySwipeNavigation !== DEFAULT_HISTORY_SWIPE ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset swipe navigation to default`}
-                  onClick={() =>
-                    updateSettings({
-                      historySwipeNavigation: DEFAULT_UNIFIED_SETTINGS.historySwipeNavigation,
-                    })
-                  }
+                  ariaLabel={gt`Reset to default`}
+                  onClick={() => updateSettings({ historySwipeNavigation: DEFAULT_HISTORY_SWIPE })}
                 />
               ) : null
             }
             control={
               <Switch
                 checked={settings.historySwipeNavigation}
-                onCheckedChange={(checked) =>
-                  updateSettings({ historySwipeNavigation: Boolean(checked) })
-                }
+                onCheckedChange={(checked) => updateSettings({ historySwipeNavigation: checked })}
                 aria-label={gt`Swipe to navigate`}
               />
             }
