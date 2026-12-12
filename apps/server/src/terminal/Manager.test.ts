@@ -539,6 +539,27 @@ it("stops holding a control sequence that outgrows its limit", () => {
   }
 });
 
+// Minimal screen model: carriage return, line feed, and erase to end of line.
+function renderLines(output: string): string[] {
+  const lines = [""];
+  let row = 0;
+  let column = 0;
+  const text = output
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu, "")
+    .replace(/\u001b[78]/gu, "");
+  for (const [token, csiFinal] of text.matchAll(/\u001b\[[0-9;?<=>]*([A-Za-z])|[^\u001b]/gu)) {
+    if (token === "\r") column = 0;
+    else if (token === "\n") lines[++row] ??= "";
+    else if (csiFinal === "K") lines[row] = lines[row]!.slice(0, column);
+    else if (csiFinal === undefined) {
+      const line = lines[row]!.padEnd(column);
+      lines[row] = line.slice(0, column) + token + line.slice(column + 1);
+      column += 1;
+    }
+  }
+  return lines.map((line) => line.trimEnd());
+}
+
 it.layer(
   Layer.mergeAll(
     NodeServices.layer,
@@ -1921,6 +1942,28 @@ it.layer(
 
       yield* manager.close({ threadId, deleteHistory: true });
       expect(yield* fs.readDirectory(logsDir)).toEqual([]);
+    }),
+  );
+
+  it.effect("a cold reopen shows one prompt, not the saved idle prompt and the new shell's", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const prompt = "\u001b[?2004h\u001b]0;user@host: ~\u0007user@host:~$ ";
+      yield* manager.open(openInput());
+      ptyAdapter.processes[0]!.emitData(
+        `${prompt}echo HELLO_REPRO\r\n\u001b[?2004l\rHELLO_REPRO\r\n${prompt}`,
+      );
+      yield* manager.close({ threadId: "thread-1" });
+
+      yield* manager.open(openInput());
+      // bash's readline draws its first prompt without returning to column 0.
+      ptyAdapter.processes[1]!.emitData(prompt);
+
+      expect(renderLines((yield* manager.open(openInput())).history)).toEqual([
+        "user@host:~$ echo HELLO_REPRO",
+        "HELLO_REPRO",
+        "user@host:~$",
+      ]);
     }),
   );
 
