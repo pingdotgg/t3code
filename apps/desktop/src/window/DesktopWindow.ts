@@ -48,6 +48,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import { openAltMenu } from "./AltMenu.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
@@ -944,17 +945,16 @@ export const make = Effect.gen(function* () {
     const altMenuTap =
       environment.platform === "darwin"
         ? undefined
-        : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
+        : makeAltMenuTap(() =>
+            openAltMenu(
               window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
-            });
-          });
+              environment.platform === "win32" ? WINDOWS_TITLEBAR_HEIGHT : WORKSPACE_TOPBAR_HEIGHT,
+              (ms, run) => {
+                const fiber = runFork(Effect.sleep(ms).pipe(Effect.andThen(Effect.sync(run))));
+                return () => runFork(Fiber.interrupt(fiber));
+              },
+            ),
+          );
     if (altMenuTap) {
       window.on("blur", altMenuTap.reset);
       // A focused Browser page receives the keys instead of the app page.

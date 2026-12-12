@@ -39,6 +39,19 @@ describe("makeAltMenuTap", () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it("does not open when the other key's press was missed", () => {
+    const open = press(
+      key("keyDown", "Alt", "AltLeft"),
+      key("keyUp", "f", "KeyF"),
+      key("keyUp", "Alt", "AltLeft"),
+      key("keyDown", "Alt", "AltLeft"),
+      key("keyDown", "f", "KeyF", true),
+      key("keyUp", "Alt", "AltLeft"),
+      key("keyUp", "f", "KeyF"),
+    );
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("does not open when another key was already held", () => {
     const open = press(
       key("keyDown", "f", "KeyF"),

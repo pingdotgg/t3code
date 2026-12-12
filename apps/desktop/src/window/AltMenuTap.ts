@@ -15,10 +15,12 @@ export function makeAltMenuTap(open: () => void) {
   let armedCode: string | null = null;
   return {
     onKey(input: AltMenuKeyInput) {
+      const modified = input.control || input.shift || input.meta;
+      // A shortcut can consume the other key's press, leaving only its repeat or release.
+      if (input.code !== armedCode || modified) armedCode = null;
       if (input.type === "keyDown") {
         if (input.isAutoRepeat) return;
-        const loneAlt =
-          input.key === "Alt" && held.size === 0 && !input.control && !input.shift && !input.meta;
+        const loneAlt = input.key === "Alt" && held.size === 0 && !modified;
         armedCode = loneAlt ? input.code : null;
         held.add(input.code);
         return;
