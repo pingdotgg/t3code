@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -193,19 +194,25 @@ interface AutoBootstrapWelcomeTargets {
   readonly bootstrapThreadCreated?: boolean;
 }
 
+type AutoPullFailure = { retryAt: number; delayMs: number };
+
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
+  failures: Map<string, AutoPullFailure>,
   projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
   settings = DEFAULT_SERVER_SETTINGS,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
-  const workspaceRoots = [
-    ...new Set(
-      projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
-        .map((project) => project.workspaceRoot),
-    ),
-  ];
+  const workspaceRoots = new Set(
+    projects
+      .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
+      .map((project) => project.workspaceRoot),
+  );
+  const now = yield* Clock.currentTimeMillis;
+  for (const [cwd, failure] of failures) {
+    if (!workspaceRoots.has(cwd)) failures.delete(cwd);
+    else if (now < failure.retryAt) workspaceRoots.delete(cwd);
+  }
 
   yield* Effect.forEach(
     workspaceRoots,
@@ -233,10 +240,12 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           refName: result.refName,
         });
       }).pipe(
+        Effect.tap(() => Effect.sync(() => failures.delete(cwd))),
         Effect.catch((cause) =>
-          Effect.logWarning("Automatic project pull failed", {
-            cwd,
-            cause,
+          Effect.gen(function* () {
+            const delayMs = Math.min((failures.get(cwd)?.delayMs ?? 30_000) * 2, 15 * 60_000);
+            failures.set(cwd, { retryAt: (yield* Clock.currentTimeMillis) + delayMs, delayMs });
+            yield* Effect.logWarning("Automatic project pull failed", { cwd, cause, delayMs });
           }),
         ),
       ),
@@ -580,10 +589,11 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    const autoPullFailures = new Map<string, AutoPullFailure>();
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings);
+      yield* autoPullProjects(autoPullFailures, projects, settings);
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),
