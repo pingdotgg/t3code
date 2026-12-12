@@ -88,7 +88,7 @@ export function toggleSettingsScopeEnvironment(
 export function useSettingsScopeFilter() {
   const availableTargets = useAtomValue(settingsTargetsAtom);
   const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
-  const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
+  const storedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
@@ -128,6 +128,12 @@ export function useSettingsScopeFilter() {
       ),
     [projectGroups, selectedTargets],
   );
+
+  // A project that was removed or sits outside the selected environments would otherwise scope
+  // settings to nothing and hide the filter.
+  const selectedProjectKey = selectableProjectGroups.some((group) => group.key === storedProjectKey)
+    ? storedProjectKey
+    : null;
 
   return {
     availableTargets,
