@@ -518,6 +518,50 @@ it.live("keeps a checkout that gained work while its folder's remove command wai
   ),
 );
 
+it.live("keeps a worktree while another project's folder lies inside it", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      state.trackedFolders = tracked(api);
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const remove = (target: string) =>
+        taskFolders.removeWorktree({
+          cwd: api,
+          path: target,
+          force: true,
+          projectCommands: "permitted",
+        });
+
+      // A project added through a symbolic link into a plain worktree.
+      const plain = path.join(tmp, "plain");
+      yield* run(api, "worktree", "add", "-q", "-b", "plain", plain);
+      const link = path.join(tmp, "link");
+      yield* fileSystem.symlink(plain, link);
+      state.otherProjectRoots = [link];
+      assert.include((yield* remove(plain).pipe(Effect.flip)).message, "still used");
+      assert.isTrue(yield* fileSystem.exists(plain));
+
+      // Removing a task folder's project folder takes its repositories' worktrees with it.
+      const { taskFolder } = yield* create("feature", [{ path: api }]);
+      state.otherProjectRoots = [taskFolder.repositories[0]!.worktreePath];
+      assert.include(
+        (yield* remove(taskFolder.projectPath).pipe(Effect.flip)).message,
+        "still used",
+      );
+      assert.isTrue(yield* fileSystem.exists(taskFolder.root));
+
+      state.otherProjectRoots = [];
+      yield* remove(plain);
+      yield* remove(taskFolder.projectPath);
+      assert.isFalse(yield* fileSystem.exists(plain));
+      assert.isFalse(yield* fileSystem.exists(taskFolder.root));
+    }),
+  ),
+);
+
 it.live("leaves a project's layout commands out for a request that may not run them", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -563,13 +607,12 @@ it.live("leaves a project's layout commands out for a request that may not run t
           run(checkout.repositoryPath, "worktree", "add", "-q", checkout.worktreePath, "feature"),
       });
       assert.equal(yield* worktreeCount(api), 2);
-      assert.isTrue(
-        yield* taskFolders.removeIfTaskFolder({
-          path: taskFolder.root,
-          force: true,
-          projectCommands: "request-not-permitted",
-        }),
-      );
+      yield* taskFolders.removeWorktree({
+        cwd: api,
+        path: taskFolder.root,
+        force: true,
+        projectCommands: "request-not-permitted",
+      });
       assert.equal(yield* fileSystem.readFileString(ran), "create\n");
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
     }),
@@ -1188,13 +1231,12 @@ it.live("removes and restores a thread folder without layout commands nobody app
       assert.equal(yield* run(kept!.worktree.path, "symbolic-ref", "--short", "HEAD"), "kept");
 
       // The folder goes, its checkouts with it, and the project's teardown stays unrun.
-      assert.isTrue(
-        yield* taskFolders.removeIfTaskFolder({
-          path: gone!.worktree.path,
-          force: true,
-          projectCommands: "permitted",
-        }),
-      );
+      yield* taskFolders.removeWorktree({
+        cwd: project,
+        path: gone!.worktree.path,
+        force: true,
+        projectCommands: "permitted",
+      });
       assert.isFalse(yield* ran("remove-1"));
       assert.isFalse(yield* ran("remove-2"));
       assert.isFalse(yield* fileSystem.exists(gone!.worktree.path));

@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUINavigation/HybridNavigationScreen.swift b/Sources/NitroUINavigation/HybridNavigationScreen.swift
-index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe047cfde5 100644
+index 4f57d30..5b74eca 100644
 --- a/Sources/NitroUINavigation/HybridNavigationScreen.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationScreen.swift
 @@ -15,6 +15,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
@@ -50,16 +50,32 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cdfa275ac2 100644
+index c226d16..95238d6 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-@@ -57,6 +57,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -47,6 +47,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   // The first screen is shown in place of a detail and the second is the inspector. The rest are the routes, starting with the sidebar.
+   private var screens: [HybridNavigationScreen] = []
+   private var popListeners: [UUID: any Callback<Double, Void>] = [:]
++  private var popStartListeners: [UUID: any Callback<Double, Void>] = [:]
+   private var collapsedListeners: [UUID: any Callback<Bool, Void>] = [:]
+   private var displayModeListeners: [UUID: any Callback<SplitDisplayMode, Void>] = [:]
+   private var inspectorHiddenListeners: [UUID: any Callback<(), Void>] = [:]
+@@ -57,6 +58,23 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private var updatesInspectorSoon = false
    // UIKit tells of no change for a split's first layout as it appears, and the window can have another width than the split last had.
    private var checksCollapsedOnLayout = true
 +  // apps/mobile's leading detail sidebar toggle: placed in every detail screen's left bar instead of UIKit's sidebar button.
 +  private let sidebarToggleItems = NSMapTable<UIViewController, UIBarButtonItem>.weakToStrongObjects()
 +  private var hidSidebarForInspector = false
++  // Snapshots that hide the columns while UIKit slides the inspector, and which way it was going.
++  private var transitionCovers: [UIView] = []
++  private var coversClosingInspector = false
++  // The detail's snapshot and its safe area's leading inset when taken, to slide it with the sidebar.
++  private weak var detailCoverSnapshot: UIView?
++  private var detailCoverLeadingInset: CGFloat = 0
++  // The width the user last dragged the inspector to, kept for the next time it opens.
++  private var userInspectorWidth: CGFloat?
 +  private var lastReportedPrimaryWidth: CGFloat = -1
 +  private static let minInspectorColumnViewportWidth: CGFloat = 820
 +  private static var hasHinge = false
@@ -69,7 +85,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
  
    private(set) var isCollapsed: Bool
  
-@@ -79,7 +88,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -79,7 +97,10 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    var showsSidebarToggle = true {
@@ -81,7 +97,16 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
    }
  
    var preferredSidebarWidth: Double? {
-@@ -99,20 +111,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -95,24 +116,22 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+   }
+ 
+   var inspectorVisible = false {
+-    didSet { updateInspectorSoon() }
++    didSet {
++      if oldValue, !inspectorVisible { coverColumnsWhileInspectorCloses() }
++      if !oldValue, inspectorVisible { coverDetailWhileInspectorOpens() }
++      updateInspectorSoon()
++    }
    }
  
    var preferredInspectorWidth: Double? {
@@ -104,7 +129,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      }
    }
  
-@@ -120,6 +126,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -120,6 +139,19 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
      try super.init()
      splitController.delegate = delegate
@@ -124,7 +149,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      splitController.setViewController(primary.navigation, for: .primary)
      splitController.setViewController(secondary.navigation, for: .secondary)
      splitController.setViewController(compact.navigation, for: .compact)
-@@ -129,7 +148,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -129,7 +161,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
        splitController.hide(.inspector)
      }
      delegate.onCollapsedChanged = { [weak self] collapsed in self?.setCollapsed(collapsed) }
@@ -139,13 +164,14 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      splitController.onDidLayout = { [weak self] in self?.didLayout() }
      delegate.onDidHideInspector = { [weak self] in self?.didHideInspector() }
      inspectorSheetDelegate.onDidDismiss = { [weak self] _ in self?.didCloseInspector() }
-@@ -140,10 +165,16 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -140,10 +178,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
          guard let screen = screens.first(where: { $0.viewController.viewController === controller }) else { return }
          column.navigation.setNavigationBarHidden(!screen.headerShown, animated: animated)
          updateBarTint(for: controller, in: column.navigation)
 +        if column === secondary {
 +          syncSidebarToggle()
 +        }
++        willShow(in: column)
        }
        column.delegate.onDidShow = { [weak self, weak column] in
          guard let self, let column else { return }
@@ -156,13 +182,30 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
        }
      }
    }
-@@ -245,11 +276,17 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -221,6 +266,15 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+     return ListenerSubscription(remove: remove)
+   }
+ 
++  func addOnPopStartListener(listener: any Callback<Double, Void>) throws -> ListenerSubscription {
++    let id = UUID()
++    popStartListeners[id] = listener
++    let remove: any Callback<(), Void> = .native { [weak self] in
++      self?.popStartListeners.removeValue(forKey: id)
++    }
++    return ListenerSubscription(remove: remove)
++  }
++
+   func restoreScreens() throws {
+     updateControllersSoon()
+   }
+@@ -245,11 +299,18 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
  
    func showSidebar() throws {
      if isCollapsed { return }
 +    if #available(iOS 26.0, *), showsInspectorColumn, !fitsThreeColumns() {
 +      hidSidebarForInspector = false
-+      splitController.hide(.inspector)
++      coverColumnsWhileInspectorCloses()
++      hideInspectorColumn()
 +      didCloseInspector()
 +    }
      splitController.show(.primary)
@@ -174,7 +217,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      splitController.hide(.primary)
    }
  
-@@ -313,8 +350,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -313,8 +374,13 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    private func setCollapsed(_ collapsed: Bool) {
      guard isCollapsed != collapsed else { return }
      isCollapsed = collapsed
@@ -188,7 +231,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      let currentListeners = Array(collapsedListeners.values)
      for listener in currentListeners {
        do {
-@@ -374,6 +416,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -374,6 +440,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
        splitController.hide(.primary)
      }
@@ -196,7 +239,38 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
    }
  
    private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
-@@ -413,15 +456,51 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -384,6 +451,30 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+     column.navigation.setViewControllers(controllers, animated: animated)
+   }
+ 
++  // A back action has started when the stack already holds fewer screens than it last showed.
++  private func willShow(in column: SplitColumn) {
++    let removedCount = column.expectedCount - column.navigation.viewControllers.count
++    guard removedCount > 0, !popStartListeners.isEmpty else { return }
++    let notify = { [weak self] in
++      guard let self else { return }
++      for listener in Array(popStartListeners.values) {
++        do {
++          try listener.callSync(Double(removedCount))
++        } catch {
++          UIErrorHandler.report(error)
++        }
++      }
++    }
++    // A back swipe can still be cancelled until the finger lifts.
++    if let coordinator = column.navigation.transitionCoordinator, coordinator.isInteractive {
++      coordinator.notifyWhenInteractionChanges { context in
++        if !context.isCancelled { notify() }
++      }
++    } else {
++      notify()
++    }
++  }
++
+   private func didShow(in column: SplitColumn) {
+     let count = column.navigation.viewControllers.count
+     let removedCount = column.expectedCount - count
+@@ -413,15 +504,56 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -211,7 +285,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
 +      primaryWidth.isFinite && primaryWidth > 0
 +      ? primaryWidth
 +      : CGFloat(preferredSidebarWidth ?? 336)
-+    let inspectorW = CGFloat(preferredInspectorWidth ?? 380)
++    let inspectorW = userInspectorWidth ?? CGFloat(preferredInspectorWidth ?? 380)
 +    let minDetail = CGFloat(minimumDetailWidth ?? 360)
 +    return boundsWidth - horizontalSafeArea - sidebarW - inspectorW >= minDetail
 +  }
@@ -220,6 +294,10 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      if #available(iOS 26.0, *) {
 -      if inspectorVisible == showsInspectorColumn { return }
 +      if inspectorVisible == showsInspectorColumn {
++        // React reversed the change within the turn, so there is no slide to cover.
++        if !transitionCovers.isEmpty, coversClosingInspector == inspectorVisible {
++          removeTransitionCovers(animated: false)
++        }
 +        // Returning to a tab after UITabBarController detached it can leave the inspector hidden.
 +        if inspectorVisible, isInWindow, !isCollapsed,
 +          inspector.navigation.viewIfLoaded?.window == nil
@@ -236,8 +314,10 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
 +          splitController.hide(.primary)
 +        }
          splitController.show(.inspector)
++        uncoverAfterTransition()
        } else {
-         splitController.hide(.inspector)
+-        splitController.hide(.inspector)
++        hideInspectorColumn()
 +        if hidSidebarForInspector {
 +          hidSidebarForInspector = false
 +          if !isCollapsed, splitController.preferredSplitBehavior != .overlay,
@@ -249,7 +329,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
        }
        return
      }
-@@ -437,9 +516,14 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -437,12 +569,110 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func didHideInspector() {
@@ -267,7 +347,103 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      didCloseInspector()
    }
  
-@@ -457,14 +541,199 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
++  // React empties the inspector and relays out the detail (the sidebar returns and moves its safe area) in the
++  // same commit that closes the column, so both would flash while UIKit slides. Show them as they were until it's done.
++  private func coverColumnsWhileInspectorCloses() {
++    guard #available(iOS 26.0, *), showsInspectorColumn, isInWindow, !isCollapsed, transitionCovers.isEmpty else { return }
++    coversClosingInspector = true
++    cover(inspector.navigation.view)
++    cover(secondary.navigation.view)
++  }
++
++  // Making room for the inspector hides the sidebar, which moves the detail's safe area while the column slides in.
++  private func coverDetailWhileInspectorOpens() {
++    guard #available(iOS 26.0, *), !showsInspectorColumn, isInWindow, !isCollapsed, transitionCovers.isEmpty,
++      !fitsThreeColumns(), splitController.displayMode == .oneBesideSecondary
++    else { return }
++    coversClosingInspector = false
++    cover(secondary.navigation.view)
++  }
++
++  private func cover(_ view: UIView?) {
++    guard let view, view.window != nil, !view.bounds.isEmpty else { return }
++    // A bitmap, not snapshotView: UIKit slides its own snapshot of the column, and a snapshot view draws empty in that.
++    let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
++      view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
++    }
++    let snapshot = UIImageView(image: image)
++    let cover = UIView(frame: view.bounds)
++    cover.backgroundColor =
++      secondary.navigation.topViewController?.view.backgroundColor ?? .systemBackground
++    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
++    cover.isUserInteractionEnabled = false
++    snapshot.frame = CGRect(origin: .zero, size: view.bounds.size)
++    cover.addSubview(snapshot)
++    view.addSubview(cover)
++    transitionCovers.append(cover)
++    if view === secondary.navigation.view {
++      detailCoverSnapshot = snapshot
++      detailCoverLeadingInset = view.safeAreaInsets.left
++    }
++    // Covers always come off, even if no transition runs.
++    let covers = transitionCovers
++    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
++      guard let self, transitionCovers.first === covers.first else { return }
++      removeTransitionCovers(animated: true)
++    }
++  }
++
++  // UIKit reports a column shown or hidden as it starts to slide, so the covers wait for the slide itself.
++  private func uncoverAfterTransition() {
++    guard !transitionCovers.isEmpty else { return }
++    let covers = transitionCovers
++    let uncover = { [weak self] in
++      guard let self, transitionCovers.first === covers.first else { return }
++      removeTransitionCovers(animated: true)
++    }
++    // The sidebar moves the detail's content as it comes and goes; the snapshot moves with it.
++    let slideDetail = { [weak self] in
++      guard let self, let snapshot = detailCoverSnapshot, let view = secondary.navigation.viewIfLoaded else { return }
++      view.layoutIfNeeded()
++      snapshot.transform = CGAffineTransform(
++        translationX: view.safeAreaInsets.left - detailCoverLeadingInset, y: 0)
++    }
++    // Without a coordinator, the fallback in cover(_:) uncovers.
++    splitController.transitionCoordinator?.animate(alongsideTransition: { _ in slideDetail() }) { _ in uncover() }
++  }
++
++  @available(iOS 26.0, *)
++  private func hideInspectorColumn() {
++    // UIKit widens the column by its safe area (the Duo's rail), so the width it was given excludes it.
++    if let view = inspector.navigation.viewIfLoaded, view.window != nil {
++      let width = view.bounds.width - view.safeAreaInsets.left - view.safeAreaInsets.right
++      if width > 0, abs(width - splitController.preferredInspectorColumnWidth) >= 1 {
++        userInspectorWidth = width
++      }
++    }
++    splitController.hide(.inspector)
++    uncoverAfterTransition()
++  }
++
++  private func removeTransitionCovers(animated: Bool) {
++    guard !transitionCovers.isEmpty else { return }
++    let covers = transitionCovers
++    transitionCovers = []
++    guard animated else {
++      covers.forEach { $0.removeFromSuperview() }
++      return
++    }
++    UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
++      covers.forEach { $0.alpha = 0 }
++    } completion: { _ in
++      covers.forEach { $0.removeFromSuperview() }
++    }
++  }
++
+   // The user closed the inspector. React hears of it here and hides it as well.
+   private func didCloseInspector() {
+     showsInspectorColumn = false
+@@ -457,14 +687,203 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
      }
    }
  
@@ -363,24 +539,28 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
 +      splitController.maximumInspectorColumnWidth = UISplitViewController.automaticDimension
 +      return
 +    }
-+    let preferred = CGFloat(preferredInspectorWidth)
++    let target = userInspectorWidth ?? CGFloat(preferredInspectorWidth)
++    let minimum: CGFloat = 260
 +    let boundsWidth = splitController.viewIfLoaded?.bounds.width ?? 0
-+    let width: CGFloat
++    var maximum = max(minimum, target)
 +    if boundsWidth > 0 {
 +      let safeArea = splitController.view.safeAreaInsets
 +      let horizontalSafeArea = safeArea.left + safeArea.right
 +      let minDetail = CGFloat(minimumDetailWidth ?? 320)
-+      let maxWidth = min(boundsWidth * 0.6, boundsWidth - horizontalSafeArea - minDetail)
-+      width = max(260, min(maxWidth, preferred))
-+    } else {
-+      width = preferred
++      maximum = max(minimum, min(boundsWidth * 0.6, boundsWidth - horizontalSafeArea - minDetail))
 +    }
-+    if splitController.preferredInspectorColumnWidth != width {
++    let width = max(minimum, min(maximum, target))
++    // A range rather than one width lets the user drag the column's edge.
++    if splitController.preferredInspectorColumnWidth != width
++      || splitController.minimumInspectorColumnWidth != minimum
++      || splitController.maximumInspectorColumnWidth != maximum
++    {
++      splitController.minimumInspectorColumnWidth = minimum
++      splitController.maximumInspectorColumnWidth = maximum
 +      splitController.preferredInspectorColumnWidth = width
-+      splitController.minimumInspectorColumnWidth = width
-+      splitController.maximumInspectorColumnWidth = width
 +    }
 +  }
++
 +
    private func didLayout() {
      if checksCollapsedOnLayout, isInWindow {
@@ -467,7 +647,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
    // A layout can be one of several in a row, and React must not change the split in the middle of one.
    private func reportDisplayModeSoon() {
      if reportsDisplayModeSoon { return }
-@@ -477,9 +746,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -477,9 +896,12 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
    }
  
    private func reportDisplayMode() {
@@ -481,7 +661,7 @@ index c226d16550bdb66acfe23c318cd2719a58445beb..e0d725a4b79902038c06b1ae1a98d1cd
      for listener in currentListeners {
        do {
 diff --git a/Sources/NitroUINavigation/HybridNavigationStack.swift b/Sources/NitroUINavigation/HybridNavigationStack.swift
-index 51580e66246f5ea95e3b413670181c6a99f0ae7e..607eb8bfeac6b46120e2e62bd90e41483aeccec3 100644
+index 51580e6..607eb8b 100644
 --- a/Sources/NitroUINavigation/HybridNavigationStack.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationStack.swift
 @@ -18,7 +18,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
@@ -545,7 +725,7 @@ index 51580e66246f5ea95e3b413670181c6a99f0ae7e..607eb8bfeac6b46120e2e62bd90e4148
      notifyPop(removedCount)
    }
 diff --git a/Sources/NitroUINavigation/HybridNavigationTabs.swift b/Sources/NitroUINavigation/HybridNavigationTabs.swift
-index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d82b6173b6 100644
+index 261bc62..45b05c3 100644
 --- a/Sources/NitroUINavigation/HybridNavigationTabs.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationTabs.swift
 @@ -28,6 +28,12 @@ final class HybridNavigationTabs: HybridNavigationTabsSpec {
@@ -563,7 +743,7 @@ index 261bc62209f17ba4ab25d13182aa0fde731b2ac1..45b05c36a1fb943c33f4b8358cdd56d8
      tabBarController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c44984088ac4a28
+index 0000000..5834de5
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/AndroidNavigationChrome.kt
 @@ -0,0 +1,339 @@
@@ -907,7 +1087,7 @@ index 0000000000000000000000000000000000000000..407f4130da3c80e923e03b513c449840
 +  }
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
-index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c07575a199aa 100644
+index 966099e..23f3e42 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
 @@ -24,10 +24,13 @@ private const val COLUMNS_MIN_HEIGHT = 480
@@ -926,7 +1106,15 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c075
  
  /** One of the split's stacks, with the screens the split has put in it. */
  private class SplitColumn(val stack: HybridNavigationStack) {
-@@ -61,6 +64,10 @@ private constructor(
+@@ -50,6 +53,7 @@ private constructor(
+   // The first screen is shown in place of a detail and the second is the inspector. The rest are the routes, starting with the sidebar.
+   private val screens = mutableListOf<HybridNavigationScreen>()
+   private val popListeners = mutableSetOf<Callback<(Double) -> Unit>>()
++  private val popStartListeners = mutableSetOf<Callback<(Double) -> Unit>>()
+   private val collapsedListeners = mutableSetOf<Callback<(Boolean) -> Unit>>()
+   private val displayModeListeners = mutableSetOf<Callback<(SplitDisplayMode) -> Unit>>()
+   private val inspectorHiddenListeners = mutableSetOf<Callback<() -> Unit>>()
+@@ -61,6 +65,10 @@ private constructor(
    private var sidebarFits = false
    // What showSidebar and hideSidebar last asked for, until the navigator next sets the mode it prefers.
    private var sidebarShown: Boolean? = null
@@ -937,7 +1125,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c075
  
    override var isCollapsed: Boolean = true
      private set
-@@ -137,6 +144,26 @@ private constructor(
+@@ -137,6 +145,26 @@ private constructor(
        val resized = right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop
        if (resized) scheduleUpdate()
      }
@@ -964,7 +1152,16 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c075
      update()
    }
  
-@@ -275,13 +302,20 @@ private constructor(
+@@ -205,6 +233,8 @@ private constructor(
+     // React can have removed a screen that the stack keeps until the split next changes. Then there is nothing left to tell it.
+     val known = detail.screens.takeLast(count).count { it in screens }
+     if (known == 0) return
++    // The stack pops at once here, so the start and the pop arrive together.
++    for (listener in popStartListeners.toList()) listener.callOnUI(known.toDouble())
+     val current = popListeners.toList()
+     for (listener in current) listener.callOnUI(known.toDouble())
+   }
+@@ -275,13 +305,20 @@ private constructor(
      val minimum = minimumSidebarWidth ?: 0.0
      val maximum = minOf(maximumSidebarWidth ?: Double.MAX_VALUE, width.toDouble())
      val preferred = preferredSidebarWidth ?: DEFAULT_SIDEBAR_WIDTH
@@ -988,7 +1185,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c075
      sidebarFits = width - inspectorWidth - sidebarWidth >= detailWidth
      // A new arrangement shows at once.
      updateScreens(!changed)
-@@ -293,14 +327,46 @@ private constructor(
+@@ -293,14 +330,46 @@ private constructor(
      val showsSidebar = if (collapsed) !hasDetails else !hidesSidebar
      // In one column, going between the sidebar and its details fades like a push.
      val fades = collapsed && !changed && container.isAttachedToWindow
@@ -1036,7 +1233,24 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c075
      if (changed) {
        val current = collapsedListeners.toList()
        for (listener in current) listener.callOnUI(collapsed)
-@@ -421,10 +487,9 @@ private constructor(
+@@ -402,6 +471,16 @@ private constructor(
+     return ListenerSubscription(remove)
+   }
+ 
++  override fun addOnPopStartListener(listener: Callback<(Double) -> Unit>): ListenerSubscription {
++    popStartListeners.add(listener)
++    val remove: Callback<() -> Unit> =
++      Callback.native {
++        popStartListeners.remove(listener)
++        Unit
++      }
++    return ListenerSubscription(remove)
++  }
++
+   override fun addOnInspectorHiddenListener(listener: Callback<() -> Unit>): ListenerSubscription {
+     inspectorHiddenListeners.add(listener)
+     val remove: Callback<() -> Unit> =
+@@ -421,10 +500,9 @@ private constructor(
        val sidebar = SplitColumn(HybridNavigationStack.constructor())
        val detail = SplitColumn(HybridNavigationStack.constructor())
        val inspector = SplitColumn(HybridNavigationStack.constructor())
@@ -1051,10 +1265,18 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..fde5834e3835c17d00945f9ac4a9c075
        return HybridNavigationSplit(root, sidebar, detail, inspector, state)
      }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
-index 55b13fcb840b4628175df882ef69dc7fa9d548c5..74219274276fd055f518aaaeb2e655ac95641e27 100644
+index 55b13fc..857b176 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
-@@ -65,6 +65,16 @@ private constructor(
+@@ -15,6 +15,7 @@ import androidx.transition.ChangeBounds
+ import androidx.transition.ChangeImageTransform
+ import androidx.transition.ChangeTransform
+ import androidx.transition.TransitionSet
++import com.google.android.material.transition.MaterialSharedAxis
+ import com.margelo.nitro.core.Callback
+ import com.margelo.nitro.core.callOnUI
+ import com.margelo.nitro.renderer.*
+@@ -65,6 +66,16 @@ private constructor(
        updateScreens()
      }
  
@@ -1071,7 +1293,7 @@ index 55b13fcb840b4628175df882ef69dc7fa9d548c5..74219274276fd055f518aaaeb2e655ac
    private enum class BackGesturePhase { TRACKING, CANCELLING, COMMITTING }
  
    private class BackGesture(
-@@ -396,6 +406,14 @@ private constructor(
+@@ -396,6 +407,14 @@ private constructor(
      val surface = screen.fragment.view as? NavigationStackScreenView ?: return
      val canGoBack = index >= minimumScreens
      val action = if (canGoBack && active) onToolbarBack else null
@@ -1086,11 +1308,65 @@ index 55b13fcb840b4628175df882ef69dc7fa9d548c5..74219274276fd055f518aaaeb2e655ac
      val visibilityChanged = surface.updateHeader(
        screen.title, screen.headerTintArgb, screen.headerShown, canGoBack, action,
      )
+@@ -453,8 +472,24 @@ private constructor(
+       } else {
+         null
+       }
+-    if (animated && content.isAttachedToWindow)
++    // Material's shared X axis: the incoming screen slides in from the side it comes from while the
++    // outgoing one slides away and fades. A shared element keeps the plain fade under its own move.
++    val axis =
++      if (
++        animated && sharedTransition == null && previous != null && next != null && previous !== next &&
++          content.isAttachedToWindow && content.isLaidOut
++      ) {
++        previous.fragment to next.fragment
++      } else {
++        null
++      }
++    if (axis != null) {
++      val forward = previous in screens
++      axis.first.exitTransition = sharedAxis(forward)
++      axis.second.enterTransition = sharedAxis(forward)
++    } else if (animated && content.isAttachedToWindow) {
+       transaction.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)
++    }
+     for (fragment in manager.fragments) {
+       if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
+     }
+@@ -479,6 +514,8 @@ private constructor(
+       updateScreenHeaders(cards)
+     } finally {
+       active?.sharedElementEnterTransition = null
++      axis?.first?.exitTransition = null
++      axis?.second?.enterTransition = null
+     }
+     updateModals(manager, animated)
+   }
+@@ -523,6 +560,9 @@ private constructor(
+     notifyPop(removed.size)
+   }
+ 
++  private fun sharedAxis(forward: Boolean) =
++    MaterialSharedAxis(MaterialSharedAxis.X, forward).apply { duration = SHARED_AXIS_MS }
++
+   private fun sharedElementTransition(
+     transaction: FragmentTransaction,
+     previous: HybridNavigationScreen,
+@@ -559,6 +599,8 @@ private constructor(
+   }
+ 
+   companion object : HybridNavigationStackSpec.Companion {
++    private const val SHARED_AXIS_MS = 300L
++
+     override fun constructor(): HybridNavigationStack {
+       val content = FragmentContainerView(AndroidHost.context)
+       content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc3562d2226b7 100644
+index 800bdfa..beaf25d 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-@@ -1,25 +1,68 @@
+@@ -1,25 +1,70 @@
  package com.margelo.nitro.navigation
  
 +import android.animation.ValueAnimator
@@ -1119,7 +1395,9 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
  import androidx.fragment.app.FragmentContainerView
  import androidx.lifecycle.Lifecycle
  import androidx.lifecycle.LifecycleEventObserver
++import androidx.fragment.app.Fragment
  import com.google.android.material.bottomnavigation.BottomNavigationView
++import com.google.android.material.transition.MaterialFadeThrough
 +import com.google.android.material.navigation.NavigationBarView
 +import com.google.android.material.shape.CornerFamily
 +import com.google.android.material.shape.ShapeAppearanceModel
@@ -1160,7 +1438,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    override val nativeState: ViewState,
  ) : HybridNavigationTabsSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    private var boundFragment: NitroFragment? = null
-@@ -31,8 +74,30 @@ private constructor(
+@@ -31,8 +76,31 @@ private constructor(
    private var selected = 0
    // Selecting a menu item from code calls the bar's listener like a tap does.
    private var selectingFromCode = false
@@ -1173,6 +1451,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
 +  private var railExpanded = false
 +  private var railProgress = 0f
 +  private var railAnimator: ValueAnimator? = null
++  private var displayedTab: Fragment? = null
 +
 +  private val chromeListener: () -> Unit = { updateChrome() }
 +
@@ -1192,7 +1471,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    }
  
    override var selectedIndex: Double
-@@ -43,30 +108,90 @@ private constructor(
+@@ -43,30 +111,90 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -1287,7 +1566,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
          val current = listeners.toList()
          for (listener in current) listener.callOnUI(item.itemId.toDouble())
        }
-@@ -91,23 +216,29 @@ private constructor(
+@@ -91,23 +219,29 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -1319,7 +1598,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    }
  
    override fun removeFromParent() {
-@@ -125,6 +256,7 @@ private constructor(
+@@ -125,6 +259,7 @@ private constructor(
      boundLifecycle?.removeObserver(lifecycle)
      boundLifecycle = null
      parentController = null
@@ -1327,7 +1606,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    }
  
    override fun appendChild(child: HybridViewSpec) {
-@@ -136,6 +268,7 @@ private constructor(
+@@ -136,6 +271,7 @@ private constructor(
      child.nativeState.parentReference = this
      child.onOptionsChanged = ::updateMenu
      child.onTabBarItemChanged = ::updateMenu
@@ -1335,7 +1614,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
      updateMenu()
      updateScreens()
    }
-@@ -152,6 +285,7 @@ private constructor(
+@@ -152,6 +288,7 @@ private constructor(
      child.nativeState.parentReference = this
      child.onOptionsChanged = ::updateMenu
      child.onTabBarItemChanged = ::updateMenu
@@ -1343,7 +1622,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
      updateMenu()
      updateScreens()
    }
-@@ -164,6 +298,7 @@ private constructor(
+@@ -164,6 +301,7 @@ private constructor(
      child.nativeState.parentReference = null
      child.onOptionsChanged = null
      child.onTabBarItemChanged = null
@@ -1351,7 +1630,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
      updateMenu()
      updateScreens()
    }
-@@ -191,6 +326,7 @@ private constructor(
+@@ -191,6 +329,7 @@ private constructor(
        updateBadge(index, screen.tabBarBadge)
      }
      updateBarSelection()
@@ -1359,7 +1638,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    }
  
    private fun updateBadge(itemId: Int, badge: String?) {
-@@ -204,6 +340,436 @@ private constructor(
+@@ -204,6 +343,436 @@ private constructor(
      selectingFromCode = false
    }
  
@@ -1796,8 +2075,38 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
    private fun updateScreens() {
      val parent = parentController ?: return
      if (!parent.fragment.isAdded) return
-@@ -234,18 +800,98 @@ private constructor(
+@@ -214,6 +783,14 @@ private constructor(
+     val active = screens.getOrNull(selected)?.fragment
+     val transaction = manager.beginTransaction()
+     transaction.setReorderingAllowed(true)
++    // Material's fade through between destinations: the old tab fades out, the new one fades and
++    // scales in after it.
++    val outgoing = displayedTab?.takeIf { it !== active && it in expected && it.isVisible }
++    val fade = if (outgoing != null && active != null && content.isLaidOut) outgoing to active else null
++    if (fade != null) {
++      fade.first.exitTransition = MaterialFadeThrough().apply { duration = FADE_THROUGH_MS }
++      fade.second.enterTransition = MaterialFadeThrough().apply { duration = FADE_THROUGH_MS }
++    }
+     for (fragment in manager.fragments) {
+       if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
+     }
+@@ -228,24 +805,112 @@ private constructor(
+       }
+     }
+     transaction.setPrimaryNavigationFragment(active)
+-    transaction.commitNow()
++    try {
++      transaction.commitNow()
++      displayedTab = active
++    } finally {
++      fade?.first?.exitTransition = null
++      fade?.second?.enterTransition = null
++    }
+   }
+ 
    companion object : HybridNavigationTabsSpec.Companion {
++    private const val FADE_THROUGH_MS = 240L
++
      override fun constructor(): HybridNavigationTabs {
        val context = AndroidHost.context
 -      val root = LinearLayout(context)
@@ -1906,7 +2215,7 @@ index 800bdfacee8b0420eda6e148b4ebd39a4ac08869..f95965ea4c15728dba3df48ab33fc356
  
      private fun makeBar(context: Context): BottomNavigationView {
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-index effd689d515c635b6acb4899d56199d7b12f768f..1429f07c50cb0e3f5358e4e1eefdc0587eeca3ca 100644
+index effd689..1429f07 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 @@ -1,39 +1,122 @@
@@ -2204,8 +2513,137 @@ index effd689d515c635b6acb4899d56199d7b12f768f..1429f07c50cb0e3f5358e4e1eefdc058
    }
  
    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+diff --git a/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp b/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp
+index bbd7205..86ca720 100644
+--- a/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp
++++ b/nitrogen/generated/android/c++/JHybridNavigationSplitSpec.cpp
+@@ -51,6 +51,7 @@ namespace margelo::nitro::navigation {
+       clazz.registerHybridMethod("removeFromParent", &JHybridNavigationSplitSpec::removeFromParent);
+       clazz.registerHybridMethod("addOnCollapsedChangedListener", &JHybridNavigationSplitSpec::addOnCollapsedChangedListener);
+       clazz.registerHybridMethod("addOnPopListener", &JHybridNavigationSplitSpec::addOnPopListener);
++      clazz.registerHybridMethod("addOnPopStartListener", &JHybridNavigationSplitSpec::addOnPopStartListener);
+       clazz.registerHybridMethod("restoreScreens", &JHybridNavigationSplitSpec::restoreScreens);
+       clazz.registerHybridMethod("addOnDisplayModeChangedListener", &JHybridNavigationSplitSpec::addOnDisplayModeChangedListener);
+       clazz.registerHybridMethod("showSidebar", &JHybridNavigationSplitSpec::showSidebar);
+@@ -215,6 +216,11 @@ namespace margelo::nitro::navigation {
+     auto __result = __method(_javaPart, CxxPart::getClass(), listener);
+     return __result;
+   }
++  jni::local_ref<JListenerSubscription> JHybridNavigationSplitSpec::addOnPopStartListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>>& listener) {
++    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jni::local_ref<JListenerSubscription>(jni::alias_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>> /* listener */)>("addOnPopStartListener");
++    auto __result = __method(_javaPart, CxxPart::getClass(), listener);
++    return __result;
++  }
+   void JHybridNavigationSplitSpec::restoreScreens() {
+     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void()>("restoreScreens");
+     __method(_javaPart, CxxPart::getClass());
+diff --git a/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp b/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp
+index 78ff9ed..7e8dc62 100644
+--- a/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp
++++ b/nitrogen/generated/android/c++/include/NitroUINavigation/private/JHybridNavigationSplitSpec.hpp
+@@ -106,6 +106,7 @@ namespace margelo::nitro::navigation {
+     void removeFromParent();
+     jni::local_ref<JListenerSubscription> addOnCollapsedChangedListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_bool::JavaPart>>& listener);
+     jni::local_ref<JListenerSubscription> addOnPopListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>>& listener);
++    jni::local_ref<JListenerSubscription> addOnPopStartListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_double::JavaPart>>& listener);
+     void restoreScreens();
+     jni::local_ref<JListenerSubscription> addOnDisplayModeChangedListener(const jni::local_ref<JCallback<margelo::nitro::navigation::JCallback_void_SplitDisplayMode::JavaPart>>& listener);
+     void showSidebar();
+diff --git a/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt b/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt
+index 1188df5..e9d03bc 100644
+--- a/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt
++++ b/nitrogen/generated/android/kotlin/com/margelo/nitro/navigation/HybridNavigationSplitSpec.kt
+@@ -115,6 +115,10 @@ abstract class HybridNavigationSplitSpec: com.margelo.nitro.renderer.HybridViewS
+   @Keep
+   abstract fun addOnPopListener(listener: Callback<(count: Double) -> Unit>): ListenerSubscription
+ 
++  @DoNotStrip
++  @Keep
++  abstract fun addOnPopStartListener(listener: Callback<(count: Double) -> Unit>): ListenerSubscription
++
+   @DoNotStrip
+   @Keep
+   abstract fun restoreScreens(): Unit
+diff --git a/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp b/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp
+index 23639f2..d51da6b 100644
+--- a/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp
++++ b/nitrogen/generated/apple/c++/HybridNavigationSplitSpecSwift.cpp
+@@ -146,6 +146,18 @@ namespace margelo::nitro::navigation {
+     return std::move(__result.value());
+   }
+ 
++  ::NitroUINavigation::ListenerSubscription HybridNavigationSplitSpecSwift::addOnPopStartListener(const Callback<void(double)>& listener) {
++    auto __result = ([&](const void* listener) {
++      return receiveSwiftResult<::NitroUINavigation::ListenerSubscription>([&](const void* __onResult) {
++        return _swiftPart.addOnPopStartListener(listener, __onResult);
++      });
++    })(std::addressof(listener));
++    if (__result.hasError()) [[unlikely]] {
++      std::rethrow_exception(__result.error());
++    }
++    return std::move(__result.value());
++  }
++
+   void HybridNavigationSplitSpecSwift::restoreScreens() {
+     auto __result = _swiftPart.restoreScreens();
+     if (__result.hasError()) [[unlikely]] {
+@@ -219,6 +231,7 @@ namespace margelo::nitro::navigation {
+       clazz.registerHybridMethod("removeFromParent", &HybridNavigationSplitSpecSwift::removeFromParent);
+       clazz.registerHybridMethod("addOnCollapsedChangedListener", &HybridNavigationSplitSpecSwift::addOnCollapsedChangedListener);
+       clazz.registerHybridMethod("addOnPopListener", &HybridNavigationSplitSpecSwift::addOnPopListener);
++      clazz.registerHybridMethod("addOnPopStartListener", &HybridNavigationSplitSpecSwift::addOnPopStartListener);
+       clazz.registerHybridMethod("restoreScreens", &HybridNavigationSplitSpecSwift::restoreScreens);
+       clazz.registerHybridMethod("addOnDisplayModeChangedListener", &HybridNavigationSplitSpecSwift::addOnDisplayModeChangedListener);
+       clazz.registerHybridMethod("showSidebar", &HybridNavigationSplitSpecSwift::showSidebar);
+diff --git a/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp b/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp
+index 5080761..955cf05 100644
+--- a/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp
++++ b/nitrogen/generated/apple/c++/include/NitroUINavigation/private/HybridNavigationSplitSpecSwift.hpp
+@@ -83,6 +83,7 @@ namespace margelo::nitro::navigation {
+     void removeFromParent();
+     ::NitroUINavigation::ListenerSubscription addOnCollapsedChangedListener(const Callback<void(bool)>& listener);
+     ::NitroUINavigation::ListenerSubscription addOnPopListener(const Callback<void(double)>& listener);
++    ::NitroUINavigation::ListenerSubscription addOnPopStartListener(const Callback<void(double)>& listener);
+     void restoreScreens();
+     ::NitroUINavigation::ListenerSubscription addOnDisplayModeChangedListener(const Callback<void(::NitroUINavigation::SplitDisplayMode)>& listener);
+     void showSidebar();
+diff --git a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift
+index 0656006..fe3599d 100644
+--- a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift
++++ b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec.swift
+@@ -32,6 +32,7 @@ public protocol HybridNavigationSplitSpec_protocol: HybridNavigationSplitSpec_ba
+   func removeFromParent() throws -> Void
+   func addOnCollapsedChangedListener(listener: any Callback<(/* isCollapsed */ Bool), Void>) throws -> ListenerSubscription
+   func addOnPopListener(listener: any Callback<(/* count */ Double), Void>) throws -> ListenerSubscription
++  func addOnPopStartListener(listener: any Callback<(/* count */ Double), Void>) throws -> ListenerSubscription
+   func restoreScreens() throws -> Void
+   func addOnDisplayModeChangedListener(listener: any Callback<(/* displayMode */ SplitDisplayMode), Void>) throws -> ListenerSubscription
+   func showSidebar() throws -> Void
+diff --git a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift
+index 1fe60a2..447e2f6 100644
+--- a/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift
++++ b/nitrogen/generated/apple/swift/HybridNavigationSplitSpec_cxx.swift
+@@ -279,6 +279,18 @@ public final class HybridNavigationSplitSpec_cxx: HybridViewSpec_cxx {
+     }
+   }
+ 
++  public final func addOnPopStartListener(listener: UnsafeRawPointer, __onResult: UnsafeRawPointer) -> bridge.Result_void {
++    do {
++      let value = try __implementation.addOnPopStartListener(listener: listener.load(as: margelo.nitro.navigation.swift_bridge.Callback_void_double.self))
++      withUnsafePointer(to: value) { pointer in
++        margelo.nitro.SwiftResultConsumer.consume(__onResult, UnsafeRawPointer(pointer))
++      }
++      return bridge.Result_void.withValue()
++    } catch {
++      return bridge.Result_void.withError(error.toCpp())
++    }
++  }
++
+   public final func restoreScreens() -> bridge.Result_void {
+     do {
+       try __implementation.restoreScreens()
 diff --git a/src/index.ts b/src/index.ts
-index 7172c64a884fa4a2a4fc9e09fa18da6716f00a50..63ed8351c647b9d5f01107adc2c12e0dfaa25910 100644
+index 7172c64..63ed835 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -20,3 +20,13 @@ export type { SplitBehavior, SplitDisplayMode } from './specs/NavigationSplit.ni
@@ -2222,3 +2660,16 @@ index 7172c64a884fa4a2a4fc9e09fa18da6716f00a50..63ed8351c647b9d5f01107adc2c12e0d
 +export { NavigationSplit } from './specs/NavigationSplit.nitro'
 +export { SplitRouter, type SplitActionHelpers } from './SplitRouter'
 +export { shownDisplayMode, SplitViewContext, useSplitLayout } from './useSplitView'
+diff --git a/src/specs/NavigationSplit.nitro.ts b/src/specs/NavigationSplit.nitro.ts
+index 4799ec6..aadba4d 100644
+--- a/src/specs/NavigationSplit.nitro.ts
++++ b/src/specs/NavigationSplit.nitro.ts
+@@ -47,6 +47,8 @@ export declare class NavigationSplit extends View {
+   addOnCollapsedChangedListener(listener: (isCollapsed: boolean) => void): ListenerSubscription
+   /** Observes the number of screens a native back action pops. iOS has removed them by then, and Android removes them once React does. */
+   addOnPopListener(listener: (count: number) => void): ListenerSubscription
++  /** Observes the number of screens a native back action starts to pop, before {@linkcode addOnPopListener}. A back swipe reports once it commits. */
++  addOnPopStartListener(listener: (count: number) => void): ListenerSubscription
+   /** Shows the screens a native back action removed again, for when React keeps them. */
+   restoreScreens(): void
+   /** Keeps every route on one stack even when the columns fit. */

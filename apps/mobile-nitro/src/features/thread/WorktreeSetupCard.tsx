@@ -27,6 +27,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
 
@@ -227,15 +228,11 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps) {
           paddingRight: 4,
         }}
       >
-        <Text
-          fontSize={14}
-          color={failed ? theme.danger : running ? theme.working : theme.secondary}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={{ flex: 1 }}
-        >
-          {label}
-        </Text>
+        <SetupLabel
+          label={label}
+          color={failed ? theme.danger : running ? theme.muted : theme.secondary}
+          running={running}
+        />
         {duration ? (
           <Text fontSize={11} color={theme.secondary}>
             {duration}
@@ -287,8 +284,8 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 6,
-        marginLeft: 8,
+        gap: 4,
+        flexShrink: 1,
         paddingLeft: 8,
         paddingRight: 8,
         paddingTop: 4,
@@ -297,8 +294,15 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps) {
       }}
       style={{ borderColor: theme.border, cornerRadius: 999 }}
     >
-      <ActivityIndicator />
-      <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+      <ActivityIndicator layout={{ width: 12, height: 12 }} />
+      <Text
+        fontSize={12}
+        lineHeight={16}
+        color={theme.secondary}
+        numberOfLines={1}
+        layout={{ flexShrink: 1 }}
+        iosRenderer="label"
+      >
         {m(msg("Background setup"))}
       </Text>
     </Pressable>
@@ -380,15 +384,7 @@ export function WorktreePreparingHeader() {
           paddingRight: 4,
         }}
       >
-        <Text
-          fontSize={14}
-          color={theme.working}
-          numberOfLines={1}
-          iosRenderer="label"
-          layout={{ flex: 1 }}
-        >
-          {m(msg("Setting up worktree…"))}
-        </Text>
+        <SetupLabel label={m(msg("Setting up worktree…"))} color={theme.muted} running />
       </View>
       <View layout={{ height: 1 }} style={{ background: theme.border }} />
       <View layout={{ paddingTop: 4, paddingBottom: 8 }}>
@@ -515,21 +511,17 @@ function StageRow(props: {
           />
         )}
       </View>
-      <Text
-        fontSize={14}
+      <SetupLabel
+        label={label}
         color={
           stage.status === "failed"
             ? theme.danger
             : stage.status === "running"
-              ? theme.working
+              ? theme.muted
               : theme.secondary
         }
-        numberOfLines={1}
-        iosRenderer="label"
-        layout={{ flex: 1 }}
-      >
-        {label}
-      </Text>
+        running={stage.status === "running"}
+      />
       {detail ? (
         <Text
           fontSize={11}
@@ -583,6 +575,28 @@ function OutputTail(props: { readonly lines: ReadonlyArray<string>; readonly fai
           {props.lines[props.lines.length - OUTPUT_TAIL_SLOTS.length + slot] || "\u00a0"}
         </Text>
       ))}
+    </View>
+  );
+}
+
+const SETUP_LABEL_SLOT = { flex: 1, flexDirection: "row", minWidth: 0 } as const;
+const SHRINK = { flexShrink: 1 } as const;
+
+/** A setup label; while running it shimmers like apps/mobile's ShimmeringWorkContent. */
+function SetupLabel(props: {
+  readonly label: string;
+  readonly color: string;
+  readonly running: boolean;
+}) {
+  const theme = useTheme();
+  const copy = (color: string) => (
+    <Text fontSize={14} color={color} numberOfLines={1} iosRenderer="label" layout={SHRINK}>
+      {props.label}
+    </Text>
+  );
+  return (
+    <View layout={SETUP_LABEL_SLOT}>
+      <Shimmer active={props.running} base={copy(props.color)} highlight={copy(theme.foreground)} />
     </View>
   );
 }

@@ -15,7 +15,11 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
+import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
+import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -388,6 +392,52 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await expect.element(chip).toBeVisible();
 });
 
+// regression: #52584 "Ask a question" left the caret before the pull request chip, so `/` opened no menu
+it("a draft opened with a pull request chip starts with the caret after the chip", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+
+  // Mirrors "Ask a question": open a new draft, then write the handoff once navigation resolves.
+  const draftId = DraftId.make("draft-52584");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-52584"),
+    });
+  await act(async () => {
+    await router.navigate({ to: "/draft/$draftId", params: { draftId } });
+    writeHandoffToComposer(
+      draftId,
+      buildAskAboutPullRequestHandoff({
+        number: 7,
+        title: "Change README",
+        url: "https://github.com/acme/widgets/pull/7",
+        headBranch: "feature",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+      }),
+    );
+  });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor.getByRole("button", { name: /#7/ })).toBeVisible();
+  await expect.element(editor).toHaveFocus();
+
+  await insertText("/");
+  // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
+  await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {
@@ -547,6 +597,45 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       "/side what is this?",
     ]),
   );
+});
+
+it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
+  const thread = threadWithHistory("side-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const prompt = "/side what is this?";
+  useComposerDraftStore.getState().setPrompt(threadRef, prompt);
+
+  expect(await openThreadPopout(threadRef)).toBe(true);
+  const popout = threadPopoutWindow(threadRef)!.document;
+  const send = await vi.waitFor(() => {
+    const button = popout.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(button?.disabled).toBe(false);
+    return button!;
+  });
+  send.click();
+
+  // The text once went to the thread as an ordinary message.
+  await vi.waitFor(() =>
+    expect(`${document.body.textContent}${popout.body.textContent}`).toContain(
+      "Side chat not started",
+    ),
+  );
+  expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
+  expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
 });
 
 it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone composers", async () => {
@@ -759,6 +848,33 @@ it("pastes oversized local files as path chips in full access and keeps the limi
   await expect
     .element(page.getByRole("button", { name: "Preview /tmp/Fight Night Round 3 (USA).7z" }))
     .not.toBeInTheDocument();
+});
+
+it("opening the right panel keeps the chat on screen", async () => {
+  const thread = threadWithHistory("thread-panel", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+
+  act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "diff"));
+
+  // The chat once rendered forever here, and the app's error screen replaced both.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-active-tab='true']")).toHaveTextContent("Diff"),
+  );
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
 it("leaves a deleted thread's link when the environment has no other threads", async () => {

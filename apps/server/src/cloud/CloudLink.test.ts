@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { EnvironmentId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
@@ -155,16 +155,16 @@ const withService = <A, E>(
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
       }),
       Layer.mock(ServerConfig.ServerConfig)({} as ServerConfig.ServerConfig["Service"]),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          options.onHttpRequest
-            ? Effect.succeed(
-                HttpClientResponse.fromWeb(request, options.onHttpRequest(request.url, stored)),
-              )
-            : Effect.die("unused"),
-        ),
-      ),
+      options.onHttpRequest
+        ? Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(request, options.onHttpRequest!(request.url, stored)),
+              ),
+            ),
+          )
+        : FetchHttpClient.layer,
       NodeServices.layer,
       NodePlatformCrypto.layer,
     );

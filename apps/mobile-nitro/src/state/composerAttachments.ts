@@ -171,10 +171,13 @@ async function transfer(
       },
     );
   } catch (cause) {
-    if (!signal.aborted) {
-      onTransportFailure();
-    }
-    throw cause;
+    if (signal.aborted) throw cause;
+    onTransportFailure();
+    // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
+    throw new Error(
+      mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+      { cause },
+    );
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);
@@ -517,6 +520,8 @@ export async function addPastedTextAttachment(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly text: string;
+  /** A queued message being edited keeps its attachments outside the draft. */
+  readonly existingAttachmentNames?: ReadonlyArray<string>;
 }): Promise<boolean> {
   const title = mNow(msg("Could not attach pasted text"));
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
@@ -527,7 +532,10 @@ export async function addPastedTextAttachment(input: {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return true;
   }
-  const name = nextPastedTextFileName(existing.map((attachment) => attachment.name));
+  const name = nextPastedTextFileName([
+    ...(input.existingAttachmentNames ?? []),
+    ...existing.map((attachment) => attachment.name),
+  ]);
   const sizeBytes = new TextEncoder().encode(input.text).byteLength;
   const limit = clampFileAttachmentUploadBytes(maxUploadBytes);
   if (sizeBytes > limit) {

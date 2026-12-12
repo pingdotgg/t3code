@@ -9,6 +9,7 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -80,7 +81,6 @@ import {
   formatNextScheduledTaskRun,
   formatRunAtDate,
   formatRunAtTime,
-  nextWholeHour,
   parseIntervalMinutes,
   scheduleFromDraft,
   type ScheduleDraft,
@@ -528,6 +528,7 @@ function ScheduledTaskEditor(props: {
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
     updateScheduledTaskEditorDraft(update);
@@ -660,6 +661,7 @@ function ScheduledTaskEditor(props: {
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1015,7 +1017,7 @@ function ScheduledTaskEditor(props: {
                   mode,
                   runAt:
                     mode === "once" && !current.schedule.runAt
-                      ? nextWholeHour(Date.now())
+                      ? nextLocalHour(Date.now()).toISOString()
                       : current.schedule.runAt,
                 },
               }));
@@ -1194,6 +1196,22 @@ function ScheduledTaskEditor(props: {
             </View>
           </>
         )}
+        {offersGateScripts && draft.schedule.mode !== "webhook" ? (
+          <View key="gate">
+            <Hairline />
+            <FormField
+              label={m(msg("Gate script (optional)"))}
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
+              placeholder='test -n "$(git status --porcelain)"'
+              defaultValue={draft.gateScript}
+              disabled={disabled}
+              onChange={(gateScript) => updateDraft((current) => ({ ...current, gateScript }))}
+            />
+            <Caption>
+              {m(msg("Runs before each scheduled run. The agent starts only if it exits 0."))}
+            </Caption>
+          </View>
+        ) : null}
         <View
           key="enabled"
           layout={{
