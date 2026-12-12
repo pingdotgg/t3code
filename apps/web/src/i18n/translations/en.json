@@ -10880,6 +10880,26 @@
     ["scriptName"],
     ". Show setup progress."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Signed in to ", ["count"], " MCP server"],
+        "other": ["Signed in to ", ["count"], " MCP servers"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP server needs a sign-in"],
+        "other": [["count"], " MCP servers need a sign-in"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Setting up worktree…",
   "eb06160a98c4dd18": [
     "Working for ",

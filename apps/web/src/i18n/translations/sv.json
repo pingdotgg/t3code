@@ -11006,6 +11006,26 @@
     ["scriptName"],
     ". Visa förloppet."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inloggad på ", ["count"], " MCP-server"],
+        "other": ["Inloggad på ", ["count"], " MCP-servrar"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-server behöver en inloggning"],
+        "other": [["count"], " MCP-servrar behöver en inloggning"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Konfigurerar worktree…",
   "eb06160a98c4dd18": [
     "Har arbetat i ",

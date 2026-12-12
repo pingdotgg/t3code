@@ -11176,6 +11176,26 @@
     ["scriptName"],
     ". Fortschritt anzeigen."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bei ", ["count"], " MCP-Server angemeldet"],
+        "other": ["Bei ", ["count"], " MCP-Servern angemeldet"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " MCP-Server benötigt eine Anmeldung"],
+        "other": [["count"], " MCP-Server benötigen eine Anmeldung"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Worktree wird eingerichtet…",
   "eb06160a98c4dd18": [
     "Arbeitet seit ",

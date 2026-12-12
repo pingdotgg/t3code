@@ -11118,6 +11118,26 @@
     ["scriptName"],
     ". Afficher la progression."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Connecté à ", ["count"], " serveur MCP"],
+        "other": ["Connecté à ", ["count"], " serveurs MCP"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " serveur MCP nécessite une connexion"],
+        "other": [["count"], " serveurs MCP nécessitent une connexion"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Configuration du worktree…",
   "eb06160a98c4dd18": [
     "Travaille depuis ",

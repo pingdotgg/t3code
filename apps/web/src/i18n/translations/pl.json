@@ -12042,6 +12042,30 @@
     ["scriptName"],
     ". Pokaż postęp konfiguracji."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Zalogowano do ", ["count"], " serwerów MCP"],
+        "many": ["Zalogowano do ", ["count"], " serwerów MCP"],
+        "one": ["Zalogowano do ", ["count"], " serwera MCP"],
+        "other": ["Zalogowano do ", ["count"], " serwera MCP"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " serwery MCP wymagają logowania"],
+        "many": [["count"], " serwerów MCP wymaga logowania"],
+        "one": [["count"], " serwer MCP wymaga logowania"],
+        "other": [["count"], " serwera MCP wymaga logowania"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Konfigurowanie worktree…",
   "eb06160a98c4dd18": [
     "Działa od ",

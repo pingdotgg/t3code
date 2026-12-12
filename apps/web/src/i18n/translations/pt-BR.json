@@ -11081,6 +11081,26 @@
     ["scriptName"],
     ". Mostrar o progresso."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Conectado a ", ["count"], " servidor MCP"],
+        "other": ["Conectado a ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP precisa de login"],
+        "other": [["count"], " servidores MCP precisam de login"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Configurando o worktree…",
   "eb06160a98c4dd18": [
     "Trabalhando há ",

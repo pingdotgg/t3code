@@ -11041,6 +11041,26 @@
     ["scriptName"],
     ". Mostrar el progreso."
   ],
+  "8b01a0803fb2951d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sesión iniciada en ", ["count"], " servidor MCP"],
+        "other": ["Sesión iniciada en ", ["count"], " servidores MCP"]
+      }
+    ]
+  ],
+  "41c4fc28801bdbbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " servidor MCP necesita iniciar sesión"],
+        "other": [["count"], " servidores MCP necesitan iniciar sesión"]
+      }
+    ]
+  ],
   "ff6edf13509031be": "Configurando el worktree…",
   "eb06160a98c4dd18": [
     "Trabajando durante ",

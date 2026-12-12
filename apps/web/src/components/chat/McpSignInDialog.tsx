@@ -22,7 +22,7 @@ export type McpSignInStep<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly message: string };
 
-type SignIn =
+export type McpSignInState =
   | { readonly phase: "starting" }
   | { readonly phase: "ready" | "finishing"; readonly url: string }
   | { readonly phase: "failed"; readonly url: string | null; readonly message: string };
@@ -39,9 +39,7 @@ export function useMcpSignInDialog(options: {
 }) {
   const { server } = options;
   const gt = useGT();
-  const formId = useId();
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const [signIn, setSignIn] = useState<SignIn | null>(null);
+  const [signIn, setSignIn] = useState<McpSignInState | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
@@ -80,16 +78,59 @@ export function useMcpSignInDialog(options: {
       done();
     }
   };
-  const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
 
   const dialog = (
-    <Dialog
+    <McpSignInDialog
+      server={server}
+      signIn={signIn}
       open={signIn !== null}
-      onOpenChange={(open) => {
-        if (!open) close();
+      callbackUrl={callbackUrl}
+      onCallbackUrlChange={setCallbackUrl}
+      onFinish={(url) => void finish(url)}
+      onRetry={() => void begin()}
+      onClose={close}
+    />
+  );
+
+  return { begin, dialog };
+}
+
+/** The dialog alone, for callers that keep the sign-in's state themselves. */
+export function McpSignInDialog({
+  server,
+  signIn,
+  open,
+  callbackUrl,
+  onCallbackUrlChange,
+  onFinish,
+  onRetry,
+  onClose,
+  finalFocus,
+}: {
+  readonly server: string;
+  readonly signIn: McpSignInState | null;
+  readonly open: boolean;
+  readonly callbackUrl: string;
+  readonly onCallbackUrlChange: (callbackUrl: string) => void;
+  readonly onFinish: (url: string) => void;
+  readonly onRetry: () => void;
+  readonly onClose: () => void;
+  /** Where focus goes when the dialog closes, when its trigger may be gone. */
+  readonly finalFocus?: () => HTMLElement | null;
+}) {
+  const gt = useGT();
+  const formId = useId();
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup className="max-w-lg" {...(finalFocus ? { finalFocus } : {})}>
         <DialogHeader>
           <DialogTitle>{gt`Sign in to ${{ server }}`}</DialogTitle>
           <DialogDescription>
@@ -111,7 +152,7 @@ export function useMcpSignInDialog(options: {
               className="grid gap-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                void finish(url);
+                if (callbackUrl.trim().length > 0) onFinish(url);
               }}
             >
               <div className="flex flex-wrap gap-2">
@@ -138,7 +179,7 @@ export function useMcpSignInDialog(options: {
                   value={callbackUrl}
                   maxLength={16_384}
                   disabled={signIn?.phase === "finishing"}
-                  onChange={(event) => setCallbackUrl(event.target.value)}
+                  onChange={(event) => onCallbackUrlChange(event.target.value)}
                 />
               </label>
             </form>
@@ -150,11 +191,11 @@ export function useMcpSignInDialog(options: {
           ) : null}
         </DialogPanel>
         <DialogFooter variant="bare">
-          <Button variant="outline" onClick={close}>
+          <Button variant="outline" onClick={onClose}>
             <T>Cancel</T>
           </Button>
           {url === null && signIn?.phase === "failed" ? (
-            <Button onClick={() => void begin()}>
+            <Button onClick={onRetry}>
               <T>Try again</T>
             </Button>
           ) : (
@@ -172,6 +213,4 @@ export function useMcpSignInDialog(options: {
       </DialogPopup>
     </Dialog>
   );
-
-  return { begin, dialog };
 }
