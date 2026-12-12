@@ -13,6 +13,8 @@ export interface NativeMarkdownTextStyle {
   readonly quoteMarkerColor: string;
   readonly dividerColor: string;
   readonly contextChipBorderColor?: string;
+  /** Background of `==text==` spans. */
+  readonly highlightColor?: string;
   readonly fontSize: number;
   readonly lineHeight: number;
   readonly fontFamily: string;
@@ -80,6 +82,8 @@ export interface SelectableMarkdownTextProps {
   readonly preserveSoftBreaks?: boolean;
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
+  /** Parses `==text==` as highlighted, for a cited passage the reader just jumped to. */
+  readonly highlight?: boolean;
   /** Adds Read from here to the selection menu; `start` is where it starts in its block. */
   readonly onReadFromSelection?: (selection: {
     readonly text: string;

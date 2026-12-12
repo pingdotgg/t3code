@@ -102,6 +102,7 @@ function enrichedStyle(
       fontWeight: boldFontWeight,
     },
     link: { color: style.linkColor, underline: false },
+    ...(style.highlightColor ? { highlight: { backgroundColor: style.highlightColor } } : {}),
     code: {
       fontFamily: monospace,
       color: style.inlineCodeColor,
@@ -504,6 +505,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           selectionHandleColor={props.textStyle.selectionHandleColor}
           md4cFlags={{
             latexMath: mathEnabled,
+            highlight: props.highlight ?? false,
             hardSoftBreaks: props.preserveSoftBreaks ?? false,
             admonitions: true,
             preserveWindowsPaths: true,

@@ -12724,6 +12724,8 @@
   "342f4795811eaf33": "Copiar contexto",
   "4409a0724b5312d6": "Não foi possível copiar o contexto",
   "980ec2f26bf88a09": "Tente copiar este contexto novamente.",
+  "d97aa953106e746e": ["Ir para a resposta citada: ", ["quote"]],
+  "68022c0f55362724": ["Ir para a resposta à qual isto responde: ", ["label"]],
   "0cd2f28e806054ac": "Copiar skill",
   "173bb3a942561a0e": "Nova sessão",
   "e068ab7312d3a55a": "Transferência de contexto pendente",

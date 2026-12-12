@@ -12620,6 +12620,8 @@
   "342f4795811eaf33": "Kopiera kontext",
   "4409a0724b5312d6": "Kunde inte kopiera kontexten",
   "980ec2f26bf88a09": "Försök kopiera kontexten igen.",
+  "d97aa953106e746e": ["Gå till det citerade svaret: ", ["quote"]],
+  "68022c0f55362724": ["Gå till svaret som detta besvarar: ", ["label"]],
   "0cd2f28e806054ac": "Kopiera färdighet",
   "173bb3a942561a0e": "Ny session",
   "e068ab7312d3a55a": "Kontextöverlämning väntar",

@@ -13764,6 +13764,8 @@
   "342f4795811eaf33": "Kopiuj kontekst",
   "4409a0724b5312d6": "Nie udało się skopiować kontekstu",
   "980ec2f26bf88a09": "Spróbuj skopiować ten kontekst ponownie.",
+  "d97aa953106e746e": ["Przejdź do cytowanej odpowiedzi: ", ["quote"]],
+  "68022c0f55362724": ["Przejdź do odpowiedzi, na którą to odpowiada: ", ["label"]],
   "0cd2f28e806054ac": "Kopiuj umiejętność",
   "173bb3a942561a0e": "Nowa sesja",
   "e068ab7312d3a55a": "Oczekuje na przekazanie kontekstu",

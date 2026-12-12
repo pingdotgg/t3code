@@ -1458,13 +1458,14 @@ export function insertComposerDraftText(
   draftKey: string,
   value: string,
   target: ComposerDraftInsertion,
-): void {
+): number {
   const draft = getComposerDraftSnapshot(draftKey);
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const text = draft.text.slice(0, start) + value + draft.text.slice(end);
   const caret = caretAfterInsertion(draftKey, draft.text, { start, end }, value.length);
   setComposerDraftText(draftKey, text);
   rememberComposerDraftSelection(draftKey, text, caret);
+  return start;
 }
 
 export function appendComposerDraftText(draftKey: string, value: string): void {

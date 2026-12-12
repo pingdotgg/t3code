@@ -664,6 +664,11 @@ export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
 }
 
+/** Unlike `parseMarkdownDocument`, node positions index into `markdown` itself. */
+export function parseMarkdownSource(markdown: string): Root {
+  return parser.parse(markdown);
+}
+
 export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
   return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true);
 }

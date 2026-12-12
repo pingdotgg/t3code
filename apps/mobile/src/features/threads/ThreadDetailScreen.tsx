@@ -150,13 +150,17 @@ import type { StatusTone } from "../../components/StatusPill";
 import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
-  setFreshSessionPending,
   insertComposerDraftText,
+  rememberComposerDraftSelection,
+  setComposerDraftText,
+  setFreshSessionPending,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import type { ComposerMediaSource } from "../../lib/composerImages";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
+import { freshCitationSource, freshCitationStart, type FreshCitation } from "./freshCitation";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
@@ -174,6 +178,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
+  highlightJumpedCitation,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
@@ -1528,6 +1533,7 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
+  const [freshCitation, setFreshCitation] = useState<FreshCitation | null>(null);
   const canCiteAssistantText =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1542,7 +1548,8 @@ function ThreadDetailBody(
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
     const target = captureComposerDraftInsertion(props.composerDraftKey);
     const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
-    const value = `${prefix}${serializeAssistantCitation(citation)} `;
+    const source = serializeAssistantCitation(citation);
+    const value = `${prefix}${source} `;
     const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
     if (!assistantCitationDraftWithinLimit(text)) {
       Dialog.alert(
@@ -1551,7 +1558,25 @@ function ThreadDetailBody(
       );
       return;
     }
-    insertComposerDraftText(props.composerDraftKey, value, target);
+    const start = insertComposerDraftText(props.composerDraftKey, value, target) + prefix.length;
+    // Like desktop, Cite goes straight to the quote's comment.
+    setFreshCitation({ draftKey: props.composerDraftKey, citation, source, start });
+  };
+
+  // Rewrites the just-cited chip in place, unless the draft changed under it.
+  const replaceFreshCitation = (fresh: FreshCitation, next: string) => {
+    const { text } = getComposerDraftSnapshot(fresh.draftKey);
+    const start = freshCitationStart(text, fresh);
+    if (start === null) return;
+    const updated = text.slice(0, start) + next + text.slice(start + fresh.source.length);
+    // After the space inserted with the chip.
+    const cursor = Math.min(start + next.length + 1, updated.length);
+    setComposerDraftText(fresh.draftKey, updated);
+    rememberComposerDraftSelection(fresh.draftKey, updated, { start: cursor, end: cursor });
+  };
+
+  const closeFreshCitation = () => {
+    setFreshCitation(null);
     composerEditorRef.current?.focus();
   };
 
@@ -1742,7 +1767,11 @@ function ThreadDetailBody(
                     anchorMessageId={anchorMessageId}
                     resumePosition={resumePosition}
                     jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    onJumpedToMessage={() => {
+                      // The keyboard would cover the passage a quote's jump just highlighted.
+                      if (highlightJumpedCitation(selectedThreadKey)) collapseComposer();
+                      finishThreadMessageJump(selectedThreadKey);
+                    }}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}
@@ -2221,6 +2250,26 @@ function ThreadDetailBody(
           onClose={() => setGoalSheetThreadKey(null)}
           {...(canResumeGoal ? { onResume: () => void runGoalCommand("/goal resume") } : {})}
           {...(canClearGoal ? { onClear: () => void runGoalCommand("/goal clear") } : {})}
+        />
+      ) : null}
+      {freshCitation ? (
+        <AssistantCitationSheet
+          citation={freshCitation.citation}
+          justCited
+          onClose={closeFreshCitation}
+          onCommentChange={(comment) =>
+            replaceFreshCitation(freshCitation, freshCitationSource(freshCitation, comment))
+          }
+          canChangeComment={(comment) => {
+            const { text } = getComposerDraftSnapshot(freshCitation.draftKey);
+            const start = freshCitationStart(text, freshCitation);
+            if (start === null) return true;
+            return assistantCitationDraftWithinLimit(
+              text.slice(0, start) +
+                freshCitationSource(freshCitation, comment) +
+                text.slice(start + freshCitation.source.length),
+            );
+          }}
         />
       ) : null}
     </View>
