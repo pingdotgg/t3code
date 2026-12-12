@@ -2772,6 +2772,16 @@ export function projectThreadSnapshot(
   );
   const runById = new Map(projection.runs.map((run) => [run.id as string, run]));
   const rewind = rewindTargets(projection);
+  // apps/web hasThreadStartCheckpoint: this thread's fork marker separates the paged parent
+  // prefix from every local run; without it, older local runs may be paged out.
+  const startLoaded =
+    !history.hasEarlier ||
+    projection.visibleTurnItems.some(
+      (row) =>
+        row.visibility === "synthetic" &&
+        row.item.type === "fork" &&
+        row.item.targetThreadId === projection.thread.id,
+    );
   const retryableRuns = workspacePreparationRetryRunIds(projection.runs, projection.turnItems);
   // apps/web MessagesTimeline.logic embeddedResultRunIds: an empty reply beside these says nothing.
   const embeddedResultRuns = new Set<string>();
@@ -2863,7 +2873,7 @@ export function projectThreadSnapshot(
         ) {
           const ordinal =
             previousRunId === null
-              ? rewind.hasStart && nextGap === 0
+              ? rewind.hasStart && startLoaded && nextGap === 0
                 ? 0
                 : undefined
               : rewind.ordinalByRun.get(previousRunId);

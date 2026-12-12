@@ -68,6 +68,42 @@ const userItem = (
     creationSource: "web",
   });
 
+it("offers Edit from here on the first run only once the thread's start is loaded, as apps/web (#54176)", () => {
+  const forkMarker = (targetThreadId: string) => ({
+    ...item(0, {
+      id: `fork-${targetThreadId}`,
+      type: "fork",
+      runId: null,
+      providerThreadId: undefined,
+      source: { type: "run", threadId: "parent", runId: "parent-run" },
+      targetThreadId,
+    }),
+    visibility: "synthetic" as const,
+  });
+  const page = (marker: ReadonlyArray<ReturnType<typeof forkMarker>>) => ({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-first")],
+    messages: [message("msg-first", "run-1", "First")],
+    checkpointScopes: [Projection.checkpointScope("thread-1", "scope-root")],
+    checkpoints: [Projection.checkpoint("thread-1", "checkpoint-start", "scope-root")],
+    visibleTurnItems: [...marker, userItem(1, "first", "First")],
+  });
+  const rewindOf = (snapshotProjection: ReturnType<typeof page>, hasEarlier: boolean) => {
+    const row = projectThreadSnapshot(snapshotProjection, {
+      hasEarlier,
+      loadingEarlier: false,
+      earlierError: null,
+    }).rows.find((candidate) => candidate._tag === "UserMessage");
+    assert.strictEqual(row?._tag, "UserMessage");
+    return row?._tag === "UserMessage" ? row.rewind : undefined;
+  };
+  assert.isNotNull(rewindOf(page([]), false));
+  assert.isNotNull(rewindOf(page([forkMarker("thread-1")]), true));
+  // Without this thread's marker, or with only a parent's, older local runs may be paged out.
+  assert.isNull(rewindOf(page([]), true));
+  assert.isNull(rewindOf(page([forkMarker("parent")]), true));
+});
+
 it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
   // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
   const turn = {
