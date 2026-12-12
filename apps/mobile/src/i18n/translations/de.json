@@ -14162,5 +14162,12 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "de84a064881edbb9": "Pull-Request-Auflistung ist hier nicht verfügbar",
+  "27bb5f889a8c8212": "Die Host-Integrationen deiner ausgewählten Projekte listen noch keine Pull Requests auf. Mit Branches oder Threads verknüpfte Pull Requests funktionieren weiterhin.",
+  "67a10643fda05f80": [
+    "Führe ",
+    ["command"],
+    " auf dem ausgewählten Server aus und scanne dann erneut."
+  ]
 }

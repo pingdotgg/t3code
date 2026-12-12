@@ -116,6 +116,15 @@ interface FakeProviderScenario {
    * defer to the hook; null leaves the probe to GitManager.
    */
   headBranchProbe?: SourceControlProvider["Service"]["headBranchProbe"] | null;
+  /** Enables review-ref submission (e.g. Gerrit `refs/for/<base>`), returning this result. */
+  submitCommitForReview?: {
+    readonly status: "created" | "opened_existing";
+    readonly url?: string;
+    readonly number?: number;
+    readonly title?: string;
+    readonly baseBranch?: string;
+    readonly headBranch?: string;
+  };
 }
 
 type FakeProviderCall =
@@ -133,6 +142,12 @@ type FakeProviderCall =
       readonly title: string;
       readonly draft: unknown;
       readonly private?: boolean;
+    }
+  | {
+      readonly operation: "submitCommitForReview";
+      readonly baseBranch: string;
+      readonly branch: string;
+      readonly draft?: boolean;
     }
   | { readonly operation: "getChangeRequest"; readonly reference: string }
   | {
@@ -483,6 +498,17 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
                 scenario.onPrivateRemote?.();
                 return scenario.privateRemote!;
               }),
+          }),
+      ...(scenario.submitCommitForReview === undefined
+        ? {}
+        : {
+            submitCommitForReview: (input) =>
+              record(input.cwd, {
+                operation: "submitCommitForReview",
+                baseBranch: input.baseBranch,
+                branch: input.branch,
+                ...(input.draft === undefined ? {} : { draft: input.draft }),
+              }).pipe(Effect.map(() => scenario.submitCommitForReview!)),
           }),
       ...headBranchProbe,
       listChangeRequests: (input) =>
@@ -6120,5 +6146,140 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       ]);
     }),
+  );
+
+  it.effect(
+    "submitCommitForReview skips branch push and head-is-base, enforces push hooks, and queries unpublished branches",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-review-push-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const remoteMainBefore = (yield* runGit(repoDir, [
+          "ls-remote",
+          "origin",
+          "refs/heads/main",
+        ])).stdout.split("\t")[0];
+
+        // On `main` itself, commit_push_pr commits and submits via submitCommitForReview without
+        // pushing `refs/heads/main` or failing the head-is-base guard.
+        NodeFS.writeFileSync(NodePath.join(repoDir, "change.txt"), "review change\n");
+        const submitted = {
+          status: "created" as const,
+          number: 77,
+          title: "Review change",
+          url: "https://reviews.example.test/c/team/repo/+/77",
+          baseBranch: "main",
+          headBranch: "main",
+        };
+        const onMain = yield* makeManager({
+          providerScenario: {
+            kind: "review-hub",
+            prListOtherwise: [],
+            submitCommitForReview: submitted,
+          },
+        });
+        const stacked = yield* runStackedAction(onMain.manager, {
+          cwd: repoDir,
+          action: "commit_push_pr",
+          commitMessage: "Review change",
+        });
+        expect(stacked.commit.status).toBe("created");
+        expect(stacked.push.status).toBe("skipped_not_requested");
+        expect(stacked.pr).toMatchObject({
+          status: "created",
+          number: 77,
+          url: submitted.url,
+          baseBranch: "main",
+          headBranch: "main",
+        });
+        expect(
+          (yield* runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"])).stdout.split(
+            "\t",
+          )[0],
+        ).toBe(remoteMainBefore);
+        expect(
+          onMain.providerCalls.filter((call) => call.operation === "submitCommitForReview"),
+        ).toEqual([
+          {
+            operation: "submitCommitForReview",
+            baseBranch: "main",
+            branch: "main",
+          },
+        ]);
+
+        // Unpublished branch: push hooks are enforced before submitCommitForReview, branch is not
+        // pushed to refs/heads/*, and status still queries listChangeRequests.
+        yield* runGit(repoDir, ["checkout", "-b", "feature/review-ref"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "topic.txt"), "topic\n");
+        yield* runGit(repoDir, ["add", "topic.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Topic commit"]);
+        yield* runGit(repoDir, ["config", "core.hooksPath", ".husky"]);
+        NodeFS.mkdirSync(NodePath.join(repoDir, ".husky"));
+        NodeFS.writeFileSync(NodePath.join(repoDir, ".husky", "pre-push"), "#!/bin/sh\nexit 0\n", {
+          mode: 0o755,
+        });
+
+        const topicReview: FakeChangeRequest = {
+          number: 88,
+          title: "Topic review",
+          url: "https://reviews.example.test/c/team/repo/+/88",
+          baseRefName: "main",
+          headRefName: "feature/review-ref",
+          state: "open",
+        };
+        const onTopic = yield* makeManager({
+          providerScenario: {
+            kind: "review-hub",
+            prListOtherwise: [topicReview],
+            submitCommitForReview: {
+              status: "created",
+              number: 88,
+              title: "Topic review",
+              url: topicReview.url,
+              baseBranch: "main",
+              headBranch: "feature/review-ref",
+            },
+          },
+        });
+        const refused = yield* onTopic.manager
+          .createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Topic review",
+            body: "Details",
+            pushHooks: { approvedDigest: null },
+          })
+          .pipe(
+            Effect.flip,
+            Effect.filterOrElse(Schema.is(GitManager.GitPushHooksUnapprovedError), (error) =>
+              Effect.die(new Error(`Expected hook refusal, got ${error.message}`)),
+            ),
+          );
+        expect(
+          onTopic.providerCalls.filter((call) => call.operation === "submitCommitForReview"),
+        ).toEqual([]);
+
+        const createdPr = yield* onTopic.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic review",
+          body: "Details",
+          pushHooks: { approvedDigest: refused.digest },
+        });
+        expect(createdPr.number).toBe(88);
+        expect(
+          (yield* runGit(repoDir, [
+            "ls-remote",
+            "origin",
+            "refs/heads/feature/review-ref",
+          ])).stdout.trim(),
+        ).toBe("");
+
+        const status = yield* onTopic.manager.status({ cwd: repoDir });
+        expect(status.pr?.number).toBe(88);
+      }),
   );
 });

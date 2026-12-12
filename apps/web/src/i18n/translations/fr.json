@@ -16032,7 +16032,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23543,5 +23552,34 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "67a10643fda05f80": [
+    "Exécutez ",
+    ["command"],
+    " sur le serveur sélectionné, puis relancez l’analyse."
+  ],
+  "f7452fe9b7c8f6ec": "La liste des pull requests n’est pas disponible ici",
+  "9be213ce7e4f189f": [
+    "L’intégration de l’hôte pour ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ne liste pas encore les pull requests. Les pull requests liées aux branches ou aux fils fonctionnent toujours."
+  ],
+  "8f677c2868a57553": [
+    "Exécutez",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "sur le serveur sélectionné, puis relancez l’analyse."
+  ],
+  "73c4774f4deab2f1": "Obtenir un jeton"
 }

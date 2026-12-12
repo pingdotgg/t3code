@@ -11,6 +11,7 @@ on:
     paths:
       - apps/mobile-nitro/**
       - packages/**
+      - source-control-plugins/**
       - patches/**
       - package.json
       - pnpm-lock.yaml

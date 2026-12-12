@@ -8,7 +8,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
+import {
+  getSourceControlClientsRevision,
+  subscribeSourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { m } from "~/i18n/messages";
 
 import { useProjects, useThreadShell } from "~/state/entities";
@@ -86,6 +90,7 @@ function LinkPullRequestDialog({
 }: LinkPullRequestDialogProps) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const inputRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
   const [reference, setReference] = useState("");
@@ -96,6 +101,7 @@ function LinkPullRequestDialog({
     projects.find(
       (project) => project.environmentId === threadRef.environmentId && project.id === projectId,
     )?.repositoryIdentity,
+    threadRef.environmentId,
   );
   const linking = usePullRequestLinking(threadRef.environmentId);
   const [pending, setPending] = useState(false);
@@ -113,6 +119,7 @@ function LinkPullRequestDialog({
   const resolved = resolveLinkPullRequestInput(
     {
       reference,
+      environmentId: threadRef.environmentId,
       project: ownProject,
       hasProject: (reference) => linking.canLink(reference.url),
     },

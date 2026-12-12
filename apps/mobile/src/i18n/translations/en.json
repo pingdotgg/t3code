@@ -13898,5 +13898,8 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "de84a064881edbb9": "Pull request listing isn’t available here",
+  "27bb5f889a8c8212": "The host integrations for your selected projects don’t list pull requests yet. Pull requests linked to branches or threads still work.",
+  "67a10643fda05f80": ["Run ", ["command"], " on the selected server, then rescan."]
 }

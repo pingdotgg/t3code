@@ -14125,5 +14125,8 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "de84a064881edbb9": "El listado de pull requests no está disponible aquí",
+  "27bb5f889a8c8212": "Las integraciones de host de tus proyectos seleccionados aún no listan pull requests. Los pull requests vinculados a ramas o hilos siguen funcionando.",
+  "67a10643fda05f80": ["Ejecuta ", ["command"], " en el servidor seleccionado y vuelve a escanear."]
 }

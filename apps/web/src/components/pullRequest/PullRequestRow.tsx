@@ -16,6 +16,7 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
+import { useSharedPullRequestSummary } from "~/state/pullRequests";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
 import {
@@ -107,6 +108,19 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
+  const observedSummary = useSharedPullRequestSummary(
+    entry.checksState === undefined ? entry.environmentId : null,
+    entry.checksState === undefined
+      ? pullRequestPanelReference({ ...entry, host: entry.host.toLowerCase() })
+      : null,
+  );
+  const checksState =
+    entry.checksState ??
+    (observedSummary !== null &&
+    observedSummary.checksState != null &&
+    observedSummary.updatedAt >= entry.updatedAt
+      ? observedSummary.checksState
+      : undefined);
   return (
     <div
       ref={statsRef}
@@ -164,9 +178,9 @@ function PullRequestRowImpl({
               {entry.visibility === "private" ? (
                 <PullRequestPrivateMark className="size-3 text-muted-foreground" />
               ) : null}
-              {entry.checksState === undefined ? null : (
+              {checksState === undefined ? null : (
                 <PullRequestChecksPopover
-                  checksState={entry.checksState}
+                  checksState={checksState}
                   environmentId={entry.environmentId}
                   reference={{
                     ...pullRequestPanelReference({ ...entry, host: entry.host.toLowerCase() }),

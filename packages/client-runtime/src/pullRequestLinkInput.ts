@@ -1,20 +1,27 @@
 import type { RepositoryIdentity } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
-import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
+import {
+  sourceControlClientsForEnvironment,
+  type ChangeRequestTerminology,
+} from "./sourceControlClients.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const PULL_REQUEST_NUMBER_PATTERN = /^#?(\d+)$/;
 
-export function parsePullRequestReference(input: string): string | null {
+export function parsePullRequestReference(
+  input: string,
+  environmentId?: string | null,
+): string | null {
   const trimmed = input.trim();
   if (trimmed.length === 0) {
     return null;
   }
+  const clients = sourceControlClientsForEnvironment(environmentId);
 
   const normalizedInput =
-    sourceControlClients.definitions
+    clients.definitions
       .map((definition) => definition.checkoutCommandArgument(trimmed))
       .find((argument) => argument !== null) ?? trimmed;
   if (normalizedInput.length === 0) {
@@ -22,9 +29,7 @@ export function parsePullRequestReference(input: string): string | null {
   }
 
   if (
-    sourceControlClients.definitions.some((definition) =>
-      definition.isChangeRequestReference(normalizedInput),
-    )
+    clients.definitions.some((definition) => definition.isChangeRequestReference(normalizedInput))
   ) {
     return normalizedInput;
   }
@@ -38,14 +43,18 @@ export function parsePullRequestReference(input: string): string | null {
 }
 
 /** The thread project's repository, so a bare number resolves to one of its pull requests. */
-export function pullRequestLinkProject(identity: RepositoryIdentity | null | undefined) {
+export function pullRequestLinkProject(
+  identity: RepositoryIdentity | null | undefined,
+  environmentId?: string | null,
+) {
   if (!identity) return null;
   const repository =
     identity.displayName ??
     (identity.owner && identity.name ? `${identity.owner}/${identity.name}` : null);
   if (repository === null) return null;
-  const definition = sourceControlClients.get(identity.provider ?? "unknown");
-  const host = sourceControlClients.changeRequestHost(identity, definition.kind);
+  const clients = sourceControlClientsForEnvironment(environmentId);
+  const definition = clients.get(identity.provider ?? "unknown");
+  const host = clients.changeRequestHost(identity, definition.kind);
   return {
     host,
     repository,
@@ -71,6 +80,7 @@ interface ResolvedLink {
 export function resolveLinkPullRequestInput(
   input: {
     readonly reference: string;
+    readonly environmentId?: string | null;
     readonly project: {
       readonly host: string;
       readonly repository: string;
@@ -81,12 +91,13 @@ export function resolveLinkPullRequestInput(
   },
   resolve: M = mFallback,
 ): { link: ResolvedLink } | { error: string } | null {
+  const clients = sourceControlClientsForEnvironment(input.environmentId);
   const parsed =
-    sourceControlClients.parseChangeRequestUrl(input.reference.trim()) !== null
+    clients.parseChangeRequestUrl(input.reference.trim()) !== null
       ? input.reference.trim()
-      : parsePullRequestReference(input.reference);
+      : parsePullRequestReference(input.reference, input.environmentId);
   if (parsed === null) return null;
-  const url = sourceControlClients.parseChangeRequestUrl(parsed)?.link;
+  const url = clients.parseChangeRequestUrl(parsed)?.link;
   if (url !== undefined) {
     if (!input.hasProject({ ...url, url: parsed })) {
       return {
@@ -116,8 +127,7 @@ export function resolveLinkPullRequestInput(
     };
   }
   const webUrl = input.project.webUrl(number);
-  const webReference =
-    webUrl === null ? undefined : sourceControlClients.parseChangeRequestUrl(webUrl)?.link;
+  const webReference = webUrl === null ? undefined : clients.parseChangeRequestUrl(webUrl)?.link;
   if (webUrl === null || webReference === undefined) {
     return {
       error: resolve(

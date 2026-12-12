@@ -17307,7 +17307,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -25084,5 +25089,34 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "67a10643fda05f80": [
+    "Uruchom ",
+    ["command"],
+    " na wybranym serwerze, a następnie przeskanuj ponownie."
+  ],
+  "f7452fe9b7c8f6ec": "Lista pull requestów nie jest tutaj dostępna",
+  "9be213ce7e4f189f": [
+    "Integracja hosta dla ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie obsługuje jeszcze wyświetlania listy pull requestów. Pull requesty powiązane z gałęziami lub wątkami nadal działają."
+  ],
+  "8f677c2868a57553": [
+    "Uruchom",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "na wybranym serwerze, a następnie przeskanuj ponownie."
+  ],
+  "73c4774f4deab2f1": "Pobierz token"
 }

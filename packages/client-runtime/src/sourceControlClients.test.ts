@@ -1,7 +1,27 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import {
+  SourceControlProviderKind,
+  type SourceControlClientDefinition,
+  type SourceControlProviderDiscoveryItem,
+} from "@t3tools/contracts";
+import {
+  defineSourceControl,
+  fromClientSourceControlDefinition,
+  toClientSourceControlDefinition,
+  UNKNOWN_SOURCE_CONTROL_CLIENT,
+} from "@t3tools/source-control-core/shared/definition";
+import * as Option from "effect/Option";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
+import {
+  appSignInTargetForRemote,
+  getSourceControlClientsRevision,
+  removeEnvironmentSourceControlPlugins,
+  sourceControlClients,
+  sourceControlClientsForEnvironment,
+  sourceControlProviderSummary,
+  subscribeSourceControlClients,
+  syncEnvironmentSourceControlPlugins,
+} from "./sourceControlClients.ts";
 
 const parse = (url: string) => {
   const parsed = sourceControlClients.parseChangeRequestUrl(url);
@@ -233,5 +253,190 @@ describe("appSignInTargetForRemote", () => {
         repository: "octocat/Hello-World",
       });
     }
+  });
+});
+
+describe("dynamic server-delivered source control plugins", () => {
+  afterEach(() => {
+    removeEnvironmentSourceControlPlugins("env-plugin-a");
+    removeEnvironmentSourceControlPlugins("env-plugin-b");
+  });
+
+  const reviewHubPlugin: SourceControlClientDefinition = {
+    ...toClientSourceControlDefinition(UNKNOWN_SOURCE_CONTROL_CLIENT),
+    kind: SourceControlProviderKind.make("review-hub"),
+    label: "Review Hub",
+    pickerLabel: "Review Hub",
+    publicHost: "git.example.test",
+    changeRequest: {
+      ...UNKNOWN_SOURCE_CONTROL_CLIENT.changeRequest,
+      singular: "change request",
+      plural: "change requests",
+      shortLabel: "CR",
+      shortLabelWithArticle: "a CR",
+    },
+    changeRequestActions: ["merge"],
+    cliSignIn: {
+      command: "review-hub login",
+      tokenUrl: "https://reviews.example.test/settings/tokens",
+    },
+    changeRequestUrlPatterns: [
+      {
+        host: "reviews.example.test:443",
+        repositoryHost: "git.example.test",
+        path: "/c/{repository}/+/{number}",
+      },
+      {
+        host: "reviews.example.test",
+        repositoryHost: "git.example.test",
+        path: "/r/{number}/{repository}/files",
+      },
+    ],
+    changeRequestUrlTemplate: "https://reviews.example.test/c/{repository}/+/{number}",
+  };
+
+  it("syncs installed plugin definitions live, parses and formats review URLs, and cleans up on removal", () => {
+    const revisions: number[] = [];
+    const unsubscribe = subscribeSourceControlClients(() => {
+      revisions.push(getSourceControlClientsRevision());
+    });
+
+    try {
+      syncEnvironmentSourceControlPlugins("env-plugin-a", [
+        reviewHubPlugin,
+        // Built-in kinds and "unknown" must never be shadowed by a server plugin.
+        { ...reviewHubPlugin, kind: SourceControlProviderKind.make("github"), label: "Fake" },
+        { ...reviewHubPlugin, kind: SourceControlProviderKind.make("unknown"), label: "Unknown" },
+      ]);
+
+      expect(revisions).toHaveLength(1);
+      expect(sourceControlClients.find("github")?.label).toBe("GitHub");
+      expect(sourceControlClients.find("review-hub")?.label).toBe("Review Hub");
+      expect(
+        sourceControlClients.recognizeRemote("git@git.example.test:team/sub/repo.git"),
+      ).toEqual({
+        kind: "review-hub",
+        name: "Review Hub",
+        baseUrl: "https://git.example.test",
+      });
+
+      const parsedRepoFirst = sourceControlClients.parseChangeRequestUrl(
+        "https://reviews.example.test/c/Team/Sub/Repo/+/42/3?tab=files",
+      );
+      expect(parsedRepoFirst?.definition.kind).toBe("review-hub");
+      expect(parsedRepoFirst?.link).toEqual({
+        host: "git.example.test",
+        repository: "team/sub/repo",
+        repositoryUrl: "https://git.example.test/Team/Sub/Repo",
+        number: 42,
+      });
+
+      const parsedNumberFirst = sourceControlClients.parseChangeRequestUrl(
+        "https://reviews.example.test/r/99/Team/files-tools/files",
+      );
+      expect(parsedNumberFirst?.definition.kind).toBe("review-hub");
+      expect(parsedNumberFirst?.link).toEqual({
+        host: "git.example.test",
+        repository: "team/files-tools",
+        repositoryUrl: "https://git.example.test/Team/files-tools",
+        number: 99,
+      });
+
+      for (const bad of [
+        "https://reviews.example.test:8443/c/team/repo/+/42",
+        "https://reviews.example.test/c/../secret/+/42",
+        "https://reviews.example.test/c/team/repo/+/0",
+        "https://reviews.example.test/c/team/repo/+/abc",
+        "javascript:alert(1)//reviews.example.test/c/team/repo/+/42",
+      ]) {
+        expect(sourceControlClients.parseChangeRequestUrl(bad), bad).toBeNull();
+      }
+
+      // A second environment with the same plugin kind keeps its own template via environment lookup.
+      syncEnvironmentSourceControlPlugins("env-plugin-b", [
+        {
+          ...reviewHubPlugin,
+          changeRequestUrlTemplate: "https://reviews-b.example.test/c/{repository}/+/{number}",
+        },
+      ]);
+      expect(
+        sourceControlClientsForEnvironment("env-plugin-b")
+          .find("review-hub")
+          ?.changeRequestUrl({ host: "git.example.test", repository: "team/repo", number: 42 }),
+      ).toBe("https://reviews-b.example.test/c/team/repo/+/42");
+      removeEnvironmentSourceControlPlugins("env-plugin-b");
+
+      expect(
+        sourceControlClients.find("review-hub")?.changeRequestUrl({
+          host: "git.example.test",
+          repository: "team/repo",
+          number: 42,
+        }),
+      ).toBe("https://reviews.example.test/c/team/repo/+/42");
+
+      // Re-syncing identical data is a no-op (no extra revision bump).
+      const beforeNoop = revisions.length;
+      syncEnvironmentSourceControlPlugins("env-plugin-a", [reviewHubPlugin]);
+      expect(revisions).toHaveLength(beforeNoop);
+
+      // Summary uses cliSignIn.command when unauthenticated.
+      const unauthItem: SourceControlProviderDiscoveryItem = {
+        kind: SourceControlProviderKind.make("review-hub"),
+        label: "Review Hub",
+        status: "available",
+        version: Option.none(),
+        detail: Option.none(),
+        installHint: "Install the Review Hub plugin.",
+        auth: {
+          status: "unauthenticated",
+          detail: Option.none(),
+          account: Option.none(),
+          host: Option.none(),
+        },
+      };
+      expect(sourceControlProviderSummary(unauthItem)).toBe(
+        "Run review-hub login on the selected server, then rescan.",
+      );
+
+      removeEnvironmentSourceControlPlugins("env-plugin-a");
+      expect(revisions).toHaveLength(beforeNoop + 1);
+      expect(sourceControlClients.find("review-hub")).toBeUndefined();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("drops unsafe token URLs and unsafe formatted URLs when round-tripping client definitions", () => {
+    const serverDef = defineSourceControl({
+      ...UNKNOWN_SOURCE_CONTROL_CLIENT,
+      kind: SourceControlProviderKind.make("unsafe-hub"),
+      label: "Unsafe Hub",
+      pickerLabel: "Unsafe Hub",
+      cliSignIn: { command: "unsafe login", tokenUrl: "javascript:alert(1)" },
+      changeRequestUrlTemplate: "javascript:alert({number})",
+    });
+    const wire = toClientSourceControlDefinition(serverDef);
+    expect(wire.cliSignIn).toEqual({ command: "unsafe login" });
+
+    const clientDef = fromClientSourceControlDefinition(wire);
+    expect(
+      clientDef.changeRequestUrl({
+        host: "git.example.test",
+        repository: "team/repo",
+        number: 7,
+      }),
+    ).toBeNull();
+
+    const relativeDef = fromClientSourceControlDefinition({
+      ...wire,
+      changeRequestUrlTemplate: "/reviews/{repository}/{number}",
+    });
+    expect(
+      relativeDef.changeRequestUrl({
+        host: "git.example.test",
+        repository: "team/repo",
+        number: 7,
+      }),
+    ).toBe("https://git.example.test/reviews/team/repo/7");
   });
 });

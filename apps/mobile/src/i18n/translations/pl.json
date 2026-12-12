@@ -15214,5 +15214,12 @@
   ],
   "c868b348e6b2f4b0": "Usuń z kolejki",
   "a8edc9a3b31cf829": "Usuń z kolejki?",
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "de84a064881edbb9": "Lista pull requestów nie jest tutaj dostępna",
+  "27bb5f889a8c8212": "Integracje hostów wybranych projektów nie obsługują jeszcze wyświetlania listy pull requestów. Pull requesty powiązane z gałęziami lub wątkami nadal działają.",
+  "67a10643fda05f80": [
+    "Uruchom ",
+    ["command"],
+    " na wybranym serwerze, a następnie przeskanuj ponownie."
+  ]
 }

@@ -27,6 +27,10 @@
       "types": "./src/server/mergeMessage.ts",
       "import": "./src/server/mergeMessage.ts"
     },
+    "./server/plugin": {
+      "types": "./src/server/plugin.ts",
+      "import": "./src/server/plugin.ts"
+    },
     "./server/pullRequestUtils": {
       "types": "./src/server/pullRequestUtils.ts",
       "import": "./src/server/pullRequestUtils.ts"

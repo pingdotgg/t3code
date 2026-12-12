@@ -1,6 +1,10 @@
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  getSourceControlClientsRevision,
+  sourceControlClients,
+  subscribeSourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
@@ -30,7 +34,14 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+} from "react";
 
 import {
   collectPullRequestListFacets,
@@ -200,6 +211,7 @@ function usePendingListEntries(
 }
 
 export function PullRequestsPage() {
+  useSyncExternalStore(subscribeSourceControlClients, getSourceControlClientsRevision);
   const gt = useGT();
   const resolve = useMessages();
   const search = useSearch({ from: "/_chat/pull-requests" });
@@ -841,21 +853,30 @@ export function PullRequestsPage() {
   const visibleStatsKeys = useRef({ key: filterKey, values: new Set<string>() });
   const [statsByRow, setStatsByRow] = useState<PullRequestDiffStats>(() => new Map());
   // A panel without a host could be showing the same repository on another host.
+  const [mergedPanelSummary, setMergedPanelSummary] = useState<typeof panelSummary>(null);
   if (
     panelEnvironmentId !== null &&
     renderedPullRequestSurface?.host !== undefined &&
-    panelSummary?.additions !== undefined &&
+    panelSummary !== null &&
+    panelSummary !== mergedPanelSummary &&
+    panelSummary.additions !== undefined &&
     panelSummary.deletions !== undefined
   ) {
+    setMergedPanelSummary(panelSummary);
     const stat = {
       ...panelSummary,
-      host: renderedPullRequestSurface?.host,
+      host: renderedPullRequestSurface.host,
       environmentId: panelEnvironmentId,
       additions: panelSummary.additions,
       deletions: panelSummary.deletions,
     };
     const previous = statsByRow.get(pullRequestDiffStatKey(stat));
-    if (previous?.additions !== stat.additions || previous.deletions !== stat.deletions) {
+    const nextChecks = stat.checksState ?? undefined;
+    if (
+      previous?.additions !== stat.additions ||
+      previous.deletions !== stat.deletions ||
+      (nextChecks !== undefined && previous.checksState !== nextChecks)
+    ) {
       setStatsByRow(mergePullRequestDiffStats(statsByRow, [stat]));
     }
   }
@@ -1356,6 +1377,12 @@ export function PullRequestsPage() {
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+  const listingUnsupportedHosts =
+    listData !== null &&
+    listData.providers.length > 0 &&
+    listData.providers.every((provider) => provider.listsPullRequests === false)
+      ? listData.providers.map((provider) => pullRequestHostLabel(listData.providers, provider))
+      : [];
   const listBody = (
     <>
       {!capabilityKnown ? (
@@ -1378,6 +1405,7 @@ export function PullRequestsPage() {
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={!projectsKnown || projects.length > 0}
+          listingUnsupportedHosts={listingUnsupportedHosts}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
           query={typedQuery}

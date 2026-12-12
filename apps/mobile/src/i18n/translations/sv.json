@@ -13982,5 +13982,8 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "de84a064881edbb9": "Listning av pull requests är inte tillgänglig här",
+  "27bb5f889a8c8212": "Värdintegrationerna för dina valda projekt listar inte pull requests ännu. Pull requests länkade till grenar eller trådar fungerar fortfarande.",
+  "67a10643fda05f80": ["Kör ", ["command"], " på den valda servern och skanna sedan igen."]
 }

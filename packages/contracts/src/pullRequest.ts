@@ -13,7 +13,14 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { SourceControlFailureReason, SourceControlProviderKind } from "./sourceControl.ts";
+import {
+  SourceControlChangeRequestTerminology,
+  SourceControlChangeRequestUrlPattern,
+  SourceControlCliSignIn,
+  SourceControlFailureReason,
+  SourceControlIcon,
+  SourceControlProviderKind,
+} from "./sourceControl.ts";
 
 export const PullRequestInvolvement = Schema.Literals(["all", "reviewing", "authored"]);
 export type PullRequestInvolvement = typeof PullRequestInvolvement.Type;
@@ -428,6 +435,8 @@ export const PullRequestProviderSummary = Schema.Struct({
   /** SSH checkouts can resolve to an HTTP authority different from their stored identity. */
   projectIds: Schema.optional(Schema.Array(ProjectId)),
   configured: Schema.Boolean,
+  /** False when this host's driver does not implement pull request listing; absent means supported. */
+  listsPullRequests: Schema.optionalKey(Schema.Boolean),
   detail: Schema.NullOr(TrimmedNonEmptyString),
 });
 export type PullRequestProviderSummary = typeof PullRequestProviderSummary.Type;
@@ -585,8 +594,35 @@ export const PullRequestDiffStat = Schema.Struct({
   number: PositiveInt,
   additions: NonNegativeInt,
   deletions: NonNegativeInt,
+  /** Optional check rollup returned alongside deferred row stats by hosts whose listings omit checks. */
+  checksState: Schema.optionalKey(PullRequestChecksState),
 });
 export type PullRequestDiffStat = typeof PullRequestDiffStat.Type;
+
+/**
+ * Pure-data host definition sent by servers for installed source control plugins so clients
+ * render their name, icon, terminology, CLI sign-in hints, and review links without rebuilding.
+ */
+export const SourceControlClientDefinition = Schema.Struct({
+  kind: SourceControlProviderKind,
+  label: TrimmedNonEmptyString,
+  pickerLabel: TrimmedNonEmptyString,
+  icon: Schema.NullOr(SourceControlIcon),
+  searchKeywords: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  cliSignIn: Schema.optionalKey(SourceControlCliSignIn),
+  changeRequest: SourceControlChangeRequestTerminology,
+  repositoryPathHint: TrimmedNonEmptyString,
+  publicHost: Schema.NullOr(TrimmedNonEmptyString),
+  publishDescription: Schema.String,
+  defaultCloneTransport: Schema.Literals(["https", "ssh"]),
+  changeRequestActions: ForwardCompatibleArray(PullRequestAction),
+  changeRequestUrlPatterns: Schema.optionalKey(Schema.Array(SourceControlChangeRequestUrlPattern)),
+  changeRequestUrlTemplate: Schema.optionalKey(TrimmedNonEmptyString),
+  hardLineBreaks: Schema.optionalKey(Schema.Boolean),
+  omitsReviewVerdicts: Schema.optionalKey(Schema.Boolean),
+  changeRequestListScope: Schema.optionalKey(Schema.Literals(["host", "repository"])),
+});
+export type SourceControlClientDefinition = typeof SourceControlClientDefinition.Type;
 
 export const PullRequestListStatsInput = Schema.Struct({
   refs: Schema.Array(PullRequestRef).check(Schema.isMaxLength(500)),

@@ -21,6 +21,7 @@ import {
   pullRequestStatsBatches,
   pullRequestStatsKeysToRequest,
   mergePullRequestDiffStats,
+  withDiffStat,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
   rankPullRequestMatches,
@@ -92,6 +93,29 @@ describe("visible pull request line-count targets", () => {
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
+  });
+
+  it("applies deferred checksState even when additions and deletions are zero", () => {
+    const row = entry({ additions: 0, deletions: 0, number: 5 });
+    const stats = mergePullRequestDiffStats(new Map(), [
+      {
+        environmentId: ENV_1,
+        projectId: "project-1",
+        repository: "pingdotgg/t3code",
+        number: 5,
+        additions: 0,
+        deletions: 0,
+        checksState: "failing",
+      },
+    ]);
+    expect(withDiffStat(row, stats)).toMatchObject({
+      additions: 0,
+      deletions: 0,
+      checksState: "failing",
+    });
+
+    const alreadyChecked = entry({ additions: 3, deletions: 1, number: 5, checksState: "passing" });
+    expect(withDiffStat(alreadyChecked, stats)).toBe(alreadyChecked);
   });
 });
 

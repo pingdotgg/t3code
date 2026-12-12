@@ -11,6 +11,7 @@ import type {
   RepositoryIdentity,
   PullRequestAction,
   PullRequestActor,
+  PullRequestChecksState,
   PullRequestDiffStat,
   PullRequestInvolvement,
   PullRequestLabel,
@@ -573,10 +574,14 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
 
 export type PullRequestDiffStats = ReadonlyMap<
   string,
-  { readonly additions: number; readonly deletions: number }
+  {
+    readonly additions: number;
+    readonly deletions: number;
+    readonly checksState?: PullRequestChecksState | undefined;
+  }
 >;
 
-/** New stats queries must not blank existing counts. */
+/** New stats queries must not blank existing counts or known checks. */
 export function mergePullRequestDiffStats(
   previous: PullRequestDiffStats,
   stats: ReadonlyArray<{
@@ -587,14 +592,19 @@ export function mergePullRequestDiffStats(
     readonly number: number;
     readonly additions: number;
     readonly deletions: number;
+    readonly checksState?: PullRequestChecksState | null | undefined;
   }>,
 ): PullRequestDiffStats {
   if (stats.length === 0) return previous;
   const next = new Map(previous);
   for (const stat of stats) {
-    next.set(pullRequestDiffStatKey(stat), {
+    const key = pullRequestDiffStatKey(stat);
+    const existing = next.get(key);
+    const checksState = stat.checksState ?? existing?.checksState;
+    next.set(key, {
       additions: stat.additions,
       deletions: stat.deletions,
+      ...(checksState === undefined ? {} : { checksState }),
     });
   }
   return next;
@@ -651,17 +661,20 @@ export function mergePullRequestLists(
       for (const id of provider.projectIds ?? [])
         refinedProjectKeys.add(pullRequestProjectRefKey(environmentId, id));
       const held = providers.get(provider.host);
-      providers.set(
-        provider.host,
-        held === undefined
-          ? provider
-          : {
-              ...(held.configured ? held : provider),
-              projectCount: held.projectCount + provider.projectCount,
-              searchesOnHost: held.searchesOnHost && provider.searchesOnHost,
-              configured: held.configured || provider.configured,
-            },
-      );
+      if (held === undefined) {
+        providers.set(provider.host, provider);
+      } else {
+        const { listsPullRequests: _ignored, ...base } = held.configured ? held : provider;
+        providers.set(provider.host, {
+          ...base,
+          projectCount: held.projectCount + provider.projectCount,
+          searchesOnHost: held.searchesOnHost && provider.searchesOnHost,
+          configured: held.configured || provider.configured,
+          ...(held.listsPullRequests === false && provider.listsPullRequests === false
+            ? { listsPullRequests: false }
+            : {}),
+        });
+      }
     }
     for (const entry of answer.entries) {
       const held = entries.get(entry.url);
@@ -930,13 +943,20 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
 
 export function withDiffStat<
   Entry extends PullRequestListEntry & { readonly environmentId: string },
->(
-  entry: Entry,
-  statsByRow: ReadonlyMap<string, { readonly additions: number; readonly deletions: number }>,
-): Entry {
-  if (entry.additions !== 0 || entry.deletions !== 0) return entry;
+>(entry: Entry, statsByRow: PullRequestDiffStats): Entry {
+  const needsCounts = entry.additions === 0 && entry.deletions === 0;
+  const needsChecks = entry.checksState === undefined;
+  if (!needsCounts && !needsChecks) return entry;
   const stat = readPullRequestDiffStat(statsByRow, entry);
-  return stat === undefined ? entry : { ...entry, ...stat };
+  if (stat === undefined) return entry;
+  const applyCounts = needsCounts && (stat.additions !== 0 || stat.deletions !== 0);
+  const applyChecks = needsChecks && stat.checksState !== undefined;
+  if (!applyCounts && !applyChecks) return entry;
+  return {
+    ...entry,
+    ...(applyCounts ? { additions: stat.additions, deletions: stat.deletions } : {}),
+    ...(applyChecks ? { checksState: stat.checksState } : {}),
+  };
 }
 
 export interface PullRequestListOverride {

@@ -16,6 +16,7 @@ import {
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
+import { unsupportedProvider } from "./unsupportedProvider.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import {
   probeSourceControlProvider,
@@ -70,67 +71,6 @@ export class SourceControlProviderRegistry extends Context.Service<
     readonly discover: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoveryItem>>;
   }
 >()("t3/sourceControl/SourceControlProviderRegistry") {}
-
-function unsupportedProvider(
-  kind: SourceControlProviderKind,
-): SourceControlProvider.SourceControlProvider["Service"] {
-  // Binding context does not create a second provider-operation span.
-  return SourceControlProvider.SourceControlProvider.of({
-    kind,
-    // Unknown hosts, and hosts whose forge a feature flag leaves out, have no readable change
-    // requests; return none to avoid poll warnings on every refresh.
-    listChangeRequests: Effect.fn("SourceControlProviderRegistry.unsupported.listChangeRequests")(
-      () => Effect.succeed([]),
-    ),
-    getChangeRequest: (input) =>
-      new SourceControlProviderError({
-        provider: kind,
-        operation: "getChangeRequest",
-        cwd: input.cwd,
-        reference: SourceControlProvider.transportSafeSourceControlErrorValue(input.reference),
-        detail: `No ${kind} source control provider is registered.`,
-      }),
-    createChangeRequest: (input) =>
-      new SourceControlProviderError({
-        provider: kind,
-        operation: "createChangeRequest",
-        cwd: input.cwd,
-        reference: SourceControlProvider.transportSafeSourceControlErrorValue(input.headSelector),
-        detail: `No ${kind} source control provider is registered.`,
-      }),
-    getRepositoryCloneUrls: (input) =>
-      new SourceControlProviderError({
-        provider: kind,
-        operation: "getRepositoryCloneUrls",
-        cwd: input.cwd,
-        repository: SourceControlProvider.transportSafeSourceControlErrorValue(input.repository),
-        detail: `No ${kind} source control provider is registered.`,
-      }),
-    createRepository: (input) =>
-      new SourceControlProviderError({
-        provider: kind,
-        operation: "createRepository",
-        cwd: input.cwd,
-        repository: SourceControlProvider.transportSafeSourceControlErrorValue(input.repository),
-        detail: `No ${kind} source control provider is registered.`,
-      }),
-    getDefaultBranch: (input) =>
-      new SourceControlProviderError({
-        provider: kind,
-        operation: "getDefaultBranch",
-        cwd: input.cwd,
-        detail: `No ${kind} source control provider is registered.`,
-      }),
-    checkoutChangeRequest: (input) =>
-      new SourceControlProviderError({
-        provider: kind,
-        operation: "checkoutChangeRequest",
-        cwd: input.cwd,
-        reference: SourceControlProvider.transportSafeSourceControlErrorValue(input.reference),
-        detail: `No ${kind} source control provider is registered.`,
-      }),
-  });
-}
 
 function selectProviderContext(
   remotes: ReadonlyArray<{
@@ -230,6 +170,16 @@ function bindProviderContext(
         context: input.context ?? context,
       });
     }),
+    ...(provider.submitCommitForReview === undefined
+      ? {}
+      : {
+          submitCommitForReview: Effect.fnUntraced(function* (input) {
+            return yield* provider.submitCommitForReview!({
+              ...input,
+              context: input.context ?? context,
+            });
+          }),
+        }),
     ...(provider.privateChangeRequestRemote === undefined
       ? {}
       : {
@@ -436,9 +386,16 @@ const make = Effect.gen(function* () {
     get: (kind) =>
       drivers.get(kind).pipe(Effect.map((instance) => instance?.sourceControl ?? null)),
     discoverySpecs: (kind) =>
-      Effect.forEach(kind === undefined ? drivers.kinds : [kind], (kind) => drivers.get(kind)).pipe(
-        Effect.map((instances) => instances.flatMap((instance) => instance?.discovery ?? [])),
-      ),
+      Effect.forEach(kind === undefined ? drivers.kinds : [kind], (itemKind) =>
+        drivers.get(itemKind).pipe(
+          Effect.catchDefect(() =>
+            Effect.logWarning("Skipping source control driver during discovery", {
+              kind: itemKind,
+              stage: "loadDriver",
+            }).pipe(Effect.as(null)),
+          ),
+        ),
+      ).pipe(Effect.map((instances) => instances.flatMap((instance) => instance?.discovery ?? []))),
   });
 });
 

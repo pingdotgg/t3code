@@ -15761,7 +15761,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23136,5 +23145,30 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "67a10643fda05f80": ["Run ", ["command"], " on the selected server, then rescan."],
+  "f7452fe9b7c8f6ec": "Pull request listing isn’t available here",
+  "9be213ce7e4f189f": [
+    "The host integration for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " doesn’t list pull requests yet. Pull requests linked to branches or threads still work."
+  ],
+  "8f677c2868a57553": [
+    "Run",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "on the selected server, then rescan."
+  ],
+  "73c4774f4deab2f1": "Get token"
 }

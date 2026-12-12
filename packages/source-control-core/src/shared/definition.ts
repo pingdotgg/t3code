@@ -5,11 +5,28 @@ import {
   type RepositoryIdentity,
   secretSetting,
   SettingsSecretValue,
+  type SourceControlChangeRequestUrlPattern,
+  type SourceControlClientDefinition,
+  type SourceControlCliSignIn,
+  type SourceControlIcon,
+  type SourceControlIconGradient,
+  type SourceControlIconPaint,
+  type SourceControlIconPath,
   SourceControlProviderKind,
   type SourceControlProviderInfo,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "@t3tools/contracts";
+
+export type {
+  SourceControlChangeRequestUrlPattern,
+  SourceControlClientDefinition,
+  SourceControlCliSignIn,
+  SourceControlIcon,
+  SourceControlIconGradient,
+  SourceControlIconPaint,
+  SourceControlIconPath,
+};
 import {
   canonicalRepositoryPath,
   normalizeGitRemoteUrl,
@@ -146,45 +163,6 @@ export interface ReferenceAutolink {
   readonly kind: "reference" | "commit" | "mention";
 }
 
-/**
- * A host's mark as data, so web and mobile draw the same artwork without React in the host's
- * package. Paths only: a circle or rectangle is written as a path.
- */
-export interface SourceControlIcon {
-  readonly viewBox: string;
-  /** Always in user space, as `gradientUnits="userSpaceOnUse"`. */
-  readonly gradients?: ReadonlyArray<SourceControlIconGradient>;
-  readonly paths: ReadonlyArray<SourceControlIconPath>;
-}
-
-export interface SourceControlIconGradient {
-  /** Unique within the icon; renderers make it unique on the page. */
-  readonly id: string;
-  readonly x1: number;
-  readonly y1: number;
-  readonly x2: number;
-  readonly y2: number;
-  readonly transform?: string;
-  readonly stops: ReadonlyArray<{
-    readonly offset: number;
-    readonly color: string;
-    readonly opacity?: number;
-  }>;
-}
-
-/** A colour, `currentColor` for a mark drawn in the text colour, or one of the icon's gradients. */
-export type SourceControlIconPaint = string | { readonly gradient: string };
-
-export interface SourceControlIconPath {
-  readonly d: string;
-  /** Absent means unfilled. */
-  readonly fill?: SourceControlIconPaint;
-  readonly fillRule?: "evenodd" | "nonzero";
-  readonly fillOpacity?: number;
-  readonly stroke?: string;
-  readonly strokeWidth?: number;
-}
-
 /** Whether the mark is drawn in the text colour alone, so a client may tint it. */
 export function isMonochromeSourceControlIcon(icon: SourceControlIcon): boolean {
   return icon.paths.every(
@@ -274,6 +252,8 @@ export interface SourceControlDefinition {
   /** Further words settings search finds this host by, besides its label. */
   readonly searchKeywords?: ReadonlyArray<string>;
   readonly credentials?: SourceControlHostCredentials;
+  /** Command and optional token page URL for CLI-backed hosts without built-in token settings. */
+  readonly cliSignIn?: SourceControlCliSignIn;
   readonly changeRequest: ChangeRequestTerminology;
   readonly repositoryPathHint: string;
   readonly publicHost: string | null;
@@ -282,6 +262,10 @@ export interface SourceControlDefinition {
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;
   readonly defaultCloneTransport: "https" | "ssh";
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
+  /** Declarative URL templates sent to clients so review links parse without rebuilding clients. */
+  readonly changeRequestUrlPatterns?: ReadonlyArray<SourceControlChangeRequestUrlPattern>;
+  /** Declarative URL template with `{repository}`, `{number}`, and optional `{host}` for clients. */
+  readonly changeRequestUrlTemplate?: string;
   readonly commitUrl?: (input: CommitUrlInput) => string | null;
   /** `known` is set when the caller already knows this host serves the URL's repository. */
   readonly parseCommitUrl?: (url: URL, known: boolean) => CommitLink | null;
@@ -510,6 +494,313 @@ export function remoteWebOrigin(host: string, remoteUrl: string | undefined): st
     // SSH remotes do not specify the server's web origin.
   }
   return `https://${host}`;
+}
+
+export function isSafeHttpUrl(value: string): boolean {
+  return httpUrl(value) !== null;
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 0x30 && code <= 0x39;
+}
+
+function isValidRepositoryPath(value: string): boolean {
+  if (value.length === 0 || value.startsWith("/") || value.endsWith("/")) return false;
+  for (const segment of value.split("/")) {
+    if (segment.length === 0 || segment === "." || segment === ".." || /\s/u.test(segment)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function effectivePort(url: URL): string {
+  if (url.port !== "") return url.port;
+  return url.protocol === "http:" ? "80" : "443";
+}
+
+function matchesPatternHost(url: URL, patternHost: string): boolean {
+  const normalized = patternHost.trim().toLowerCase();
+  if (normalized.length === 0) return false;
+  const hasExplicitPort = /:\d+$/u.test(normalized);
+  try {
+    const parsed = new URL(`https://${normalized}`);
+    if (url.hostname.toLowerCase() !== parsed.hostname.toLowerCase()) return false;
+    return hasExplicitPort ? effectivePort(url) === effectivePort(parsed) : true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Matches a declarative change request URL template (`{repository}` and `{number}` with a non-empty
+ * literal separator) without RegExp or `URLPattern`, so web, Node, and Hermes agree identically.
+ */
+export function parseChangeRequestUrlPattern(
+  url: URL,
+  pattern: SourceControlChangeRequestUrlPattern,
+  defaultHost: string | null = null,
+): ParsedChangeRequestUrl | null {
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (!matchesPatternHost(url, pattern.host)) return null;
+
+  const template = pattern.path.trim();
+  if (!template.startsWith("/")) return null;
+  const repoToken = "{repository}";
+  const numberToken = "{number}";
+  const repoIdx = template.indexOf(repoToken);
+  const numIdx = template.indexOf(numberToken);
+  if (
+    repoIdx < 0 ||
+    numIdx < 0 ||
+    template.indexOf(repoToken, repoIdx + 1) >= 0 ||
+    template.indexOf(numberToken, numIdx + 1) >= 0
+  ) {
+    return null;
+  }
+
+  const pathname = url.pathname;
+  let rawRepository: string | null = null;
+  let number: number | null = null;
+
+  if (repoIdx < numIdx) {
+    const prefix = template.slice(0, repoIdx);
+    const middle = template.slice(repoIdx + repoToken.length, numIdx);
+    const suffix = template.slice(numIdx + numberToken.length);
+    if (middle.length === 0 || !pathname.startsWith(prefix)) return null;
+
+    let searchFrom = prefix.length + 1;
+    while (searchFrom < pathname.length) {
+      const midPos = pathname.indexOf(middle, searchFrom);
+      if (midPos < 0) break;
+      searchFrom = midPos + 1;
+      const candidateRepo = pathname.slice(prefix.length, midPos);
+      if (!isValidRepositoryPath(candidateRepo)) continue;
+      const afterMiddle = pathname.slice(midPos + middle.length);
+      let digitEnd = 0;
+      while (digitEnd < afterMiddle.length && isAsciiDigit(afterMiddle.charCodeAt(digitEnd))) {
+        digitEnd += 1;
+      }
+      if (digitEnd === 0) continue;
+      const rest = afterMiddle.slice(digitEnd);
+      if (suffix.length > 0) {
+        if (!rest.startsWith(suffix)) continue;
+        const tail = rest.slice(suffix.length);
+        if (tail.length > 0 && !suffix.endsWith("/") && !tail.startsWith("/")) continue;
+      } else if (rest.length > 0 && !rest.startsWith("/")) {
+        continue;
+      }
+      const parsedNumber = Number(afterMiddle.slice(0, digitEnd));
+      if (!Number.isSafeInteger(parsedNumber) || parsedNumber <= 0) continue;
+      rawRepository = candidateRepo;
+      number = parsedNumber;
+      break;
+    }
+  } else {
+    const prefix = template.slice(0, numIdx);
+    const middle = template.slice(numIdx + numberToken.length, repoIdx);
+    const suffix = template.slice(repoIdx + repoToken.length);
+    if (middle.length === 0 || !pathname.startsWith(prefix)) return null;
+
+    const afterPrefix = pathname.slice(prefix.length);
+    let digitEnd = 0;
+    while (digitEnd < afterPrefix.length && isAsciiDigit(afterPrefix.charCodeAt(digitEnd))) {
+      digitEnd += 1;
+    }
+    if (digitEnd === 0) return null;
+    const parsedNumber = Number(afterPrefix.slice(0, digitEnd));
+    if (!Number.isSafeInteger(parsedNumber) || parsedNumber <= 0) return null;
+    const afterNumber = afterPrefix.slice(digitEnd);
+    if (!afterNumber.startsWith(middle)) return null;
+    const afterMiddle = afterNumber.slice(middle.length);
+    if (suffix.length > 0) {
+      let searchFrom = 1;
+      while (searchFrom < afterMiddle.length) {
+        const suffixPos = afterMiddle.indexOf(suffix, searchFrom);
+        if (suffixPos <= 0) break;
+        searchFrom = suffixPos + 1;
+        const tail = afterMiddle.slice(suffixPos + suffix.length);
+        if (tail.length > 0 && !suffix.endsWith("/") && !tail.startsWith("/")) continue;
+        const candidateRepo = afterMiddle.slice(0, suffixPos);
+        if (!isValidRepositoryPath(candidateRepo)) continue;
+        rawRepository = candidateRepo;
+        number = parsedNumber;
+        break;
+      }
+    } else {
+      const candidateRepo = afterMiddle.replace(/\/+$/u, "");
+      if (!isValidRepositoryPath(candidateRepo)) return null;
+      rawRepository = candidateRepo;
+      number = parsedNumber;
+    }
+  }
+
+  if (rawRepository === null || number === null) return null;
+  const targetHost = (
+    pattern.repositoryHost?.trim() ||
+    defaultHost?.trim() ||
+    url.hostname
+  ).toLowerCase();
+  const sameHost = targetHost === url.hostname.toLowerCase();
+  const repositoryUrl = sameHost
+    ? `${url.origin}/${rawRepository}`
+    : `${url.protocol}//${targetHost}/${rawRepository}`;
+  return {
+    host: targetHost,
+    repository: canonicalRepositoryPath(rawRepository),
+    number,
+    ...(sameHost && url.port ? { authority: url.host.toLowerCase() } : {}),
+    repositoryUrl,
+  };
+}
+
+export function formatChangeRequestUrlTemplate(
+  template: string,
+  { host, repository, number, remoteUrl }: ChangeRequestUrlInput,
+): string | null {
+  const cleanRepo = repository.trim().replace(/^\/+|\/+$/gu, "");
+  if (!isValidRepositoryPath(cleanRepo) || !Number.isSafeInteger(number) || number <= 0) {
+    return null;
+  }
+  const rendered = template
+    .trim()
+    .replaceAll("{host}", host.trim())
+    .replaceAll("{repository}", cleanRepo)
+    .replaceAll("{number}", String(number));
+  if (rendered.length === 0) return null;
+  try {
+    const url = rendered.startsWith("/")
+      ? new URL(rendered, remoteWebOrigin(host, remoteUrl))
+      : new URL(rendered);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeCliSignIn(
+  cliSignIn: SourceControlCliSignIn | undefined,
+): SourceControlCliSignIn | undefined {
+  if (cliSignIn === undefined) return undefined;
+  const command = cliSignIn.command.trim();
+  if (command.length === 0) return undefined;
+  const tokenUrl = cliSignIn.tokenUrl?.trim();
+  return tokenUrl && isSafeHttpUrl(tokenUrl) ? { command, tokenUrl } : { command };
+}
+
+/** Extracts the pure-data client view of a host definition for wire delivery to clients. */
+export function toClientSourceControlDefinition(
+  definition: SourceControlDefinition,
+): SourceControlClientDefinition {
+  const cliSignIn = sanitizeCliSignIn(definition.cliSignIn);
+  return {
+    kind: definition.kind,
+    label: definition.label,
+    pickerLabel: definition.pickerLabel,
+    icon: definition.icon,
+    ...(definition.searchKeywords && definition.searchKeywords.length > 0
+      ? { searchKeywords: [...definition.searchKeywords] }
+      : {}),
+    ...(cliSignIn !== undefined ? { cliSignIn } : {}),
+    changeRequest: { ...definition.changeRequest },
+    repositoryPathHint: definition.repositoryPathHint,
+    publicHost: definition.publicHost,
+    publishDescription: definition.publishDescription,
+    defaultCloneTransport: definition.defaultCloneTransport,
+    changeRequestActions: [...definition.changeRequestActions],
+    ...(definition.changeRequestUrlPatterns && definition.changeRequestUrlPatterns.length > 0
+      ? { changeRequestUrlPatterns: [...definition.changeRequestUrlPatterns] }
+      : {}),
+    ...(definition.changeRequestUrlTemplate
+      ? { changeRequestUrlTemplate: definition.changeRequestUrlTemplate }
+      : {}),
+    ...(definition.hardLineBreaks !== undefined
+      ? { hardLineBreaks: definition.hardLineBreaks }
+      : {}),
+    ...(definition.omitsReviewVerdicts !== undefined
+      ? { omitsReviewVerdicts: definition.omitsReviewVerdicts }
+      : {}),
+    ...(definition.changeRequestListScope !== undefined
+      ? { changeRequestListScope: definition.changeRequestListScope }
+      : {}),
+  };
+}
+
+/** Rehydrates a server-sent plugin definition into a client-side `SourceControlDefinition`. */
+export function fromClientSourceControlDefinition(
+  data: SourceControlClientDefinition,
+): SourceControlDefinition {
+  const cliSignIn = sanitizeCliSignIn(data.cliSignIn);
+  const publicHostLower = data.publicHost?.trim().toLowerCase() ?? null;
+  const patterns = data.changeRequestUrlPatterns ?? [];
+  const parseChangeRequestUrl = (url: URL): ParsedChangeRequestUrl | null => {
+    for (const pattern of patterns) {
+      const parsed = parseChangeRequestUrlPattern(url, pattern, publicHostLower);
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  };
+  return {
+    kind: data.kind,
+    label: data.label,
+    pickerLabel: data.pickerLabel,
+    icon: data.icon,
+    ...(data.searchKeywords !== undefined ? { searchKeywords: data.searchKeywords } : {}),
+    ...(cliSignIn !== undefined ? { cliSignIn } : {}),
+    changeRequest: data.changeRequest,
+    repositoryPathHint: data.repositoryPathHint,
+    publicHost: publicHostLower,
+    publishDescription: data.publishDescription,
+    publishHost: (signedInHost) => signedInHost ?? publicHostLower ?? "your server",
+    newRepositoryOwner: () => null,
+    defaultCloneTransport: data.defaultCloneTransport,
+    changeRequestUrl: (input) =>
+      data.changeRequestUrlTemplate
+        ? formatChangeRequestUrlTemplate(data.changeRequestUrlTemplate, input)
+        : null,
+    ...(data.changeRequestUrlPatterns !== undefined
+      ? { changeRequestUrlPatterns: data.changeRequestUrlPatterns }
+      : {}),
+    ...(data.changeRequestUrlTemplate !== undefined
+      ? { changeRequestUrlTemplate: data.changeRequestUrlTemplate }
+      : {}),
+    parseChangeRequestUrl,
+    changeRequestUrlFromReferenceAutolink: () => null,
+    changeRequestActions: new Set(data.changeRequestActions),
+    checkoutCommand: () => null,
+    authorProfileUrl: () => null,
+    ...(data.hardLineBreaks !== undefined ? { hardLineBreaks: data.hardLineBreaks } : {}),
+    ...(data.omitsReviewVerdicts !== undefined
+      ? { omitsReviewVerdicts: data.omitsReviewVerdicts }
+      : {}),
+    ...(data.changeRequestListScope !== undefined
+      ? { changeRequestListScope: data.changeRequestListScope }
+      : {}),
+    reviewSummaryRequired: () => false,
+    checkoutCommandArgument: () => null,
+    isChangeRequestReference: (value) => {
+      const url = httpUrl(value);
+      return url !== null && parseChangeRequestUrl(url) !== null;
+    },
+    isChangeRequestInRepository: (identity, link) =>
+      isChangeRequestInProjectRepository(
+        projectChangeRequestHost(identity, data.kind),
+        identity,
+        link,
+      ),
+    canReadChangeRequestOnHost: (identity, link) =>
+      isChangeRequestOnProjectHost(projectChangeRequestHost(identity, data.kind), identity, link),
+    checkoutChangeRequestHost: (identity) => projectChangeRequestHost(identity, undefined) ?? null,
+    recognizeRemote: (remote) =>
+      publicHostLower !== null &&
+      (remote.hostname === publicHostLower || remote.host === publicHostLower)
+        ? {
+            kind: data.kind,
+            name: data.label,
+            baseUrl: `https://${publicHostLower}`,
+          }
+        : null,
+  };
 }
 
 export function defineSourceControl<const Definition extends SourceControlDefinition>(
