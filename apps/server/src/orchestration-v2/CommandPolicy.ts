@@ -134,6 +134,19 @@ export function resolveMessageDispatchIntent(
   if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
     return { type: "queue_after_active" };
   }
+  // A turn keeps the modes it started with, so a send made after the thread left Plan would
+  // still run in Plan. It waits for a turn that starts in the thread's mode. A message that
+  // names the turn, such as the answer to its question or an agent's send, still joins it.
+  const startedModes = projection.attempts.find(
+    (attempt) => attempt.id === target?.activeAttemptId,
+  )?.startedModes;
+  if (
+    requestedMode.type !== "steer_active" &&
+    startedModes?.interactionMode === "plan" &&
+    projection.thread.interactionMode !== "plan"
+  ) {
+    return { type: "queue_after_active" };
+  }
   // A provider that can neither steer nor restart its turn takes the message after the turn.
   const turns =
     target === undefined || !isActiveRun(target)
