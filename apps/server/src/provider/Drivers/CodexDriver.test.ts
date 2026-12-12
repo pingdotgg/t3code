@@ -555,6 +555,122 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
   );
 
+  it.effect("gives an added Codex instance its own CODEX_HOME for sign-in", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
+      const launches: Array<
+        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      for (const id of ["codex", "codex_2"]) {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make(id),
+          displayName: "Codex",
+          enabled: false,
+          environment: [],
+          // Settings → Providers → Add provider → Sign in to Codex saves exactly this config.
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        }).pipe(
+          Effect.provideService(
+            CodexAdapterV2.CodexAppServerClientFactory,
+            CodexAdapterV2.CodexAppServerClientFactory.of({
+              open: (launch) =>
+                Effect.sync(() => launches.push(launch)).pipe(
+                  Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+                ),
+            }),
+          ),
+        );
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make(`${id}-thread`),
+            providerSessionId: ProviderSessionId.make(`${id}-session`),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: tempDir,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
+      }
+
+      expect(launches).toHaveLength(2);
+      expect(launches[1]!.settings.homePath).not.toBe(launches[0]!.settings.homePath);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
+  it.effect("keeps an added Codex instance's sign-in private when symlinks are denied", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
+      const sharedHome = NodePath.join(tempDir, "shared");
+      const launches: Array<
+        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      const createAndLaunch = Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex_no_symlinks"),
+          displayName: "Codex",
+          enabled: false,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), setupMode: "existing" },
+        });
+        yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("no-symlinks-thread"),
+            providerSessionId: ProviderSessionId.make("no-symlinks-session"),
+            modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: tempDir,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.exit);
+      }).pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...fs,
+            // As on Windows without Developer Mode or elevation.
+            symlink: () =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "symlink",
+                  description: "EPERM: operation not permitted, symlink",
+                }),
+              ),
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, { CODEX_HOME: sharedHome }),
+        Effect.provideService(
+          CodexAdapterV2.CodexAppServerClientFactory,
+          CodexAdapterV2.CodexAppServerClientFactory.of({
+            open: (launch) =>
+              Effect.sync(() => launches.push(launch)).pipe(
+                Effect.andThen(Effect.die("The fixture stops after recording the launch")),
+              ),
+          }),
+        ),
+      );
+
+      yield* createAndLaunch;
+      expect(launches).toHaveLength(1);
+      const privateHome = launches[0]!.settings.homePath;
+      expect(privateHome).not.toBe("");
+      expect(privateHome).not.toBe(sharedHome);
+
+      // Codex records conversations in the private home; a restart must keep using it.
+      yield* fs.makeDirectory(NodePath.join(privateHome, "sessions"), { recursive: true });
+      yield* createAndLaunch;
+      expect(launches).toHaveLength(2);
+      expect(launches[1]!.settings.homePath).toBe(privateHome);
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn), Effect.scoped),
+  );
+
   it.effect("uses each instance's environment CODEX_HOME for continuation", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
