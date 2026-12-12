@@ -46,6 +46,7 @@ describe("resolvePastedPath", () => {
   it.each([
     ["typing a separator", "/Users/me", "/Users/me/"],
     ["deleting", "/Users/me/", "/Users/me"],
+    ["a typed backslash before a pasted name", "/tmp/a\\ b/", "/tmp/a\\ b/repo"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
   ])("keeps %s", (_case, previous, next) => {
     expect(resolvePastedPath(previous, next)).toBe(next);
