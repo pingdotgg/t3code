@@ -330,3 +330,18 @@ index e768d24e7a957caf32a4b8ca6c68cb50eb5865ee..a3de736059583743fda9e9a04e473278
      async getLatestTagName(cancellationToken) {
          const options = this.options;
          // do not use API for GitHub to avoid limit, only for custom host or GitHub Enterprise
+diff --git a/out/windowsExecutableCodeSignatureVerifier.js b/out/windowsExecutableCodeSignatureVerifier.js
+index c9a579eb3a7a21504ad89e663afc0f97399ac169..4540d5d145edea959fd57c61bcdda9cc92c121c0 100644
+--- a/out/windowsExecutableCodeSignatureVerifier.js
++++ b/out/windowsExecutableCodeSignatureVerifier.js
+@@ -44,7 +44,9 @@ function verifySignature(publisherNames, unescapedTempUpdateFile, logger) {
+         // https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+         const tempUpdateFile = unescapedTempUpdateFile.replace(/'/g, "''");
+         logger.info(`Verifying signature ${tempUpdateFile}`);
+-        (0, child_process_1.execFile)(...preparePowerShellExec(`"Get-AuthenticodeSignature -LiteralPath '${tempUpdateFile}' | ConvertTo-Json -Compress"`, 20 * 1000), (error, stdout, stderr) => {
++        // PowerShell 7 writes ConvertTo-Json's depth-truncation warning to stdout ahead of the JSON;
++        // 5.1 truncates silently. The fields read below sit within the default depth.
++        (0, child_process_1.execFile)(...preparePowerShellExec(`"Get-AuthenticodeSignature -LiteralPath '${tempUpdateFile}' | ConvertTo-Json -Compress -WarningAction SilentlyContinue"`, 20 * 1000), (error, stdout, stderr) => {
+             var _a;
+             try {
+                 if (error != null || stderr) {
