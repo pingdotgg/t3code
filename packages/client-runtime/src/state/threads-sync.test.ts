@@ -79,6 +79,13 @@ const PREPARED: PreparedConnection = {
   socketUrl: TARGET.wsBaseUrl,
   httpAuthorization: null,
   target: TARGET,
+  descriptor: {
+    environmentId: TARGET.environmentId,
+    label: TARGET.label,
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "1.0.0",
+    capabilities: { repositoryIdentity: true },
+  },
 };
 const BASE_PROJECTION: OrchestrationV2ThreadProjection = {
   ...v2Projection,
@@ -204,6 +211,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.some(testSession(client, sessionConfig)),
   );
+  const openingSession = yield* SubscriptionRef.make(Option.none<RpcSession.RpcSession>());
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
   );
@@ -223,6 +231,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     target: TARGET,
     state: supervisorState,
     session: supervisorSession,
+    openingSession,
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -328,6 +337,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastAcceptCompactTurnItems,
     supervisorState,
     supervisorSession,
+    openingSession,
+    prepared,
     savedThreads,
     removedThreads,
     wakeups,
@@ -737,6 +748,86 @@ describe("EnvironmentThreads", () => {
       expect(live.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE + 1);
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
       expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+    }),
+  );
+
+  it.effect("only applies early replay from the socket the supervisor promotes", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* Queue.offer(h.inputs, synchronized());
+      yield* awaitThreadState(h.observed, (value) => value.status === "live");
+      const previous = Option.getOrThrow(yield* SubscriptionRef.get(h.supervisorSession));
+      yield* SubscriptionRef.set(h.supervisorSession, Option.none());
+      yield* SubscriptionRef.set(
+        h.prepared,
+        Option.some({ ...PREPARED, socketUrl: "wss://other.example.test" }),
+      );
+      yield* SubscriptionRef.set(h.openingSession, Option.some({ ...previous }));
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(1);
+
+      yield* SubscriptionRef.set(h.openingSession, Option.none());
+      yield* SubscriptionRef.set(h.prepared, Option.some(PREPARED));
+      yield* SubscriptionRef.set(
+        h.openingSession,
+        Option.some({ ...previous, initialConfig: Effect.never }),
+      );
+      yield* awaitSubscriptionCount(h, 2);
+      yield* Queue.offerAll(h.inputs, [titleUpdated("Rejected", 8), synchronized()]);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* SubscriptionRef.get(h.threadState)).sequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      expect(yield* Ref.get(h.savedThreads)).toEqual([]);
+
+      const next = Option.some({ ...previous });
+      yield* SubscriptionRef.set(h.openingSession, next);
+      yield* awaitSubscriptionCount(h, 3);
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      yield* Queue.offerAll(h.inputs, [titleUpdated("Verified", 8), synchronized()]);
+      yield* TestClock.adjust("1 second");
+      expect((yield* SubscriptionRef.get(h.threadState)).sequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      yield* SubscriptionRef.set(h.supervisorSession, next);
+      yield* SubscriptionRef.set(h.openingSession, Option.none());
+      const live = yield* awaitThreadState(
+        h.observed,
+        (value) => value.status === "live" && value.sequence === 8,
+      );
+      expect(Option.getOrThrow(live.data).thread.title).toBe("Verified");
+      expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(3);
+    }),
+  );
+
+  it.effect("holds a replay failure until promotion and ignores a discarded socket's defect", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* Queue.offer(h.inputs, synchronized());
+      yield* awaitThreadState(h.observed, (value) => value.status === "live");
+      const previous = Option.getOrThrow(yield* SubscriptionRef.get(h.supervisorSession));
+      yield* SubscriptionRef.set(h.supervisorSession, Option.none());
+      yield* SubscriptionRef.set(h.openingSession, Option.some({ ...previous }));
+      yield* awaitSubscriptionCount(h, 2);
+      yield* Queue.offer(h.inputs, TEST_DEFECT);
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(2);
+
+      const next = Option.some({ ...previous });
+      yield* SubscriptionRef.set(h.openingSession, next);
+      yield* awaitSubscriptionCount(h, 3);
+      expect(yield* Ref.get(h.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+      yield* Queue.offer(
+        h.inputs,
+        new EnvironmentAuthorizationError({
+          message: "Not allowed",
+          requiredScope: "orchestration:read",
+        }),
+      );
+      yield* TestClock.adjust("1 second");
+      expect(Option.isNone((yield* SubscriptionRef.get(h.threadState)).error)).toBe(true);
+      yield* SubscriptionRef.set(h.supervisorSession, next);
+      yield* SubscriptionRef.set(h.openingSession, Option.none());
+      const failed = yield* awaitThreadState(h.observed, (value) => Option.isSome(value.error));
+      expect(Option.getOrThrow(failed.error)).toBe("Not allowed");
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(h.subscriptionCount)).toBe(3);
     }),
   );
 
