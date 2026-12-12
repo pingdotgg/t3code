@@ -242,7 +242,13 @@ const startSeededApp = Effect.fn("clientMetrics.startSeededApp")(function* (
   }
   yield* forge.setupProject(project);
 
-  const dropped = new Set(["T3CODE_HOME", "XDG_CONFIG_HOME", "VITE_HTTP_URL", "VITE_WS_URL"]);
+  const dropped = new Set([
+    "CUE_HOME",
+    "T3CODE_HOME",
+    "XDG_CONFIG_HOME",
+    "VITE_HTTP_URL",
+    "VITE_WS_URL",
+  ]);
   const env: Record<string, string> = {
     ...Object.fromEntries(
       Object.entries(hostEnvironment).filter(
@@ -1321,7 +1327,17 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     (launched: Browser) => Effect.promise(() => launched.close()).pipe(Effect.ignore),
   );
   const context = yield* browserPromise("browser context", () =>
-    browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2 }),
+    browser.newContext({
+      viewport: VIEWPORT,
+      deviceScaleFactor: 2,
+      // A fresh profile would otherwise leave Cue's welcome dialog over the sidebar.
+      storageState: {
+        cookies: [],
+        origins: [
+          { origin: seeded.origin, localStorage: [{ name: "cue:intro-splash:v2", value: "1" }] },
+        ],
+      },
+    }),
   );
   const page = yield* browserPromise("page", () => context.newPage());
   if (options.renders) {
