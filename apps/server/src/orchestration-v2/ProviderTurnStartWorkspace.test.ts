@@ -384,7 +384,7 @@ it.effect.each([
   "setup marker write failure",
   "cancel during setup marker write",
 ] as const)(
-  "runs setup after a failed post-checkout hook (%s)",
+  "runs setup once in the retained checkout after a failed post-checkout hook (%s)",
   (scenario) =>
     Effect.gen(function* () {
       const { fs, path, git, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
