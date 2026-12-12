@@ -250,9 +250,10 @@ export function resolvePastedPath(previous: string, next: string): string {
   const path = afterFolder ? next.slice(previous.length) : next;
   if (isPastedFolderPath(path)) return unescapeShellPath(path);
   // A full path pasted over the folder it starts with arrives as that folder plus a name. Only the
-  // pasted name is shell-escaped; the folder already in the box stays as it was typed.
-  if (!afterFolder || !isPastedFolderPath(previous)) return next;
-  return isWindowsAbsolutePath(previous) ? next : previous + unescapeShellPath(path);
+  // pasted name is shell-escaped; the folder already in the box stays as it was typed. `~/` is also
+  // the prefix on Windows servers, where `\` separates folders, so only `/` folders are unescaped.
+  if (!afterFolder || !previous.startsWith("/")) return next;
+  return previous + unescapeShellPath(path);
 }
 
 // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
