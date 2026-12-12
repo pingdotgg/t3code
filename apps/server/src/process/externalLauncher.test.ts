@@ -1199,13 +1199,30 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
   }),
 );
 
-it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.cmd" }] as const)(
-  "discovers and opens Devin on $platform",
-  ({ platform, install }) =>
+it.effect.each([
+  { editor: "devin", platform: "win32", install: "Programs/Devin/bin/devin-desktop.cmd" },
+  {
+    editor: "cursor",
+    platform: "win32",
+    install: "Programs/Grok Build/resources/app/bin/grok-build.cmd",
+  },
+  {
+    editor: "cursor",
+    platform: "darwin",
+    install: "Applications/Grok Build.app/Contents/Resources/app/bin/grok-build",
+  },
+  {
+    editor: "cursor",
+    platform: "darwin",
+    install: "Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+  },
+] as const)(
+  "discovers and opens $editor on $platform from $install",
+  ({ editor, platform, install }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-devin-editor-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-install-" });
       const executable = path.join(home, install);
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -1213,9 +1230,9 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
       let spawned: ChildProcess.StandardCommand | undefined;
       yield* Effect.gen(function* () {
         const launcher = yield* ExternalLauncher.ExternalLauncher;
-        assert.include(yield* launcher.resolveAvailableEditors(), "devin");
+        assert.include(yield* launcher.resolveAvailableEditors(), editor);
         yield* launcher.launchEditor({
-          editor: "devin",
+          editor,
           cwd: "/workspace with spaces/file.ts:12:4",
         });
       }).pipe(
@@ -1232,12 +1249,16 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
       );
       assert.ok(spawned);
       if (platform === "win32") {
-        assert.include(spawned.command, executable);
+        assert.include(spawned.command, executable.replaceAll(" ", "^ "));
         assert.include(spawned.command, '^"--goto^" ^"/workspace^ with^ spaces/file.ts:12:4^"');
         assert.equal(spawned.options.shell, true);
       } else {
         assert.equal(spawned.command, executable);
-        assert.deepEqual(spawned.args, ["--goto", "/workspace with spaces/file.ts:12:4"]);
+        assert.deepEqual(spawned.args, [
+          "--classic",
+          "--goto",
+          "/workspace with spaces/file.ts:12:4",
+        ]);
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

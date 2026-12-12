@@ -22,6 +22,8 @@ const isPrereleaseZedPath = (filePath: string) => {
 };
 
 const installNames: Partial<Record<Editor["id"], ReadonlyArray<string>>> = {
+  // Grok Build is the renamed Cursor; existing Cursor installs keep working.
+  cursor: ["Grok Build", "Cursor"],
   vscode: ["Visual Studio Code"],
   "vscode-insiders": ["Visual Studio Code - Insiders"],
   // `Antigravity.app` is the separate Hub, not the IDE.
@@ -161,7 +163,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
           ...(jetbrains || editor.id === "zed"
             ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
             : [
-                path.join(contents, "Resources/app/bin", command),
+                ...editor.commands.map((name) => path.join(contents, "Resources/app/bin", name)),
                 path.join(contents, "Resources/app/bin/code"),
               ]),
         );
@@ -196,24 +198,30 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         }
       }
     } else {
-      const name =
+      const folders =
         editor.id === "vscode"
-          ? "Microsoft VS Code"
+          ? ["Microsoft VS Code"]
           : editor.id === "vscode-insiders"
-            ? "Microsoft VS Code Insiders"
-            : editor.label;
-      for (const root of roots) {
-        candidates.push(
-          path.join(root, name, "resources/app/bin", `${command}.cmd`),
-          path.join(root, name, "resources/app/bin/code.cmd"),
-          path.join(root, name, "bin", `${command}.cmd`),
-          path.join(root, name, "bin/code.cmd"),
-        );
-        if (editor.id === "zed") {
+            ? ["Microsoft VS Code Insiders"]
+            : editor.id === "cursor"
+              ? names
+              : [editor.label];
+      for (const name of folders) {
+        for (const root of roots) {
           candidates.push(
-            path.join(root, name, "bin", "zed.exe"),
-            path.join(root, name, "zed.exe"),
+            ...editor.commands.map((cli) =>
+              path.join(root, name, "resources/app/bin", `${cli}.cmd`),
+            ),
+            path.join(root, name, "resources/app/bin/code.cmd"),
+            ...editor.commands.map((cli) => path.join(root, name, "bin", `${cli}.cmd`)),
+            path.join(root, name, "bin/code.cmd"),
           );
+          if (editor.id === "zed") {
+            candidates.push(
+              path.join(root, name, "bin", "zed.exe"),
+              path.join(root, name, "zed.exe"),
+            );
+          }
         }
       }
     }
@@ -264,7 +272,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   for (const candidate of candidates) {
     // An earlier PATH entry can hold OpenZFS zed or the Cursor Agent CLI's cursor script.
     const matches =
-      (probeZed || probeCursor) && candidate === command
+      (probeZed && candidate === command) ||
+      (probeCursor && editor.commands.some((name) => name === candidate))
         ? yield* resolveCommandPaths(candidate, { env, until: () => false })
         : [yield* resolveCommandPath(candidate, { env })];
     for (const resolved of matches) {

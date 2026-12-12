@@ -51,7 +51,7 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
   // Editor discovery is cached, so the recording shim must exist before the server starts.
   writeFakeCli({
     directory: path.join(home, "bin"),
-    name: "cursor",
+    name: "grok-build",
     source: [
       'import { renameSync, writeFileSync } from "node:fs";',
       "const lines = process.argv.slice(2).map((arg) => `${arg}\\n`);",
