@@ -2,6 +2,7 @@ import { spawnAndCollect, type CommandResult } from "@t3tools/provider-core/serv
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { windowsPowerShellPath, windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -38,12 +39,12 @@ const WINDOWS_TOKEN_READ = [
 
 // Keep the host credential out of settings, the server environment and all provider processes.
 // Only invoke known executables, never an op wrapper found on the project's PATH.
-const localServiceAccount = Effect.fn("OnePasswordDriver.localServiceAccount")(function* () {
-  const platform = yield* HostProcess.Platform;
-  if (platform !== "darwin" && platform !== "win32") return;
+const localServiceAccount = Effect.fn("OnePasswordDriver.localServiceAccount")(function* (
+  platform: "darwin" | "win32",
+) {
   const fs = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
-  const systemRoot = env.SystemRoot ?? "C:\\Windows";
+  const systemRoot = env.SystemRoot || env.SYSTEMROOT || env.windir || "C:\\Windows";
   const store =
     platform === "darwin"
       ? ChildProcess.make(
@@ -52,11 +53,16 @@ const localServiceAccount = Effect.fn("OnePasswordDriver.localServiceAccount")(f
           { cwd: "/", env: {}, extendEnv: false, shell: false },
         )
       : ChildProcess.make(
-          `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+          windowsPowerShellPath(env),
           ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_TOKEN_READ],
           {
             cwd: systemRoot,
-            env: { SystemRoot: systemRoot, LOCALAPPDATA: env.LOCALAPPDATA },
+            stdin: "ignore",
+            env: {
+              SystemRoot: systemRoot,
+              LOCALAPPDATA: env.LOCALAPPDATA,
+              PSModulePath: windowsSystem32Path(env, String.raw`WindowsPowerShell\v1.0\Modules`),
+            },
             extendEnv: false,
             shell: false,
           },
@@ -205,21 +211,37 @@ export const driver = defineSecretProviderDriver({
   kind: definition.kind,
   definition,
   unattended: (config) => config.auth !== undefined,
+  readFailureHint: (config) => {
+    switch (config.auth) {
+      case "service-account":
+        return "Check the server’s 1Password CLI, service account token and vault reference.";
+      case "linux-service-account":
+        return "Check the server’s 1Password CLI, field grant and vault reference.";
+      default:
+        return "Check the vault reference and unlock 1Password on the server if needed.";
+    }
+  },
   read: Effect.fn("OnePasswordDriver.read")(function* (config, references) {
     if (references.length === 0) return [];
     // One deadline covers the batch and the fallback; a reference not read by then is unreadable.
     const values: Array<string | undefined> = references.map(() => undefined);
     const outcome = yield* Effect.gen(function* () {
-      if (config.auth === "linux-service-account" && (yield* HostProcess.Platform) !== "linux") {
-        return values;
+      let auth: OpAuth | undefined;
+      if ("account" in config) {
+        auth = config.account;
+      } else {
+        const platform = yield* HostProcess.Platform;
+        if (config.auth === "service-account" && (platform === "darwin" || platform === "win32")) {
+          auth = yield* recover("host-token", localServiceAccount(platform));
+          if (auth === undefined) return values;
+        } else if (config.auth !== "linux-service-account" || platform !== "linux") {
+          yield* Effect.logWarning("Unsupported 1Password authentication method on this server", {
+            auth: config.auth,
+            platform,
+          });
+          return values;
+        }
       }
-      const auth =
-        "account" in config
-          ? config.account
-          : config.auth === "service-account"
-            ? yield* recover("host-token", localServiceAccount())
-            : undefined;
-      if (auth === undefined && config.auth !== "linux-service-account") return values;
       if (auth !== undefined && references.length > 1) {
         const together = yield* recover("inject", readTogether(auth, references));
         if (together !== undefined) return together;

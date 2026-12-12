@@ -11,8 +11,8 @@ In 1Password, create a vault for the credentials this machine needs. Under
 vault only. Keep personal credentials outside it. Use a separate account per
 machine so you can revoke one machine's access independently.
 
-Use a trusted OS user. Other programs running as that user may also be able to
-access the local credential store. Anyone allowed to manage providers on this
+Use a trusted OS user. On macOS and Windows, assume agents and other programs
+running as that user can read the stored token. Anyone allowed to manage providers on this
 server can configure references to fields the service account can read.
 Keep the token out of chat, environment variables, shell history and CodeShip
 settings. A server-wide token can be inherited by agents and terminals.
@@ -24,11 +24,29 @@ and save the token once as the user running CodeShip.
 
 ## macOS
 
-Install the CLI at `/usr/local/bin/op` or `/opt/homebrew/bin/op`. In Terminal,
-run the following command and enter the token at the password prompt.
+Install the CLI at `/usr/local/bin/op` or `/opt/homebrew/bin/op`. In Terminal
+using zsh, paste the whole block, then enter the token at the hidden prompt.
+The built-in Keychain password prompt cuts long tokens off at 128 characters.
+This block sends the token over standard input and checks every character
+after saving it. Compare the reported length with the original.
 
-```sh
-/usr/bin/security add-generic-password -s codeship-1password -a service-account -w
+```zsh
+(
+  set +x
+  unset token
+  read -rs 'token?1Password service account token: ' || exit 1
+  echo
+  if [[ ! $token =~ '^ops_[A-Za-z0-9_+/=.-]+$' || ${#token} -gt 4000 ]]; then
+    echo 'Check the service account token.' >&2
+    exit 1
+  fi
+  printf 'add-generic-password -s codeship-1password -a service-account -w %s\n' "$token" | /usr/bin/security -i || exit 1
+  if [[ "$(/usr/bin/security find-generic-password -s codeship-1password -a service-account -w)" != "$token" ]]; then
+    echo 'The saved token did not match.' >&2
+    exit 1
+  fi
+  echo "Verified all ${#token} characters."
+)
 ```
 
 If this Keychain item already exists, check its vault access before replacing

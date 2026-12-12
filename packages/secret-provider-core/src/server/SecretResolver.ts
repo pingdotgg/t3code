@@ -28,6 +28,7 @@ export class SecretResolver extends Context.Service<
     readonly invalidate: (references?: ReadonlyArray<SecretReference>) => Effect.Effect<void>;
     /** The name the user gave a secret provider, or its id when it has none or is gone. */
     readonly label: (provider: SecretReference["provider"]) => Effect.Effect<string>;
+    readonly readFailureHint?: (reference: SecretReference) => Effect.Effect<string | undefined>;
     /** First checks every reference. An interactive source or a failed read leaves the cache intact. */
     readonly refreshUnattended: (
       references: ReadonlyArray<SecretReference>,
@@ -206,8 +207,27 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     );
   }, Effect.provideContext(context));
 
-  return SecretResolver.of({ read, invalidate, label, refreshUnattended });
+  const readFailureHint = (reference: SecretReference) =>
+    options.secretProviders.pipe(
+      Effect.map((providers) => {
+        const plan = planFor(providers, reference);
+        return plan?.driver.readFailureHint?.(plan.config);
+      }),
+    );
+
+  return SecretResolver.of({ read, invalidate, label, readFailureHint, refreshUnattended });
 });
 
 export const layer = (options: Parameters<typeof make>[0]) =>
   Layer.effect(SecretResolver, make(options));
+
+export const failureDetails = Effect.fn("SecretResolver.failureDetails")(function* (
+  resolver: SecretResolver["Service"],
+  reference: SecretReference,
+) {
+  const provider = yield* resolver.label(reference.provider);
+  const readFailureHint = resolver.readFailureHint
+    ? yield* resolver.readFailureHint(reference)
+    : undefined;
+  return { provider, ...(readFailureHint ? { readFailureHint } : {}) };
+});

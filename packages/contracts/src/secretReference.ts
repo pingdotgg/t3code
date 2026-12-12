@@ -25,3 +25,5 @@ export const SecretReference = Schema.Struct({
   reference: SecretReferencePath,
 });
 export type SecretReference = typeof SecretReference.Type;
+
+export const DEFAULT_SECRET_READ_HINT = "Check the reference and vault access.";

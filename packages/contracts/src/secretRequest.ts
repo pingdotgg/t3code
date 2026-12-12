@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
-import { SecretReference } from "./secretReference.ts";
+import { DEFAULT_SECRET_READ_HINT, SecretReference } from "./secretReference.ts";
 
 /** The http(s) page a secret card may open, or null for anything else. */
 export function secretRequestPageUrl(value: string): URL | null {
@@ -74,12 +74,13 @@ export class SecretRequestError extends Schema.TaggedError<SecretRequestError>()
     reason: SecretRequestFailureReason,
     /** The secret provider a `reference_unreadable` answer named. */
     provider: Schema.optionalKey(Schema.String),
+    readFailureHint: Schema.optionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {
     if (this.reason === "reference_unreadable" && this.provider !== undefined) {
-      return `Could not read the secret from the secret provider "${this.provider}". Check the reference and vault access, or enter the value.`;
+      return `Could not read the secret from the secret provider "${this.provider}". ${this.readFailureHint ?? DEFAULT_SECRET_READ_HINT} You can also enter the value.`;
     }
     return SECRET_REQUEST_FAILURE_MESSAGES[this.reason];
   }

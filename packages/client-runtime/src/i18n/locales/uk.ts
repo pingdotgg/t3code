@@ -18273,6 +18273,8 @@ const catalog: MessageCatalog = {
     "Цей сервер не підтримує пошук у реєстрі. Оновіть його перед перемиканням каналу.",
   "This server has no name.": "У цього сервера немає назви.",
   "This server is no longer connected.": "Цей сервер більше не підключено.",
+  "This server only supports desktop integration. The 1Password app may ask you to unlock or approve reads.":
+    "Цей сервер підтримує лише інтеграцію з настільним застосунком. 1Password може попросити розблокувати сховище або дозволити читання.",
   "This server's host blocks the sandbox its browser runs in. Run this once on the host, then try again:":
     "Хост цього сервера блокує пісочницю, у якій працює його браузер. Виконайте це один раз на хості, потім спробуйте ще раз:",
   "This server's host is missing libraries its browser needs. Run this once on the host, then try again:":

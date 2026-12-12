@@ -86,6 +86,7 @@ export interface ProviderConsumeResetCreditRequest {
 export interface ProviderOptionalSecretIssue {
   readonly status: "reading" | "unreadable";
   readonly providerLabel: string;
+  readonly readFailureHint?: string | undefined;
 }
 
 export interface ProviderInstance {

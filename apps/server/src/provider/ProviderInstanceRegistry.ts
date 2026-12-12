@@ -6,7 +6,7 @@ import {
   ProviderInstanceId,
   type ResolvedProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { DEFAULT_SECRET_READ_HINT, type SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { providerInstanceConfigEnabledFlag } from "@t3tools/contracts/settings";
 import {
@@ -221,9 +221,13 @@ const buildOptionalSecretIssues = Effect.fn("ProviderInstanceRegistry.buildOptio
     if (entries.length === 0) return undefined;
     const resolver = yield* SecretResolver.SecretResolver;
     const pairs = yield* Effect.forEach(entries, ({ field, reference }) =>
-      resolver
-        .label(reference.provider)
-        .pipe(Effect.map((providerLabel) => [field, { status, providerLabel }] as const)),
+      Effect.gen(function* () {
+        const { provider, ...hint } =
+          status === "unreadable"
+            ? yield* SecretResolver.failureDetails(resolver, reference)
+            : { provider: yield* resolver.label(reference.provider) };
+        return [field, { status, providerLabel: provider, ...hint }] as const;
+      }),
     );
     return Object.fromEntries(pairs);
   },
@@ -265,7 +269,7 @@ function materializeInstanceSecrets(
   configFields: ReadonlyArray<ClassifiedConfigSecretReference>,
   values: ReadonlyArray<string | undefined>,
 ) {
-  const requiredUnreadable: Array<string> = [];
+  const requiredUnreadable: Array<{ field: string; reference: SecretReference }> = [];
   const optionalUnreadable: Array<{
     readonly field: string;
     readonly key: string | undefined;
@@ -281,7 +285,7 @@ function materializeInstanceSecrets(
     if (typeof variable.value === "string") return [{ ...variable, value: variable.value }];
     const secret = next();
     if (secret === undefined) {
-      requiredUnreadable.push(variable.name);
+      requiredUnreadable.push({ field: variable.name, reference: variable.value });
       return [];
     }
     return [{ ...variable, value: secret, sensitive: true }];
@@ -292,7 +296,7 @@ function materializeInstanceSecrets(
     if (requirement === "optional") {
       optionalUnreadable.push({ field, key, reference });
     } else {
-      requiredUnreadable.push(field);
+      requiredUnreadable.push({ field, reference });
     }
     return [];
   });
@@ -503,7 +507,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const resolved = carriedSecrets
     ? {
         secrets: carriedSecrets.secrets,
-        requiredUnreadable: [] as ReadonlyArray<string>,
+        requiredUnreadable: [],
         optionalSecretIssues: carriedSecrets.optionalSecretIssues,
       }
     : deferringOptionalOnly
@@ -512,7 +516,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
             environment: withoutSecretReferences(entry.environment ?? []),
             config: [],
           },
-          requiredUnreadable: [] as ReadonlyArray<string>,
+          requiredUnreadable: [],
           optionalSecretIssues: yield* buildOptionalSecretIssues("reading", optionalConfigRefs),
         }
       : enabled
@@ -522,12 +526,21 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
               environment: withoutSecretReferences(entry.environment ?? []),
               config: [],
             },
-            requiredUnreadable: [] as ReadonlyArray<string>,
+            requiredUnreadable: [],
             optionalSecretIssues: undefined,
           };
   // Starting with a blank required credential would fail later with a less useful error, or fall
   // back to whatever the server inherited. Optional config secrets keep the instance live.
   if (resolved.requiredUnreadable.length > 0) {
+    const resolver = yield* SecretResolver.SecretResolver;
+    const fields = resolved.requiredUnreadable.map(({ field }) => field);
+    const hints = new Set<string>();
+    for (const { reference } of resolved.requiredUnreadable) {
+      const hint = resolver.readFailureHint
+        ? yield* resolver.readFailureHint(reference)
+        : undefined;
+      hints.add(hint ?? DEFAULT_SECRET_READ_HINT);
+    }
     return {
       kind: "unavailable" as const,
       secretsUnreadable: true as const,
@@ -536,7 +549,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         instanceId,
         displayName: entry.displayName,
         accentColor: entry.accentColor,
-        reason: `Could not read ${resolved.requiredUnreadable.join(", ")} from its secret provider. Check the reference and vault access, then refresh.`,
+        reason: `Could not read ${fields.join(", ")} from its secret provider. ${[...hints].join(" ")} Then refresh.`,
       }),
     };
   }

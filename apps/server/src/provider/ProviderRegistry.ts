@@ -6,7 +6,7 @@ import {
   ProviderInstanceId as ProviderId,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { DEFAULT_SECRET_READ_HINT, type SecretReference } from "@t3tools/contracts/secretReference";
 import {
   isProviderWorkspaceSnapshotPending,
   type ProviderRuntimeModeLimit,
@@ -664,7 +664,7 @@ export const layer = Layer.effect(
               configurationError =
                 apiKeySecretIssue.status === "reading"
                   ? `Reading API credits key from ${apiKeySecretIssue.providerLabel}…`
-                  : `Could not read the API credits key from ${apiKeySecretIssue.providerLabel}. Check the reference and vault access, then refresh.`;
+                  : `Could not read the API credits key from ${apiKeySecretIssue.providerLabel}. ${apiKeySecretIssue.readFailureHint ?? DEFAULT_SECRET_READ_HINT} Then refresh.`;
             }
             if (configurationError !== undefined || Option.isNone(apiCredit)) {
               const errorMessage =

@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
 import { TrimmedString } from "./baseSchemas.ts";
-import { SecretReference } from "./secretReference.ts";
+import { DEFAULT_SECRET_READ_HINT, SecretReference } from "./secretReference.ts";
 
 declare module "effect/Schema" {
   namespace Annotations {
@@ -77,10 +77,10 @@ export function settingsSecretLiteral(value: SettingsSecretValue | undefined): s
 
 export class SettingsSecretUnresolvedError extends Schema.TaggedError<SettingsSecretUnresolvedError>()(
   "SettingsSecretUnresolvedError",
-  { provider: Schema.String },
+  { provider: Schema.String, readFailureHint: Schema.optionalKey(Schema.String) },
 ) {
   override get message(): string {
-    return `Could not read the credential from the secret provider "${this.provider}". Check the reference and vault access, then try again.`;
+    return `Could not read the credential from the secret provider "${this.provider}". ${this.readFailureHint ?? DEFAULT_SECRET_READ_HINT}`;
   }
 }
 

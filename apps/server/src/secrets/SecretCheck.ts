@@ -1,4 +1,4 @@
-import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { DEFAULT_SECRET_READ_HINT, type SecretReference } from "@t3tools/contracts/secretReference";
 import type { SecretSourceCheckResult } from "@t3tools/contracts/settingsSecretValue";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
@@ -25,9 +25,13 @@ const make = Effect.gen(function* () {
   const check = Effect.fn("SecretCheck.check")(function* (reference: SecretReference) {
     const [value] = yield* resolver.read([reference], { fresh: true });
     if (value === undefined || value.trim() === "") {
+      const { provider, readFailureHint } = yield* SecretResolver.failureDetails(
+        resolver,
+        reference,
+      );
       return {
         _tag: "Failed",
-        detail: `Could not read this secret from "${yield* resolver.label(reference.provider)}". Check the reference and vault access on the server.`,
+        detail: `Could not read this secret from "${provider}". ${readFailureHint ?? DEFAULT_SECRET_READ_HINT}`,
       } as const;
     }
     yield* providerRegistry.applySecretAndRefresh(reference, value);

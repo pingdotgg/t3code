@@ -153,7 +153,11 @@ export function SecretProviderDialog({
               </Select>
               <p id="secret-provider-auth-help" className="text-xs text-muted-foreground">
                 {draft.auth === "desktop"
-                  ? t("The 1Password desktop app may ask you to unlock or approve reads.")
+                  ? serviceAccount === undefined
+                    ? t(
+                        "This server only supports desktop integration. The 1Password app may ask you to unlock or approve reads.",
+                      )
+                    : t("The 1Password desktop app may ask you to unlock or approve reads.")
                   : draft.auth !== serviceAccount
                     ? t("This server cannot use the saved service account method.")
                     : draft.auth === "service-account"

@@ -18,6 +18,8 @@ export interface SecretProviderDriver {
   readonly definition: SecretProviderDefinition;
   /** Whether this configuration can be used without an unlock prompt. */
   readonly unattended?: (config: unknown) => boolean;
+  /** Static recovery advice for this authentication method, safe to show to clients. */
+  readonly readFailureHint?: (config: unknown) => string | undefined;
   /**
    * Values in input order; `undefined` marks a reference that could not be read. `config` has
    * decoded with the definition's `configSchema` and every reference passed its `isReference`.
@@ -32,6 +34,7 @@ export const defineSecretProviderDriver = <Config>(driver: {
   readonly kind: SecretProviderKind;
   readonly definition: SecretProviderDefinition<Config>;
   readonly unattended?: (config: Config) => boolean;
+  readonly readFailureHint?: (config: Config) => string;
   readonly read: (
     config: Config,
     references: ReadonlyArray<string>,
@@ -42,6 +45,7 @@ export const defineSecretProviderDriver = <Config>(driver: {
     kind: driver.kind,
     definition: driver.definition,
     unattended: (config) => isConfig(config) && driver.unattended?.(config) === true,
+    readFailureHint: (config) => (isConfig(config) ? driver.readFailureHint?.(config) : undefined),
     read: (config, references) =>
       isConfig(config)
         ? driver.read(config, references)

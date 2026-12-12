@@ -42,6 +42,8 @@ function fakeDriver(
       invalidReferenceMessage: "Use fake://item.",
     }),
     unattended: ({ account }) => account === "unattended",
+    readFailureHint: ({ account }) =>
+      account === "unattended" ? "Check the token." : "Unlock the app.",
     read: ({ account }, references) =>
       wait(references).pipe(
         Effect.andThen(
@@ -65,6 +67,20 @@ const resolverLayer = (
   }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("SecretResolver", () => {
+  it.effect("selects recovery from the current configuration without reading a secret", () => {
+    const { driver, reads } = fakeDriver(() => undefined);
+    let config = fake("unattended");
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const reference = ref("fake://key");
+      assert.equal(yield* resolver.readFailureHint!(reference), "Check the token.");
+      config = fake("personal");
+      assert.equal(yield* resolver.readFailureHint!(reference), "Unlock the app.");
+      assert.isUndefined(yield* resolver.readFailureHint!(ref("fake://key", work)));
+      assert.isEmpty(reads);
+    }).pipe(Effect.provide(resolverLayer(driver, () => ({ [personal]: config }))));
+  });
+
   it.effect("refreshes an unattended batch and keeps cached values when any read fails", () => {
     let value: string | undefined = "sk-original";
     const { driver, reads } = fakeDriver(() => value);

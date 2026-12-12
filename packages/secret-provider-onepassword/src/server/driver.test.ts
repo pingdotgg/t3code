@@ -4,6 +4,8 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isDarwinHost, isWindowsHost } from "@t3tools/shared/testing/hostPlatform";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -15,7 +17,10 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { OnePasswordAccount } from "../shared/definition.ts";
 import { driver } from "./driver.ts";
@@ -33,7 +38,9 @@ type OpResult = {
   readonly delay?: Duration.Input;
 };
 
-function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
+function fakeOp(
+  answer: (args: ReadonlyArray<string>, command: ChildProcess.StandardCommand) => OpResult,
+) {
   const invocations: Array<ReadonlyArray<string>> = [];
   const commands: Array<ChildProcess.StandardCommand> = [];
   const spawned = Deferred.makeUnsafe<void>();
@@ -47,7 +54,7 @@ function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
           invocations.push(args);
           commands.push(command);
           Deferred.doneUnsafe(spawned, Effect.void);
-          const result = answer(args);
+          const result = answer(args, command);
           return ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: result.hang
@@ -83,6 +90,106 @@ const injectFrom =
   };
 
 describe("1Password driver", () => {
+  it.runIf(isDarwinHost)(
+    "round-trips a full service token through the guide's Keychain input",
+    () => {
+      const guide = NodeFS.readFileSync(
+        new URL("../../../../docs/user/secrets-1password-service-account.md", import.meta.url),
+        "utf8",
+      );
+      // Exercise only the literal format string, never a shell command from Markdown.
+      const format = guide.match(
+        /printf '(add-generic-password -s codeship-1password -a service-account -w %s)\\n' "\$token" \| \/usr\/bin\/security -i/,
+      )?.[1];
+      assert.isDefined(
+        format,
+        "Send the token on stdin. The security -w prompt cuts it at 128 characters.",
+      );
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cs-op-test-"));
+      const token = "ops_" + "x".repeat(846);
+      const security = (args: string[], input?: string) =>
+        NodeChildProcess.execFileSync("/usr/bin/security", args, {
+          cwd: dir,
+          encoding: "utf8",
+          input,
+        });
+      const keychain = NodePath.join(dir, "test.keychain-db");
+      try {
+        security(["create-keychain", "-p", "fixture", keychain]);
+        try {
+          const command = format!.replace("codeship-1password", "cs-test").replace("%s", token);
+          security(["-i"], `${command} "${keychain}"\n`);
+          assert.equal(
+            security([
+              "find-generic-password",
+              "-s",
+              "cs-test",
+              "-a",
+              "service-account",
+              "-w",
+              keychain,
+            ]).trim(),
+            token,
+          );
+        } finally {
+          security(["delete-keychain", keychain]);
+        }
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.live.runIf(isWindowsHost)("reads a full DPAPI token without desktop sign-in", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "cs-op-test-" });
+      const env = { ...process.env, LOCALAPPDATA: root };
+      const token = "ops_" + "x".repeat(846);
+      yield* fs.makeDirectory(NodePath.join(root, "codeship-1password"));
+      NodeChildProcess.execFileSync(
+        windowsPowerShellPath(env),
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "ConvertTo-SecureString -String ([Console]::In.ReadToEnd()) -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA 'codeship-1password\\service-account.dpapi')",
+        ],
+        { env, input: token },
+      );
+      const op = fakeOp((args, command) => {
+        if (args.includes("read")) return { stdout: "value" };
+        assert.equal(command.command, windowsPowerShellPath(env));
+        const storeEnv: NodeJS.ProcessEnv = {};
+        for (const [key, value] of Object.entries(command.options.env ?? {})) {
+          if (typeof value !== "string") throw new Error("Expected a plain PowerShell environment");
+          storeEnv[key] = value;
+        }
+        assert.equal(storeEnv.LOCALAPPDATA, root);
+        return {
+          stdout: NodeChildProcess.execFileSync(command.command, args, {
+            encoding: "utf8",
+            cwd: command.options.cwd,
+            env: storeEnv,
+            stdio: ["ignore", "pipe", "pipe"],
+          }),
+        };
+      });
+      const result = yield* driver
+        .read(localServiceAccount, ["op://Vault/Item/key"])
+        .pipe(Effect.provide(op.layer), Effect.provideService(HostProcess.Environment, env));
+      assert.deepStrictEqual(result, ["value"]);
+      assert.deepStrictEqual(op.commands[1]?.options.env, { OP_SERVICE_ACCOUNT_TOKEN: token });
+    }).pipe(Effect.scoped, Effect.provide(NodeFileSystem.layer)),
+  );
+
+  it("offers recovery for the configured authentication method", () => {
+    assert.match(driver.readFailureHint?.({ account }) ?? "", /unlock/i);
+    assert.match(driver.readFailureHint?.(localServiceAccount) ?? "", /CLI.*token/i);
+    assert.match(driver.readFailureHint?.(serviceAccount) ?? "", /field grant/i);
+    assert.isUndefined(driver.readFailureHint?.({ auth: "unknown" }));
+  });
+
   it.effect("reads one reference from the account", () => {
     const op = fakeOp(() => ({ stdout: "sk-live" }));
     return Effect.gen(function* () {
@@ -205,6 +312,14 @@ describe("1Password driver", () => {
           platform === "darwin" ? /^\/usr\/bin\/security$/ : /powershell\.exe$/i,
         );
         assert.isFalse(store!.options.shell);
+        if (platform === "win32") {
+          assert.strictEqual(store!.options.stdin, "ignore");
+          assert.deepStrictEqual(store!.options.env, {
+            SystemRoot: "C:\\Windows",
+            LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local",
+            PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+          });
+        }
         assert.isFalse(read!.options.extendEnv);
         assert.isFalse(read!.options.shell);
         assert.deepStrictEqual(read!.options.env, { OP_SERVICE_ACCOUNT_TOKEN: token });
@@ -219,6 +334,7 @@ describe("1Password driver", () => {
           OP_CONNECT_TOKEN: "wrong",
           OP_SESSION_personal: "wrong",
           OP_SERVICE_ACCOUNT_TOKEN: "wrong",
+          PSModulePath: "C:\\untrusted",
           LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local",
           SystemRoot: "C:\\Windows",
           ProgramFiles: "C:\\Program Files",
@@ -341,6 +457,8 @@ describe("1Password driver", () => {
 
   it.effect("keeps Linux field grants separate from local service credentials", () => {
     const op = fakeOp(() => ({ stdout: "unexpected" }));
+    const messages: unknown[] = [];
+    const logger = Logger.make(({ message }) => messages.push(message));
 
     return Effect.gen(function* () {
       const values = yield* driver.read(serviceAccount, ["op://CodeShip/OpenAI/key"]);
@@ -353,6 +471,13 @@ describe("1Password driver", () => {
 
       assert.deepStrictEqual(values, [undefined]);
       assert.isEmpty(op.invocations);
-    }).pipe(Effect.provide(op.layer), Effect.provideService(HostProcess.Platform, "darwin"));
+      assert.lengthOf(messages, 2);
+      assert.include(JSON.stringify(messages), "darwin");
+      assert.include(JSON.stringify(messages), "linux-service-account");
+      assert.notInclude(JSON.stringify(messages), "op://");
+    }).pipe(
+      Effect.provide(Layer.merge(op.layer, Logger.layer([logger], { mergeWithExisting: false }))),
+      Effect.provideService(HostProcess.Platform, "darwin"),
+    );
   });
 });
