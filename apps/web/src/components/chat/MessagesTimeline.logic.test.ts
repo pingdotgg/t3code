@@ -1447,6 +1447,36 @@ describe("v2 run and attempt history", () => {
         "assistant-final",
       ]);
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
+
+      const todoUpdate: TimelineEntry = {
+        id: "work-todo",
+        kind: "work",
+        createdAt: at(6),
+        entry: {
+          id: "work-todo",
+          createdAt: at(6),
+          runId,
+          label: "Tasks 2/2",
+          tone: "info",
+          itemType: "todo_list",
+        },
+      };
+      const linkedSignoff =
+        "Quick update: the full [verify.sh](/home/developer/workspace/organization-repo/scripts/verify.sh) check just finished cleanly too — all 108 checks passed with zero warnings, and the generated manifest matches the committed digest. Ready whenever you answer above.";
+      const longSummary = `${summary}\n\n- Verified all migration checks, unit tests, and server/client parity assertions cleanly.\n- Confirmed the rebased branch passes lint and typecheck with no remaining warnings.\n- Do you want me to proceed with deploying the updated configuration now?`;
+      const linkedEntries = [
+        message("user-1", "user", "Ship the PR", 0),
+        tool("work-edit", 2),
+        message("assistant-summary", "assistant", longSummary, 5),
+        todoUpdate,
+        message("assistant-final", "assistant", linkedSignoff, 8),
+      ];
+      expect(rowIds(linkedEntries)).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "assistant-summary",
+        "assistant-final",
+      ]);
     });
   });
 
@@ -1571,6 +1601,52 @@ describe("v2 run and attempt history", () => {
       "wake",
       "working-indicator-row",
       "live-activity-row",
+    ]);
+
+    // Same-run mid-turn notification preserves Zen steer-answer tracking; real work or a new-run notification clears it.
+    const sameRunNotif: TimelineEntry = {
+      id: "mid-notif",
+      kind: "work",
+      createdAt: at(10),
+      entry: {
+        id: "mid-notif",
+        createdAt: at(10),
+        runId,
+        label: "Background task finished",
+        tone: "info",
+        itemType: "notification",
+      },
+    };
+    const wakeRunId = RunId.make("wake");
+    const nextRunMessage = (id: string, second: number): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role: "assistant",
+        text: id,
+        runId: wakeRunId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+      },
+    });
+    const nextRunFirst = nextRunMessage("wake-first", 35);
+    const nextRunFinal = nextRunMessage("wake-final", 40);
+    expect(rows([user, steer, answer, sameRunNotif, final], "zen")).toEqual([
+      "user",
+      "steer",
+      "answer",
+      "mid-notif",
+      "final",
+    ]);
+    expect(rows([user, steer, answer, passed, final], "zen")).toEqual(["user", "steer", "final"]);
+    expect(rows([user, steer, wake, nextRunFirst, nextRunFinal], "zen")).toEqual([
+      "user",
+      "steer",
+      "wake",
+      "wake-final",
     ]);
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {

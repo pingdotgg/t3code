@@ -1371,7 +1371,7 @@ describe("threadHistoryPaging", () => {
     };
     const typedRow = (
       ordinal: number,
-      type: "system_notice" | "todo_list" | "checkpoint" | "proposed_plan",
+      type: "system_notice" | "todo_list" | "checkpoint" | "proposed_plan" | "notification",
     ) => {
       const row = baseRow(ordinal);
       return {
@@ -1406,7 +1406,17 @@ describe("threadHistoryPaging", () => {
       ...Array.from({ length: 80 }, (_, i) => cmdRow(165 + i)),
       assistantRow(245, "msg-mid-deferred", "Still checking intermediate output."),
       ...Array.from({ length: 80 }, (_, i) => cmdRow(246 + i)),
-      assistantRow(326, "msg-terminal", "Everything is complete and verified."),
+      assistantRow(
+        326,
+        "msg-before-notif",
+        "Finished auditing the migration checks, verified every schema transition against the test fixtures, updated the projection assertions across server and client-runtime, and summarized the two remaining options below.\n\n- Option A: defer the cleanup until the next maintenance window.\n- Option B: apply the migration now.\n\nWhich option should I run?",
+      ),
+      typedRow(327, "notification"),
+      assistantRow(
+        328,
+        "msg-terminal",
+        "Quick update: the full [verify.sh](/home/developer/workspace/organization-repo/scripts/verify.sh) check just finished cleanly too — all 108 checks passed with zero warnings, and the generated manifest matches the committed digest. Ready whenever you answer the question above.",
+      ),
     ];
 
     const foldedParity = deferWorkHistoryRows(parityTimeline, undefined, undefined, "turn");
@@ -1419,7 +1429,10 @@ describe("threadHistoryPaging", () => {
     expect(parityIds.has("item-164")).toBe(true);
     // Ordinary non-retained assistant reply later in the post-steer work range is still deferred.
     expect(parityIds.has("item-245")).toBe(false);
+    // Substantive reply before a mid-run notification + link-bearing thin follow-up stays visible.
     expect(parityIds.has("item-326")).toBe(true);
+    expect(parityIds.has("item-327")).toBe(true);
+    expect(parityIds.has("item-328")).toBe(true);
 
     // 2. A deferred range that only hides work + mid-turn checkpoints sets cursor.dt=true for
     //    view=work restoration, but omits deferredWork.deferredTurn so hideAll/find/citations do

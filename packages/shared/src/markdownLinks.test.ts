@@ -11,6 +11,7 @@ import {
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
+  markdownVisibleTextLength,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
 
@@ -314,5 +315,35 @@ describe("absoluteFilePathMatches", () => {
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }
+  });
+});
+
+describe("markdownVisibleTextLength", () => {
+  it("counts inline link labels while keeping images and code spans verbatim", () => {
+    expect(
+      markdownVisibleTextLength(
+        "Checked [verify.sh](/Users/dev/project/scripts/verify.sh) cleanly.",
+      ),
+    ).toBe("Checked verify.sh cleanly.".length);
+    expect(
+      markdownVisibleTextLength(
+        "See [Spec (v2)](</Users/dev/My Docs/Spec (v2).md>) and [Wiki](https://example.com/Foo_(bar)).",
+      ),
+    ).toBe("See Spec (v2) and Wiki.".length);
+    const image = "![preview.png](/Users/dev/project/preview.png)";
+    expect(markdownVisibleTextLength(image)).toBe(image.length);
+    const linkedImage =
+      "Final chart: [![CI timing chart](./artifacts/timings.png)](https://storage.example.com/builds/runs/123456789/artifacts/ci-timing-chart-full-resolution-report.png)";
+    expect(markdownVisibleTextLength(linkedImage)).toBe(linkedImage.length);
+    expect(
+      markdownVisibleTextLength(
+        `See [log.txt](/Users/dev/project/logs/build.log) and ${linkedImage}`,
+      ),
+    ).toBe(`See log.txt and ${linkedImage}`.length);
+    const codeSpan = "Use `[verify.sh](/Users/dev/project/verify.sh)` literally.";
+    expect(markdownVisibleTextLength(codeSpan)).toBe(codeSpan.length);
+    expect(
+      markdownVisibleTextLength("Stray `tick before [verify.sh](/Users/dev/project/verify.sh)."),
+    ).toBe("Stray `tick before verify.sh.".length);
   });
 });

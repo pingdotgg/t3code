@@ -116,7 +116,10 @@ import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
+import {
+  TURN_FOLD_CLASSIFICATION_LINK_TEXT_MAX_CHARS,
+  TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS,
+} from "@t3tools/shared/turnFoldReplies";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
@@ -2790,6 +2793,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHEN length(${rawExpr}) <= ${TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS} THEN ${rawExpr}
         WHEN trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE}) = '' THEN ' '
         WHEN length(trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE})) <= ${TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS}
+          THEN trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE})
+        WHEN instr(${rawExpr}, '](') > 0
+          AND length(trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE})) <= ${TURN_FOLD_CLASSIFICATION_LINK_TEXT_MAX_CHARS}
           THEN trim(${rawExpr}, ${JAVASCRIPT_TRIM_WHITESPACE})
         ELSE ${TURN_FOLD_LONG_TEXT_SENTINEL}
       END

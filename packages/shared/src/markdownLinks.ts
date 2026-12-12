@@ -1062,6 +1062,25 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+/** Length of `text` with inline Markdown text links `[label](url)` counted by label alone. */
+export function markdownVisibleTextLength(text: string): number {
+  if (!text.includes("](")) return text.length;
+  const links: Array<{ readonly offset: number; readonly hiddenChars: number }> = [];
+  let maxImageStart = -1;
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, from, to, start, image) => {
+    if (image) {
+      while ((links.at(-1)?.offset ?? -Infinity) > start) links.pop();
+      if (start > maxImageStart) maxImageStart = start;
+      return;
+    }
+    if (maxImageStart > start) return;
+    links.push({ offset: from, hiddenChars: to - from + 2 });
+  });
+  let hidden = 0;
+  for (const link of links) hidden += link.hiddenChars;
+  return text.length - hidden;
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,
