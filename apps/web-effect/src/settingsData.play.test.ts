@@ -290,6 +290,7 @@ it.effect("scheduled tasks create, pause and run", () =>
     yield* play.click(Locator.text("Create task"));
 
     yield* play.expect(Locator.text("Every 30 min", { exact: false })).toExist();
+    yield* play.expect(Locator.text("Nightly audit")).toHaveAttribute("dir", "ltr");
 
     yield* play.click(HtmlLocator.role("switch", { name: "Enable Nightly audit" }));
     yield* play.expect(Locator.text("Paused", { exact: false })).toExist();

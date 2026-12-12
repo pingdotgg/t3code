@@ -1,4 +1,4 @@
-import { markdownProseDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import type { View } from "effect/ui";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -1059,7 +1059,7 @@ export const ScheduledTasksSettings = Html.component({
                   : m(msg("Not scheduled"));
         const menuIcon = (node: typeof Pencil) => LucideIcon(h, node, { size: 16 });
         return Settings.Row(h, {
-          title: task.title,
+          title: h.span.attr("dir", textDirection(task.title)).children(task.title),
           description: h.span.class("line-clamp-2").children(task.prompt),
           status: h.div.class("flex flex-wrap items-center gap-2").children(
             h.span.children(

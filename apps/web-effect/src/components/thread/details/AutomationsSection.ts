@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ScheduledTaskId, ThreadId, TimestampFormat } from "@t3tools/contracts";
@@ -229,6 +230,7 @@ export const AutomationsSection = Html.component({
                     .children(
                       h.span
                         .class("block truncate text-sm font-medium text-foreground/80")
+                        .attr("dir", textDirection(task.title))
                         .children(task.title),
                       h.p.class("truncate text-2xs text-muted-foreground").children(schedule),
                     ),
