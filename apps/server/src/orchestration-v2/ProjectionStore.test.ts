@@ -4796,6 +4796,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ordinals.map((ordinal) => [ordinal, ordinal - 1]),
         );
         assert.strictEqual(page.totalItems, 1000);
+        if (view === "messages") {
+          // Finding the only message from the end must skip the work before it.
+          const latest = yield* recordPageStatements(
+            projectionStore.getTimelinePage(threadId, {
+              view,
+              beforePosition: Number.POSITIVE_INFINITY,
+              limit: 20,
+            }),
+          );
+          assert.deepEqual(latest, page);
+        }
         // An attachment lookup reads the full index and leaves it cached.
         yield* projectionStore.getTimelinePage(threadId, { attachmentId: "absent", limit: 1 });
         assert.deepEqual(yield* read, page);
@@ -6175,8 +6186,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           })}
         )
       `;
-      for (let ordinal = 0; ordinal < itemCount; ordinal += 1) {
-        const id = `turn-item:paged-scrollback:${ordinal}`;
+      const itemIds = Array.from(
+        { length: itemCount },
+        (_, i) => `turn-item:paged-scrollback:${i}`,
+      );
+      for (const [ordinal, id] of itemIds.entries()) {
         const message = ordinal % 9 === 0;
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
@@ -6224,6 +6238,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               statement,
             ) && !/\bLIMIT\b/.test(statement),
         ).length;
+      // The absent history cursor below caches the full index. Walk the local pages first.
+      const timeline = traceSqlStatements();
+      const timelineIds: Array<string> = [];
+      let afterPosition = -1;
+      let timelinePages = 0;
+      for (let hasMore = true; hasMore;) {
+        const page = yield* projectionStore
+          .getTimelinePage(threadId, { view: "activity", afterPosition, limit: 100 })
+          .pipe(Effect.withTracer(timeline.tracer));
+        timelineIds.push(...page.items.map((row) => String(row.sourceItemId)));
+        afterPosition = page.items.at(-1)?.position ?? afterPosition;
+        timelinePages += 1;
+        hasMore = page.hasMore;
+      }
+      assert.deepEqual(timelineIds, itemIds);
+      assert.isAtLeast(timelinePages, 4);
+
       const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
 
       const history = traceSqlStatements();
@@ -6245,22 +6276,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.strictEqual(new Set(historyIds).size, itemCount);
       assert.isAtLeast(historyPages, 4);
-
-      const timeline = traceSqlStatements();
-      const timelineIds: Array<string> = [];
-      let afterPosition = -1;
-      let timelinePages = 0;
-      for (let hasMore = true; hasMore;) {
-        const page = yield* projectionStore
-          .getTimelinePage(threadId, { view: "activity", afterPosition, limit: 100 })
-          .pipe(Effect.withTracer(timeline.tracer));
-        timelineIds.push(...page.items.map((row) => String(row.sourceItemId)));
-        afterPosition = page.items.at(-1)?.position ?? afterPosition;
-        timelinePages += 1;
-        hasMore = page.hasMore;
-      }
-      assert.strictEqual(new Set(timelineIds).size, itemCount);
-      assert.isAtLeast(timelinePages, 4);
 
       assert.isAtMost(
         wholeThreadReads(history.statements),
@@ -6814,6 +6829,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           if (kind === "stopped") add("run_interrupt_request", { message: "Stop" });
           if (kind === "replaced attempt" || (kind === "stopped" && chance(0.5)))
             add("run_interrupt_result", { message: "Stopped" });
+          // The timeline includes an item even if its run has not been written yet.
+          if (round === 0 && kind === "active")
+            add("reasoning", { runId: "run:pending", nodeId: null, text: "", streaming: false });
           if (kind === "short" && chance(0.3))
             add("error", {
               status: "failed",
@@ -6858,7 +6876,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             yield* projectionStore.apply(created);
             spans.length = 0;
             const page = yield* read.pipe(Effect.withTracer(tracer));
-            if (spans.includes("ProjectionStore.readTimelineWindow")) windowReads += 1;
+            if (
+              spans.includes("ProjectionStore.readTimelineWindow") ||
+              spans.includes("ProjectionStore.readLocalTimelinePage")
+            ) {
+              windowReads += 1;
+            }
             requests.push({ read, page });
             return page;
           });
@@ -6931,6 +6954,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const itemId of [newest.sourceItemId, ...tiedWithHidden])
           yield* windowed(timeline({ itemId, limit: 1 }));
 
+        if (round === 0) {
+          const pastEnd = yield* windowed(timeline({ afterPosition: items.length, limit: 1 }));
+          assert.deepEqual(pastEnd, { items: [], totalItems, hasEarlier: true, hasMore: false });
+          const crossed = yield* windowed(
+            timeline({ afterPosition: newest.position, beforePosition: 0, limit: 1 }),
+          );
+          assert.deepEqual(crossed, { ...pastEnd, hasMore: true });
+          const anchored = yield* windowed(
+            timeline({ itemId: newest.sourceItemId, beforePosition: newest.position, limit: 1 }),
+          );
+          assert.deepEqual(anchored, {
+            items: [newest],
+            totalItems,
+            hasEarlier: false,
+            hasMore: true,
+          });
+        }
+
         // An attachment lookup and a jump to an entry read the full index and leave it cached,
         // so the same requests now come from it.
         yield* timeline({ attachmentId: "absent", limit: 1 });
@@ -6939,6 +6980,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const { read, page } of requests)
           assert.deepEqual(yield* read.pipe(Effect.withTracer(tracer)), page);
         assert.notInclude(spans, "ProjectionStore.readTimelineWindow");
+        assert.notInclude(spans, "ProjectionStore.readLocalTimelinePage");
       }
       assert.isAtLeast(foldedGroups, 2);
       assert.isAbove(windowReads, 60);
