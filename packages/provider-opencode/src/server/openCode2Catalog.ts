@@ -2,6 +2,7 @@ import type { OpenCodeClient } from "@opencode/client/effect";
 import * as Effect from "effect/Effect";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { httpFailureOf } from "./v2/OpenCode2Server.ts";
 import { openCodePrice, type OpenCode2Model } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
@@ -52,7 +53,8 @@ const readCatalog = <E>(
         new OpenCodeRuntime.OpenCodeRuntimeError({
           operation: "model.list",
           detail: "The OpenCode server could not list its models.",
-          cause,
+          // The client's ClientError wrapper has no message of its own; keep the HTTP failure.
+          cause: httpFailureOf(cause) ?? cause,
         }),
     ),
   );

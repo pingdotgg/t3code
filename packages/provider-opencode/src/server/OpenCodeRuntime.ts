@@ -121,7 +121,13 @@ export class OpenCodeRuntimeError extends Schema.TaggedError<OpenCodeRuntimeErro
     detail: Schema.String,
     reason: Schema.optional(OpenCodeStartupFailureReason),
   },
-) {}
+) {
+  // Without a cause, `detail` is text T3 wrote (a timeout, a missing binary); with one it may
+  // copy outside text, which stays in `cause`.
+  override get message(): string {
+    return this.cause === undefined ? this.detail : `OpenCode ${this.operation} failed.`;
+  }
+}
 
 // Classify stderr database locks at exit so callers need not parse diagnostics.
 function classifyStartupExit(stderr: string): OpenCodeStartupFailureReason | undefined {
