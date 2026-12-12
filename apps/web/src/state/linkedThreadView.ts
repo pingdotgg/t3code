@@ -40,12 +40,13 @@ export function useLinkedThreadOpener(
       }
     | undefined,
   title: string | null,
-  viaEnvironmentId = panelRef.environmentId,
+  relayEnvironmentId?: EnvironmentId,
 ): {
   readonly mode: Exclude<LinkedThreadOpen, "unavailable">;
   readonly open: (intent: SideThreadOpenIntent) => void;
 } | null {
   const navigate = useNavigate();
+  const viaEnvironmentId = relayEnvironmentId ?? panelRef.environmentId;
   const own = useEnvironment(thread?.environmentId ?? null);
   const connected = own?.connection.phase === "connected";
   const links = useLinkedEnvironments(
