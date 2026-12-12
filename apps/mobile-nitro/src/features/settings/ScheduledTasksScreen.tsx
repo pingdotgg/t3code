@@ -430,7 +430,26 @@ function ScheduledTaskEditor(props: {
   const session = useAtomValue(scheduledTaskEditorAtom);
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
-    if (existing !== null && existing.key === sessionKey) return;
+    if (existing !== null && existing.key === sessionKey) {
+      // An untouched switch follows pauses and resumes from other clients.
+      const saved = existing.draft.task;
+      if (
+        props.task !== null &&
+        saved !== null &&
+        existing.draft.enabled === saved.enabled &&
+        saved.enabled !== props.task.enabled
+      ) {
+        setScheduledTaskEditorSession({
+          ...existing,
+          draft: {
+            ...existing.draft,
+            enabled: props.task.enabled,
+            task: { ...saved, enabled: props.task.enabled },
+          },
+        });
+      }
+      return;
+    }
     const config = appAtomRegistry.get(
       serverEnvironment.configValueAtom(props.initialEnvironmentId),
     );
@@ -649,7 +668,10 @@ function ScheduledTaskEditor(props: {
         config?.providers ?? [],
       ),
       threadId: currentDraft.threadId,
-      ...(currentDraft.threadId === null && task?.threadId != null ? { unbindThread: true } : {}),
+      // Against the opened task: a thread its first run bound meanwhile stays bound.
+      ...(currentDraft.threadId === null && currentDraft.task?.threadId != null
+        ? { unbindThread: true }
+        : {}),
       ...(offersThreadModes ? { threadMode: currentDraft.threadMode } : {}),
       workspaceStrategy:
         currentDraft.workspace === "root"
