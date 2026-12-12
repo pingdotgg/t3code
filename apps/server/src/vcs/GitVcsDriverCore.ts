@@ -193,6 +193,7 @@ const REPOSITORY_PATHS_CACHE_TTL = Duration.minutes(10);
 const REPOSITORY_PATHS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const NON_REPOSITORY_PATHS_CACHE_TTL = Duration.seconds(1);
 const LIST_REFS_SNAPSHOT_CACHE_CAPACITY = 64;
+const PACKED_REF_NAMES_CACHE_CAPACITY = 16;
 const LIST_REFS_SNAPSHOT_CACHE_TTL = Duration.minutes(2);
 const LIST_REFS_REFRESH_COALESCE_TTL = Duration.seconds(5);
 const LIST_REFS_REFRESH_FAILURE_COOLDOWN = Duration.seconds(30);
@@ -3411,6 +3412,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { concurrency: "unbounded" },
       );
       let packed = packedRefNames.get(gitCommonDir);
+      if (packed) packedRefNames.delete(gitCommonDir);
       if (packed?.token !== packedToken) {
         const contents =
           packedToken === "-"
@@ -3427,7 +3429,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           hash: yield* sha256Hex(names.join("\0")),
           names: new Set(names),
         };
-        packedRefNames.set(gitCommonDir, packed);
+      }
+      packedRefNames.set(gitCommonDir, packed);
+      if (packedRefNames.size > PACKED_REF_NAMES_CACHE_CAPACITY) {
+        const oldestKey = packedRefNames.keys().next().value;
+        if (oldestKey !== undefined) packedRefNames.delete(oldestKey);
       }
       const remotesDirectory = path.join(gitCommonDir, "refs", "remotes");
       const directories = [path.join(gitCommonDir, "refs", "heads"), remotesDirectory];
