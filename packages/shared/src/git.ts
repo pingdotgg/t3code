@@ -275,10 +275,11 @@ function parseGitConfigValue(raw: string): string {
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
-function trimGitWhitespace(value: string): string {
+function trimGitWhitespace(value: string, side: "both" | "start" = "both"): string {
   let start = 0;
   let end = value.length;
   while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
+  if (side === "start") return value.slice(start);
   while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
   return value.slice(start, end);
 }
@@ -322,33 +323,33 @@ export function isBareGitConfig(configText: string): boolean {
 
 export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
-  let originUrl: string | null = null;
-  let firstRemoteUrl: string | null = null;
+  const fetchUrls = new Map<string, string>();
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine);
+    let line = trimGitWhitespace(rawLine, "start");
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
     // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
     // and accepts the first setting on the section header's own line.
     const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
     if (header) {
       section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
-      line = trimGitWhitespace(header[3]!);
+      line = trimGitWhitespace(header[3]!, "start");
     } else if (line.startsWith("[")) {
       section = null;
       continue;
     }
     if (section === null) continue;
-    const match = /^url\s*=\s*(.*)$/is.exec(line);
+    const match = /^url\s*=(.*)$/is.exec(line);
     if (!match) continue;
-    const url = parseGitConfigValue(match[1] ?? "");
-    if (url.length === 0) continue;
-    if (section === "origin") {
-      originUrl ??= url;
-    } else {
-      firstRemoteUrl ??= url;
+    const raw = match[1]!;
+    // Only a genuinely empty value resets the list. Normalizing first loses quoted spaces.
+    if (/^(?:[ \t\r]|"")*(?:[#;]|$)/.test(raw)) {
+      fetchUrls.delete(section);
+    } else if (!fetchUrls.has(section)) {
+      const url = parseGitConfigValue(raw);
+      if (url.length > 0) fetchUrls.set(section, url);
     }
   }
-  return originUrl ?? firstRemoteUrl;
+  return fetchUrls.get("origin") ?? fetchUrls.values().next().value ?? null;
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
