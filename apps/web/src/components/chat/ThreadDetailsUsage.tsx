@@ -18,7 +18,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, formatRunsOutIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { GaugeIcon, Minimize2Icon, TimerIcon, TrendingUpIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useId, useState, type ReactNode } from "react";
@@ -317,13 +317,12 @@ export function ThreadDetailsContext({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const locale = useLocale();
   const [collapsed, setCollapsed] = useLocalStorage(
     "thread-details:collapsed:Context breakdown",
     true,
     Schema.Boolean,
   );
-  const formattingLocale = useFormattingLocale();
+  const locale = useFormattingLocale();
   if (!usage) {
     return (
       <ThreadDetailsSection title={gt`Context window`} variant="usage">
@@ -336,11 +335,12 @@ export function ThreadDetailsContext({
       </ThreadDetailsSection>
     );
   }
+  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used = maxTokens !== null ? Math.max(0, Math.min(100, usage.usedPercentage ?? 0)) : null;
-  const usedTokens = formatContextWindowTokens(usage.usedTokens, formattingLocale);
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
   const maxTokensFormatted =
-    maxTokens !== null ? formatContextWindowTokens(maxTokens, formattingLocale) : null;
+    maxTokens !== null ? formatContextWindowTokens(maxTokens, locale) : null;
   const contextLabel =
     maxTokensFormatted !== null
       ? used !== null
@@ -355,30 +355,51 @@ export function ThreadDetailsContext({
         onOpenChange={(open) => setCollapsed(!open)}
       >
         <div className="flex min-w-0 items-center gap-1">
-          <CollapsibleTrigger
-            aria-label={contextLabel}
-            render={<ThreadDetailsControl part="row" className="min-w-0 flex-1" />}
-          >
-            <GaugeIcon className="size-4 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">
-              {gt({ context: "context window row label" })`Context`}
-            </span>
-            <span className="flex flex-1 items-center gap-1.5">
-              {used !== null ? (
-                <span className="min-w-12 flex-1">
-                  <ContextWindowSegments usage={usage} minSegmentWidth={2} />
-                </span>
-              ) : null}
-              <span
-                className={cn(
-                  "shrink-0 text-end tabular-nums text-muted-foreground",
-                  used === null && "ms-auto",
-                )}
-              >
-                {used !== null ? `${Math.round(used)}%` : usedTokens}
+          <Tooltip>
+            <CollapsibleTrigger
+              aria-label={contextLabel}
+              render={
+                <TooltipTrigger
+                  render={<ThreadDetailsControl part="row" className="min-w-0 flex-1" />}
+                />
+              }
+            >
+              <GaugeIcon className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 truncate">
+                {gt({ context: "context window row label" })`Context`}
               </span>
-            </span>
-          </CollapsibleTrigger>
+              <span className="flex flex-1 items-center gap-1.5">
+                {used !== null ? (
+                  <span className="min-w-12 flex-1">
+                    <ContextWindowSegments usage={usage} minSegmentWidth={2} />
+                  </span>
+                ) : null}
+                <span
+                  className={cn(
+                    "shrink-0 text-end tabular-nums text-muted-foreground",
+                    used === null && "ms-auto",
+                  )}
+                >
+                  {used !== null ? `${Math.round(used)}%` : usedTokens}
+                </span>
+              </span>
+            </CollapsibleTrigger>
+            <TooltipPopup side="left" sideOffset={12}>
+              <div className="flex flex-col gap-0.5 text-muted-foreground">
+                <span className="text-foreground">{contextLabel}</span>
+                {inputTokens !== null ? (
+                  <span>
+                    {cachedInputTokens !== null && cachedInputTokens > 0
+                      ? gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}, ${{ cached: cachedInputTokens.toLocaleString(locale) }} cached`
+                      : gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
+                  </span>
+                ) : null}
+                {outputTokens !== null ? (
+                  <span>{gt`Output: ${{ tokens: outputTokens.toLocaleString(locale) }}`}</span>
+                ) : null}
+              </div>
+            </TooltipPopup>
+          </Tooltip>
           {onCompact ? (
             <Tooltip>
               <TooltipTrigger

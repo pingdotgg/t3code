@@ -3,7 +3,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -30,6 +33,7 @@ import {
   GripVerticalIcon,
   CalendarClockIcon,
   ChevronDownIcon,
+  ChevronUpIcon,
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
@@ -38,7 +42,7 @@ import {
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   useId,
   useImperativeHandle,
@@ -104,6 +108,7 @@ export function QueuedRunsControl({
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
+  readonly canOperateThread: boolean;
   readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
@@ -329,6 +334,24 @@ export function QueuedRunsControl({
   const visibleItems =
     collapsible && !showAll ? previewItems.slice(0, QUEUE_VISIBLE_ROWS - 1) : previewItems;
 
+  const move = async (runId: RunId, beforeRunId: RunId | null, expand: boolean) => {
+    if (!props.canOperateThread || busyRunId !== null || props.editingRunId === runId) return;
+    if (expand) setShowAll(true);
+    setBusyRunId(runId);
+    const result = await reorder({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, runId, beforeRunId },
+    });
+    setBusyRunId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title:
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+      });
+    }
+  };
+
   return (
     <section
       aria-label={gt`${plural(
@@ -343,7 +366,8 @@ export function QueuedRunsControl({
       // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
       className="surface-composer-banner flex min-h-0 w-full min-w-0 flex-col px-2 py-1 text-meta"
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (drag && event.key === "Escape") {
+          event.preventDefault();
           setDrag(null);
         }
       }}
@@ -355,11 +379,7 @@ export function QueuedRunsControl({
       }}
       onDrop={(event) => {
         event.preventDefault();
-        if (drag && drag.runId !== drag.beforeRunId)
-          void reorder({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: drag.runId, beforeRunId: drag.beforeRunId },
-          });
+        if (drag && drag.runId !== drag.beforeRunId) void move(drag.runId, drag.beforeRunId, false);
         setDrag(null);
       }}
     >
@@ -385,7 +405,13 @@ export function QueuedRunsControl({
                   replaceComposerContextReferences(item.text, (reference) => reference.label),
                 ),
               );
+          const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const moves =
+            props.canOperateThread && item.serverIndex !== null && !isEditing
+              ? queuedRunMoves(queued, item.serverIndex, messages)
+              : [];
+          const canDrag = moves.length > 0 && busyRunId === null;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -425,10 +451,10 @@ export function QueuedRunsControl({
                   // Puts the grip's ink, not its padding, on the composer's text line.
                   className="-ms-2 sm:-ms-1.5"
                   aria-label={gt`Reorder queued message ${{ position: position + 1 }}`}
-                  disabled={item.runId === null || busyRunId !== null}
-                  draggable={item.runId !== null}
+                  disabled={!canDrag}
+                  draggable={canDrag}
                   onDragStart={(event) => {
-                    if (!item.runId) return;
+                    if (!canDrag || !item.runId) return;
                     event.dataTransfer.setData("text/plain", item.runId);
                     event.dataTransfer.effectAllowed = "move";
                     setShowAll(true);
@@ -439,17 +465,11 @@ export function QueuedRunsControl({
                     if (!item.runId || (event.key !== "ArrowUp" && event.key !== "ArrowDown"))
                       return;
                     event.preventDefault();
-                    const next = position + (event.key === "ArrowUp" ? -1 : 2);
-                    if (next < 0 || (position === items.length - 1 && event.key === "ArrowDown"))
-                      return;
-                    void reorder({
-                      environmentId: props.environmentId,
-                      input: {
-                        threadId: props.threadId,
-                        runId: item.runId,
-                        beforeRunId: items[next]?.runId ?? null,
-                      },
-                    });
+                    const down = event.key === "ArrowDown";
+                    const beforeRunId = moves[down ? 1 : 0]?.beforeRunId;
+                    if (beforeRunId !== undefined) {
+                      void move(item.runId, beforeRunId, down && lastCollapsedRow);
+                    }
                   }}
                 >
                   <GripVerticalIcon />
@@ -465,6 +485,34 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
+                {moves.length > 0 ? (
+                  <span className="flex shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-focus-within/queued:opacity-100 group-hover/queued:opacity-100">
+                    {moves.map(({ id, title, beforeRunId }) => (
+                      <SharedTooltipTrigger
+                        key={id}
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={title}
+                            disabled={busyRunId !== null || beforeRunId === undefined}
+                            onClick={() => {
+                              if (item.runId === null || beforeRunId === undefined) return;
+                              void move(
+                                item.runId,
+                                beforeRunId,
+                                id === "moveDown" && lastCollapsedRow,
+                              );
+                            }}
+                          />
+                        }
+                        label={title}
+                      >
+                        {id === "moveUp" ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                      </SharedTooltipTrigger>
+                    ))}
+                  </span>
+                ) : null}
                 {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
