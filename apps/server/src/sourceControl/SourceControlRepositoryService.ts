@@ -34,7 +34,7 @@ import {
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { sshResolvedRemoteUrl } from "../project/RepositoryIdentityResolver.ts";
+import { sshResolvedRemoteUrls } from "../project/RepositoryIdentityResolver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
@@ -381,9 +381,9 @@ export const make = Effect.gen(function* () {
     if (
       remoteUrl &&
       input.resolvedRemoteUrl &&
-      (yield* sshResolvedRemoteUrl(remoteUrl).pipe(
+      (yield* sshResolvedRemoteUrls(remoteUrl).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-      )) !== input.resolvedRemoteUrl
+      )).cloneUrl !== input.resolvedRemoteUrl
     ) {
       remoteUrl = input.resolvedRemoteUrl;
     }
