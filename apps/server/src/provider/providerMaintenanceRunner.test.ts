@@ -296,6 +296,32 @@ function replaceServerEnv(values: Record<string, string | undefined>) {
 }
 
 describe("providerMaintenanceRunner", () => {
+  it.effect("does not update an unauthenticated provider installation", () => {
+    const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry({
+        ...baseProvider,
+        auth: { status: "unauthenticated" },
+      });
+      const updater = yield* makeTestRunner(registry);
+
+      const result = yield* Effect.exit(updater.updateProvider(CODEX_DRIVER));
+      assert.isTrue(Exit.isFailure(result));
+      assert.deepStrictEqual(calls, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner((command, args) => {
+            calls.push({ command, args });
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
   it.effect("runs the allowlisted provider update command and records success", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     return Effect.gen(function* () {

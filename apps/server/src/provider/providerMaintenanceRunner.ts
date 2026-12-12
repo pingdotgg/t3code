@@ -484,6 +484,15 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         ? defaultInstanceIdForDriver(provider)
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
+    const connectedProvider = (yield* providerRegistry.getProviders).find(
+      (candidate) => candidate.instanceId === instanceId && candidate.driver === provider,
+    );
+    if (!connectedProvider?.enabled || connectedProvider.auth.status !== "authenticated") {
+      return yield* new ServerProviderUpdateError({
+        provider,
+        reason: "Connect and authenticate this provider before updating it.",
+      });
+    }
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
       provider,
