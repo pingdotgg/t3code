@@ -142,7 +142,7 @@ function ThreadPopoutWindowsRow() {
     <SettingsRow
       {...searchableSetting("thread-popout-windows")}
       devicePreference
-      description={gt`Right-click a thread to open it in its own window.`}
+      description={gt`Open a thread in its own window, from its title or right-click menu.`}
       control={
         <Switch
           checked={settings.threadPopoutWindowsEnabled}

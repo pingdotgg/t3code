@@ -5,6 +5,8 @@ import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
+import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Spinner } from "~/components/ui/spinner";
 import type { PullRequestSpeedActionResult } from "~/components/pullRequest/PullRequestSpeedActions";
 import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullRequestActions";
@@ -131,6 +133,8 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import {
   rememberPullRequestHosts,
@@ -204,6 +208,7 @@ export function PullRequestsPage() {
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
   );
@@ -1261,6 +1266,42 @@ export function PullRequestsPage() {
     });
   };
 
+  // A pasted pull request URL opens it, as a click on that link would, instead of searching its text.
+  const openPullRequestReference = (query: string) => {
+    const reference = parsePullRequestReference(query);
+    if (reference === null || rightPanelRef === null) return false;
+    const target = pullRequestLinkPanelTarget({
+      url: reference,
+      environmentId: scopedEnvironmentId ?? undefined,
+      projectId: scopedProjectId,
+      primaryEnvironmentId,
+      lendHostProject: true,
+    });
+    if (target === null) return false;
+    const selection = {
+      environmentId: target.project.environmentId,
+      projectId: target.project.id,
+      repository: target.repository,
+      number: target.number,
+      ...(target.host === undefined ? {} : { host: target.host }),
+    };
+    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+      ...selection,
+      url: reference,
+      ...(parsePullRequestAnchor(reference) === null ? {} : { revealUrl: reference }),
+    });
+    writePullRequestListPreferences(pullRequestListPreferences({ ...search, q: undefined }));
+    updateSearch({
+      q: undefined,
+      repository: selection.repository,
+      number: selection.number,
+      selectedProjectId: selection.projectId,
+      selectedEnvironmentId: selection.environmentId,
+      selectedHost: selection.host,
+    });
+    return true;
+  };
+
   const searchInput = (
     <PullRequestSearchInput
       value={search.q ?? ""}
@@ -1268,7 +1309,7 @@ export function PullRequestsPage() {
       placeholder={gt`Search pull requests, or label:bug`}
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
-      onSubmit={submitQuery}
+      onSubmit={(query) => openPullRequestReference(query) || submitQuery(query)}
     />
   );
   const panelToggleControls = (
