@@ -23,6 +23,7 @@ import { makeCodexManagedRuntime } from "./CodexManagedRuntime.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
+import { codexContinuationIdentity, resolveCodexHomeLayout } from "./Drivers/CodexHomeLayout.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeSettings = Schema.decodeSync(CodexSettings);
@@ -118,6 +119,14 @@ it.live.each(
           assert.strictEqual(effective.config.binaryPath, executable.executablePath);
           assert.notStrictEqual(effective.config.homePath, ambient.CODEX_HOME);
           assert.equal(runtime.homeLayout.sharedHomePath, sharedHome);
+          // regression: #54262 Codex keeps a resumed thread's model provider, so a thread
+          // started on the default instance cannot continue on openai_token_sharing.
+          assert.notStrictEqual(
+            codexContinuationIdentity(runtime.homeLayout).continuationKey,
+            codexContinuationIdentity(
+              yield* resolveCodexHomeLayout(decodeSettings({ homePath: sharedHome })),
+            ).continuationKey,
+          );
           if (account === "primary") {
             assert.equal(effective.config.homePath, sharedHome);
             assert.equal(runtime.homeLayout.mode, "direct");
