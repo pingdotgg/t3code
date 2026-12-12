@@ -608,20 +608,48 @@ export const make = Effect.gen(function* () {
       const unsentResumeRunIds = runs.flatMap((run) =>
         run.startedAt === null && run.usageLimitContinuationOfRunId !== undefined ? [run.id] : [],
       );
-      const limitRecovery = projection.thread.limitRecovery;
+      const { limitRecovery, rollbackRequestId } = projection.thread;
+      let metadata = projection.thread;
+      if (rollbackRequestId !== undefined && metadata.rollbackFailure == null) {
+        const rewind = yield* outbox.listByCommandId(rollbackRequestId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "reconcile",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+        if (
+          rewind.some(
+            (effect) =>
+              effect.request.type === "provider-thread.rollback" &&
+              (effect.status === "pending" || effect.status === "running"),
+          )
+        ) {
+          metadata = {
+            ...metadata,
+            rollbackFailure: {
+              requestId: rollbackRequestId,
+              message:
+                "The server stopped during the rewind. Check the conversation and files before trying again.",
+            },
+          };
+        }
+      }
       // The unsent resume spent the worker's request id, so a fresh one lets it send again. An
       // untagged resume from an older server stays cancelled: its copy couldn't be hidden.
       if (limitRecovery?.autoResume === true && unsentResumeRunIds.length > 0) {
+        metadata = { ...metadata, limitRecovery: { ...limitRecovery, requestId: commandId } };
+      }
+      if (metadata !== projection.thread) {
         events.push({
           id: yield* allocateEventId(),
           type: "thread.metadata-updated",
           threadId: projection.thread.id,
           occurredAt: now,
-          payload: {
-            ...projection.thread,
-            limitRecovery: { ...limitRecovery, requestId: commandId },
-            updatedAt: now,
-          },
+          payload: { ...metadata, updatedAt: now },
         });
       }
       // The worker sends the auto-resume again, so the unsent copy leaves the transcript the way

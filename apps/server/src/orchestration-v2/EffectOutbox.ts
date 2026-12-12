@@ -150,7 +150,6 @@ export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.T
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-runtime.continue",
   "provider-session.detach",
-  "provider-thread.rollback",
   "checkpoint.capture",
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
@@ -169,6 +168,8 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-turn.steer",
   "provider-turn.restart",
   "runtime-request.respond",
+  // The provider may already have rewound, and the user may have edited files while we were down.
+  "provider-thread.rollback",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const OrchestrationEffectStatusV2 = Schema.Literals([
