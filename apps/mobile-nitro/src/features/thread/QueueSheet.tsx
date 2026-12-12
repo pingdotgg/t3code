@@ -130,7 +130,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           ? (thread?.projection.thread.modelSelection ?? entry.run.modelSelection)
           : entry.run.modelSelection,
       });
-      loadComposerDraft(target, originalText);
+      loadComposerDraft(
+        target,
+        originalText,
+        // File chips stay out: saving decides those by the attachments that are kept.
+        (entry.context?.records ?? []).filter((record) => !("attachmentId" in record)),
+      );
       uikit().dismissSheet();
       return;
     }

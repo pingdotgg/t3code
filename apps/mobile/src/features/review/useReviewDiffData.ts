@@ -3,7 +3,11 @@ import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { parseReviewInlineComments, relocateDraftReviewComments } from "./reviewCommentSelection";
-import { setComposerDraftContext, setComposerDraftText } from "../../state/use-composer-drafts";
+import {
+  getComposerDraftSnapshot,
+  setComposerDraftContext,
+  setComposerDraftText,
+} from "../../state/use-composer-drafts";
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
 import { getCachedReviewParsedDiff } from "./reviewState";
 import {
@@ -289,16 +293,19 @@ export function useReviewDiffData(input: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft; a refreshed diff moves the lines they quote, so their chip, range and excerpt follow
   useEffect(() => {
     if (!draftKey || !selectedSectionId || parsedDiff.kind !== "files") return;
-    const moved = relocateDraftReviewComments(
-      draftMessage,
-      draftContext,
-      selectedSectionId,
-      parsedDiff.files,
-    );
-    if (!moved) return;
-    setComposerDraftContext(draftKey, moved.context);
-    setComposerDraftText(draftKey, moved.text);
-  }, [draftContext, draftKey, draftMessage, parsedDiff, selectedSectionId]);
+    const relocate = (key: string, text: string, context: typeof draftContext) => {
+      const moved = relocateDraftReviewComments(text, context, selectedSectionId, parsedDiff.files);
+      if (!moved) return;
+      setComposerDraftContext(key, moved.context);
+      setComposerDraftText(key, moved.text);
+    };
+    relocate(draftKey, draftMessage, draftContext);
+    // The thread's own draft waits behind an open queued edit; its comments quote the same diff.
+    if (threadKey && threadKey !== draftKey) {
+      const hidden = getComposerDraftSnapshot(threadKey);
+      relocate(threadKey, hidden.text, hidden.context);
+    }
+  }, [draftContext, draftKey, draftMessage, parsedDiff, selectedSectionId, threadKey]);
   const inlineReviewComments = parseReviewInlineComments(draftMessage, draftContext, messages);
   const selectedSectionInlineComments = useMemo(() => {
     if (!selectedSectionId || inlineReviewComments.length === 0) {

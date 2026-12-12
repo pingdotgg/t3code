@@ -44,7 +44,8 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 }));
 
 const { appAtomRegistry } = await import("./registry.ts");
-const { addReviewComment, pendingReviewCommentsAtom } = await import("./reviewComments.ts");
+const { addReviewComment, pendingReviewCommentsAtom, removeReviewComment } =
+  await import("./reviewComments.ts");
 const { beginQueuedRunEdit, endQueuedRunEdit, saveQueuedRunEdit } = await import("./threadRun.ts");
 
 const target: ReviewCommentTarget = {
@@ -128,7 +129,10 @@ it("keeps a quote added while editing a queued message on that edit", async () =
     });
   const save = async (text: string) => {
     const saving = saveQueuedRunEdit(ref, text, [], []);
+    const held = pending();
     expect(addReviewComment(ref, target, "")).toBe("saving");
+    for (const { record } of held) removeReviewComment(ref, record.contextId);
+    expect(pending()).toEqual(held);
     saves.settle.pop()!();
     expect(await saving).toBeNull();
     return saves.inputs.pop()!;

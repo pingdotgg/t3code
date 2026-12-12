@@ -514,9 +514,19 @@ const citationInserters = new Map<string, (citation: AssistantCitation) => void>
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/** Puts `text` in the thread's composer, if it is on screen. */
-export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  draftLoaders.get(draftKeyOf(ref))?.(text);
+/**
+ * Puts `text` in the thread's composer, if it is on screen. `records` are the context its chips
+ * name; without them a chip reads "unavailable".
+ */
+export function loadComposerDraft(
+  ref: ScopedThreadRef,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> = [],
+): void {
+  const loader = draftLoaders.get(draftKeyOf(ref));
+  if (loader === undefined) return;
+  restoreComposerDraft(draftKeyOf(ref), "", records);
+  loader(text);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */

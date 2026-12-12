@@ -137,6 +137,8 @@ export function relocateReviewComments(
 }
 
 export function removeReviewComment(ref: ScopedThreadRef, contextId: string): void {
+  // The save in flight already carries the edit's comments; removing one now would not reach it.
+  if (queuedRunEditKey(ref) in appAtomRegistry.get(queuedRunEdits.savingAtom)) return;
   writePending(
     ref,
     appAtomRegistry
@@ -155,14 +157,17 @@ export function appendReviewCommentReferences(
     .join("\n\n");
 }
 
-/** Puts comments back in the thread's draft, ahead of any added since. */
+/** Puts comments back in the thread's draft, ahead of any added since, up to what a message can carry. */
 export function restoreReviewComments(
   ref: ScopedThreadRef,
   comments: ReadonlyArray<PendingReviewComment>,
 ): void {
   if (comments.length === 0) return;
   const atom = threadDraftFamily(queuedRunEditKey(ref));
-  appAtomRegistry.set(atom, [...comments, ...appAtomRegistry.get(atom)]);
+  appAtomRegistry.set(
+    atom,
+    [...comments, ...appAtomRegistry.get(atom)].slice(0, COMPOSER_CONTEXT_MAX_RECORDS),
+  );
 }
 
 /**
