@@ -1,6 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type {
+  McpStartupFailure,
+  ProviderApprovalPushHooks,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -9,6 +14,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
+import * as Option from "effect/Option";
+import type * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 import { randomUuidV4 } from "./randomUuid.ts";
@@ -69,9 +77,17 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
+type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanceId };
+
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
+    readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
+    readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
+    readonly reportStartupFailure: (failure: StartupFailure) => Effect.Effect<void>;
+    readonly clearStartupFailures: (
+      matches: (failure: StartupFailure) => boolean,
+    ) => Effect.Effect<void>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -264,6 +280,7 @@ interface ThreadStoreState {
 }
 
 const make = Effect.gen(function* () {
+  const failures = yield* SubscriptionRef.make<ReadonlyArray<StartupFailure>>([]);
   const store = yield* Ref.make<ThreadStoreState>({
     sessions: new Map(),
     htmlRenders: new Map(),
@@ -290,6 +307,28 @@ const make = Effect.gen(function* () {
       return [taken, { ...current, approvalRequests }];
     });
   return McpProviderSessions.of({
+    startupFailures: SubscriptionRef.get(failures),
+    startupFailureChanges: SubscriptionRef.changes(failures),
+    reportStartupFailure: Effect.fn("McpProviderSessions.reportStartupFailure")(function (failure) {
+      return SubscriptionRef.updateSome(failures, (current) => {
+        const index = current.findIndex(
+          (entry) => entry.instanceId === failure.instanceId && entry.name === failure.name,
+        );
+        if (index < 0) return Option.some([...current, failure]);
+        const previous = current[index]!;
+        return previous.canDisable === failure.canDisable &&
+          previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
+          ? Option.none()
+          : Option.some(current.with(index, failure));
+      });
+    }),
+    clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
+      return SubscriptionRef.updateSome(failures, (current) =>
+        current.some(matches)
+          ? Option.some(current.filter((entry) => !matches(entry)))
+          : Option.none(),
+      );
+    }),
     set: Effect.fn("McpProviderSessions.set")(function (config) {
       return Ref.update(store, (current) => {
         const replaced =
