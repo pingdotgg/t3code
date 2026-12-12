@@ -6439,13 +6439,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("asks to sign in to a configured MCP server, but not to a claude.ai connector", () =>
+  it.effect("asks to sign in to a configured MCP server, but not to a connector or plugin", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         mcp: {
           mcpServerStatus: Effect.succeed([
             { name: "linear", status: "needs-auth" },
             { name: "claude.ai Gmail", status: "needs-auth", scope: "claudeai" },
+            { name: "plugin:data:hex", status: "needs-auth", source: "plugin" },
+            { name: "plugin:design:figma", status: "needs-auth" },
             { name: "docs", status: "connected" },
           ]),
           readMcpResource: () => Effect.die("unexpected MCP resource read"),
@@ -6472,6 +6474,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           mcp_servers: [
             { name: "linear", status: "pending" },
             { name: "claude.ai Gmail", status: "needs-auth" },
+            { name: "plugin:data:hex", status: "needs-auth", source: "plugin" },
+            { name: "plugin:design:figma", status: "pending" },
             { name: "docs", status: "connected" },
           ],
         }),
@@ -6490,6 +6494,69 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       assert.deepEqual(signIns, ["linear"]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("does not poll MCP status when only plugin servers and connectors need a sign-in", () =>
+    Effect.gen(function* () {
+      let statusRequests = 0;
+      const harness = yield* makeWakeHarnessWithOptions({
+        mcp: {
+          mcpServerStatus: Effect.sync(() => {
+            statusRequests += 1;
+            return [];
+          }),
+          readMcpResource: () => Effect.die("unexpected MCP resource read"),
+          callMcpTool: () => Effect.die("unexpected MCP tool call"),
+        },
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("mcp-plugin-only"),
+          text: "Plan the sprint",
+          attachments: [],
+        }),
+      );
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "init",
+          uuid: "mcp-plugin-only-init",
+          session_id: WAKE_NATIVE_SESSION,
+          mcp_servers: [
+            { name: "plugin:data:hex", status: "needs-auth", source: "plugin" },
+            { name: "plugin:design:slack", status: "pending" },
+            { name: "claude.ai Gmail", status: "needs-auth" },
+          ],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "mcp-plugin-only-result", result: "Planned" }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      const signIns = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "system_notice" &&
+        event.turnItem.mcpSignIn !== undefined
+          ? [event.turnItem.mcpSignIn.server]
+          : [],
+      );
+      assert.equal(statusRequests, 0);
+      assert.deepEqual(signIns, []);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("asks to sign in to a server T3 relays when it failed for want of T3's sign-in", () =>

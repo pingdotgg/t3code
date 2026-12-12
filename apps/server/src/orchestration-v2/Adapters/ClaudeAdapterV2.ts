@@ -1263,6 +1263,15 @@ function claudeSupportsMcpApps(capabilities: ReadonlySet<string>): boolean {
   return CLAUDE_MCP_APP_CAPABILITIES.every((capability) => capabilities.has(capability));
 }
 
+// A plugin ships these connectors; the user never set them up. Older CLIs omit `source`
+// and always name the server `plugin:<plugin>:<server>`.
+function isClaudePluginMcpServer(server: {
+  readonly name: string;
+  readonly source?: string;
+}): boolean {
+  return server.source === "plugin" || server.name.startsWith("plugin:");
+}
+
 // Claude Code routes `mcp__a__b__tool` to server `a` even when `a__b` is connected, so either prefix is ambiguous.
 function claudeMcpServerPrefixOverlaps(
   statuses: ReadonlyArray<ClaudeMcpServerStatus>,
@@ -10340,12 +10349,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }),
             Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
           );
-          liveQuery.checkMcpSignIns = statuses.some((status) => status.status === "pending");
+          liveQuery.checkMcpSignIns = statuses.some(
+            (status) =>
+              status.status === "pending" &&
+              status.scope !== "claudeai" &&
+              !isClaudePluginMcpServer(status),
+          );
           for (const status of statuses) {
             const key = mcpSignInKey(liveQuery.nativeThreadId, status.name);
             if (status.status === "connected") announcedMcpSignIns.delete(key);
-            // Every claude.ai connector the user never connected reports this too.
-            if (status.scope === "claudeai") continue;
+            // Unconnected claude.ai connectors and plugin servers report this too.
+            if (status.scope === "claudeai" || isClaudePluginMcpServer(status)) continue;
             const needsSignIn =
               status.status === "needs-auth" ||
               (status.status === "failed" &&
@@ -15627,8 +15641,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                           server.status === "needs-auth" ||
                           // A server T3 relays fails when T3 must sign it in again.
                           server.status === "failed") &&
-                        // claude.ai connectors the user never connected need a sign-in too.
-                        !server.name.startsWith("claude.ai "),
+                        // Unconnected claude.ai connectors and plugin servers report this too.
+                        !server.name.startsWith("claude.ai ") &&
+                        !isClaudePluginMcpServer(server),
                     );
                   }
                   if (
