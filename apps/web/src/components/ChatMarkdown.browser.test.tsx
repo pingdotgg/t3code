@@ -909,14 +909,14 @@ describe("ChatMarkdown copy", () => {
 
   it.each([
     ["<ul><li>Parent<ul><li>Child</li></ul></li></ul>", "- Parent\n  - Child"],
-    ["<ol><li>Step<ol><li>Substep</li></ol></li></ol>", "1. Step\n   1. Substep"],
     ["<ul><li>Intro<p>Details</p></li></ul>", "- Intro\n\n  Details"],
     ["<ul><li>Note<blockquote>Quoted</blockquote></li></ul>", "- Note\n  > Quoted"],
+    ["<ul><li>Intro<h3>Title</h3></li></ul>", "- Intro\n  ### Title"],
   ])("copies compact raw HTML %s with each block on its own line", async (source, copy) => {
     setup();
     // Raw HTML as a Markdown file preview renders it: compact tags with no line breaks.
     await using screen = await renderText(source);
-    expect(screen.container.querySelector("li li, li p, li blockquote")).not.toBeNull();
+    expect(screen.container.querySelector("li li, li p, li blockquote, li h3")).not.toBeNull();
     const range = document.createRange();
     range.selectNodeContents(screen.container);
     const selection = window.getSelection()!;
