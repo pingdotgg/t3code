@@ -285,8 +285,10 @@ const locateFrame = async (
   frameSessions: ReadonlyMap<string, string>,
   params: Record<string, unknown>,
 ) => {
-  let { x, y } = params;
-  if (typeof x !== "number" || typeof y !== "number") return null;
+  const { x: pointerX, y: pointerY } = params;
+  if (typeof pointerX !== "number" || typeof pointerY !== "number") return null;
+  let x = pointerX;
+  let y = pointerY;
   let sessionId: string | undefined;
   for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
     try {
