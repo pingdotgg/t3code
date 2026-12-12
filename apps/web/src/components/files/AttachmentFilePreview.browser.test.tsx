@@ -648,8 +648,10 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
       file={file}
     />,
   );
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
+  // The first laid-out diagram loads Mermaid's layout chunks, which can take over a second on a slow runner.
+  await vi.waitFor(
+    () => expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
+    { timeout: 10_000 },
   );
   await screen.getByRole("button", { name: "Expand diagram" }).click();
   await vi.waitFor(() => {
@@ -697,9 +699,14 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   // The match styles in index.css apply only under this marker.
   const marked = () => document.querySelector("[data-file-find-highlights]");
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
+  // Finding again from a step button must not make that soon-unmounted button the return target.
+  await userEvent.click(screen.getByRole("button", { name: "Next match" }));
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  await expect.element(find).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(find).not.toBeInTheDocument();
   expect(marked()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {

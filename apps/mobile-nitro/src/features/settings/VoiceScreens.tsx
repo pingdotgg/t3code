@@ -42,7 +42,12 @@ import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -76,7 +81,15 @@ import {
   rememberMicrophones,
 } from "../voice/microphonePriority.ts";
 import { deviceMicrophoneOrder, useLocalSpeechAvailable } from "../voice/voiceSession.ts";
-import { ActionRow, ChoiceRow, ConfirmRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
+import {
+  ActionRow,
+  ChoiceRow,
+  ConfirmRow,
+  Note,
+  SettingsPage,
+  TextBlock,
+  ToggleRow,
+} from "./controls.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -633,6 +646,8 @@ function useGrantEnvironment() {
 
 export function VoiceScreen() {
   const m = useMessages();
+  const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
+  const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
   const [permission, setPermission] = useState(readMicPermission);
@@ -641,8 +656,30 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
+  async function saveDictationEnabled(dictationEnabled: boolean) {
+    try {
+      await savePreferences({ dictationEnabled });
+    } catch {
+      if (readPreferences().dictationEnabled !== dictationEnabled) return;
+      const retry = await confirmAlert({
+        title: m(msg("Could not save settings")),
+        message: m(msg("Enable dictation")),
+        confirmTitle: m(msg("Retry")),
+      });
+      if (retry) void saveDictationEnabled(readPreferences().dictationEnabled);
+    }
+  }
+
   return (
     <SettingsPage>
+      <GroupedSection>
+        <ToggleRow
+          title={m(msg("Enable dictation"))}
+          value={dictationEnabled}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveDictationEnabled(value)}
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>
         <ChoiceRow
           title={m(msg("This device"))}

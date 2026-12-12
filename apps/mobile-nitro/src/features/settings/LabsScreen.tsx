@@ -1,3 +1,4 @@
+import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -24,7 +25,10 @@ interface LabsEnvironment {
   readonly config: EnvironmentServerConfig;
 }
 
-type MachineBetaSetting = "fastWorktreeCheckout" | "threadGroupsEnabled";
+type MachineBetaSetting =
+  | "fastWorktreeCheckout"
+  | "threadGroupsEnabled"
+  | "backgroundCompactionEnabled";
 
 const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
   readonly mode: AgentFeedbackMode;
@@ -135,6 +139,21 @@ export function LabsScreen() {
           ))}
         </GroupedSection>
       )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="compaction"
+          title={m(msg`Beta: ${{ feature: m(msg("Background compaction")) }}`)}
+          footer={m(backgroundCompactionDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}
@@ -151,7 +170,7 @@ export function LabsScreen() {
           )}
         </Note>
       )}
-      {threadGroups.length + fastCheckout.length + feedback.length === 0 ? (
+      {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
       ) : null}
     </SettingsPage>
