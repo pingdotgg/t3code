@@ -9,7 +9,6 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   type SlackActivityState,
-  type SlackListTab,
 } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -20,7 +19,6 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -169,7 +167,6 @@ const stubActivity = (overrides: Partial<SlackActivity.SlackActivity["Service"]>
   SlackActivity.SlackActivity.of({
     status: Effect.succeed(idle),
     events: Stream.empty,
-    invalidations: Stream.empty,
     identity: Stream.empty,
     restart: Effect.succeed(idle),
     markSeen: () => Effect.void,
@@ -195,7 +192,6 @@ const dispatching = Effect.gen(function* () {
         search: failing("reads.search"),
         readConversation: failing("reads.readConversation"),
         readThread: failing("reads.readThread"),
-        invalidate: () => Effect.void,
         setIdentity: () => Effect.void,
       }),
     ),
@@ -628,39 +624,6 @@ it.layer(NodeServices.layer)("Slack layer", (it) => {
       const error = yield* Effect.flip(call(slack).pipe(Effect.asVoid));
       expect(error.message).toBe(name);
       expect(calls).toEqual([[name, ...args]]);
-    }),
-  );
-
-  it.effect("forwards each Activity invalidation to the reads, in order", () =>
-    Effect.gen(function* () {
-      const invalidations = yield* Queue.unbounded<ReadonlyArray<SlackListTab>>();
-      const forwarded = yield* Queue.unbounded<ReadonlyArray<SlackListTab>>();
-      yield* SlackService.make.pipe(
-        Effect.provideService(
-          SlackReads.SlackReads,
-          SlackReads.SlackReads.of({
-            listConversations: () => Effect.die(new Error("Unexpected list")),
-            search: () => Effect.die(new Error("Unexpected search")),
-            readConversation: () => Effect.die(new Error("Unexpected read")),
-            readThread: () => Effect.die(new Error("Unexpected read")),
-            invalidate: (tabs) => Queue.offer(forwarded, tabs),
-            setIdentity: () => Effect.void,
-          }),
-        ),
-        Effect.provideService(
-          SlackActivity.SlackActivity,
-          stubActivity({ invalidations: Stream.fromQueue(invalidations) }),
-        ),
-        Effect.provideService(
-          SlackSender.SlackSender,
-          SlackSender.SlackSender.of({ send: () => Effect.die(new Error("Unexpected send")) }),
-        ),
-      );
-
-      yield* Queue.offer(invalidations, ["threads"]);
-      yield* Queue.offer(invalidations, ["dms", "channels"]);
-      expect(yield* Queue.take(forwarded)).toEqual(["threads"]);
-      expect(yield* Queue.take(forwarded)).toEqual(["dms", "channels"]);
     }),
   );
 });
