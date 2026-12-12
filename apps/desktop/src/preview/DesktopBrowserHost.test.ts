@@ -1019,6 +1019,9 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      // The relayed press reaches the page as a trusted one, like a person's.
+      host.guestPressed(debuggee.tab.webContents);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
     }),
   );
 

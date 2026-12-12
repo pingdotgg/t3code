@@ -28,8 +28,9 @@ import {
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
-const AGENT_INPUT_COMMAND =
-  /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
+const AGENT_INPUT_COMMAND = /"method":"Input\./;
+/** The server sends these on its own too, such as when a page opens or reloads. */
+const AGENT_PAGE_COMMAND = /"method":"(?:Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
@@ -150,6 +151,8 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  /** When a command last drove the page with no press in the guest since. */
+  agentPageAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -223,6 +226,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
+    /** A trusted press in the guest: a person's own, or the echo of relayed input. */
+    readonly guestPressed: (source: Electron.WebContents) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
@@ -859,6 +864,7 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
+      agentPageAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -1033,12 +1039,22 @@ export const make = Effect.gen(function* () {
         return;
       }
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
+      else if (AGENT_PAGE_COMMAND.test(command.value.message)) tab.agentPageAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 
+  // Relayed input echoes as a trusted press too, so a press outlives only the page commands.
+  const guestPressed = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (tab) tab.agentPageAt = Number.NEGATIVE_INFINITY;
+  };
+
   const humanStartedDownload = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
+    return (
+      tab !== undefined &&
+      performance.now() - Math.max(tab.agentInputAt, tab.agentPageAt) > AGENT_INPUT_WINDOW_MS
+    );
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
@@ -1096,6 +1112,7 @@ export const make = Effect.gen(function* () {
     setShown,
     setCaptureDrawn,
     placeDownload,
+    guestPressed,
     humanStartedDownload,
     agentLedPage,
   });
