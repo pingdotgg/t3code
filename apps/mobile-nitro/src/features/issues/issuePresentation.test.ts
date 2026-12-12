@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { IssueComment, IssueEvent } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
 
-import { issueTimeline } from "./issuePresentation.ts";
+import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 
 const comment = (id: string, createdAt: string): IssueComment => ({
   id,
@@ -30,5 +30,22 @@ describe("issueTimeline", () => {
     expect(
       timeline.map((entry) => (entry.kind === "comment" ? entry.comment.id : "event")),
     ).toEqual(["a", "event", "b"]);
+  });
+});
+
+describe("issueStatus", () => {
+  it("greys out closed issues that did not complete", () => {
+    expect(issueStatus({ category: "open", name: "Open" }).tone).toBe("success");
+    expect(issueStatus({ category: "closed", name: "Closed" })).toEqual({
+      label: "Closed",
+      icon: "slash.circle",
+      tone: "muted",
+    });
+    expect(issueStatus({ category: "closed", name: "Done", closeReason: "completed" }).tone).toBe(
+      "merged",
+    );
+    expect(
+      issueStatus({ category: "closed", name: "Not planned", closeReason: "not_planned" }).tone,
+    ).toBe("muted");
   });
 });

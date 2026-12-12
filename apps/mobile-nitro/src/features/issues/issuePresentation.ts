@@ -14,7 +14,7 @@ export function issueStatus(state: IssueState): {
 } {
   if (state.category === "open")
     return { label: state.name, icon: "git.issue", tone: "success" } as const;
-  if (state.closeReason !== undefined && state.closeReason !== "completed")
+  if (state.category === "closed" && state.closeReason !== "completed")
     return { label: state.name, icon: "slash.circle", tone: "muted" } as const;
   return { label: state.name, icon: "checkmark.circle", tone: "merged" } as const;
 }

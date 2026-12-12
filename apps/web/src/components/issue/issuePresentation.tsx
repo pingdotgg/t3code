@@ -39,7 +39,7 @@ export function issueStatePresentation(state: IssueState) {
       Icon: CircleDotIcon,
     };
   }
-  if (state.closeReason !== undefined && state.closeReason !== "completed") {
+  if (state.category === "closed" && state.closeReason !== "completed") {
     return {
       ...PULL_REQUEST_STATE_PRESENTATION.draft,
       label: state.name,
