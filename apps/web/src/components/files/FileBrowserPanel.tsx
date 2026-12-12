@@ -565,11 +565,12 @@ export default function FileBrowserPanel({
         },
       },
       {
+        view,
         context: () => ({ previewFocus: true }),
-        when: () => browserRootRef.current?.contains(document.activeElement) === true,
+        when: () => browserRootRef.current?.contains(view.document.activeElement) === true,
       },
     );
-  }, [onOpenFilePreview]);
+  }, [onOpenFilePreview, view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {

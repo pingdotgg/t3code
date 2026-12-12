@@ -86,6 +86,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -1849,6 +1850,7 @@ function FilePreviewPanelContent({
     });
   };
   const panelRootRef = useRef<HTMLDivElement>(null);
+  const view = useOwnerWindow();
   const toggleMarkdownPreview = useEffectEvent(() => {
     // The header eye button owns other rendered modes; the shortcut only flips Markdown.
     if (!canToggleRendered || renderedMode !== "markdown") return false;
@@ -1875,10 +1877,11 @@ function FilePreviewPanelContent({
         },
       },
       {
+        view,
         context: () => ({ previewFocus: true }),
         // The Files tree beside the preview answers the same command by opening a preview.
         when: () => {
-          const focused = document.activeElement;
+          const focused = view.document.activeElement;
           const root = panelRootRef.current;
           return (
             root?.contains(focused) === true &&
@@ -1887,7 +1890,7 @@ function FilePreviewPanelContent({
         },
       },
     );
-  }, [canToggleRendered, renderedMode]);
+  }, [canToggleRendered, renderedMode, view]);
 
   const handleOpenInBrowser = () => {
     if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
