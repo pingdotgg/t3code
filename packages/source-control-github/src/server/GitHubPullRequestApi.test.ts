@@ -3220,10 +3220,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
             }),
           ),
         );
-      mockedExecute
-        .mockReturnValueOnce(page(0, true))
-        .mockReturnValueOnce(page(1, true))
-        .mockReturnValueOnce(page(2, false));
+      for (let index = 0; index < 6; index++) {
+        mockedExecute.mockReturnValueOnce(page(index, index < 5));
+      }
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const viewed = yield* cli.getPullRequestFilesViewed({
@@ -3233,21 +3232,38 @@ layer("GitHubPullRequestApi.layer", (it) => {
         number: 7,
       });
 
-      assert.strictEqual(mockedExecute.mock.calls.length, 3);
-      expect([varsAt(0)["after"], varsAt(1)["after"], varsAt(2)["after"]]).toEqual([
+      assert.strictEqual(mockedExecute.mock.calls.length, 6);
+      expect(Array.from({ length: 6 }, (_, index) => varsAt(index)["after"])).toEqual([
         undefined,
         "cursor-0",
         "cursor-1",
+        "cursor-2",
+        "cursor-3",
+        "cursor-4",
       ]);
       assert.isFalse(viewed.truncated);
-      expect(viewed.files.map((file) => [file.path, file.state])).toEqual([
-        ["src/file0.ts", "viewed"],
-        ["src/other0.ts", "unviewed"],
-        ["src/file1.ts", "viewed"],
-        ["src/other1.ts", "unviewed"],
-        ["src/file2.ts", "viewed"],
-        ["src/other2.ts", "unviewed"],
-      ]);
+      expect(viewed.files.map((file) => [file.path, file.state])).toEqual(
+        Array.from({ length: 6 }, (_, index) => [
+          [`src/file${index}.ts`, "viewed"],
+          [`src/other${index}.ts`, "unviewed"],
+        ]).flat(),
+      );
+
+      mockedExecute.mockClear();
+      let truncatedPageIndex = 0;
+      mockedExecute.mockImplementation(() => page(truncatedPageIndex++, true));
+
+      const capped = yield* cli.getPullRequestFilesViewed({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 8,
+      });
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 30);
+      assert.isTrue(capped.truncated);
+      assert.strictEqual(capped.files.length, 60);
+      expect(capped.files.at(-1)).toEqual({ path: "src/other29.ts", state: "unviewed" });
     }),
   );
 
