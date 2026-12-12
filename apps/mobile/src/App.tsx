@@ -24,7 +24,8 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
-import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
+import { ThreadArrangementSheet } from "./features/threads/ThreadArrangementSheet";
+import { threadArrangementOpenAtom } from "./state/thread-order";
 import * as Dialog from "./components/ui/Dialog";
 import { useAuth } from "@clerk/expo";
 import { environmentCatalog } from "./connection/catalog";
@@ -114,6 +115,7 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
+import { markLaunchSettled, whenLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
@@ -225,9 +227,30 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+/** Installs a service the first screen does not need once the launch frame has drawn. */
+function deferUntilLaunchSettled(install: () => () => void): () => void {
+  let disposed = false;
+  let dispose: (() => void) | undefined;
+  void whenLaunchSettled().then(() => {
+    if (!disposed) dispose = install();
+  });
+  return () => {
+    disposed = true;
+    dispose?.();
+  };
+}
+
 const appServiceDisposers = [
-  installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
+  installAppearanceRuntime(),
+  // Home's pending task rows read the outbox and drafts these start loading.
+  installThreadOutboxDelivery(),
+  installComposerAttachmentUploads(),
+  startIncomingShareInbox(),
+  installAgentNotificationNavigation(linkToAppPath),
+  installAppShortcuts(linkToAppPath),
+  installAppUpdateChecks(),
+  deferUntilLaunchSettled(() => installUiRuntimeMemoryWarningGc()),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.threadShellAtom,
@@ -235,16 +258,12 @@ const appServiceDisposers = [
     shellStateAtom: environmentShell.stateAtom,
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
-  installAppearanceRuntime(),
-  installSubscriptionUsageRefresh(),
-  installPermissionUpdateNotice(),
-  installThreadOutboxDelivery(),
-  installComposerAttachmentUploads(),
-  startIncomingShareInbox(),
-  installAgentNotificationNavigation(linkToAppPath),
-  installAppShortcuts(linkToAppPath),
-  installAppUpdateChecks(),
-  installShowcaseCapture(rootPathnameFromState),
+  // These read the secure store and the widget host, IPC the first frame should not wait on.
+  deferUntilLaunchSettled(() => installSubscriptionUsageRefresh()),
+  deferUntilLaunchSettled(() => installPermissionUpdateNotice()),
+  ...(process.env.EXPO_PUBLIC_SHOWCASE === "1"
+    ? [installShowcaseCapture(rootPathnameFromState)]
+    : []),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -310,6 +329,9 @@ function SplashScreenCoordinator({
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
+    // hide() only lets Android draw; the second frame callback runs after the first frame behind
+    // the splash has been committed and painted.
+    requestAnimationFrame(() => requestAnimationFrame(markLaunchSettled));
   }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending]);
 
   return null;
@@ -326,6 +348,14 @@ function QuickActionsLanguage() {
     republishAppShortcuts();
   }, [locale]);
   return null;
+}
+
+/** Lives outside the sheet's module so launch does not load the sheet until it opens. */
+function ThreadArrangementHost() {
+  const open = useAtomValue(threadArrangementOpenAtom);
+  return open ? (
+    <ThreadArrangementSheet onClose={() => appAtomRegistry.set(threadArrangementOpenAtom, false)} />
+  ) : null;
 }
 
 export default function App() {

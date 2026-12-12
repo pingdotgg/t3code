@@ -644,7 +644,15 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   });
 
   const loadUnlocked = Effect.gen(function* () {
-    const databaseResult = yield* Effect.result(database.loadPreferencesJson);
+    // A fallback written while the database was unavailable can be newer than its row, so
+    // both are read on every load; they are independent, so neither waits on the other.
+    const [databaseResult, fallbackResult] = yield* Effect.all(
+      [
+        Effect.result(database.loadPreferencesJson),
+        Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY)),
+      ],
+      { concurrency: "unbounded" },
+    );
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
       ? databaseResult.success
@@ -655,7 +663,6 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
     }
 
-    const fallbackResult = yield* Effect.result(secureStorage.getItem(PREFERENCES_FALLBACK_KEY));
     let fallbackJson: string | null = null;
     if (fallbackResult._tag === "Success") {
       fallbackJson = fallbackResult.success;

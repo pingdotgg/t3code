@@ -1,4 +1,4 @@
-import { resolveTextScaleVariables } from "./appearancePreferences";
+import { DEFAULT_BASE_FONT_SIZE, resolveTextScaleVariables } from "./appearancePreferences";
 import {
   resolveFontFamilyVariables,
   type MobileFontId,
@@ -54,14 +54,22 @@ export function getMobileUniwindThemeName(
     : `${themeId}-${appearance}`;
 }
 
+/** What global.css and a fresh native appearance start with, before anything is applied. */
+const LAUNCH_RUNTIME_STATE: Omit<MobileThemeRuntimeState, "themeAppearance"> = {
+  baseFontSize: DEFAULT_BASE_FONT_SIZE,
+  fontId: "dm-sans",
+  monoFontId: "system",
+  themeMode: "system",
+};
+
 export function createMobileThemeRuntimeOperations(
-  previous: MobileThemeRuntimeState | null,
+  applied: MobileThemeRuntimeState | null,
   next: MobileThemeRuntimeState,
 ): ReadonlyArray<MobileThemeRuntimeOperation> {
   const operations: MobileThemeRuntimeOperation[] = [];
+  const previous = applied ?? LAUNCH_RUNTIME_STATE;
 
   if (
-    previous === null ||
     previous.baseFontSize !== next.baseFontSize ||
     previous.fontId !== next.fontId ||
     previous.monoFontId !== next.monoFontId
@@ -75,7 +83,7 @@ export function createMobileThemeRuntimeOperations(
     }
   }
 
-  if (previous === null || previous.themeMode !== next.themeMode) {
+  if (previous.themeMode !== next.themeMode) {
     operations.push({
       kind: "set-appearance-mode",
       appearance: next.themeAppearance,
