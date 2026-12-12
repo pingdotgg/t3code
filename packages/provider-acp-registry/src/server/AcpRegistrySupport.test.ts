@@ -487,6 +487,142 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("prunes idle older npm installs while keeping the rollback and leased versions", () => {
+    const npmAgent = (version: string) => ({
+      ...makeAgent({ npx: { package: `@example/acp@${version}` } }),
+      version,
+    });
+    let agent = npmAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-npm-retention-" });
+      const toolsDir = path.join(cacheDir, "tools");
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      });
+      const install = (
+        version: string,
+        options?: { fail?: boolean; env?: Record<string, string> },
+      ) =>
+        Effect.gen(function* () {
+          agent = npmAgent(version);
+          yield* catalog.refreshIndex();
+          return yield* catalog.resolve(settings(), cacheDir, {
+            ...toolchain.environment,
+            FAKE_NPM_MANIFEST: encodeUnknownJson({
+              name: "@example/acp",
+              version,
+              bin: { "example-agent": "dist/cli.js" },
+            }),
+            ...(options?.fail ? { FAKE_NPM_INSTALL_FAILURE_LINES: "1" } : {}),
+            ...options?.env,
+          });
+        });
+      const prefix = (version: string) =>
+        path.join(toolsDir, "example-agent", encodeURIComponent(version), "npm");
+      const packageAt = (version: string) => path.join(prefix(version), "lib");
+      const command = (version: string) => path.join(prefix(version), "bin", "example-agent");
+
+      yield* install("1.2.3").pipe(Effect.scoped);
+      const [terminalBin] = yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir,
+        platform: "linux",
+        architecture: "x64",
+      });
+      expect(terminalBin).toBe(path.join(toolsDir, "example-agent", ".npm-terminal-bin"));
+      // The session that resolves 1.2.4 stays open for the rest of the test.
+      yield* install("1.2.4");
+
+      expect(
+        (yield* install("1.2.5", { fail: true }).pipe(Effect.scoped, Effect.flip)).reason,
+      ).toBe("install_failed");
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(true);
+
+      const current = yield* install("1.2.5").pipe(Effect.scoped);
+      expect(current.spawn.command).toBe(command("1.2.5"));
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(false);
+      expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true);
+      // Terminals opened earlier keep a working command on PATH.
+      expect(yield* fs.realPath(command("1.2.3"))).toBe(yield* fs.realPath(command("1.2.5")));
+      expect(yield* fs.realPath(path.join(terminalBin!, "example-agent"))).toBe(
+        yield* fs.realPath(command("1.2.5")),
+      );
+
+      // A failed reinstall of a pruned version clears partial lib/ state so retry succeeds.
+      expect(
+        (yield* install("1.2.3", { env: { npm_config_bin_links: "false" } }).pipe(
+          Effect.scoped,
+          Effect.flip,
+        )).reason,
+      ).toBe("install_failed");
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(false);
+      expect(yield* fs.realPath(command("1.2.3"))).toBe(yield* fs.realPath(command("1.2.5")));
+      const reinstalled = yield* install("1.2.3").pipe(Effect.scoped);
+      expect(reinstalled.spawn.command).toBe(command("1.2.3"));
+      expect(yield* fs.exists(packageAt("1.2.3"))).toBe(true);
+
+      yield* install("1.2.6+build.1").pipe(Effect.scoped);
+      expect(yield* fs.exists(packageAt("1.2.4"))).toBe(true); // Leased by the open session.
+      expect(yield* fs.exists(packageAt("1.2.5"))).toBe(true); // Rollback.
+      // Resolving a cached older version does not downgrade a newer +build terminal link.
+      yield* install("1.2.5").pipe(Effect.scoped);
+      expect(yield* fs.realPath(path.join(terminalBin!, "example-agent"))).toBe(
+        yield* fs.realPath(command("1.2.6+build.1")),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
+  it.effect("recovers an npm install lock whose owner has exited", () => {
+    const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-npm-lock-" });
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir: path.join(cacheDir, "tools"),
+        registryUrl,
+      });
+      const lock = path.join(cacheDir, "tools", "example-agent", ".npm-install-lock");
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const deadPid = yield* Effect.gen(function* () {
+        const child = yield* spawner.spawn(ChildProcess.make("/usr/bin/true"));
+        yield* child.exitCode;
+        return child.pid;
+      }).pipe(Effect.scoped);
+      for (const owner of [
+        `${deadPid}-dead`,
+        // A live PID with a different recorded start time belongs to a reused PID.
+        `${process.pid}-${"0".repeat(48)}-dead`,
+      ]) {
+        yield* fs.makeDirectory(lock, { recursive: true });
+        yield* fs.writeFileString(path.join(lock, owner), "");
+        yield* catalog.resolve(settings(), cacheDir, toolchain.environment).pipe(Effect.scoped);
+        expect(yield* fs.exists(lock)).toBe(false);
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
   it.effect("launches the managed uv command over a PATH command named after the agent", () => {
     const agent = makeAgent({
       uvx: { package: "fast-agent-acp==0.10.1", args: ["--acp"] },
@@ -1480,6 +1616,27 @@ describe("acpRegistryManagedBinaryDirectories", () => {
         architecture: "x64",
       });
       expect(directories).toEqual([
+        path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"),
+        path.join(cacheDir, "tools", "kimi", "1.50.0", "linux-x86_64", "cmd"),
+        path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
+      ]);
+
+      // A dangling terminal link falls back to the validated receipt bin directory.
+      yield* fileSystem.remove(path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"), {
+        force: true,
+      });
+      yield* fileSystem.symlink(
+        "0.55.0/npm/bin",
+        path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"),
+      );
+      expect(
+        yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+          cacheDir,
+          toolsDir: path.join(cacheDir, "tools"),
+          platform: "linux",
+          architecture: "x64",
+        }),
+      ).toEqual([
         globalBin,
         path.join(cacheDir, "tools", "kimi", "1.50.0", "linux-x86_64", "cmd"),
         path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
