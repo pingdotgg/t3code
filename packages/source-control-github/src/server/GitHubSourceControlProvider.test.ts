@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
@@ -201,15 +202,17 @@ function harness(input: {
         : Effect.fail(input.gitFailure as never),
     resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
   };
+  const processCalls: Array<SourceControlHost.SourceControlProcessInput> = [];
   const host = TestSourceControlHost.layer({
     git: hostGit,
     process: {
       run: (args) =>
-        Effect.succeed(
-          args.args[0] === "remote"
+        Effect.sync(() => {
+          processCalls.push(args);
+          return args.args[0] === "remote"
             ? processOutput(input.remotes)
-            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
-        ),
+            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1);
+        }),
     },
   });
   const graphql =
@@ -248,7 +251,7 @@ function harness(input: {
     Layer.succeed(HttpClient.HttpClient, graphQlHttp(graphql, graphqlCalls)),
     NodeServices.layer,
   );
-  return { layer, git, graphqlCalls };
+  return { layer, git, graphqlCalls, processCalls };
 }
 
 const makeProvider = (api: Partial<GitHubRest.GitHubRest["Service"]>) =>
@@ -1150,5 +1153,68 @@ it.effect.each([{ host: "github.com", resolved: "", envRepository: "", expected:
       Effect.provide(layer),
       Effect.provideService(HostProcess.Environment, { GH_REPO: envRepository }),
     );
+  },
+);
+
+it.effect(
+  "marks createsChangeRequestsIn and its remote probes routine without marking resolveRepository",
+  () => {
+    const spans: Tracer.NativeSpan[] = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+    const { layer, processCalls } = harness({
+      remotes: remotesOutput(["origin", "git@github.com:acme/web.git"]),
+      api: {
+        rest: () =>
+          Effect.succeed(
+            restResponse({
+              full_name: "acme/web",
+              html_url: "https://github.com/acme/web",
+              ssh_url: "git@github.com:acme/web.git",
+              default_branch: "main",
+            }),
+          ),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const context = githubContext("github.com");
+
+      assert.strictEqual(
+        yield* gh.createsChangeRequestsIn!({ cwd: "/repo", context, repository: "acme/web" }).pipe(
+          Effect.withTracer(tracer),
+        ),
+        true,
+      );
+      const routineProcessCalls = processCalls.splice(0);
+      assert.lengthOf(routineProcessCalls, 2);
+      for (const call of routineProcessCalls) {
+        assert.strictEqual(call.routine, true);
+      }
+
+      assert.strictEqual(
+        yield* gh.getDefaultBranch({ cwd: "/repo", context }).pipe(Effect.withTracer(tracer)),
+        "main",
+      );
+      const interactiveProcessCalls = processCalls.splice(0);
+      assert.lengthOf(interactiveProcessCalls, 2);
+      for (const call of interactiveProcessCalls) {
+        assert.isUndefined(call.routine);
+      }
+
+      const createsSpan = spans.find(
+        (span) => span.name === "GitHubSourceControlProvider.createsChangeRequestsIn",
+      );
+      const resolveSpan = spans.find(
+        (span) => span.name === "GitHubSourceControlProvider.resolveRepository",
+      );
+      assert.strictEqual(createsSpan?.attributes.get("t3.trace.routine"), true);
+      assert.isUndefined(resolveSpan?.attributes.get("t3.trace.routine"));
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
   },
 );
