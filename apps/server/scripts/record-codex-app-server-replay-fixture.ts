@@ -1,4 +1,5 @@
 import * as NodeOS from "node:os";
+import * as NodeURL from "node:url";
 
 import { CODEX_THREAD_CONFIG } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import {
@@ -456,10 +457,9 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
           threadConfig: {
             // With this feature on (the default), the same approval arrives as an MCP elicitation.
             "features.tool_call_mcp_elicitation": false,
-            "mcp_servers.replay_fixture_tools.command": new URL(
-              "./replay-fixture-mcp-server.mjs",
-              import.meta.url,
-            ).pathname,
+            "mcp_servers.replay_fixture_tools.command": NodeURL.fileURLToPath(
+              new URL("./replay-fixture-mcp-server.mjs", import.meta.url),
+            ),
           },
           steps: [{ type: "turn", label: "call-mcp-tool", prompt: MCP_TOOL_APPROVAL_PROMPT }],
         },
