@@ -269,6 +269,17 @@ const sendToFrame = (debuggee: Electron.Debugger, method: string, route: FrameRo
     debuggee.sendCommand(method, route.params, route.sessionId).then(resolve, reject).finally(stop);
   });
 
+const quadBounds = (quad: ReadonlyArray<number>) => {
+  const xs = quad.filter((_, index) => index % 2 === 0);
+  const ys = quad.filter((_, index) => index % 2 === 1);
+  return {
+    left: Math.min(...xs),
+    top: Math.min(...ys),
+    right: Math.max(...xs),
+    bottom: Math.max(...ys),
+  };
+};
+
 const locateFrame = async (
   debuggee: Electron.Debugger,
   frameSessions: ReadonlyMap<string, string>,
@@ -307,15 +318,21 @@ const locateFrame = async (
         "DOM.getBoxModel",
         { backendNodeId },
         sessionId,
-      )) as { readonly model: { readonly content: ReadonlyArray<number> } };
-      const xs = model.content.filter((_, index) => index % 2 === 0);
-      const ys = model.content.filter((_, index) => index % 2 === 1);
-      const left = Math.min(...xs);
-      const top = Math.min(...ys);
+      )) as {
+        readonly model: {
+          readonly content: ReadonlyArray<number>;
+          readonly border: ReadonlyArray<number>;
+          readonly width: number;
+          readonly height: number;
+        };
+      };
+      const content = quadBounds(model.content);
+      const border = quadBounds(model.border);
       // The frame owner's border and padding belong to the page.
-      if (x < left || x >= Math.max(...xs) || y < top || y >= Math.max(...ys)) break;
-      x -= left;
-      y -= top;
+      if (x < content.left || x >= content.right || y < content.top || y >= content.bottom) break;
+      // Quads are drawn after CSS transforms; width and height are the owner's untransformed size.
+      x = ((x - content.left) * model.width) / (border.right - border.left);
+      y = ((y - content.top) * model.height) / (border.bottom - border.top);
       sessionId = frameSession;
     } catch {
       break;
