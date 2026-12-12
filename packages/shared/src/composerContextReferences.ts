@@ -186,7 +186,7 @@ function codeRanges(
   mode: "closed" | "examples" | "completion" | "display" = "closed",
 ) {
   const inline = mode !== "closed";
-  const ranges: Array<{ start: number; end: number }> = [];
+  const ranges: Array<{ start: number; end: number; closedFence?: true }> = [];
   if (
     !markdown.includes(inline ? "`" : "```") &&
     !markdown.includes("~~~") &&
@@ -219,7 +219,7 @@ function codeRanges(
         closer.length >= opener.length &&
         valueLines + 2 <= sourceLines
       ) {
-        ranges.push({ start, end });
+        ranges.push({ start, end, closedFence: true });
       } else if (mode === "completion" && opener !== undefined) {
         // Include the end offset: the caret sits there while typing in the fence.
         ranges.push({ start, end: end + 1 });
@@ -242,8 +242,13 @@ export function isInsideMarkdownCode(markdown: string, cursor: number): boolean 
 /** A chip inside code is literal text. At an unfinished fence even the end of the draft is code. */
 export function contextInsertionPoint(prompt: string, cursor: number) {
   const ranges = codeRanges(prompt, "completion");
-  if (!ranges.some(({ start, end }) => start < cursor && cursor < end)) return { prompt, cursor };
+  const inside = ranges.some(({ start, end }) => start < cursor && cursor < end);
+  if (!inside && cursor !== prompt.length) return { prompt, cursor };
   const last = ranges.at(-1);
+  // Non-whitespace on a closing fence's line turns it back into code.
+  if (last?.closedFence && last.end === prompt.length) {
+    return { prompt: prompt + "\n", cursor: prompt.length + 1 };
+  }
   if (last && last.end > prompt.length) {
     const before = prompt.lastIndexOf("\n", last.start - 1) + 1;
     return { prompt: prompt.slice(0, before) + "\n" + prompt.slice(before), cursor: before };
