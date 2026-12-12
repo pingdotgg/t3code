@@ -9,6 +9,7 @@ import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
@@ -49,6 +50,7 @@ function ThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
@@ -125,7 +127,14 @@ function ThreadHandoffDialog({
           ) : options.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               {gt`This machine has no linked machines.`}{" "}
-              <Link to="/settings/connections" className="underline" onClick={onClose}>
+              <Link
+                to="/settings/connections"
+                className="underline"
+                onClick={() => {
+                  if (view !== window) void window.desktopBridge?.revealWindow();
+                  onClose();
+                }}
+              >
                 {gt`Link one in Settings`}
               </Link>
             </p>

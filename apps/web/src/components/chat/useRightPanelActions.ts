@@ -128,7 +128,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
-    const { byThreadKey, toggle } = useRightPanelStore.getState();
+    const { byThreadKey, open, close } = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
     // Without a Git diff, only a retained tool-call diff still has something to show.
     const retainsToolCallDiff =
@@ -136,10 +136,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
-    if (!diffOpen) {
-      onDiffPanelOpen?.();
-    }
-    toggle(activeThreadRef, "diff");
+    if (diffOpen) return close(activeThreadRef);
+    onDiffPanelOpen?.();
+    open(activeThreadRef, "diff");
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
@@ -289,7 +288,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       closePreviewPanel();
       return;
     }
-    useRightPanelStore.getState().toggleVisibility(activeThreadRef);
+    useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);
     dockFloatingPreviewInPanel(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
   };

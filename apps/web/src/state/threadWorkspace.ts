@@ -29,6 +29,7 @@ export const canMoveThreadWorkspaceAtom = Atom.family((environmentId: Environmen
 );
 
 export interface ThreadWorkspaceDialogRequest {
+  readonly id: number;
   readonly thread: ScopedThreadRef;
   readonly mode: "project" | "scratch";
   /** Preselected destination, set when the thread was dropped on a project folder. */
@@ -54,6 +55,8 @@ registerThreadOverlay((shown) => {
   }
 });
 
+let nextRequestId = 0;
+
 export function openThreadWorkspaceDialog(
   thread: ScopedThreadRef,
   mode: ThreadWorkspaceDestination["type"],
@@ -65,10 +68,12 @@ export function openThreadWorkspaceDialog(
     }
     return;
   }
-  appAtomRegistry.set(
-    threadWorkspaceDialogAtom,
-    projectId === undefined ? { thread, mode } : { thread, mode, projectId },
-  );
+  appAtomRegistry.set(threadWorkspaceDialogAtom, {
+    id: ++nextRequestId,
+    thread,
+    mode,
+    ...(projectId !== undefined ? { projectId } : {}),
+  });
 }
 
 /** Closes the dialog only while it still shows `request`, so a late move result spares a newer one. */
