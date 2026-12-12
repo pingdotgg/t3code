@@ -395,6 +395,35 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("clears disallowed speech cleanup model selections under allowedDrivers", () =>
+    Effect.gen(function* () {
+      const policy = yield* loadFrom(
+        JSON.stringify({
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { providers: { allowedDrivers: ["codex"] } },
+        }),
+      );
+      const allowed = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
+      assert.isNull(
+        policy.providers.applyLimits({
+          ...DEFAULT_SERVER_SETTINGS,
+          speechPostProcessingModelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-haiku-4-5",
+          },
+        }).speechPostProcessingModelSelection,
+      );
+      assert.deepEqual(
+        policy.providers.applyLimits({
+          ...DEFAULT_SERVER_SETTINGS,
+          speechPostProcessingModelSelection: allowed,
+        }).speechPostProcessingModelSelection,
+        allowed,
+      );
+    }),
+  );
+
   it.effect(
     "tells clients how updates are managed and refuses an update feed it cannot trust",
     () =>
