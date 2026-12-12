@@ -61,7 +61,9 @@ function DraftWithAgentSheet(props: {
   const [remembered, setRemembered] = useState<SpaceAskTargetMemory | undefined>();
   const [chosen, setChosen] = useState<ProjectId | null>(null);
   const [model, setModel] = useState<ModelSelection | null>(null);
-  const [requestId] = useState(uuidv4);
+  const [attempt, setAttempt] = useState<{ readonly id: string; readonly stamp: string } | null>(
+    null,
+  );
   const [created, setCreated] = useState<SpacePageSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +78,7 @@ function DraftWithAgentSheet(props: {
     };
   }, []);
   const projectId = chosen ?? draftProjectChoice({ remembered, projects, environmentId });
-  const input = (page: SpacePageSummary) =>
+  const input = (page: SpacePageSummary, requestId: string) =>
     draftAskInput({
       environmentId,
       pageId: page.id,
@@ -88,6 +90,10 @@ function DraftWithAgentSheet(props: {
   const ready = !busy && prompt.trim() !== "" && projectId !== null;
   const send = async () => {
     if (projectId === null) return;
+    const stampOf = (pageId: string | null) =>
+      JSON.stringify({ pageId, prompt: prompt.trim(), projectId, model });
+    const stamp = stampOf(created?.id ?? null);
+    const requestId = attempt?.stamp === stamp ? attempt.id : uuidv4();
     setBusy(true);
     setError(null);
     const outcome = await startDraft({
@@ -96,8 +102,10 @@ function DraftWithAgentSheet(props: {
       title: draftPageTitle(prompt, maxTitleBytes),
       created,
       ask: async (page) => {
-        const request = input(page);
+        const request = input(page, requestId);
         if (request === null) return { status: "failed", message: gt`Add what the page is for.` };
+        // The page only exists here, so the attempt's stamp records the page the ask actually used.
+        setAttempt({ id: requestId, stamp: stampOf(page.id) });
         const result = await askAgent({ environmentId, input: request });
         if (isAtomCommandInterrupted(result)) return { status: "interrupted" };
         return result._tag === "Success"
@@ -109,7 +117,10 @@ function DraftWithAgentSheet(props: {
       },
     });
     setBusy(false);
-    if (outcome.status === "interrupted") return;
+    if (outcome.status === "interrupted") {
+      setCreated(outcome.page);
+      return;
+    }
     if (outcome.status === "failed") {
       if (outcome.page !== null) setCreated(outcome.page);
       setError(outcome.message);

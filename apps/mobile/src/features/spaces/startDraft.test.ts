@@ -52,13 +52,23 @@ it("does not ask when the page could not be created", async () => {
   expect(ask).not.toHaveBeenCalled();
 });
 
-it("stops quietly when the ask is interrupted", async () => {
-  const outcome = await startDraft({
-    owner: owner(() => Promise.resolve()),
+it("keeps the page when the ask is interrupted and does not create it again on retry", async () => {
+  const fake = owner(() => Promise.resolve());
+  const interrupted = await startDraft({
+    owner: fake,
     space,
     title: "Plan",
     created: null,
     ask: () => Promise.resolve({ status: "interrupted" }),
   });
-  expect(outcome).toEqual({ status: "interrupted" });
+  expect(interrupted).toEqual({ status: "interrupted", page });
+  const retry = await startDraft({
+    owner: fake,
+    space,
+    title: "Plan",
+    created: interrupted.page,
+    ask: () => Promise.resolve({ status: "sent" }),
+  });
+  expect(retry).toEqual({ status: "started", page });
+  expect(fake.createRootPage).toHaveBeenCalledTimes(1);
 });

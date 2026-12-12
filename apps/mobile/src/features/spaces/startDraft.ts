@@ -12,10 +12,10 @@ export type DraftAskOutcome =
 
 export type DraftOutcome =
   | { readonly status: "started"; readonly page: SpacePageSummary }
-  | { readonly status: "interrupted" }
+  | { readonly status: "interrupted"; readonly page: SpacePageSummary }
   | { readonly status: "failed"; readonly page: SpacePageSummary | null; readonly message: string };
 
-/** Creates the empty page unless an earlier try already did, then hands it to `ask`; the page stays when the ask fails. */
+/** Creates the empty page unless an earlier try already did, then hands it to `ask`; the page stays when the ask fails or is interrupted. */
 export async function startDraft(input: {
   readonly owner: Pick<SpaceRootReorder, "createRootPage" | "getSnapshot">;
   readonly space: SpaceSummary;
@@ -42,6 +42,6 @@ export async function startDraft(input: {
   const outcome = await input.ask(page);
   if (outcome.status === "sent") return { status: "started", page };
   return outcome.status === "interrupted"
-    ? { status: "interrupted" }
+    ? { status: "interrupted", page }
     : { status: "failed", page, message: outcome.message };
 }
