@@ -39,18 +39,18 @@ export const zh: Messages = {
     readPost: "在 X 上阅读 {handle} 的帖子",
     harnessTitle: "自带订阅",
     harnessBody:
-      "T3 Code 不转售 token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。我们负责调度，你的套餐还是你的。",
+      "T3 Code 不转售 Token。用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。我们负责调度，你的套餐还是你的。",
     googleSignIn: "Google 登录",
     harnessPoints: [
       "不转售密钥，不设额度上限。",
       "线程进行中也能切换模型。",
       "每周都有新的智能体接入。",
     ],
-    gitVisualLabel: "T3 Code Git 工作流示意图：审查 diff、提交并推送更改、创建 PR。",
+    gitVisualLabel: "T3 Code Git 工作流示意图：审查 diff、提交并推送更改、创建拉取请求。",
     prReady: "就绪",
     prCommits: "3 个提交",
     viewDiff: "查看 diff",
-    openPullRequest: "创建 PR",
+    openPullRequest: "创建拉取请求",
     commitPush: "提交并推送",
     gitTitle: "一键提交、推送并创建 PR。",
     gitBody:
