@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- writes to a raw file descriptor and edits Node's default TLS CA list; neither has an Effect service
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";

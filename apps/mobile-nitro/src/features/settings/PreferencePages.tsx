@@ -222,6 +222,19 @@ export function ChatScreen() {
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>
+      <GroupedSection title={m(msg("Attachments"))}>
+        <ToggleRow
+          title={m(msg("Resize image attachments"))}
+          description={m(
+            msg(
+              "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
+            ),
+          )}
+          value={preferences.resizeImageAttachments}
+          disabled={!preferencesLoaded}
+          onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>
         <ToggleRow
           title={m(msg("Streaming haptics"))}

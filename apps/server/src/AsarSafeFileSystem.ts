@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- types the unpatched `original-fs` module.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- types the unpatched `original-fs` module.
 import type * as NodeFS from "node:fs";
 
 const errorTag = (code: unknown): PlatformError.SystemErrorTag => {

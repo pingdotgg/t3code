@@ -103,8 +103,12 @@ function ProjectIconPickerBody({
 
   const savedIcon = current?.kind === "lucide" ? current.name : null;
   const matches = filterProjectIconNames(query);
-  const icons =
-    savedIcon && !query.trim() && !matches.includes(savedIcon) ? [savedIcon, ...matches] : matches;
+  const pinnedIcons = query.trim()
+    ? []
+    : [...new Set([iconName, savedIcon])].filter(
+        (name): name is string => name !== null && !matches.includes(name),
+      );
+  const icons = [...pinnedIcons, ...matches];
   const selectedColorClassName = projectIconColorClassName(color);
   const monogram = letters.normalize("NFKC").trim().toUpperCase();
   const validMonogram = isValidProjectMonogram(monogram);
@@ -221,7 +225,7 @@ function ProjectIconPickerBody({
                         aria-label={iconLabel(name)}
                         aria-pressed={iconName === name}
                         className={cn(
-                          "flex aspect-square items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          "flex aspect-square items-center justify-center rounded-md border border-transparent outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4",
                           iconName === name && "border-border bg-accent",
                           selectedColorClassName,
                         )}
@@ -270,7 +274,7 @@ function ProjectIconPickerBody({
                     aria-label={m(option.label)}
                     aria-pressed={emoji === option.emoji}
                     className={cn(
-                      "flex aspect-square items-center justify-center rounded-md border border-transparent text-xl outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      "flex aspect-square items-center justify-center rounded-md border border-transparent text-xl outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring forced-colors:aria-pressed:outline-2 forced-colors:aria-pressed:outline-solid forced-colors:aria-pressed:-outline-offset-2 forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-dashed forced-colors:focus-visible:-outline-offset-2 forced-colors:aria-pressed:focus-visible:outline-4 forced-colors:aria-pressed:focus-visible:outline-double forced-colors:aria-pressed:focus-visible:-outline-offset-4",
                       emoji === option.emoji && "border-border bg-accent",
                     )}
                     onClick={() => {

@@ -54,10 +54,14 @@ import {
   asKnownContextRecord,
   fileContextReference,
   imageContextReference,
+  reviewCommentContextId,
+  reviewCommentContextReference,
+  reviewCommentFromRecord,
   terminalContextDraftFromRecord,
   terminalContextReference,
 } from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
+import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
@@ -322,6 +326,24 @@ export async function rewindToMessage(input: {
         formatInlineContextReference(terminalContextReference(restored)),
       );
     }
+    // Diff comments go back as drafts; the store replaces by id, so a held id gets a fresh one.
+    const heldReviewComments = store.getComposerDraft(draftTarget)?.reviewComments ?? [];
+    const reviewComments: ReviewCommentContext[] = [];
+    for (const candidate of message.context?.records ?? []) {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "review-comment") continue;
+      const imported = reviewCommentFromRecord(record);
+      const restored = [...heldReviewComments, ...reviewComments].some(
+        (entry) => entry.id === imported.id,
+      )
+        ? { ...imported, id: randomUUID() }
+        : imported;
+      reviewComments.push(restored);
+      attachmentChips.set(
+        record.contextId,
+        formatInlineContextReference(reviewCommentContextReference(restored)),
+      );
+    }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
@@ -343,6 +365,11 @@ export async function rewindToMessage(input: {
       ),
       { appendReference: false },
     );
+    for (const comment of reviewComments) {
+      if (restoredPrompt.includes(reviewCommentContextId(comment.id))) {
+        store.addReviewComment(draftTarget, comment, { appendReference: false });
+      }
+    }
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };

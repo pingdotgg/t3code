@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createPrivateKey.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createPrivateKey.
 import * as NodeCrypto from "node:crypto";
 
 import { p256 } from "@noble/curves/nist";
