@@ -190,6 +190,7 @@ import {
 import { countDiffLines } from "../../lib/diffStats.ts";
 import { WorkflowOpening } from "./workflowOpening.ts";
 import {
+  createSubagentWakeMatcher,
   isLiveSubagentTurnItem,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -2551,6 +2552,41 @@ const deferredAnchors = (entries: ReadonlyArray<Entry>) =>
 
 // The rows already carry every item; the detail keeps only what ThreadView's derivedOf reads
 // (prompt history, turn count, diff files), so a snapshot doesn't hold the thread twice.
+/**
+ * apps/web groupTimelineEntriesByTurn's subagent wakes: a finished wake right after the turn that
+ * launched every subagent it reports on joins that turn, unless its run is still answering
+ * (`separate`). Returns each joined run's target and the wake notifications themselves.
+ */
+function subagentWakeTargets(entries: ReadonlyArray<Entry>, separate: ReadonlySet<RunId>) {
+  const wakeTargets = new Map<RunId, RunId>();
+  const wakes = new Set<Entry>();
+  const matcher = createSubagentWakeMatcher();
+  let previous: RunId | null = null;
+  for (const entry of entries) {
+    if (
+      previous !== null &&
+      entry.kind === "notification" &&
+      entry.runId !== null &&
+      entry.runId !== previous &&
+      !separate.has(entry.runId) &&
+      matcher.matches(entry.item, previous)
+    ) {
+      wakeTargets.set(entry.runId, previous);
+      wakes.add(entry);
+      continue;
+    }
+    if (startsResponse(entry)) {
+      previous = entry.runId;
+      continue;
+    }
+    if (entry.kind === "user") continue;
+    const runId = entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
+    if (runId !== null) matcher.record(entry.item, runId);
+    previous = runId;
+  }
+  return { wakeTargets, wakes };
+}
+
 /** apps/web timelineEntryStartsResponse: a prompt or a notification opens a response; a steer opens none. */
 const startsResponse = (entry: Entry) =>
   (entry.kind === "user" && !entry.steer) || entry.kind === "notification";
@@ -3387,6 +3423,15 @@ export function projectThreadSnapshot(
       });
   entries.length = 0;
   entries.push(...groupSubagents(kept));
+  const { wakeTargets, wakes } = subagentWakeTargets(
+    kept,
+    new Set([
+      ...projection.runs.filter((run) => isThreadActiveStatus(run.status)).map((run) => run.id),
+      ...(latestRun !== null && latestRun.status !== "completed" ? [latestRun.runId] : []),
+    ]),
+  );
+  const runOf = (entry: Entry) =>
+    entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
   // MessagesTimeline.logic deriveTurnFolds; zen folds none.
@@ -3405,16 +3450,22 @@ export function projectThreadSnapshot(
   const rows: Array<ThreadRow> = [];
   let index = 0;
   while (index < entries.length) {
-    const runId = entries[index]!.runId;
+    const runId = runOf(entries[index]!);
     let end = index;
-    while (end < entries.length && entries[end]!.runId === runId) end += 1;
+    while (end < entries.length && runOf(entries[end]!) === runId) end += 1;
     const segment = entries.slice(index, end);
     index = end;
     const run = runId ? runById.get(runId) : undefined;
     const active = run !== undefined && isThreadActiveStatus(run.status);
-    const leading = segment.findIndex(
-      (entry) => entry.kind !== "user" && entry.kind !== "notification",
+    // A finished wake folds with the turn that launched its subagents; another notice from a
+    // wake's run stays in view where it is, as apps/web's response boundaries do.
+    const isBreak = (entry: Entry) =>
+      entry.kind === "user" ||
+      (entry.kind === "notification" && !wakes.has(entry) && entry.runId === runId);
+    const foreignNotices = segment.filter(
+      (entry) => entry.kind === "notification" && !wakes.has(entry) && entry.runId !== runId,
     );
+    const leading = segment.findIndex((entry) => !isBreak(entry));
     const start = leading === -1 ? segment.length : leading;
     for (const entry of segment.slice(0, start)) if (entry.kind !== "work") rows.push(entry.row);
     const body = segment.slice(start);
@@ -3454,6 +3505,7 @@ export function projectThreadSnapshot(
       ...retained,
       ...foldRetainedReplies(body),
       ...body.filter((entry) => isRunFailure(entry.item)),
+      ...foreignNotices,
     ]);
     // Work after the answer that is still running or failed stands alone, outside any group.
     const alone = new Set(
@@ -3470,7 +3522,7 @@ export function projectThreadSnapshot(
     ];
     body.forEach((entry, at) => {
       const part = parts.at(-1)!;
-      if (entry.kind === "user" || entry.kind === "notification") {
+      if (isBreak(entry) && (entry.kind === "user" || entry.kind === "notification")) {
         if (part.entries.length > 0) parts.push({ breaks: [entry], entries: [] });
         else part.breaks.push(entry);
       } else {

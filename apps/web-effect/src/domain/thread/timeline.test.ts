@@ -749,6 +749,135 @@ it("folds a steered-away attempt's output under one Superseded attempt row", () 
   assert.isFalse(retained.some((row) => row._tag === "AttemptFold"));
 });
 
+it.each([false, true])(
+  "folds finished subagent wakes into the turn that launched them, working=%s, as apps/web (#53157)",
+  (working) => {
+    const child = (ordinal: number, id: string) =>
+      item(ordinal, {
+        id: `child-${id}`,
+        type: "subagent",
+        subagentId: id,
+        driver: "codex",
+        providerInstanceId: "codex",
+        origin: "provider_native",
+        title: id,
+        prompt: id,
+        result: null,
+        childThreadId: null,
+        status: "completed",
+      });
+    const wake = (ordinal: number, runId: string, id: string) =>
+      item(ordinal, {
+        id,
+        runId,
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [runId] },
+        outcome: "completed",
+        summary: id,
+      });
+    const command = (ordinal: number, runId: string, id: string) =>
+      item(ordinal, { id, runId, type: "command_execution", input: id, exitCode: 0 });
+    const answer = (ordinal: number, runId: string, id: string) =>
+      item(ordinal, {
+        id,
+        runId,
+        type: "assistant_message",
+        messageId: `msg-${id}`,
+        text: id,
+        streaming: false,
+      });
+    const present = (intervening: Projection.TurnItemFields[] = []) =>
+      projectThreadSnapshot({
+        ...projection,
+        runs: [
+          run("run-1", 1, "completed", "msg-user"),
+          run("wake-a", 2, "completed", "msg-user"),
+          run("other", 3, "completed", "msg-user"),
+          run(
+            "wake-b",
+            4,
+            working ? "running" : "completed",
+            "msg-user",
+            working ? { completedAt: null } : {},
+          ),
+        ],
+        visibleTurnItems: [
+          ...projection.visibleTurnItems.slice(0, 3),
+          child(4, "wake-a"),
+          child(5, "wake-b"),
+          answer(6, "run-1", "launched"),
+          wake(20, "wake-a", "wake-a-notice"),
+          item(21, {
+            id: "monitor-notice",
+            runId: "wake-a",
+            type: "notification",
+            source: { kind: "monitor" },
+            outcome: "completed",
+            summary: "monitor-notice",
+          }),
+          command(22, "wake-a", "read-a"),
+          answer(25, "wake-a", "ack-a"),
+          ...intervening.map((fields, index) => item(30 + index, fields)),
+          wake(40, "wake-b", "wake-b-notice"),
+          command(41, "wake-b", "read-b"),
+          ...(working ? [] : [answer(45, "wake-b", "summary")]),
+        ],
+      }).rows;
+    const shown = (rows: ReadonlyArray<ThreadRow>) =>
+      rows.flatMap((row) =>
+        row._tag === "TurnFold" ||
+        (row._tag === "AssistantMessage" && row.foldId !== null) ||
+        (row._tag === "WorkGroup" && row.foldId !== null)
+          ? []
+          : row._tag === "AssistantMessage"
+            ? [row.text]
+            : row._tag === "Notification"
+              ? [row.id]
+              : [],
+      );
+    const rows = present();
+    assert.deepStrictEqual(
+      rows.filter((row) => row._tag === "TurnFold").map((row) => row.id),
+      ["fold:run-1"],
+    );
+    const visible = shown(rows);
+    assert.include(visible.join(" "), "monitor-notice");
+    assert.notInclude(visible, "launched");
+    if (working) {
+      // The wake still answering stays itemized; the reply before it stays in view.
+      assert.include(visible, "ack-a");
+    } else {
+      assert.notInclude(visible, "ack-a");
+      assert.include(visible, "summary");
+      const separated = shown(
+        present([
+          {
+            id: "question",
+            runId: "other",
+            type: "user_message",
+            messageId: "msg-question",
+            inputIntent: "turn_start",
+            text: "question",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          {
+            id: "unrelated",
+            runId: "other",
+            type: "assistant_message",
+            messageId: "msg-unrelated",
+            text: "unrelated",
+            streaming: false,
+          },
+        ]),
+      );
+      assert.include(separated, "unrelated");
+      assert.include(separated, "summary");
+    }
+  },
+);
+
 it("draws subagents one provider turn launched together as one group row", () => {
   const subagent = (ordinal: number, id: string, title: string) =>
     item(ordinal, {
