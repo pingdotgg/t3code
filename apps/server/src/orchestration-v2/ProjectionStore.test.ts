@@ -802,6 +802,12 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         turnItemNodeIds: [nodeId],
       })
       .pipe(Effect.withTracer(byId.tracer));
+    yield* store
+      .getThreadRecords(threadId, ["subagents"], {
+        subagentRunIds: [found.runs[0]!.id],
+        subagentStatuses: ["idle", "pending", "running", "waiting"],
+      })
+      .pipe(Effect.withTracer(byId.tracer));
     for (const [table, index] of [
       ...[
         "runs",
@@ -813,6 +819,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         "checkpoints",
       ].map((name) => [name, `sqlite_autoindex_orchestration_v2_projection_${name}_1`] as const),
       ["subagents", "orchestration_v2_projection_subagents_child_thread_idx"],
+      ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=? AND status=?)"],
       ["turn_items", "orchestration_v2_projection_turn_items_node_ordinal_idx"],
     ] as const) {
       const plans = yield* Effect.forEach(
