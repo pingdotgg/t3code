@@ -474,7 +474,7 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
       events: question({ request: "resolved", node: "completed", item: "completed" }),
     });
     const stored = yield* sink.write({
-      guardPendingUserInputCancellations: true,
+      guardPendingRequestCancellations: true,
       events: staleCancellation,
     });
     assert.deepEqual(stored, []);
