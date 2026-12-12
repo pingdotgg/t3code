@@ -1265,7 +1265,17 @@ export const make = Effect.gen(function* () {
   const handleUpdateNotAvailable = Effect.gen(function* () {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
-    yield* setState(yield* noOfferState(state, checkedAt));
+    const next = yield* noOfferState(state, checkedAt);
+    if (next.status === "up-to-date") {
+      // Nothing is left to retry, so later failed checks and relaunches must not bring the failed
+      // install back.
+      yield* Ref.set(notAppliedVersionRef, Option.none());
+      yield* removeInstallRecord;
+      const { notAppliedVersion: _retired, ...upToDate } = next;
+      yield* setState(upToDate);
+    } else {
+      yield* setState(next);
+    }
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
     yield* logUpdaterInfo("no updates available");
   }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
