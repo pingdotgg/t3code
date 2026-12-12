@@ -1940,14 +1940,31 @@ const ModelPicker = (
 ) => {
   const value = field === "writer" ? settings.writerModel : settings.reviewGuideModel;
   const models = pickerModels(settings, providerModels, field);
+  const fallback =
+    models.find(
+      (option) =>
+        option.provider === settings.textGenerationModel?.instanceId &&
+        option.model === settings.textGenerationModel.model,
+    ) ?? models[0];
+  // apps/web: targets that disagree still show the picker, on the model in use, labelled Mixed.
+  const shown =
+    value ??
+    (mixed && fallback !== undefined
+      ? { instanceId: fallback.provider, model: fallback.model }
+      : null);
   return h.div.class("flex flex-wrap items-center justify-end gap-2").children(
-    value === null
+    (value !== null || mixed) && models.length === 0
+      ? h.span
+          .class("text-sm text-muted-foreground")
+          .children(m(msg("No text generation providers available.")))
+      : null,
+    shown === null || models.length === 0
       ? null
       : DataModelPicker(h, {
           key: `model:${field}`,
           props: {
             label,
-            value: { instanceId: value.instanceId, model: value.model },
+            value: { instanceId: shown.instanceId, model: shown.model },
             ...(mixed
               ? { triggerLabel: m(msg({ context: "values differ across targets" })`Mixed`) }
               : {}),
@@ -1958,8 +1975,8 @@ const ModelPicker = (
                 ? []
                 : [{ instanceId: option.provider, model: option.model, reason }];
             }),
-            optionValues: value.options ?? [],
-            showOptions: true,
+            optionValues: mixed ? [] : (shown.options ?? []),
+            showOptions: !mixed,
             ...(field === "writer" ? { offerSetup: "textGeneration" as const } : {}),
             optionsLabel: m(
               msg`${{ model: label }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
@@ -1973,8 +1990,9 @@ const ModelPicker = (
           },
         }),
     Switch(h, {
+      mixed,
       checked: !mixed && value !== null,
-      disabled: value === null && models.length === 0,
+      disabled: (mixed || value === null) && models.length === 0,
       label:
         field === "writer"
           ? m(msg("Use a separate source control writer model"))
