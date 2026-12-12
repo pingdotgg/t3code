@@ -12,6 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
@@ -20,6 +22,8 @@ import {
   BundleNotSelfContainedError,
   BuildCommandFailedError,
   readWorkspaceConfig,
+  resolveLocalSigningIdentity,
+  resolveLocalSigningHash,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
@@ -31,6 +35,7 @@ import {
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
+  verifyLocalMacSignature,
   validateWindowsPackagedPayload,
   verifyPackagedBundleIsSelfContained,
   WindowsPackagedPayloadValidationError,
@@ -432,6 +437,40 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it("strips Apple certificate prefixes from the local signing identity", () => {
+    assert.strictEqual(
+      resolveLocalSigningIdentity(" Developer ID Application: Example (ABCDEFGHIJ) "),
+      "Example (ABCDEFGHIJ)",
+    );
+    assert.strictEqual(resolveLocalSigningIdentity("T3 Code Local"), "T3 Code Local");
+    assert.throws(
+      () => resolveLocalSigningIdentity("Developer ID Application:"),
+      /not a valid code-signing identity/,
+    );
+    assert.strictEqual(resolveLocalSigningIdentity("  "), undefined);
+    assert.strictEqual(resolveLocalSigningIdentity(undefined), undefined);
+    const hash = "A".repeat(40);
+    const otherHash = "B".repeat(40);
+    const identities = `  1) ${hash} "Developer ID Application: Example (ABCDEFGHIJ)"
+  2) ${otherHash} "T3 Code Local"
+     2 valid identities found`;
+    assert.strictEqual(resolveLocalSigningHash("Example (ABCDEFGHIJ)", identities), hash);
+    assert.strictEqual(resolveLocalSigningHash(hash, identities), hash);
+    assert.strictEqual(resolveLocalSigningHash(hash.toLowerCase(), identities), hash);
+    assert.strictEqual(resolveLocalSigningHash(hash, `${identities}\n${identities}`), hash);
+    assert.strictEqual(resolveLocalSigningHash("T3 Code Local", identities), otherHash);
+    assert.throws(() => resolveLocalSigningHash("T3 Code", identities));
+    assert.throws(() => resolveLocalSigningHash("valid identities", identities));
+    assert.throws(() =>
+      resolveLocalSigningHash(
+        "T3 Code Local",
+        identities +
+          `
+  3) ${hash} "T3 Code Local"`,
+      ),
+    );
+  });
+
   it("stages only the externals of both bundles in merged packages", () => {
     assert.deepStrictEqual(
       resolveMergedStageDependencies({
@@ -832,6 +871,63 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         assert.instanceOf(error, BundleNotSelfContainedError);
         assert.include(error.output, "t3code-deliberately-missing-package");
+      }),
+    ),
+  );
+
+  it.effect("verifies the packaged macOS app against the selected local certificate", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fixture = yield* makePackagedAppFixture({});
+        const mockProcess = (exitCode: number) => {
+          const code = ChildProcessSpawner.ExitCode(exitCode);
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(code),
+            exitStatus: Effect.succeed({ _tag: "Exited", code }),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.drain,
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        };
+        yield* verifyLocalMacSignature(fixture.stageDistDir, "A".repeat(40), false).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              assert.strictEqual(command._tag, "StandardCommand");
+              if (command._tag === "StandardCommand") {
+                assert.strictEqual(command.command, "codesign");
+                assert.deepStrictEqual(command.args, [
+                  "--verify",
+                  "--strict",
+                  "-R",
+                  `=certificate leaf = H"${"A".repeat(40)}"`,
+                  path.join(fixture.stageDistDir, "mac-arm64/T3 Code.app"),
+                ]);
+              }
+              return Effect.succeed(mockProcess(0));
+            }),
+          ),
+        );
+        const error = yield* verifyLocalMacSignature(
+          fixture.stageDistDir,
+          "A".repeat(40),
+          false,
+        ).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.succeed(mockProcess(1))),
+          ),
+          Effect.flip,
+        );
+        assert.instanceOf(error, BuildCommandFailedError);
       }),
     ),
   );
