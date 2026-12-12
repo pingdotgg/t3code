@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { parseAppLink } from "./appLinks.ts";
+import { issueRouteKey } from "./issueRouteKey.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
@@ -193,5 +194,34 @@ describe("notificationLinkFromBody", () => {
     expect(
       notificationLinkFromBody('{"deepLink":"/settings","environmentId":"e","threadId":"t"}'),
     ).toEqual({ kind: "thread", environmentId: "e", threadId: "t" });
+  });
+});
+
+describe("issue route identity", () => {
+  it("opens Jira and Linear issues with identical environment, scope and key as separate screens", () => {
+    const route = "t3nitro-dev://issues/env/project";
+    const jira = parseAppLink(`${route}/jira/DEMO/DEMO-42`);
+    const linear = parseAppLink(`${route}/linear/DEMO/DEMO-42`);
+    expect(jira?.kind).toBe("issue");
+    expect(linear?.kind).toBe("issue");
+    expect(issueRouteKey(jira ?? undefined)).toBeDefined();
+    expect(issueRouteKey(jira ?? undefined)).not.toBe(issueRouteKey(linear ?? undefined));
+  });
+
+  it("reuses the same issue route while keeping separate projects and host authorities distinct", () => {
+    const route = "t3nitro-dev://issues/env/project/github/acme%2Fdemo/42";
+    const issue = parseAppLink(`${route}?host=Forge.example.test%3A8443`);
+    const canonical = parseAppLink(
+      "t3nitro-dev://issues/env/project/github/ACME%2FDEMO/42?host=forge.example.test%3A8443",
+    );
+    const otherHost = parseAppLink(`${route}?host=forge.example.test`);
+    const otherProject = parseAppLink(
+      "t3nitro-dev://issues/env/another-project/github/acme%2Fdemo/42?host=forge.example.test%3A8443",
+    );
+    const key = issueRouteKey(issue ?? undefined);
+    expect(key).toBeDefined();
+    expect(issueRouteKey(canonical ?? undefined)).toBe(key);
+    expect(issueRouteKey(otherHost ?? undefined)).not.toBe(key);
+    expect(issueRouteKey(otherProject ?? undefined)).not.toBe(key);
   });
 });

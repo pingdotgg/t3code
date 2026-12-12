@@ -56,6 +56,7 @@ import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
+import { issueRouteKey } from "./issueRouteKey.ts";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
 const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
@@ -339,9 +340,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="Issue"
         component={IssueScreen}
-        getId={({ params }) =>
-          `${params.environmentId}:${params.projectId}:${params.tracker}:${params.host ?? ""}:${params.scope}:${params.issueKey}`
-        }
+        getId={({ params }) => issueRouteKey(params)}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen

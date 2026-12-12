@@ -31,6 +31,7 @@ import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
+import { issueRouteKey } from "./issueRouteKey.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
@@ -548,15 +549,12 @@ export function openAppLink(link: AppLink): void {
         : hasTab("PullRequests")
           ? "PullRequests"
           : "SettingsTab";
+      const key = issueRouteKey(params);
       showDetailInTab(
         targetTab,
         { name: "Issue", params },
         [],
-        (route) =>
-          route.name === "Issue" &&
-          routeParams(route).environmentId === link.environmentId &&
-          routeParams(route).scope === link.scope &&
-          routeParams(route).issueKey === link.issueKey,
+        (route) => route.name === "Issue" && issueRouteKey(route.params) === key,
       );
       return;
     }

@@ -6,9 +6,15 @@
     "./registry": {
       "types": "./src/registry.ts",
       "import": "./src/registry.ts"
+    },
+    "./standalone-issue-links": {
+      "types": "./src/standaloneIssueLinks.ts",
+      "import": "./src/standaloneIssueLinks.ts"
     }
   },
   "dependencies": {
+    "@t3tools/issue-tracker-jira": "workspace:*",
+    "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/source-control-azure-devops": "workspace:*",
     "@t3tools/source-control-bitbucket": "workspace:*",
     "@t3tools/source-control-core": "workspace:*",
