@@ -1204,6 +1204,106 @@ describe("ApnsDeliveries", () => {
         expect(attempts).toMatchObject([{ sourceJobId: "job-batch-1", apnsStatus: 200 }]);
       }).pipe(Effect.provide(NodeCryptoLayer.layerMac)),
   );
+  it.effect("skips a retried Live Activity snapshot once a later-queued one reached the card", () =>
+    Effect.gen(function* () {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const markedDeliveries: Array<
+        Parameters<LiveActivities.LiveActivities["Service"]["markDelivery"]>[0]
+      > = [];
+      const acked: Array<string> = [];
+      let apnsCalls = 0;
+      const waitingB: RelayAgentActivityState = {
+        ...state,
+        threadId: "thread-b" as RelayAgentActivityState["threadId"],
+        phase: "waiting_for_approval",
+        updatedAt: "1970-01-01T00:00:01.000Z",
+      };
+      const aggregateAB: RelayAgentActivityAggregateState = {
+        ...aggregate,
+        updatedAt: waitingB.updatedAt,
+        activities: [
+          ...aggregate.activities,
+          {
+            ...aggregate.activities[0]!,
+            threadId: waitingB.threadId,
+            phase: waitingB.phase,
+            status: "Needs approval",
+            updatedAt: waitingB.updatedAt,
+          },
+        ],
+      };
+      yield* TestClock.adjust("2 seconds");
+      const jobs = yield* Effect.forEach(
+        [
+          { snapshot: aggregate, createdAt: "1970-01-01T00:00:00.000Z" },
+          { snapshot: aggregateAB, createdAt: "1970-01-01T00:00:01.000Z" },
+        ],
+        ({ snapshot, createdAt }, i) =>
+          signApnsDeliveryJob({
+            secret: signingConfig.apnsDeliveryJobSigningSecret,
+            payload: makeApnsDeliveryJobPayload({
+              kind: "live_activity_update",
+              userId: target.user_id,
+              deviceId: target.device_id,
+              token: "activity-token",
+              aggregate: snapshot,
+              createdAt,
+              expiresAt: "1970-01-01T00:10:00.000Z",
+              jobId: `job-snapshot-${i}`,
+            }),
+          }),
+      );
+      const runBatch = (bodies: ReadonlyArray<SignedApnsDeliveryJob>) =>
+        Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
+          Effect.exit(
+            deliveries.processBatch(
+              Stream.fromIterable(
+                bodies.map((body) => ({ body, ack: () => acked.push(body.payload.jobId) })),
+              ),
+            ),
+          ),
+        );
+
+      const layer = layerFor({
+        attempts,
+        markedDeliveries,
+        activityStates: [state, waitingB],
+        listTargets: () => {
+          const last = markedDeliveries.at(-1);
+          return Effect.succeed([
+            last
+              ? {
+                  ...target,
+                  last_aggregate_json: JSON.stringify(last.aggregate),
+                  last_live_activity_delivery_at: last.deliveredAt,
+                }
+              : target,
+          ]);
+        },
+        config: signingConfig,
+        execute: (request) =>
+          Effect.sync(() =>
+            HttpClientResponse.fromWeb(
+              request,
+              (apnsCalls += 1) === 1
+                ? Response.json({ reason: "ServiceUnavailable" }, { status: 503 })
+                : new Response("", { status: 200 }),
+            ),
+          ),
+      });
+
+      const first = yield* runBatch(jobs).pipe(Effect.provide(layer));
+      expect(Exit.isFailure(first)).toBe(true);
+      expect(acked).toEqual(["job-snapshot-1"]);
+
+      yield* TestClock.adjust("30 seconds");
+      const retry = yield* runBatch([jobs[0]!]).pipe(Effect.provide(layer));
+      expect(Exit.isSuccess(retry)).toBe(true);
+      expect(acked).toEqual(["job-snapshot-1", "job-snapshot-0"]);
+      expect(apnsCalls).toBe(2);
+      expect(markedDeliveries.map((delivery) => delivery.aggregate)).toEqual([aggregateAB]);
+    }).pipe(Effect.provide(NodeCryptoLayer.layerMac)),
+  );
 });
 
 describe("live activity alert decisions", () => {

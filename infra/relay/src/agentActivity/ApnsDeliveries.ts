@@ -432,6 +432,7 @@ interface SendLiveActivityDeliveryInputBase {
   readonly target: LiveActivityDeliveryTarget;
   readonly token: string;
   readonly sourceJobId: string;
+  readonly queuedAt: string;
 }
 
 export type SendLiveActivityDeliveryInput =
@@ -736,6 +737,17 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    // A retried job must not replace a snapshot queued after it that already reached the card.
+    if (
+      currentTarget.last_live_activity_delivery_at !== null &&
+      Date.parse(currentTarget.last_live_activity_delivery_at) > Date.parse(input.queuedAt)
+    ) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Superseded APNs delivery job skipped.",
+      });
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
     if (alert) {
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
@@ -818,7 +830,8 @@ const make = Effect.gen(function* () {
         deviceId: input.target.device_id,
         kind: input.kind,
         aggregate,
-        deliveredAt: iso,
+        // The job's queue time, so the check above can order snapshots by when they were queued.
+        deliveredAt: input.queuedAt,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
@@ -1034,6 +1047,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            queuedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
@@ -1048,6 +1062,7 @@ const make = Effect.gen(function* () {
             },
             token: payload.target.token,
             sourceJobId: payload.jobId,
+            queuedAt: payload.createdAt,
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
