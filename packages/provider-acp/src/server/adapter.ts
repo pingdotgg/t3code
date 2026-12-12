@@ -3009,6 +3009,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           EffectAcpSchema.SessionUpdate,
           { sessionUpdate: "state_update" }
         > | null = null;
+        // The root's last reported ACP v2 `background`; an omitted or null snapshot is not reported.
+        let agentBackground: ReadonlyArray<EffectAcpSchema.BackgroundWork> = [];
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
@@ -3099,6 +3101,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             setup.initializeResult,
           );
           agentWork = null;
+          agentBackground = [];
           rootForegroundWork = undefined;
           agentRequests.clear();
           nativeChildren.clear();
@@ -3521,7 +3524,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return tasks;
           }
           const seen = new Set(tasks.map((task) => task.taskId));
-          for (const item of agentWork?.background ?? []) {
+          for (const item of agentBackground) {
             if ("terminalId" in item) {
               if (seen.has(item.terminalId)) continue;
               seen.add(item.terminalId);
@@ -3582,15 +3585,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const refreshed: OrchestrationV2ProviderThread = {
             ...previous,
             pendingBackgroundTasks,
-            updatedAt: yield* DateTime.now,
+            // Ordered after the turn's closing snapshot, which can share this millisecond.
+            updatedAt: DateTime.max(
+              yield* DateTime.now,
+              DateTime.add(previous.updatedAt, { milliseconds: 1 }),
+            ),
           };
           yield* Ref.update(providerThreadByNativeSessionId, (current) =>
             new Map(current).set(nativeThreadId, refreshed),
           );
+          // The turn has settled, so no run subscriber may receive this.
           yield* emitProviderEvent({
             type: "provider_thread.updated",
             driver,
             providerThread: refreshed,
+            sessionScoped: true,
           });
         });
         const endedDetachedBackgroundCommandLimit = 16;
@@ -3954,6 +3963,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return;
               }
               agentWork = { sessionUpdate: "state_update", state: "idle", stopReason: "error" };
+              agentBackground = [];
               for (const child of nativeChildren.values()) {
                 if (child.status !== "running") continue;
                 child.status = "failed";
@@ -8083,6 +8093,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ) {
             if (update.sessionUpdate === "state_update") {
               agentWork = update;
+              if (update.background != null) agentBackground = update.background;
               // With continuations, awaited entries wait for the wake turn's finalize.
               if (context === null || context.finalized) {
                 yield* refreshPendingBackgroundTasks(
@@ -12561,10 +12572,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* runtimeCallbackPermit.withPermit(
                   Effect.gen(function* () {
                     const liveWork = agentWork;
+                    const liveBackground = agentBackground;
                     yield* Effect.forEach(yield* takeWakeBuffer, handleSessionUpdate, {
                       discard: true,
                     });
                     agentWork = liveWork;
+                    agentBackground = liveBackground;
                     context.workAccepted = true;
                     yield* settleIdleWork(context);
                   }),
@@ -13082,7 +13095,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             followsAgentWorkState &&
             (agentWork?.state === "running" ||
               agentWork?.state === "requires_action" ||
-              (agentWork?.background?.length ?? 0) > 0 ||
+              agentBackground.length > 0 ||
               agentRequests.size > 0)
           )
             return true;
@@ -13507,6 +13520,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             yield* Ref.set(stoppedRunQuarantine, true);
                             yield* requireRuntimeRestart;
                             agentWork = null;
+                            agentBackground = [];
                             agentRequests.clear();
                             nativeChildren.clear();
                             yield* quarantineStoppedRun();

@@ -3792,6 +3792,9 @@ describe("AcpRegistryAdapterV2", () => {
               stopReason: "end_turn",
               background,
             }),
+            // An omitted snapshot is unreported, not empty.
+            update({ sessionUpdate: "state_update", state: "idle" }),
+            update({ sessionUpdate: "session_info_update", title: "snapshot unreported" }),
             {
               ...update({
                 sessionUpdate: "terminal_update",
@@ -3822,9 +3825,26 @@ describe("AcpRegistryAdapterV2", () => {
           `the running terminal must stay listed: ${JSON.stringify(pending)}`,
         );
         assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+        const unreported = (yield* session.throughMarker("snapshot unreported")).at(-1);
+        assert.deepEqual(
+          unreported?.type === "provider_thread.updated"
+            ? unreported.providerThread.pendingBackgroundTasks?.map((task) => task.taskId)
+            : undefined,
+          ["term-1"],
+        );
+        assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
         gate.release("terminal-exit");
         const afterExit = yield* session.throughMarker("terminal exited");
         assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+        // Only session-scoped updates reach the thread once no run is subscribed.
+        assert.isTrue(
+          afterExit.some(
+            (event) =>
+              event.type === "provider_thread.updated" &&
+              event.sessionScoped === true &&
+              event.providerThread.pendingBackgroundTasks?.length === 0,
+          ),
+        );
         const marker = afterExit.at(-1);
         assert.deepEqual(
           marker?.type === "provider_thread.updated"
