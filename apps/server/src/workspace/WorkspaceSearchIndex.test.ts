@@ -26,6 +26,7 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.makeDirectory(path.join(cwd, "other"));
     yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), "HELLO\n");
 
@@ -48,6 +49,10 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
     expect(yield* paths("type:ts hello")).toEqual(["other/app.js", "other/app.ts", "src/app.ts"]);
     expect(yield* paths("*.js hello")).toEqual(["other/app.js"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
+    expect(yield* paths("api/users")).toEqual(["src/api.ts"]);
+    expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
+    expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
+    expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

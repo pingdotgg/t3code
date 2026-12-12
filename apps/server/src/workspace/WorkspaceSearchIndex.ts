@@ -285,20 +285,36 @@ function codePointBefore(line: string, index: number): string | undefined {
   return codePointAt(line, previousIndex);
 }
 
-function isContentFilterWord(word: string): boolean {
+// fff's grep filter grammar. A glob needs a wildcard plus a `/` or a lettered `{a,b}`, so
+// `api/users` is text but `(?i)api/users` is a glob. A word that starts with `\` is always text.
+function isGrepGlob(word: string): boolean {
   const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
-  return /^[*!]|\/|^type:/.test(word) || (braces.includes(",") && /[A-Za-z]/.test(braces));
+  return (
+    /[*?[{]/.test(word) && (word.includes("/") || (braces.includes(",") && /[A-Za-z]/.test(braces)))
+  );
+}
+
+function isGrepFilterWord(word: string): boolean {
+  if (word.startsWith("\\")) return false;
+  if (word.startsWith("*")) return /^\*\.[^*?[{]+$/.test(word) || isGrepGlob(word);
+  if (word.startsWith("!")) {
+    const inner = word.slice(1);
+    return (
+      isGrepFilterWord(inner) || (Buffer.byteLength(inner) >= 3 && /[\p{L}\p{N}]/u.test(inner))
+    );
+  }
+  if (word.startsWith("/")) return /[^/]/.test(word);
+  return word.endsWith("/") || word.startsWith("type:") || isGrepGlob(word);
 }
 
 function buildCaseInsensitiveRegexQuery(query: string): string {
   const words = [...query.matchAll(/\S+/g)];
-  const firstSearchWord = words.findIndex(([word]) => !isContentFilterWord(word));
-  if (firstSearchWord === -1) return query;
-  if (firstSearchWord === 0) return `(?i)${query}`;
-  const previousWord = words[firstSearchWord - 1]!;
-  const searchWord = words[firstSearchWord]!;
-  const prefixEnd = previousWord.index! + previousWord[0].length;
-  return `${query.slice(0, prefixEnd)}${query.slice(prefixEnd, searchWord.index)}(?i)${query.slice(searchWord.index)}`;
+  // fff greps a lone `src/` or `/src` folder word as text.
+  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
+  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
+  if (!searchWord) return query;
+  const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
+  return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
 }
 
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
@@ -460,8 +476,12 @@ function buildWholeWordRegexPrefilter(searchQuery: string): string | undefined {
   // comment would take in the closing edge.
   if (/[\u0085\uFEFF]|\(\?[A-Za-z-]*x/.test(searchQuery)) return undefined;
   const words = searchQuery.trim().split(/\s+/);
+  const isFilterWord = (word: string) => {
+    const braces = /\{(.*)\}/s.exec(word)?.[1] ?? "";
+    return /^[*!]|\/|^type:/.test(word) || (braces.includes(",") && /[A-Za-z]/.test(braces));
+  };
   const last = words.at(-1)!;
-  if (isContentFilterWord(words[0]!) || isContentFilterWord(last)) return undefined;
+  if (isFilterWord(words[0]!) || isFilterWord(last)) return undefined;
   // The wrapped last word ends in the edge's braces, which would make a glob of `{2,`.
   if (words.length > 1 && /\{.*,/s.test(last)) return undefined;
   return String.raw`\x00{0}${REGEX_WORD_START}(?:${words.join(" ")})${REGEX_WORD_END}`;
