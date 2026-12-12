@@ -7,7 +7,7 @@ import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
-export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string;
+export type MarkdownUrlTransform = (url: string, key: string, node: Element) => string | undefined;
 
 interface MarkdownRendererOptions {
   readonly markdown: WordsHastOptions;

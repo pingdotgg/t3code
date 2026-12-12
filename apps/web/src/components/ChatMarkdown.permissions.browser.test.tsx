@@ -291,6 +291,24 @@ it.each(["link-to-thread"])("rechecks %s after a native context menu returns", a
   );
 });
 
+it("opens Obsidian notes over the desktop bridge for ordinary, modified, and middle clicks", async () => {
+  using _setup = setup();
+  const href = "obsidian://open?vault=Example&file=notes%2FExample.md";
+  await using screen = await renderMarkdown(`[Open link](${href})`);
+  for (const [type, options] of [
+    ["click", { button: 0 }],
+    ["click", { button: 0, metaKey: true }],
+    ["click", { button: 0, ctrlKey: true }],
+    ["auxclick", { button: 1 }],
+  ] as const) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...options });
+    await act(async () => screen.anchor().dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(state.openExternal).toHaveBeenLastCalledWith(href);
+  }
+  expect(state.openExternal).toHaveBeenCalledTimes(4);
+});
+
 it("opens a remote environment's localhost link in the system browser through a forward", async () => {
   using _setup = setup();
   await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");

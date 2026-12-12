@@ -12,6 +12,7 @@ import {
   encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
   inlineCodeFilePathCandidate,
+  parseObsidianNavigationHref,
   parseMarkdownSandboxFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -462,6 +463,7 @@ const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | nu
   ]);
 
 function markdownUrlTransform(href: string) {
+  if (/^obsidian:/i.test(href)) return parseObsidianNavigationHref(href) ?? undefined;
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
@@ -1547,6 +1549,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
           ? null
           : { environmentId, input: issueTarget.ref };
       const isSameDocumentLink = href?.startsWith("#") ?? false;
+      const useDesktopShell =
+        isElectron &&
+        href !== undefined &&
+        (isLocalEditorFileHref(href) || parseObsidianNavigationHref(href) !== null);
       const onClick = props.onClick;
       const onPointerEnter = props.onPointerEnter;
       const onFocus = props.onFocus;
@@ -1640,10 +1646,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
               }) !== "app"
             ) {
               // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
-              // Editor links also go over IPC: the desktop popup handler only passes web links.
-              // Localhost links too, on every client: the environment's loopback may be another machine's.
+              // The desktop popup handler only passes web links.
+              // The environment's loopback may be another machine's.
               if (
-                (isElectron && (event.altKey || isLocalEditorFileHref(href))) ||
+                useDesktopShell ||
+                (isElectron && event.altKey) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();
@@ -1666,11 +1673,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
           onAuxClick={(event) => {
             // A middle-click raises no click event, and the desktop popup handler only passes web links.
-            if (
-              event.button !== 1 ||
-              !href ||
-              !((isElectron && isLocalEditorFileHref(href)) || loopbackWebPort(href) !== null)
-            )
+            if (event.button !== 1 || !href || !(useDesktopShell || loopbackWebPort(href) !== null))
               return;
             event.preventDefault();
             void openExternalLink(href);
