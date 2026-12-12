@@ -1250,12 +1250,20 @@ export interface DesktopBridge {
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;
-  pasteAsText: () => Promise<void>;
+  /**
+   * Pastes the clipboard in the focused page of the main window, or of the thread pop-out
+   * `threadPopoutName`. Does nothing when another window has the keyboard by then.
+   */
+  pasteAsText: (threadPopoutName?: string) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
   getWindowFullscreenState: () => boolean;
-  onWindowFullscreenStateChange: (listener: (fullscreen: boolean) => void) => () => void;
+  /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
+  onWindowFullscreenStateChange: (
+    listener: (fullscreen: boolean) => void,
+    threadPopoutName?: string,
+  ) => () => void;
   getWindowZoomFactor: () => number;
   /**
    * Shows or hides the macOS traffic lights; a no-op on other platforms.

@@ -763,7 +763,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --surface-shadow: var(--surface-base-shadow);
 }
 
-/* The composer's mic + send pill. */
+/* The composer's send button. */
 @utility surface-pill {
   /* Labels and icons inside read the pill's foreground, so a colored pill keeps them legible. */
   --contrast-foreground: var(--pill-foreground);
@@ -1622,7 +1622,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
       transparent
     );
   }
-  :root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
+  body[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
   :root {

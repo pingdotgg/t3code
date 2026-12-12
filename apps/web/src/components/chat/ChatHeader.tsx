@@ -58,7 +58,8 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
-  onNewThreadInProject: () => void;
+  /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
+  onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -301,7 +302,7 @@ export const ChatHeader = memo(function ChatHeader({
             </h2>
           </SharedTooltipTrigger>
         )}
-        {activeProject ? (
+        {activeProject && onNewThreadInProject ? (
           <SharedTooltipTrigger
             render={
               <Button

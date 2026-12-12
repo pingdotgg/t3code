@@ -7428,9 +7428,7 @@
   "78ae0b1006dcefe8": "Inga projekt hittades",
   "f5fc4bc69775b43d": "Den anslutna miljön rapporterade inga projekt.",
   "7c2012f984145017": "Skapa en uppgift för att starta en ny kodkörning i ett av dina anslutna projekt.",
-  "c690eb4cecfe1ee0": "Visa trådar från alla miljöer",
   "e5680bbaf9f83c44": "Projekt",
-  "95777969dc4e701b": "Visa trådar från alla projekt",
   "a71dbfe78544267d": ["Ta bort ", ["title"]],
   "3f60320bf9dc8087": "Ta bort",
   "c9490daa2b447b64": "Kasta utkastet?",
@@ -14015,5 +14013,13 @@
     ")"
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
-  "a8edc9a3b31cf829": "Ta bort från kön?"
+  "a8edc9a3b31cf829": "Ta bort från kön?",
+  "bfe8496c33b2169d": "Komprimering i bakgrunden",
+  "7f077a6f7a5a8548": [
+    "Förbered kontexten medan agenten arbetar med ",
+    ["providers"],
+    ". I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
+  ],
+  "356b52cd742988fa": "komprimering i bakgrunden",
+  "675ace56292fd9f2": "Filtrera efter projekt"
 }
