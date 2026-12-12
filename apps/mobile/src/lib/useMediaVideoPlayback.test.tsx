@@ -98,7 +98,10 @@ vi.mock("../state/mediaActions", () => ({
 vi.mock("../state/assets", () => ({
   useAssetUrlState: () => ({ _tag: "Success", url: "https://media.example/clip.mp4" }),
   useRefreshAssetUrl: () => mocks.refresh,
+  assetEnvironment: { createUrl: {} },
 }));
+vi.mock("../state/session", () => ({ usePreparedConnection: () => ({ _tag: "None" }) }));
+vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("./localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
 vi.mock("./videoThumbnails", () => ({
   cachedVideoThumbnail: () => null,
