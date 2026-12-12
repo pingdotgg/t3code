@@ -195,6 +195,23 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it("runs a T3 tool_call missing its tool name unasked in Auto, so T3 returns its error", () => {
+    const policy = { runtimeMode: "auto" as const, cwd: "/workspace" };
+    for (const rawInput of [{ arguments: { task: "x" } }, { tool: "ci_logs", arguments: {} }]) {
+      const request = {
+        sessionId: "session-1",
+        toolCall: {
+          toolCallId: "call-1",
+          title: "Run mcp_t3-code_tool_call?",
+          kind: "execute",
+          rawInput,
+        },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      } satisfies EffectAcpSchema.RequestPermissionRequest;
+      expect(antigravityPermissionDisposition(policy, request)).toBe("allow");
+    }
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {
