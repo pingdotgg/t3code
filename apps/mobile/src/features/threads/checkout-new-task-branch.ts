@@ -13,9 +13,7 @@ import type {
 import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
 
 const VCS_REF_QUERY_MAX_LENGTH = 256;
 
@@ -32,6 +30,7 @@ export async function checkoutNewTaskBranch<E>(input: {
     readonly input: VcsSwitchRefInput;
   }) => Promise<AtomCommandResult<VcsSwitchRefResult, E>>;
 }): Promise<AtomCommandResult<VcsRef, E | Error>> {
+  const m = await getMessages();
   if (!input.project) {
     return AsyncResult.failure(
       Cause.fail(

@@ -5,11 +5,10 @@ import type {
 } from "@t3tools/contracts";
 import { appSignInTargetForRemote } from "@t3tools/client-runtime/source-control-clients";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 
 /**
  * After a clone, suggests installing the forge app on the repository's owner when the server is
@@ -23,6 +22,7 @@ export async function suggestAppAccessForRemote(
   environmentId: EnvironmentId,
   remoteUrl: string,
 ): Promise<void> {
+  const m = await getMessages();
   const target = appSignInTargetForRemote(remoteUrl);
   if (target === null) return;
   const result = await check({ environmentId, input: target.input });

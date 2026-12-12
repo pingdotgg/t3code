@@ -41,7 +41,7 @@ import {
 import type { EnvironmentProject } from "../state/models.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import type { SourceControlDefinition } from "../sourceControlClients.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { sourceControlInstallHintText } from "../contractLabels.ts";
 
@@ -125,14 +125,14 @@ const ADD_PROJECT_REMOTE_PROVIDER_SOURCES: ReadonlyArray<SourceControlProviderKi
 
 export function addProjectRemoteSourceLabel(
   source: AddProjectRemoteSource,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return source === "url" ? resolve(msg("Git URL")) : sourceControlClients.get(source).pickerLabel;
 }
 
 export function addProjectRemoteSourcePathHint(
   source: AddProjectRemoteSource,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return source === "url"
     ? resolve(msg({ context: "placeholder for a git URL field" })`URL`)
@@ -177,7 +177,7 @@ const INCOMPLETE_GITHUB_OWNER_PATH = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})\/+$/;
 export function githubIncompleteOwnerRepositoryMessage(
   source: AddProjectRemoteSource,
   input: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (source !== "github") return null;
   if (!INCOMPLETE_GITHUB_OWNER_PATH.test(input.trim())) return null;
@@ -236,7 +236,7 @@ const UNAVAILABLE_HINT = msg(
 
 export function buildAddProjectRemoteSourceReadiness(
   discovery: SourceControlDiscoveryResult | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): AddProjectRemoteSourceReadiness {
   const providerByKind = new Map(
     (discovery?.sourceControlProviders ?? []).map((provider) => [provider.kind, provider]),
@@ -434,7 +434,7 @@ export function resolveAddProjectPath(
     readonly currentProjectCwd?: string | null;
     readonly platform: string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string } {
   const rawPath = input.rawPath.trim();
   if (rawPath.length === 0) {

@@ -17,7 +17,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -46,7 +46,11 @@ function endpointLabel(
     : resolve(msg("Activity publishing only"));
 }
 
-function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
+function confirmDeregister(
+  m: MessageResolver,
+  environment: RelayClientEnvironmentRecord,
+  onConfirm: () => void,
+) {
   const title = m(msg("Deregister server?"));
   const message = m(
     msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
@@ -215,7 +219,7 @@ Trace ID: ${{ traceId }}`
                     actions={environmentMenuActions}
                     isAnchoredToRight
                     onPressAction={() =>
-                      confirmDeregister(environment, () => void handleDeregister(environment))
+                      confirmDeregister(m, environment, () => void handleDeregister(environment))
                     }
                   >
                     <Pressable

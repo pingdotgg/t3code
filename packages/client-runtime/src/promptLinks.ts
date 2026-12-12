@@ -23,7 +23,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
@@ -121,7 +121,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 
 export function parseNewThreadLink(
   search: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);

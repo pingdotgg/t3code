@@ -1,14 +1,12 @@
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
-
-import { m } from "../i18n/messages";
+import { type M, msg } from "gt-react";
 
 const isRequestFailed = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 const isRequestTimeout = Schema.is(ManagedRelay.ManagedRelayRequestTimeoutError);
 
 /** One short line for an error toast saying why a T3 Connect request failed. */
-export function relayFailureReason(cause: unknown): string | null {
+export function relayFailureReason(cause: unknown, m: M): string | null {
   for (let current = cause, depth = 0; current instanceof Error && depth < 4; depth += 1) {
     if (isRequestTimeout(current)) return m(msg("T3 Connect timed out. Try again."));
     if (isRequestFailed(current)) {

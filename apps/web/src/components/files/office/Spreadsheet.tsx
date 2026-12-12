@@ -1,8 +1,8 @@
 import * as Schema from "effect/Schema";
 import { observeResize } from "~/lib/observeResize";
-import { msg, useGT, plural, part } from "gt-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, useGT, plural, part } from "gt-react";
+import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
+
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   cellAtPoint,
@@ -57,6 +57,8 @@ export default function Spreadsheet(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails, view } = props;
   const gt = useGT();
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
@@ -87,7 +89,7 @@ export default function Spreadsheet(props: {
     void engine
       .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
       .then(async (value) => {
-        if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
+        if (!value) throw new Error(readMessages()(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
         if (resume?.sheet === value.layout.info.activeSheet)
@@ -99,7 +101,7 @@ export default function Spreadsheet(props: {
           if (controller.signal.aborted) return;
           if (layout) opened = { ...opened, layout, target: resume.target };
           else {
-            error = m(msg("This sheet could not be opened."));
+            error = readMessages()(msg("This sheet could not be opened."));
             // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
             if (engine.failed()) {
               setRestart({ source, sheet: value.layout.info.activeSheet, error });
@@ -127,7 +129,7 @@ export default function Spreadsheet(props: {
           };
         setPreview({ opened, error });
         onDetails(
-          m(
+          readMessages()(
             msg`${plural(
               { count: value.tabs.length },
               {
@@ -251,6 +253,8 @@ function SpreadsheetGrid(props: {
   selectedRef: RefObject<{ sheet: number; selection: Selection } | undefined>;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const { onNavigate, layout, engine, initialCell, initialSelection, selectedRef, scroller } =
     props;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -380,7 +384,11 @@ function SpreadsheetGrid(props: {
             received = order;
             if (!reply) {
               if (requested === key) requested = "";
-              setNotice(m(msg("These cells could not be drawn. Try scrolling to another area.")));
+              setNotice(
+                readMessages()(
+                  msg("These cells could not be drawn. Try scrolling to another area."),
+                ),
+              );
               return;
             }
             if (
@@ -405,7 +413,7 @@ function SpreadsheetGrid(props: {
           .catch((cause: unknown) => {
             if (!isSupersededError(cause) && !controller.signal.aborted) {
               if (requested === key) requested = "";
-              setNotice(m(msg("These cells could not be drawn.")));
+              setNotice(readMessages()(msg("These cells could not be drawn.")));
             }
           });
       }
@@ -648,7 +656,7 @@ function SpreadsheetGrid(props: {
         schedule();
         if (track.delta === 0) return;
         resizingPending = true;
-        setNotice(m(msg("Resizing preview...")));
+        setNotice(readMessages()(msg("Resizing preview...")));
         void engine
           .call(
             "resize",
@@ -671,7 +679,7 @@ function SpreadsheetGrid(props: {
           })
           .catch(() => {
             if (!controller.signal.aborted)
-              setNotice(m(msg("This row or column could not be resized.")));
+              setNotice(readMessages()(msg("This row or column could not be resized.")));
           })
           .finally(() => {
             resizingPending = false;
@@ -718,7 +726,7 @@ function SpreadsheetGrid(props: {
         right: Math.min(selected.right, Math.max(selected.left, used?.right ?? 0)),
       };
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
-        setNotice(m(msg("Select fewer than 200,000 cells to copy.")));
+        setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
       void engine
@@ -729,7 +737,7 @@ function SpreadsheetGrid(props: {
         })
         .catch(() => {
           if (!controller.signal.aborted)
-            setNotice(m(msg("The selected cells could not be copied.")));
+            setNotice(readMessages()(msg("The selected cells could not be copied.")));
         });
     };
     const key = (event: KeyboardEvent) => {

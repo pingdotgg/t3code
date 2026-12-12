@@ -267,13 +267,10 @@ export function commandError(
     : resolve(msg("The request failed. Try again."));
 }
 
-export const mergedIssueLists = createMergedIssueListAtoms(issues, formatQueryError);
+export const mergedIssueLists = createMergedIssueListAtoms(issues);
 
 /** The labels and people of every scope an issue list filter covers. */
-export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issues.candidates,
-  formatQueryError,
-);
+export const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issues.candidates);
 
 export interface ForgeEnvironment {
   readonly environmentId: EnvironmentId;

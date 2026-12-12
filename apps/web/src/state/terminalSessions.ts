@@ -29,8 +29,7 @@ import {
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "./session";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { mSource, msg } from "gt-react";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
 
@@ -148,7 +147,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
   if (Option.isNone(decoded)) {
     return Atom.make<TerminalSessionState>({
       ...EMPTY_TERMINAL_SESSION_STATE,
-      error: m(msg("Invalid terminal launch input")),
+      error: msg("Invalid terminal launch input"),
       status: "error",
     }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
   }
@@ -185,7 +184,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
         : AsyncResult.getOrElse(attach, () => EMPTY_TERMINAL_BUFFER_STATE);
     const state = combineTerminalSessionState(summary, buffer);
     return attach?._tag === "Failure"
-      ? { ...state, error: formatEnvironmentQueryError(attach.cause), status: "error" }
+      ? { ...state, error: formatEnvironmentQueryError(attach.cause, mSource), status: "error" }
       : state;
   }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
 });

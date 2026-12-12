@@ -108,7 +108,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useGT, useMessages, plural, part } from "gt-react-native";
-import { m } from "../../i18n/messages";
+
 import {
   AppState,
   Keyboard,
@@ -564,7 +564,9 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
   });
-  const composerError = useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null;
+  const composerError = messages(
+    useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null,
+  );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
@@ -806,7 +808,10 @@ function ThreadDetailBody(
     );
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(gt`Could not update thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      Dialog.alert(
+        gt`Could not update thread`,
+        errorDisplayMessage(error, messages) ?? gt`Try again.`,
+      );
     }
   };
   const [goalCommandPending, setGoalCommandPending] = useState(false);
@@ -1517,7 +1522,7 @@ function ThreadDetailBody(
       const error = squashAtomCommandFailure(edited);
       Dialog.alert(
         gt`Could not edit message`,
-        errorDisplayMessage(error, m) ?? gt`Please try again.`,
+        errorDisplayMessage(error, messages) ?? gt`Please try again.`,
       );
       return;
     }

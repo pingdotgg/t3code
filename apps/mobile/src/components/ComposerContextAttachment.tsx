@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { useMessages, T, useGT } from "gt-react-native";
 
 import { Button } from "./ui/Button";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -29,6 +28,7 @@ export function ComposerContextAttachment(props: {
   environmentId?: EnvironmentId;
   attachment?: DraftComposerAttachment;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const { record, attachment } = props;
   const shareSourceIdentifier = useId();

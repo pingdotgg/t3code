@@ -12,8 +12,8 @@ import {
   type ReactNode,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { msg, useGT, plural, part } from "gt-react";
-import { m } from "~/i18n/messages";
+import { useMessages, msg, useGT, plural, part } from "gt-react";
+
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -88,6 +88,8 @@ function PdfPage(props: {
   onPageLink: (index: number) => void;
   onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -171,7 +173,10 @@ function PdfPage(props: {
       await Promise.all([shown, layer.render(), linkedOrNone]);
     })().catch((cause: unknown) => {
       if (!cancelled)
-        onError(thrownErrorMessage(cause, m) ?? m(msg("This PDF page could not render.")));
+        onError(
+          thrownErrorMessage(cause, readMessages()) ??
+            readMessages()(msg("This PDF page could not render.")),
+        );
     });
     return () => {
       cancelled = true;
@@ -267,6 +272,8 @@ export default function PdfViewer(props: {
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [savedPosition] = useState(() =>
@@ -343,7 +350,7 @@ export default function PdfViewer(props: {
     let task: ReturnType<typeof openPdf> | undefined;
     const startTimeout = () =>
       setTimeout(() => {
-        setError(m(msg("This PDF took too long to load. Try again.")));
+        setError(readMessages()(msg("This PDF took too long to load. Try again.")));
         controller.abort();
         void task?.destroy();
       }, 30_000);
@@ -369,7 +376,9 @@ export default function PdfViewer(props: {
         const document = await task.promise;
         if (document.numPages > MAX_PAGES)
           throw new Error(
-            m(msg("Preview limited to 2,000 pages. Save this PDF to read it in full.")),
+            readMessages()(
+              msg("Preview limited to 2,000 pages. Save this PDF to read it in full."),
+            ),
           );
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
         const sizes = await Promise.all(
@@ -393,7 +402,9 @@ export default function PdfViewer(props: {
       .catch((cause: unknown) => {
         if (!disposed && !controller.signal.aborted) {
           setDownloadTooLarge(previewDownloadFailure(cause));
-          setError(previewErrorText(cause, m(msg("Unable to open PDF."))));
+          setError(
+            previewErrorText(cause, readMessages()(msg("Unable to open PDF.")), readMessages()),
+          );
         }
       })
       .finally(() => clearTimeout(timeout));
@@ -631,7 +642,9 @@ export default function PdfViewer(props: {
           size += text.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
-              m(msg("This PDF has too much text to search. Save it to search in another app.")),
+              readMessages()(
+                msg("This PDF has too much text to search. Save it to search in another app."),
+              ),
             );
           if (!pdfFindIncludes(text, query)) continue;
           found.push(index);
@@ -646,7 +659,10 @@ export default function PdfViewer(props: {
       })()
         .catch((cause: unknown) => {
           if (!cancelled)
-            setFindError(thrownErrorMessage(cause, m) ?? m(msg("Could not search this PDF.")));
+            setFindError(
+              thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not search this PDF.")),
+            );
         })
         .finally(() => {
           if (!cancelled) setFinding(false);

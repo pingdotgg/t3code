@@ -53,9 +53,9 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { msg, select } from "gt-react";
+import { type M, mSource, msg, select } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -250,7 +250,10 @@ export function threadPullRequestPanelTarget(thread: {
   return thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
 }
 
-export function pullRequestHandoffLabels(inThisThread: boolean, resolve: MessageResolver = m) {
+export function pullRequestHandoffLabels(
+  inThisThread: boolean,
+  resolve: MessageResolver = mSource,
+) {
   // Beside a composer a remark's Fix shares its header with Add to chat.
   return inThisThread
     ? {
@@ -334,7 +337,7 @@ export function classifyPullRequestChecks(
 
 export function describePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const failed = checks.filter(
@@ -852,7 +855,7 @@ export function buildPullRequestTimeline(
     "provider" | "createdAt" | "author" | "commits" | "comments" | "mergedAt" | "closedAt"
   > &
     Partial<Pick<PullRequestDetailView, "reviewThreads" | "overviewThreads">>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<PullRequestTimelineEvent> {
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   return [
@@ -1638,7 +1641,7 @@ export function readableFailure(failure: unknown, hint: string): string {
 
 const isGitCommandError = Schema.is(GitCommandError);
 
-export function checkoutFailureDescription(failure: unknown): string {
+export function checkoutFailureDescription(failure: unknown, m: M): string {
   const description = isGitCommandError(failure)
     ? failure.reason === undefined
       ? failure.detail

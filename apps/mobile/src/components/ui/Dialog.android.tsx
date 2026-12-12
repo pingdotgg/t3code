@@ -15,9 +15,8 @@ import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
 
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
-import { m } from "../../i18n/messages";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
 import type { Alert, AlertButton } from "react-native";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
@@ -81,14 +80,7 @@ function getPresented() {
 }
 
 export function alert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
-  const actions = buttons?.length ? buttons.slice(0, 3) : [{ text: m(msg("OK")) }];
-  const normalized = actions.map((action, index) =>
-    index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
-  );
-  submitRequest({
-    kind: "alert",
-    request: { title, message, buttons: normalized, options },
-  });
+  submitRequest({ kind: "alert", request: { title, message, buttons, options } });
 }
 
 export function confirm(request: ConfirmDialogRequest): void {
@@ -100,7 +92,7 @@ export function prompt(request: TextInputDialogRequest): void {
 }
 
 export function Host() {
-  const gt = useGT();
+  const m = useMessages();
   const presented = useSyncExternalStore(subscribe, getPresented, getPresented);
 
   const handleCancel = () => {
@@ -118,6 +110,8 @@ export function Host() {
   };
 
   if (presented?.kind === "alert") {
+    const buttons = presented.request.buttons;
+    const actions: AlertButton[] = buttons?.length ? buttons.slice(0, 3) : [{}];
     return (
       <DialogPresentation
         key={presented.id}
@@ -126,7 +120,9 @@ export function Host() {
           message: presented.request.message ?? undefined,
           confirmText: "",
         }}
-        alertActions={presented.request.buttons ?? [{ text: gt`OK` }]}
+        alertActions={actions.map((action, index) =>
+          index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
+        )}
         dismissable={presented.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
           dismiss(presented.id);

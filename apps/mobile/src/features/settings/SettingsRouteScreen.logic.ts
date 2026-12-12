@@ -1,10 +1,10 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export function resolveAgentAwarenessPlatformPresentation(
   platform: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly supported: boolean;
   readonly subtitle: string | undefined;

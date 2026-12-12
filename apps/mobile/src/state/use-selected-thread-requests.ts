@@ -1,6 +1,6 @@
 import * as Dialog from "../components/ui/Dialog";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { useMessages, msg } from "gt-react-native";
+
 import { useEnvironmentServerConfig } from "./entities";
 import {
   questionAttachmentDraftKey,
@@ -199,6 +199,7 @@ function collectAnsweredRequestDrafts(
 }
 
 export function useSelectedThreadRequests() {
+  const m = useMessages();
   const respondToApproval = useAtomCommand(
     threadEnvironment.respondToApproval,
     "thread approval response",
@@ -274,10 +275,13 @@ export function useSelectedThreadRequests() {
                   (attachments.length > 0 && questionServerConfig === null) ||
                   (preparationCounts[key] ?? 0) > 0 ||
                   composerAttachmentsStillUploading(uploadInput) ||
-                  composerAttachmentUploadBlockReason({
-                    ...uploadInput,
-                    connected: true,
-                  }) !== null,
+                  composerAttachmentUploadBlockReason(
+                    {
+                      ...uploadInput,
+                      connected: true,
+                    },
+                    m,
+                  ) !== null,
               },
             ];
           }),

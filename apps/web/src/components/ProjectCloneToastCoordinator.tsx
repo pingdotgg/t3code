@@ -14,9 +14,8 @@ import {
 } from "@t3tools/contracts";
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
 import { useEffect, useRef } from "react";
-import { msg } from "gt-react";
+import { getMessages, useMessages, msg } from "gt-react";
 
-import { m } from "../i18n/messages";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useRemoveClonedProject } from "../hooks/useRemoveClonedProject";
 import { useEnvironments } from "../state/environments";
@@ -59,6 +58,7 @@ async function runCloneAction(
   title: string,
   action: () => Promise<AtomCommandResult<unknown, unknown>>,
 ) {
+  const m = await getMessages();
   const result = await action();
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
@@ -73,6 +73,7 @@ async function runCloneAction(
 }
 
 function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
   const clones = useEnvironmentProjectClones(environmentId);
   const toastHolds = useProjectCloneToastHolds();
   const handleNewThread = useNewThreadHandler();
@@ -239,6 +240,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
       toasts.current.delete(projectId);
     }
   }, [
+    m,
     cancelClone,
     clones,
     environmentId,

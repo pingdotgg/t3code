@@ -1,4 +1,4 @@
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import {
@@ -259,7 +259,7 @@ function hookRunningText(hookName: string): string | Msg {
  */
 export function vcsActionLabelText(
   state: Pick<VcsActionState, "currentLabel" | "hookName">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const label = state.currentLabel;
   if (label === RUN_ACTION_LABEL) return resolve(RUN_ACTION_LABEL);
@@ -272,7 +272,7 @@ export function vcsActionLabelText(
 /** @public The action's error in the active language; messages from the server stay as they are. */
 export function vcsActionErrorText(
   state: Pick<VcsActionState, "error">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   return state.error === ACTION_FAILED_ERROR ? resolve(ACTION_FAILED_ERROR) : state.error;
 }

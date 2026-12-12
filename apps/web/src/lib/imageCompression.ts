@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/image-attachment-size";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import { loadHeicDecoder } from "./heicDecoder";
 import {
   createCanvas,
@@ -180,10 +180,10 @@ export function readFileAsDataUrl(file: Blob): Promise<string> {
         resolve(reader.result);
         return;
       }
-      reject(new Error(m(msg("Could not read image data."))));
+      reject(translatableError(msg("Could not read image data.")));
     });
     reader.addEventListener("error", () => {
-      reject(reader.error ?? new Error(m(msg("Failed to read image."))));
+      reject(reader.error ?? translatableError(msg("Failed to read image.")));
     });
     reader.readAsDataURL(file);
   });

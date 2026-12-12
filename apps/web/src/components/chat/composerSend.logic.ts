@@ -1,6 +1,6 @@
 import type { EnvironmentId, ThreadContextRecord } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import { collectInlineContextIds } from "../../lib/composerContextReferences";
 import type { ComposerThreadDraftState } from "../../composerDraftStore";
 
@@ -44,7 +44,7 @@ export function loadBalancingSendWarning(
     readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
     readonly candidateEnvironmentIds: ReadonlyArray<EnvironmentId>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (input.pending) {
     return {
@@ -106,7 +106,7 @@ export function approvalRedirectNotice(
     readonly approvalResponding: boolean;
     readonly approvalArrived: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.draftChanged) {
     return input.declined

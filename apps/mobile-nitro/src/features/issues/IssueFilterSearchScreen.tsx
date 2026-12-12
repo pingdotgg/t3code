@@ -7,7 +7,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { mergedIssueCandidates } from "../../state/forge.ts";
+import { formatQueryError, mergedIssueCandidates } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
@@ -28,6 +28,7 @@ export function IssueFilterSearchScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { kind, scopes } = useRoute().params as DetailRoutes["IssueFilterSearch"];
   const known = useAtomValue(mergedIssueCandidates.atom(scopes));
+  const error = known.failure === null ? null : formatQueryError(known.failure, m);
   const [filters, setFilters] = useAtom(issueListFiltersAtom);
   const [query, setQuery] = useState("");
   const needle = foldSearchText(query.trim());
@@ -71,9 +72,9 @@ export function IssueFilterSearchScreen() {
       onQueryChange={setQuery}
       candidates={candidates}
       allowed
-      notice={candidates.length > 0 ? known.error : null}
+      notice={candidates.length > 0 ? error : null}
       pending={known.isPending && !loaded}
-      loadError={known.error}
+      loadError={error}
       onRetry={() => mergedIssueCandidates.retry(appAtomRegistry, scopes)}
       truncated={known.truncated}
       onToggle={(key) => {

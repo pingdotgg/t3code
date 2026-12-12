@@ -7,7 +7,7 @@ import {
   type PreparedVoiceTranscription,
   type VoiceTranscriber,
 } from "./transcription.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
@@ -332,7 +332,7 @@ export class VoiceInputController {
   }
 
   private get resolve(): M {
-    return this.dependencies.resolve ?? mFallback;
+    return this.dependencies.resolve ?? mSource;
   }
 
   private text(message: string): string {

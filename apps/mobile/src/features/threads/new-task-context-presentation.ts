@@ -2,9 +2,9 @@ import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { resolveSendEnvMode } from "@t3tools/shared/projectSettings";
-import { msg, select, part } from "gt-react-native";
+import { mSource, msg, select, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerDraftWorkspaceSelection } from "../../state/use-composer-drafts";
 
 type WorkspaceMode = "local" | "worktree";
@@ -36,7 +36,7 @@ export function resolveNewTaskWorkspaceLabel(
     readonly workspaceMode: WorkspaceMode;
     readonly worktreePath: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.workspaceMode === "worktree") {
     return resolve(msg("New worktree"));
@@ -98,7 +98,7 @@ export function resolveNewTaskBranchLabel(
     readonly workspaceMode: WorkspaceMode;
     readonly pullRequestReference?: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (input.workspaceMode === "worktree" && input.pullRequestReference) {
     const parsed = sourceControlClients.parseChangeRequestUrl(input.pullRequestReference);

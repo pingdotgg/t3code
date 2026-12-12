@@ -1,13 +1,13 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { StatusTone } from "../../components/StatusPill";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 
 export function connectionTone(
   state: RemoteClientConnectionState,
   awaitingApproval?: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): StatusTone {
   if (state === "reconnecting" && awaitingApproval) {
     return {

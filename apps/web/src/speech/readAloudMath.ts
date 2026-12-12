@@ -8,7 +8,7 @@ import frRules from "speech-rule-engine/lib/mathmaps/fr.json?url";
 import koRules from "speech-rule-engine/lib/mathmaps/ko.json?url";
 import svRules from "speech-rule-engine/lib/mathmaps/sv.json?url";
 import { getClientSettings } from "../hooks/useSettings";
-import { getActiveLocale } from "../i18n/messages";
+import { getLocale } from "gt-react";
 
 // Speech Rule Engine's rules for the app's languages it covers; the rest hear English. Bundled so
 // the engine never fetches them from its CDN.
@@ -64,7 +64,7 @@ export function prepareReadAloudMath(markdown: string): Promise<SpeakMath> | und
 async function speakFormulas(
   formulas: ReadonlyArray<{ readonly tex: string; readonly display: boolean }>,
 ): Promise<SpeakMath> {
-  const language = getActiveLocale().split("-")[0] ?? "en";
+  const language = getLocale().split("-")[0] ?? "en";
   const [sre, katex] = await Promise.all([
     loadEngine(language in RULES ? language : "en"),
     import("katex"),
