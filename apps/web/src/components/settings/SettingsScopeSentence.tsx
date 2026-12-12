@@ -6,6 +6,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
@@ -169,7 +170,9 @@ function ScopeOptionLabel({ option }: { option: ScopeOption }) {
     <>
       {option.icon}
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{option.label}</span>
+        <span className="block truncate" dir={textDirection(option.label)}>
+          {option.label}
+        </span>
         {option.secondary ? (
           <span className="block truncate text-xs text-muted-foreground">{option.secondary}</span>
         ) : null}
@@ -221,7 +224,9 @@ function ScopeMenu({
       className="min-w-0 max-w-72 shrink"
     >
       {icon}
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="min-w-0 truncate" dir={textDirection(label)}>
+        {label}
+      </span>
       <ChevronDownIcon
         aria-hidden
         strokeWidth={1.75}
