@@ -155,6 +155,12 @@ export const DEFAULT_SNOOZE_PRESETS: ReadonlyArray<SnoozePresetSetting> = [
 /** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
 export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 
+export const WindowMaterial = Schema.Literals(["off", "sidebar", "menu", "hud", "clear"]);
+export type WindowMaterial = typeof WindowMaterial.Type;
+const GlassTint = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+export const MAX_GLASS_BLUR = 48;
+const GlassBlur = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: MAX_GLASS_BLUR }));
+
 export const MIN_GLASS_OPACITY = 40;
 export const MAX_GLASS_OPACITY = 100;
 export const GlassOpacity = Schema.Int.check(
@@ -512,6 +518,10 @@ export const ClientSettingsSchema = Schema.Struct({
   environmentIdentificationMode: EnvironmentIdentificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE)),
   ),
+  windowMaterial: WindowMaterial.pipe(Schema.withDecodingDefault(Effect.succeed("off" as const))),
+  windowTint: GlassTint.pipe(Schema.withDecodingDefault(Effect.succeed(70))),
+  sidebarTint: GlassTint.pipe(Schema.withDecodingDefault(Effect.succeed(78))),
+  glassBlur: GlassBlur.pipe(Schema.withDecodingDefault(Effect.succeed(16))),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
   ),

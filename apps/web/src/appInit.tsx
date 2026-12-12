@@ -29,6 +29,7 @@ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocati
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
+import { isMacPlatform } from "./lib/utils";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -76,6 +77,7 @@ import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadR
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
+  const macDesktop = isElectron && isMacPlatform(navigator.platform);
   const root = document.documentElement;
   let applied: ClientSettings | null = null;
   let appliedSeparateFonts: boolean | null = null;
@@ -102,11 +104,30 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
-    if (previous?.glassOpacity !== settings.glassOpacity) {
+    const windowGlass = macDesktop && settings.windowMaterial !== "off";
+    if (macDesktop) {
+      if (previous?.windowMaterial !== settings.windowMaterial) {
+        root.classList.toggle("window-glass", windowGlass);
+      }
+      if (previous?.windowTint !== settings.windowTint) {
+        root.style.setProperty("--window-tint", `${settings.windowTint}%`);
+      }
+      if (previous?.sidebarTint !== settings.sidebarTint) {
+        root.style.setProperty("--sidebar-tint", `${settings.sidebarTint}%`);
+      }
+    }
+    if (
+      previous?.glassOpacity !== settings.glassOpacity ||
+      previous.windowMaterial !== settings.windowMaterial ||
+      previous.glassBlur !== settings.glassBlur
+    ) {
       root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
       if (settings.glassOpacity === 100) {
         root.style.setProperty("--glass-blur", "0px");
         root.style.setProperty("--glass-backdrop-filter", "none");
+      } else if (windowGlass) {
+        root.style.setProperty("--glass-blur", `${settings.glassBlur}px`);
+        root.style.removeProperty("--glass-backdrop-filter");
       } else {
         root.style.removeProperty("--glass-blur");
         root.style.removeProperty("--glass-backdrop-filter");

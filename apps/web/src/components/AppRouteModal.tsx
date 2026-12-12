@@ -112,7 +112,7 @@ export function AppRouteModal({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogBackdrop />
+        <DialogBackdrop data-app-modal-backdrop="" />
         <DialogPrimitive.Viewport
           style={
             {
