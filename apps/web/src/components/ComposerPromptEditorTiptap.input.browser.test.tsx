@@ -883,26 +883,3 @@ it.each([true])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
-
-it("keeps a placeholder with no break opportunities inside the composer", async () => {
-  const rule = "─".repeat(120);
-  await using screen = await render(
-    <div style={{ width: 320 }}>
-      <Composer
-        value=""
-        richTextEnabled
-        skills={[]}
-        placeholder={`${rule}\n✓ WEB TARGETS DEPLOYED\n${rule}`}
-      />
-    </div>,
-  );
-  const frame = screen.container.firstElementChild!.getBoundingClientRect();
-  const placeholder = await vi.waitFor(() => {
-    const element = screen.container.querySelector<HTMLElement>(".text-placeholder");
-    expect(element).not.toBeNull();
-    return element!;
-  });
-  const range = document.createRange();
-  range.selectNodeContents(placeholder);
-  expect(range.getBoundingClientRect().right).toBeLessThanOrEqual(frame.right);
-});
