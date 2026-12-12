@@ -330,6 +330,8 @@ export function stackControls(detail: PullRequestDetail, loaded: PullRequestLoad
   const supportsStackActions =
     detail.capabilities.stacks === true && detail.capabilities.stackActions === true;
   const stackAutoMerge = supportsStackActions && detail.capabilities.stackAutoMerge === true;
+  // A queued pull request merges through its queue, so stack merges step aside.
+  const queued = detail.mergeQueue !== undefined;
   return {
     supportsStackActions,
     /** A stack takes over merging, so the single Merge and auto-merge step aside. */
@@ -341,10 +343,11 @@ export function stackControls(detail: PullRequestDetail, loaded: PullRequestLoad
           ? msg("Couldn't check stack membership")
           : msg("Checking stack membership…")
         : null,
-    canMerge: supportsStackActions && actions.has("merge") && methods.length > 0,
+    canMerge: !queued && supportsStackActions && actions.has("merge") && methods.length > 0,
     canRebase: supportsStackActions && detail.viewerPermissions.stackRebase === true,
-    canAutoMerge: stackAutoMerge && actions.has("enable-auto-merge") && methods.length > 0,
-    autoMergeArmed: stackAutoMerge && detail.autoMergeEnabled === true,
+    canAutoMerge:
+      !queued && stackAutoMerge && actions.has("enable-auto-merge") && methods.length > 0,
+    autoMergeArmed: !queued && stackAutoMerge && detail.autoMergeEnabled === true,
     canCancelAutoMerge: stackAutoMerge && actions.has("disable-auto-merge"),
   };
 }
@@ -690,6 +693,7 @@ function headerActions(
     actions.has("enable-auto-merge") &&
     hasMethod;
   const showsMergeNow =
+    detail.mergeQueue === undefined &&
     canMergeSingle &&
     isOpen &&
     (primary === "enable-auto-merge" || primary === "auto-merge-armed") &&
@@ -765,7 +769,10 @@ function headerActions(
     canMergeSingle && isOpen && autoMergeArmed && actions.has("disable-auto-merge")
       ? {
           value: "disable-auto-merge",
-          label: m(msg("Disable auto-merge")),
+          label:
+            detail.mergeQueue === undefined
+              ? m(msg("Disable auto-merge"))
+              : m(msg("Remove from queue")),
           icon: Clock,
           disabled: pending,
         }
@@ -1121,9 +1128,14 @@ export function PullRequestDetailHeader(
     primaryKind,
     stackBlocked === null,
   );
-  const autoMergeLabel = detail.autoMergeMethod
-    ? m(AUTO_MERGE_LABEL[detail.autoMergeMethod])
-    : m(msg("Auto-merge"));
+  const queue = detail.mergeQueue;
+  const autoMergeLabel = queue
+    ? m(
+        msg`Queued (#${{ position: queue.position }}, ${select({ state: queue.state }, { queued: "waiting", mergeable: "ready to merge", unmergeable: "cannot merge", locked: "locked", other: "awaiting checks" })})`,
+      )
+    : detail.autoMergeMethod
+      ? m(AUTO_MERGE_LABEL[detail.autoMergeMethod])
+      : m(msg("Auto-merge"));
   const confirmable = (action: "merge" | "enable-auto-merge", label: string) => {
     const armed = model.armed === `primary:${action}`;
     return Button(h, {
@@ -1245,7 +1257,7 @@ export function PullRequestDetailHeader(
           label: entry.label,
           disabled: entry.disabled,
         })),
-        ...methods.map((method) => ({
+        ...(queue === undefined ? methods : []).map((method) => ({
           value: `method:${method}`,
           label: m(MERGE_METHOD_LABEL[method]),
           checked: method === mergeMethod,
