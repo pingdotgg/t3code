@@ -4865,6 +4865,79 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     codexErrorInfo: "badRequest",
   };
 
+  it("recognizes an unsupported reasoning effort and picks the nearest supported one", () => {
+    const rejected = {
+      rejectedValue: "disabled",
+      supportedValues: ["none", "low", "medium", "high", "xhigh", "max"],
+    };
+    const parse = CodexAdapterV2.parseCodexUnsupportedReasoningEffort;
+    assert.deepEqual(parse(effortError.message), rejected);
+    assert.deepEqual(
+      parse(`${unsupportedEffort} (param: reasoning.effort, code: unsupported_value)`),
+      rejected,
+    );
+    assert.isUndefined(parse(effortError.message.replace("reasoning.effort", "service_tier")));
+    assert.isUndefined(parse(effortError.message.replace("unsupported_value", "invalid_value")));
+    const select = CodexAdapterV2.selectCodexFallbackReasoningEffort;
+    const model = {
+      slug: "gpt-test",
+      name: "Test",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select",
+            options: [
+              { id: "high", label: "High" },
+              { id: "xhigh", label: "Extra High" },
+            ],
+          },
+        ],
+      },
+    } satisfies ServerProviderModel;
+    const switched = (targetEffort: string, stepDownFrom: string | undefined) => ({
+      targetEffort,
+      stepDownFrom,
+      switched: true,
+    });
+    // Persistent has no rank, so it takes the highest effort the model lists.
+    assert.deepEqual(
+      select({ selectedEffort: "persistent", rejected, model }),
+      switched("xhigh", "persistent"),
+    );
+    assert.deepEqual(
+      select({
+        selectedEffort: "persistent",
+        rejected: { rejectedValue: "disabled", supportedValues: ["low", "medium"] },
+        model,
+      }),
+      switched("medium", "persistent"),
+    );
+    // An effort inherited from config.toml is known only by the value Codex sent.
+    assert.deepEqual(
+      select({ selectedEffort: undefined, rejected, model: undefined }),
+      switched("max", undefined),
+    );
+    const onlyRejected = (selectedEffort: string, supportedValues: ReadonlyArray<string>) =>
+      select({
+        selectedEffort,
+        rejected: { rejectedValue: selectedEffort, supportedValues },
+        model: undefined,
+      });
+    assert.deepEqual(onlyRejected("max", ["high", "xhigh"]), switched("xhigh", "max"));
+    assert.deepEqual(onlyRejected("low", ["medium", "high"]), switched("medium", "low"));
+    assert.deepEqual(onlyRejected("max", ["turbo"]), switched("turbo", "max"));
+    // Codex rejected an effort it pinned earlier, not the one this turn selected.
+    assert.deepEqual(select({ selectedEffort: "max", rejected, model: undefined }), {
+      targetEffort: "max",
+      stepDownFrom: undefined,
+      switched: false,
+    });
+    assert.isUndefined(select({ selectedEffort: "ultra", rejected, model }));
+  });
+
   it.effect.each([
     "step down",
     "inherited effort",

@@ -176,6 +176,7 @@ const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
   xhigh: "Extra High",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
 
 const DEFAULT_SERVICE_TIER_ID = "default";
@@ -190,7 +191,7 @@ const CYBER_ACCESS_PROGRAM_LABELS: Readonly<Record<string, string>> = {
   daybreakRed: "Daybreak Red",
 };
 
-function reasoningEffortLabel(reasoningEffort: string): string {
+export function reasoningEffortLabel(reasoningEffort: string): string {
   return REASONING_EFFORT_LABELS[reasoningEffort] ?? reasoningEffort;
 }
 

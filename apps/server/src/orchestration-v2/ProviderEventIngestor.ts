@@ -635,25 +635,39 @@ export const layer: Layer.Layer<
                 }),
               );
               const current = thread?.modelSelection;
-              if (thread === null || current?.instanceId !== instanceId || !current.options) {
+              if (thread === null || current?.instanceId !== instanceId) {
                 return [];
               }
+              const held = current.options ?? [];
               let changed = false;
-              const options = current.options.map((option) => {
+              const options = held.map((option) => {
                 const change = changes.find(
-                  (candidate) => candidate.id === option.id && candidate.from === option.value,
+                  (candidate) =>
+                    candidate.from !== undefined &&
+                    candidate.id === option.id &&
+                    candidate.from === option.value,
                 );
                 if (change === undefined) return option;
                 changed = true;
                 return { ...option, value: change.to };
               });
-              if (!changed) return [];
+              const added = changes
+                .filter(
+                  (change) =>
+                    change.from === undefined && !held.some((option) => option.id === change.id),
+                )
+                .map((change) => ({ id: change.id, value: change.to }));
+              if (!changed && added.length === 0) return [];
               const now = yield* DateTime.now;
               return [
                 yield* makeDomainEvent(input, {
                   type: "thread.model-selection-updated",
                   threadId: thread.id,
-                  payload: { ...thread, modelSelection: { ...current, options }, updatedAt: now },
+                  payload: {
+                    ...thread,
+                    modelSelection: { ...current, options: [...options, ...added] },
+                    updatedAt: now,
+                  },
                   occurredAt: now,
                 }),
               ];
