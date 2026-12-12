@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -212,10 +213,49 @@ describe("orchestrator MCP toolkit", () => {
   it.live.each([
     { label: "distinct", result: queuedFollowupResult, latestSummary: queuedFollowupResult },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ result, latestSummary }) =>
+    { label: "quota-limited", result: queuedFollowupResult, latestSummary: null },
+  ])("reports $label child results", ({ label, result, latestSummary }) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("delegated-task-status");
       const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+      if (label === "quota-limited") {
+        const index = rawTranscript.entries.findIndex(
+          (entry) => entry.label === "child.original.turn/completed",
+        );
+        const frame = rawTranscript.entries[index]?.frame;
+        if (
+          !Predicate.isObject(frame) ||
+          !Predicate.isObject(frame.params) ||
+          !Predicate.isObject(frame.params.turn)
+        ) {
+          return yield* Effect.die("Missing recorded child turn.");
+        }
+        // The failed turn reads its reset time instead of starting the recorded follow-up.
+        const error = {
+          message: "Quota exceeded",
+          codexErrorInfo: "usageLimitExceeded",
+          additionalDetails: null,
+        };
+        rawTranscript.entries.splice(
+          index,
+          rawTranscript.entries.length,
+          {
+            type: "emit_inbound",
+            frame: {
+              ...frame,
+              params: { ...frame.params, turn: { ...frame.params.turn, status: "failed", error } },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { id: 12, method: "account/rateLimits/read", params: null },
+          },
+          {
+            type: "emit_inbound",
+            frame: { id: 12, error: { code: -32600, message: "Reset unavailable." } },
+          },
+        );
+      }
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
@@ -376,7 +416,7 @@ describe("orchestrator MCP toolkit", () => {
             );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
-        const delegatedCall = yield* invoke("delegate_task", {
+        const request = {
           task: delegatedPrompt,
           target: {
             providerInstanceId: codexInstanceId,
@@ -384,7 +424,8 @@ describe("orchestrator MCP toolkit", () => {
           },
           mode: "async",
           clientRequestId: "delegate-codex-replay-1",
-        });
+        };
+        const delegatedCall = yield* invoke("delegate_task", request);
         const delegatedStart = yield* decodeDelegateTaskResult(
           delegatedCall.structuredContent,
         ).pipe(Effect.orDie);
@@ -416,6 +457,32 @@ describe("orchestrator MCP toolkit", () => {
         const delegated = yield* decodeDelegateTaskResult(
           delegatedStatusCall.structuredContent,
         ).pipe(Effect.orDie);
+        if (label === "quota-limited") {
+          expect(delegated.status).toBe("failed");
+          const capabilities = yield* invoke("orchestrator_capabilities", { search: codexModel });
+          expect(capabilities.structuredContent).toMatchObject({
+            providers: [
+              {
+                providerInstanceId: codexInstanceId,
+                models: [{ id: codexModel, usageLimitResetAt: expect.any(String) }],
+              },
+            ],
+          });
+          const retry = yield* invoke("delegate_task", request);
+          expect(retry.structuredContent).toMatchObject({ taskId: delegated.taskId });
+          const blocked = yield* invoke("delegate_task", {
+            ...request,
+            clientRequestId: "second-task",
+          });
+          expect(blocked.isError).toBe(true);
+          expect(blocked.content).toMatchObject([
+            { type: "text", text: expect.stringContaining("usage_limit") },
+          ]);
+          expect((yield* orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(
+            1,
+          );
+          return;
+        }
         expect(delegated).toMatchObject({
           status: "completed",
           summary: delegatedResult,

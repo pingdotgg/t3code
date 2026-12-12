@@ -35,6 +35,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitCooldownStore from "../usage/UsageLimitCooldownStore.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -279,6 +280,7 @@ export const layer: Layer.Layer<
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const cooldowns = yield* UsageLimitCooldownStore.UsageLimitCooldownStore;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
@@ -965,14 +967,35 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
+                  if (storedEvents.length === 0 || input.event.type !== "turn.terminal") return;
+                  const model = input.analyticsContext?.modelSelection.model;
+                  if (input.event.status === "completed" && model !== undefined) {
+                    cooldowns.clear(input.providerInstanceId, model);
+                  }
                   if (
-                    storedEvents.length === 0 ||
-                    input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
+                  if (model !== undefined) {
+                    // The stored failure includes the reset recovered from the hub, if any.
+                    const item = storedEvents.findLast(
+                      ({ event }) =>
+                        event.type === "turn-item.updated" && event.payload.type === "error",
+                    )?.event;
+                    const resetAt =
+                      item?.type === "turn-item.updated" && item.payload.type === "error"
+                        ? item.payload.failure?.resetAt
+                        : undefined;
+                    cooldowns.record(
+                      input.providerInstanceId,
+                      model,
+                      resetAt ?? input.event.failure.resetAt ?? null,
+                      DateTime.toEpochMillis(yield* DateTime.now),
+                      yield* instance?.snapshot.getSnapshot ?? Effect.undefined,
+                    );
+                  }
                   if (!instance?.snapshot.refreshUsage) return;
                   yield* instance.snapshot
                     .refreshUsage()
@@ -1080,4 +1103,4 @@ export const layer: Layer.Layer<
         ),
     });
   }),
-);
+).pipe(Layer.provide(UsageLimitCooldownStore.layer));
