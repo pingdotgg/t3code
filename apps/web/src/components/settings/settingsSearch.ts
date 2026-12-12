@@ -60,6 +60,8 @@ export interface SettingsSearchItem {
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
+  /** Shown on Windows and Linux Electron, not macOS (mac already keeps the app alive). */
+  readonly desktopNonMacOnly?: boolean;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
@@ -1589,6 +1591,7 @@ const SETTINGS_SEARCH_ITEMS = [
       ),
     ],
     desktopOnly: true,
+    desktopNonMacOnly: true,
   },
   {
     id: "local-environment",
@@ -1930,6 +1933,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (!item.desktopNonMacOnly || !isMacPlatform(platform)) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),

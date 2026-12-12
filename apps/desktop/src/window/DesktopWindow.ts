@@ -49,7 +49,8 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
-import { m } from "../i18n/messages.ts";
+import { m, onLocaleChange } from "../i18n/messages.ts";
+import { isLinuxSystemTrayHostAvailable } from "./LinuxSystemTrayHost.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
@@ -430,8 +431,42 @@ export const make = Effect.gen(function* () {
   const runSync = Effect.runSyncWith(context);
   const runPromise = Effect.runPromiseWith(context);
   let tray: Electron.Tray | null = null;
+  let trayMenuWindow: Electron.BrowserWindow | null = null;
+  let trayLocaleListenerRegistered = false;
+  // Until the probe finishes, Linux close-to-tray keeps the window visible.
+  let linuxTrayHostAvailable: boolean | null = environment.platform === "linux" ? null : true;
+  if (environment.platform === "linux") {
+    void isLinuxSystemTrayHostAvailable().then((available) => {
+      linuxTrayHostAvailable = available;
+    });
+  }
+  const buildTrayContextMenu = (window: Electron.BrowserWindow) => {
+    const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
+    return Electron.Menu.buildFromTemplate([
+      { label: m(msg`Show ${{ appName: environment.displayName }}`), click: show },
+      { type: "separator" },
+      { label: m(msg("Quit")), click: () => runFork(electronApp.quit) },
+    ]);
+  };
+  const refreshTrayMenu = () => {
+    if (
+      tray === null ||
+      tray.isDestroyed() ||
+      trayMenuWindow === null ||
+      trayMenuWindow.isDestroyed()
+    ) {
+      return;
+    }
+    tray.setContextMenu(buildTrayContextMenu(trayMenuWindow));
+  };
   const ensureTray = (window: Electron.BrowserWindow, icon: Option.Option<string>) => {
-    if (tray !== null && !tray.isDestroyed()) return;
+    trayMenuWindow = window;
+    if (environment.platform === "linux" && linuxTrayHostAvailable !== true) return;
+    const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
+    if (tray !== null && !tray.isDestroyed()) {
+      refreshTrayMenu();
+      return;
+    }
     // An unreadable icon would make an invisible, unreachable tray entry; skip hiding then.
     const image = Option.match(icon, {
       onNone: () => Electron.nativeImage.createEmpty(),
@@ -440,20 +475,18 @@ export const make = Effect.gen(function* () {
     if (image.isEmpty()) return;
     const next = new Electron.Tray(image.resize({ width: 16, height: 16 }));
     next.setToolTip(environment.displayName);
-    const show = () => runFork(Effect.ignore(electronWindow.reveal(window)));
-    next.setContextMenu(
-      Electron.Menu.buildFromTemplate([
-        { label: m(msg`Show ${{ appName: environment.displayName }}`), click: show },
-        { type: "separator" },
-        { label: m(msg("Quit")), click: () => runFork(electronApp.quit) },
-      ]),
-    );
+    next.setContextMenu(buildTrayContextMenu(window));
     next.on("click", show);
     tray = next;
+    if (!trayLocaleListenerRegistered) {
+      trayLocaleListenerRegistered = true;
+      onLocaleChange(() => refreshTrayMenu());
+    }
   };
   const destroyTray = () => {
     if (tray !== null && !tray.isDestroyed()) tray.destroy();
     tray = null;
+    trayMenuWindow = null;
   };
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
