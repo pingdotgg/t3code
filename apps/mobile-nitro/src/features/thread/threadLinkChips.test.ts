@@ -1,7 +1,9 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
+import { composerChips } from "./composerChips.ts";
 import {
+  mentionedModelSources,
   mentionedSkills,
   mentionLinkPattern,
   mentionLinksJson,
@@ -97,7 +99,24 @@ describe("mention links", () => {
     const pattern = new RegExp(mentionLinkPattern(skills, models)!, "u");
     expect(pattern.exec("run $review now")?.[0]).toBe("$review");
     expect(pattern.exec("ask model:codex/gpt-6.")?.[0]).toBe("model:codex/gpt-6");
+    expect(pattern.exec("请用（model:codex/gpt-6）")?.[0]).toBe("model:codex/gpt-6");
     expect(pattern.test("$reviewer and $$review and xmodel:codex/gpt-6")).toBe(false);
+    const customModels = [
+      { source: "model:codex/team", label: "Team", providerLabel: "Codex", driver: "codex" },
+      {
+        source: "model:codex/team：preview",
+        label: "Team Preview",
+        providerLabel: "Codex",
+        driver: "codex",
+      },
+      { source: "model:codex/beta’", label: "Beta", providerLabel: "Codex", driver: "codex" },
+    ];
+    expect(mentionedModelSources("model:codex/team：preview model:codex/beta’ ")).toEqual(
+      expect.arrayContaining(["model:codex/team：preview", "model:codex/beta’"]),
+    );
+    const customPattern = new RegExp(mentionLinkPattern([], customModels)!, "u");
+    expect(customPattern.exec("model:codex/team：preview ")?.[0]).toBe("model:codex/team：preview");
+    expect(customPattern.exec("model:codex/beta’ ")?.[0]).toBe("model:codex/beta’");
     expect(mentionedSkills("echo $HOME", skills)).toEqual([]);
     expect(mentionLinksJson([], [], mentionLook)).toBe("");
   });
@@ -115,5 +134,40 @@ describe("mention links", () => {
       details: "Codex\nmodel:codex/gpt-6",
     });
     expect(mentionLinkTarget("$HOME", skills, models)).toBeNull();
+  });
+
+  it("keeps backtick-wrapped model references literal in the Nitro composer while chipping prose mentions", () => {
+    const nitroTheme = {
+      variables: {
+        "--color-screen": "#ffffff",
+        "--color-thread-canvas": "#ffffff",
+        "--color-md-body": "#1a1a1a",
+        "--color-composer-surface": "#f4f4f4",
+        "--color-foreground": "#1a1a1a",
+        "--color-user-bubble": "#1d3b36",
+        "--color-user-bubble-foreground": "#ffffff",
+      },
+    } as never;
+    const modelLabels = new Map([["model:codex/gpt-5.4", "GPT-5.4"]]);
+    expect(
+      composerChips({
+        text: "`（model:codex/gpt-5.4）`",
+        records: [],
+        skillLabels: new Map(),
+        modelLabels,
+        theme: nitroTheme,
+        previous: [],
+      }).chips,
+    ).toEqual([]);
+    expect(
+      composerChips({
+        text: "`（model:codex/gpt-5.4）` 和（model:codex/gpt-5.4）",
+        records: [],
+        skillLabels: new Map(),
+        modelLabels,
+        theme: nitroTheme,
+        previous: [],
+      }).chips.map((chip) => ({ source: chip.source, start: chip.start })),
+    ).toEqual([{ source: "model:codex/gpt-5.4", start: 26 }]);
   });
 });

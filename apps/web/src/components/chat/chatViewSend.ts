@@ -48,7 +48,9 @@ import {
   prepareRevertedMessageAttachments,
   waitForRevertedMessage,
 } from "../ChatView.logic";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readPreparedConnection } from "../../state/session";
+import { knownModelMentionMatcher, modelMentionKeysAtom } from "./ModelMentionChip";
 import { recallComposerMessage } from "./composerPromptHistory";
 import {
   asKnownContextRecord,
@@ -345,7 +347,12 @@ export async function rewindToMessage(input: {
       );
     }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
+    const isKnownModel = knownModelMentionMatcher(
+      appAtomRegistry.get(modelMentionKeysAtom(environmentId)),
+    );
+    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips, {
+      isKnownModel,
+    });
     const nextPrompt =
       restoredPrompt.length === 0
         ? currentPrompt

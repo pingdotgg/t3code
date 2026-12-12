@@ -1,7 +1,15 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  collectComposerModelMentionsForTrailingRestore,
+  isComposerModelMentionConfirmed,
+  type CollectComposerModelMentionsOptions,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  markdownCodeRanges,
+} from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -84,13 +92,21 @@ function forEachMentionMatch(
   });
 }
 
-// Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
-function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerInlineToken>) {
-  const mentions = collectComposerModelMentions(text).filter((mention) =>
-    /\s/.test(text[mention.end] ?? ""),
+// Like `$skill`, a typed reference waits for a non-slug delimiter so `gpt-6` cannot chip while typing `gpt-6.1`.
+function collectModelTokens(
+  text: string,
+  inlineTokens: ReadonlyArray<ComposerInlineToken>,
+  options?: CollectComposerModelMentionsOptions,
+) {
+  const mentions = collectComposerModelMentions(text, options).filter((mention) =>
+    isComposerModelMentionConfirmed(text, mention),
   );
   if (mentions.length === 0) return [];
-  const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
+  const taken = [
+    ...inlineTokens,
+    ...composerMathRanges(text, markdownMathRanges),
+    ...markdownCodeRanges(text),
+  ];
   return mentions
     .filter(
       (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
@@ -98,9 +114,12 @@ function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerIn
     .map((mention) => ({ ...mention, type: "model" as const }));
 }
 
-export function collectComposerPromptInlineTokens(text: string) {
+export function collectComposerPromptInlineTokens(
+  text: string,
+  options?: CollectComposerModelMentionsOptions,
+) {
   const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
-  const models = collectModelTokens(text, inlineTokens);
+  const models = collectModelTokens(text, inlineTokens, options);
   const tokens =
     models.length === 0
       ? inlineTokens
@@ -122,13 +141,36 @@ export function collectComposerPromptInlineTokens(text: string) {
   ].sort((left, right) => left.start - right.start);
 }
 
-function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegment[] {
+/** Confirmed token ranges for `restoreTrailingTokenSpace`. */
+export function collectComposerPromptTrailingRestoreTokens(
+  text: string,
+  options?: CollectComposerModelMentionsOptions,
+): ReadonlyArray<{ readonly start: number; readonly end: number }> {
+  const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
+  const citations = collectAssistantCitations(text);
+  const references = collectComposerContextReferences(text);
+  const taken = [
+    ...inlineTokens,
+    ...composerMathRanges(text, markdownMathRanges),
+    ...citations,
+    ...references,
+  ];
+  const models = collectComposerModelMentionsForTrailingRestore(text, options).filter(
+    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
+  );
+  return [...inlineTokens, ...models, ...citations, ...references];
+}
+
+function splitPromptTextIntoComposerSegments(
+  text: string,
+  options?: CollectComposerModelMentionsOptions,
+): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
   if (!text) {
     return segments;
   }
 
-  const tokenMatches = collectComposerPromptInlineTokens(text);
+  const tokenMatches = collectComposerPromptInlineTokens(text, options);
   let cursor = 0;
   for (const match of tokenMatches) {
     if (match.start < cursor) {
@@ -210,6 +252,9 @@ export function selectionTouchesMentionBoundary(
   });
 }
 
-export function splitPromptIntoComposerSegments(prompt: string): ComposerPromptSegment[] {
-  return splitPromptTextIntoComposerSegments(prompt);
+export function splitPromptIntoComposerSegments(
+  prompt: string,
+  options?: CollectComposerModelMentionsOptions,
+): ComposerPromptSegment[] {
+  return splitPromptTextIntoComposerSegments(prompt, options);
 }

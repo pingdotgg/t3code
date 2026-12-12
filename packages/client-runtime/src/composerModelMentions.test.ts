@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  collectComposerModelMentionCandidates,
   collectComposerModelMentions,
+  composerModelMentionLinkPattern,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
@@ -99,6 +101,18 @@ describe("collectComposerModelMentions", () => {
     ["[model:codex/gpt-5.4](https://example.com)", ["codex/gpt-5.4"]],
     ["(model:codex/gpt-5.4)(fast)", ["codex/gpt-5.4"]],
     ["(model:codex/gpt-5.4)[1]", ["codex/gpt-5.4"]],
+    ["（model:codex/gpt-5.4）", ["codex/gpt-5.4"]],
+    ["（model:codex/gpt-5.4）（model:claude/opus）", ["codex/gpt-5.4", "claude/opus"]],
+    ["〘model:codex/gpt-5.4〙〚model:claude/opus〛", ["codex/gpt-5.4", "claude/opus"]],
+    ["对比 model:codex/gpt-5.4、model:claude/opus。", ["codex/gpt-5.4", "claude/opus"]],
+    ["“model:codex/gpt-5.4”", ["codex/gpt-5.4"]],
+    ["‘model:codex/gpt-5.4’", ["codex/gpt-5.4"]],
+    ["استخدم،model:codex/gpt-5.4؟", ["codex/gpt-5.4"]],
+    ["use model:codex/gpt-5.4…", ["codex/gpt-5.4"]],
+    ["model:codex/team＋preview ", ["codex/team＋preview"]],
+    ["（model:codex/foo（bar））", ["codex/foo（bar）"]],
+    ["model:codex/beta’preview ", ["codex/beta’preview"]],
+    ["foo:model:codex/gpt-5.4", []],
   ])("bounds the reference in %s", (text, expected) => {
     const { mentions, rescans } = (() => {
       using split = vi.spyOn(String.prototype, "split");
@@ -107,5 +121,75 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+
+  it("prefers exact configured custom model slugs containing punctuation before prose fallback", () => {
+    const known = new Set([
+      "codex/team",
+      "codex/team：preview",
+      "codex/beta’",
+      "codex/：preview",
+      "claude/opus",
+    ]);
+    const isKnownModel = (instanceId: string, model: string) => known.has(`${instanceId}/${model}`);
+    expect(
+      collectComposerModelMentions(
+        "对比（model:codex/team：preview）、model:codex/beta’ model:codex/team：preview… model:codex/：preview ",
+        { isKnownModel },
+      ).map(({ instanceId, model }) => `${instanceId}/${model}`),
+    ).toEqual(["codex/team：preview", "codex/beta’", "codex/team：preview", "codex/：preview"]);
+    expect(
+      collectComposerModelMentions("请用 model:codex/team：解释一下", { isKnownModel }).map(
+        ({ instanceId, model }) => `${instanceId}/${model}`,
+      ),
+    ).toEqual(["codex/team"]);
+    expect(
+      collectComposerModelMentionCandidates(
+        "model:codex/team：preview model:codex/beta’ model:codex/：preview ",
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        "model:codex/team",
+        "model:codex/team：preview",
+        "model:codex/beta’",
+        "model:codex/：preview",
+      ]),
+    );
+    const linkRegex = new RegExp(
+      composerModelMentionLinkPattern([
+        "model:codex/team",
+        "model:codex/team：preview",
+        "model:codex/beta’",
+      ])!,
+      "u",
+    );
+    expect(linkRegex.exec("请用（model:codex/team：preview）")?.[0]).toBe(
+      "model:codex/team：preview",
+    );
+    expect(linkRegex.exec("model:codex/beta’ ")?.[0]).toBe("model:codex/beta’");
+    expect(linkRegex.test("model:codex/team’éclair")).toBe(false);
+    expect(linkRegex.exec("‘model:codex/team’继续")?.[0]).toBe("model:codex/team");
+    expect(linkRegex.exec("model:codex/team’。")?.[0]).toBe("model:codex/team");
+    const withEllipsisId = (instanceId: string, model: string) =>
+      instanceId === "codex" &&
+      (model === "team" || model === "team：preview" || model === "team：preview…");
+    expect(
+      collectComposerModelMentions("model:codex/team：preview……", {
+        isKnownModel: withEllipsisId,
+      }).map(({ instanceId, model }) => `${instanceId}/${model}`),
+    ).toEqual(["codex/team：preview…"]);
+    expect(collectComposerModelMentionCandidates("model:codex/team：preview……")).toContain(
+      "model:codex/team：preview…",
+    );
+
+    for (const slug of ["team：" + "preview".repeat(40), "a：".repeat(20) + "b"]) {
+      const text = `model:codex/${slug} `;
+      expect(
+        collectComposerModelMentions(text, {
+          isKnownModel: (instanceId, model) => instanceId === "codex" && model === slug,
+        }).map(({ model }) => model),
+      ).toEqual([slug]);
+      expect(collectComposerModelMentionCandidates(text)).toContain(`model:codex/${slug}`);
+    }
   });
 });

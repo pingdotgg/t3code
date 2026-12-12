@@ -8,7 +8,10 @@ import {
   UNAVAILABLE_CONTEXT_CHIP_PRESENTATION,
 } from "./composerChipPresentation";
 import type { MessageResolver } from "../i18n/messages";
-import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  composerModelMentionLinkPattern,
+  formatComposerModelMention,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import type {
   SelectableMarkdownModel,
   SelectableMarkdownSkill,
@@ -166,15 +169,8 @@ export function buildEnrichedModelReferences(
 
 export function enrichedModelLinkRegex(models?: ReadonlyArray<SelectableMarkdownModel>) {
   if (!models?.length) return null;
-  const alternatives = models
-    .map((model) => model.source)
-    .sort((a, b) => b.length - a.length)
-    .map((source) => source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  // LRM and RLM can open a paragraph whose first word runs against the text direction.
-  return new RegExp(
-    `(?<![^\\s,(\\["'\\u200E\\u200F])(?:${alternatives.join("|")})(?=$|[\\s,"']|[.;:!?\\)\\]]+(?=$|[\\s,"']))`,
-    "u",
-  );
+  const pattern = composerModelMentionLinkPattern(models.map((model) => model.source));
+  return pattern === null ? null : new RegExp(pattern, "u");
 }
 
 export function enrichedModelReference(

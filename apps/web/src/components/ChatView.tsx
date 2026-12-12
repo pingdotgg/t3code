@@ -346,6 +346,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { knownModelMentionMatcher, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
@@ -546,6 +547,9 @@ function createPromptHistoryReader(input: {
     // Recall stops at the newest gap until it has loaded the prompts inside it.
     const gap = history?.gaps?.at(-1);
     const cursor = gap?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
+    const isKnownModel = threadRef
+      ? knownModelMentionMatcher(appAtomRegistry.get(modelMentionKeysAtom(threadRef.environmentId)))
+      : undefined;
     return {
       entries: buildComposerPromptHistoryEntries(
         currentEntries.flatMap((entry) =>
@@ -556,6 +560,7 @@ function createPromptHistoryReader(input: {
             ? [entry.message]
             : [],
         ),
+        { isKnownModel },
       ),
       earlier:
         threadRef && cursor !== null

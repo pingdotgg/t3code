@@ -502,7 +502,8 @@ describe("model mention chips", () => {
     ["Ask model:codex/gpt-6.1 now", [chip]],
     // Still being typed: `gpt-6` must not chip on the way to `gpt-6.1`.
     ["Ask model:codex/gpt-6.1", []],
-  ])("chips only a known reference followed by whitespace: %s", (value, expected) => {
+    ["`（model:codex/gpt-6.1）` and ``（model:codex/gpt-6.1）``", []],
+  ])("chips only confirmed model references outside code: %s", (value, expected) => {
     const doc = ProseMirrorNode.fromJSON(
       schema,
       buildDocJson(value, skillLabelFor, { isKnownModel: isCodexModel }),
@@ -510,6 +511,7 @@ describe("model mention chips", () => {
     doc.check();
     expect(modelAttrs(doc)).toEqual(expected);
     expect(serializeEditorDoc(doc).value).toBe(value);
+    expect(skillChipReplacements(doc, skillLabelFor, isCodexModel)).toEqual([]);
   });
 });
 

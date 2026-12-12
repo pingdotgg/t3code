@@ -1,3 +1,4 @@
+import type { CollectComposerModelMentionsOptions } from "@t3tools/client-runtime/composer-model-mentions";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   EnvironmentContextRecord,
@@ -12,7 +13,7 @@ import {
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
 import { Schema } from "effect";
-import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+import { collectComposerPromptTrailingRestoreTokens } from "../../composer-editor-mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
@@ -160,6 +161,7 @@ export function recallableComposerPrompt(
 export function recallComposerMessage(
   message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
+  options?: CollectComposerModelMentionsOptions,
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
@@ -175,7 +177,7 @@ export function recallComposerMessage(
       ),
       (occurrence) => attachmentChips.get(occurrence.contextId) ?? occurrence.source,
     ),
-    collectComposerPromptInlineTokens,
+    (text) => collectComposerPromptTrailingRestoreTokens(text, options),
   );
   // A record whose chip is gone from the text would put the chip back when written to the draft.
   const referenced = new Set<string>(
@@ -192,13 +194,14 @@ export function recallComposerMessage(
 
 export function buildComposerPromptHistoryEntries(
   messages: ReadonlyArray<ComposerPromptHistoryMessage>,
+  options?: CollectComposerModelMentionsOptions,
 ): ComposerPromptHistoryEntry[] {
   const entries: ComposerPromptHistoryEntry[] = [];
   for (const message of messages) {
     if (message.role !== "user") continue;
     // Automations and other agents send user-role messages; recall only what the user typed.
     if (resolveUserMessagePresentation(message).attribution !== null) continue;
-    const { prompt, mentions } = recallComposerMessage(message);
+    const { prompt, mentions } = recallComposerMessage(message, undefined, options);
     if (prompt.length === 0) continue;
     const entry = { id: message.id, prompt, mentions };
     const previous = entries[entries.length - 1];

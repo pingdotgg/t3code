@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -10,7 +11,11 @@ import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
 import { ContextChipPopover } from "../contextChipParts";
 import { Button } from "../ui/button";
 import { PopoverClose } from "../ui/popover";
-import { ModelMentionChip } from "./ModelMentionChip";
+import {
+  knownModelMentionMatcher,
+  ModelMentionChip,
+  modelMentionKeysAtom,
+} from "./ModelMentionChip";
 
 function SkillInlineText(props: {
   text: string;
@@ -34,7 +39,12 @@ function SkillInlineText(props: {
       ),
     });
   }
-  for (const mention of collectComposerModelMentions(props.text)) {
+  const modelKeys = useAtomValue(
+    modelMentionKeysAtom(props.text.includes("model:") ? (props.environmentId ?? "") : ""),
+  );
+  for (const mention of collectComposerModelMentions(props.text, {
+    isKnownModel: knownModelMentionMatcher(modelKeys),
+  })) {
     chips.push({
       start: mention.start,
       end: mention.end,

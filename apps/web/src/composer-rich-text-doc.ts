@@ -975,7 +975,7 @@ export function buildTiptapContent(
         atomSources.push(chunk.source);
         return sentinel;
       }
-      return splitPromptIntoComposerSegments(chunk.text)
+      return splitPromptIntoComposerSegments(chunk.text, { isKnownModel: chips.model })
         .map((segment) => {
           if (segment.type === "text") return segment.text;
           const atom = atomJsonForSegment(segment, chips);
@@ -997,7 +997,13 @@ export function buildTiptapContent(
       span.text.split(sentinel).forEach((piece, index) => {
         if (index > 0) {
           const atom = atoms[atomIndex++]!;
-          inline.push({ ...atom, marks: textJsonForSpan("", span.marks).marks });
+          const source = atomSources[atomIndex - 1]!;
+          // Model mentions inside inline code stay literal source rather than becoming chips.
+          if (atom.type === "composer-model" && span.marks.includes("code")) {
+            inline.push(textJsonForSpan(source, span.marks));
+          } else {
+            inline.push({ ...atom, marks: textJsonForSpan("", span.marks).marks });
+          }
         }
         if (piece) inline.push(textJsonForSpan(piece, span.marks));
       });
@@ -1882,7 +1888,7 @@ export function skillChipReplacements(
   });
   const map = serializeEditorDoc(doc);
   let end = 0;
-  for (const segment of splitPromptIntoComposerSegments(map.value)) {
+  for (const segment of splitPromptIntoComposerSegments(map.value, { isKnownModel: chips.model })) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
     if (segment.type !== "skill" && segment.type !== "model") continue;
@@ -1899,10 +1905,12 @@ export function skillChipReplacements(
     );
     if (!run) continue;
     const from = run.pmPos + (start - run.mdStart - run.openLen);
+    const marks = doc.nodeAt(from)?.marks;
+    if (segment.type === "model" && marks?.some((mark) => mark.type.name === "code")) continue;
     replacements.push({
       from,
       to: from + segment.source.length,
-      node: type.create(atom.attrs, null, doc.nodeAt(from)?.marks),
+      node: type.create(atom.attrs, null, marks),
     });
   }
   return replacements.sort((left, right) => right.from - left.from);

@@ -1,4 +1,5 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { composerKnownModelMatcher } from "@t3tools/client-runtime/composer-model-mentions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -210,6 +211,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
           ),
         }),
+        {
+          isKnownModel: composerKnownModelMatcher(
+            appAtomRegistry.get(serverEnvironment.providersValueAtom(target.environmentId)),
+          ),
+        },
       );
       navigation.goBack();
       return;

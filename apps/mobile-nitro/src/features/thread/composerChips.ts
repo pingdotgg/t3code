@@ -1,11 +1,18 @@
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  formatComposerModelMention,
+  isComposerModelMentionConfirmed,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { ComposerContextRecord } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  markdownCodeRanges,
+} from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -187,12 +194,16 @@ export function composerChips(input: ComposerChipInputs): {
     ...references,
     ...citations,
     ...(findMath ? composerMathRanges(text, findMath) : []),
+    ...markdownCodeRanges(text),
   ];
-  // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`.
-  const models = collectComposerModelMentions(text).filter(
+  // Like `$skill`, a typed model waits for a non-slug delimiter so `gpt-6` cannot chip on the way to `gpt-6.1`.
+  const models = collectComposerModelMentions(text, {
+    isKnownModel: (instanceId, model) =>
+      input.modelLabels.has(formatComposerModelMention(instanceId, model)),
+  }).filter(
     (mention) =>
       input.modelLabels.has(mention.source) &&
-      /\s/u.test(text[mention.end] ?? "") &&
+      isComposerModelMentionConfirmed(text, mention) &&
       !overlaps(mention, taken),
   );
   const chip = (

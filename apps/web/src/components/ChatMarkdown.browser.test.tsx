@@ -61,7 +61,10 @@ vi.mock(import("../state/server"), async (original) => {
         instanceId: "codex",
         driver: "codex",
         displayName: "Codex",
-        models: [{ slug: "gpt-6.1", name: "GPT-6.1", isCustom: false, capabilities: {} }],
+        models: [
+          { slug: "gpt-6.1", name: "GPT-6.1", isCustom: false, capabilities: {} },
+          { slug: "：preview", name: "Colon Preview", isCustom: true, capabilities: {} },
+        ],
       },
     ],
   });
@@ -794,6 +797,17 @@ describe("ChatMarkdown model mentions", () => {
     expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
+  });
+
+  it("renders CJK-bounded and punctuation-prefixed custom model mentions as chips", async () => {
+    setup();
+    await using screen = await renderText("请用（model:codex/gpt-6.1）和 model:codex/：preview ", {
+      environmentId: EnvironmentId.make("models"),
+    });
+
+    const paragraph = screen.container.querySelector("p")!;
+    expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
+    expect(buttonsLabelled(paragraph, "Model Colon Preview. Show details")).toHaveLength(1);
   });
 });
 

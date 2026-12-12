@@ -2,6 +2,7 @@ import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
+import { isComposerModelMentionStartBoundary } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
@@ -1472,7 +1473,7 @@ function ComposerPromptEditorTiptapInner(
       sourceType?.isInSet($pasteFrom.marks()) &&
       !paste.context?.records.length &&
       !pastedText.includes("\n") &&
-      collectComposerPromptInlineTokens(`${pastedText}\n`).length === 0
+      collectComposerPromptInlineTokens(`${pastedText}\n`, { isKnownModel }).length === 0
     ) {
       view.dispatch(
         markAsClipboardEdit(
@@ -1483,7 +1484,9 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    const tokens = literalText
+      ? []
+      : collectComposerPromptInlineTokens(`${text}\n`, { isKnownModel });
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
@@ -1495,7 +1498,12 @@ function ComposerPromptEditorTiptapInner(
     if (!onNewLine && isChip(tokens[0]) && tokens[0]?.start === 0) {
       const map = serializeEditorDoc(view.state.doc);
       const offset = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
-      if (offset > 0 && !/\s/.test(map.value[offset - 1]!)) text = ` ${text}`;
+      const previousChar = offset > 0 ? map.value[offset - 1]! : "";
+      const needsLeadingSpace =
+        tokens[0].type === "model"
+          ? !isComposerModelMentionStartBoundary(previousChar)
+          : !/\s/.test(previousChar);
+      if (offset > 0 && needsLeadingSpace) text = ` ${text}`;
     }
     const { $from } = view.state.selection;
     const lineBefore = onNewLine
@@ -1515,6 +1523,7 @@ function ComposerPromptEditorTiptapInner(
         skillLabelFor,
         { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
         (content) => {
+          let pasteStart = 0;
           editorInstance
             .chain()
             .command(({ tr }) => {
@@ -1528,6 +1537,7 @@ function ComposerPromptEditorTiptapInner(
             // Pasted chips and lines would split shown Markdown, so parse it first.
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
+              pasteStart = tr.selection.from;
               const nodes = Array.isArray(content)
                 ? content.map((json) => tr.doc.type.schema.nodeFromJSON(json))
                 : [];
@@ -1539,6 +1549,23 @@ function ComposerPromptEditorTiptapInner(
               tr.replaceSelection(
                 new Slice(Fragment.from(nodes), open(nodes[0]!), open(nodes.at(-1)!)),
               );
+              return true;
+            })
+            .command(({ tr }) => {
+              // Promote pasted model mentions whose opening delimiter (e.g. `‘` before `’`) already sat before the caret.
+              if (literalText || literalLength > 0) return true;
+              const pasteEnd = tr.selection.to;
+              for (const replacement of skillChipReplacements(tr.doc, () => null, isKnownModel)) {
+                if (
+                  replacement.node.isText ||
+                  replacement.from < pasteStart ||
+                  replacement.to > pasteEnd ||
+                  tr.doc.nodeAt(replacement.from)?.marks.some((mark) => mark.type.name === "code")
+                ) {
+                  continue;
+                }
+                tr.replaceWith(replacement.from, replacement.to, replacement.node);
+              }
               return true;
             })
             .command(({ tr }) => {

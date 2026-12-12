@@ -12,7 +12,7 @@ import {
   getOrCreateComposerDraftPayloads,
 } from "./chat/composerDraftHistory";
 
-import { type ServerProviderSkill } from "@t3tools/contracts";
+import { EnvironmentId, type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { TextSelection } from "@tiptap/pm/state";
@@ -26,6 +26,7 @@ import { act, fakeTimers, render } from "../../test/render";
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { ComposerContextActionsContext } from "./composerContextActions";
 import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
@@ -36,8 +37,30 @@ vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const { compileResolvedKeybindingsConfig, DEFAULT_KEYBINDINGS } =
     await import("@t3tools/shared/keybindings");
+  const actual = await original();
+  const noConfig = Atom.make(null);
+  const modelsConfig = Atom.make({
+    cwd: "/repo",
+    keybindings: [],
+    issues: [],
+    environment: { platform: { os: "darwin" }, capabilities: {} },
+    availableEditors: [],
+    settings: { providerInstances: {} },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        models: [
+          { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: {} },
+          { slug: "team", name: "Team", isCustom: true, capabilities: {} },
+          { slug: "team：preview", name: "Team Preview", isCustom: true, capabilities: {} },
+        ],
+      },
+    ],
+  });
   return {
-    ...(await original()),
+    ...actual,
     primaryServerKeybindingsAtom: Atom.make(
       compileResolvedKeybindingsConfig([
         ...DEFAULT_KEYBINDINGS,
@@ -45,6 +68,11 @@ vi.mock(import("../state/server"), async (original) => {
         { key: "mod+arrowdown", command: "thread.next" },
       ]),
     ),
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((environmentId: string) =>
+        environmentId === "models" ? modelsConfig : noConfig) as never,
+    },
   };
 });
 
@@ -417,6 +445,59 @@ it.each([["a **bold** and *soft* word", "a bold and soft word"]])(
     expect(editor.view.hasFocus()).toBe(true);
   },
 );
+
+it("keeps pasted model mentions tight after opening delimiters and preserves custom slugs", async () => {
+  const actions = {
+    environmentId: EnvironmentId.make("models"),
+    expandImage: () => {},
+    expandVideo: () => {},
+    openFile: () => {},
+    openMention: () => {},
+    openPullRequest: () => {},
+  };
+  const pasteModel = async (initial: string, pasted: string) => {
+    await using screen = await render(
+      <ComposerContextActionsContext value={actions}>
+        <Composer value={initial} richTextEnabled skills={[]} />
+      </ComposerContextActionsContext>,
+    );
+    const editor = editorIn(screen.container);
+    await act(async () => {
+      editor.commands.focus("end");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    const models: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.type.name === "composer-model") models.push(String(node.attrs.source));
+    });
+    return { value: serializeEditorDoc(editor.state.doc).value, models };
+  };
+
+  expect(await pasteModel("请用（", "model:codex/gpt-5.4）")).toEqual({
+    value: "请用（model:codex/gpt-5.4）",
+    models: ["model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("请用‘", "model:codex/gpt-5.4’")).toEqual({
+    value: "请用‘model:codex/gpt-5.4’",
+    models: ["model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("请用", "model:codex/gpt-5.4）")).toEqual({
+    value: "请用 model:codex/gpt-5.4）",
+    models: ["model:codex/gpt-5.4"],
+  });
+  expect(await pasteModel("", "model:codex/team：preview ")).toEqual({
+    value: "model:codex/team：preview ",
+    models: ["model:codex/team：preview"],
+  });
+  expect(await pasteModel("", "`（model:codex/gpt-5.4）`")).toEqual({
+    value: "`（model:codex/gpt-5.4）`",
+    models: [],
+  });
+});
 
 it("keeps a pasted web link beside an imported thread chip", async () => {
   await using screen = await render(
