@@ -2,7 +2,7 @@ import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { textDirection } from "@t3tools/shared/textDirection";
+import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import {
@@ -3453,7 +3453,7 @@ const commentAnnotationView = (
               .children(
                 lucideIcon(h, MessageCircle, "size-3.5 h-5 shrink-0 text-primary/70"),
                 h.p
-                  .attr("dir", "auto")
+                  .attr("dir", markdownProseDirection(entry.comment.text))
                   .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
                   .children(entry.comment.text),
                 h.span
@@ -3501,7 +3501,7 @@ const commentDraftView = (
           m(msg`Comment on lines ${{ rangeLabel: reviewCommentRangeText(comment.rangeLabel, m) }}`),
         )
         .attr("placeholder", m(msg("Add a comment…")))
-        .attr("dir", "auto")
+        .attr("dir", markdownProseDirection(text))
         .attr("rows", "3")
         .value(text)
         .on("input", ({ value }) => DiffPanelMessage.UpdatedComment({ text: value }))

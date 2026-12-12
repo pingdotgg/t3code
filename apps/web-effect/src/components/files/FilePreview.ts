@@ -14,6 +14,7 @@ import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { binaryPreviewKind, filePreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -662,7 +663,7 @@ const fileCommentGroupView = (
                   "size-3.5 h-5 shrink-0 text-primary/70",
                 ),
                 h.p
-                  .attr("dir", "auto")
+                  .attr("dir", markdownProseDirection(entry.comment.text))
                   .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
                   .children(entry.comment.text),
                 h.span
@@ -709,7 +710,7 @@ const fileCommentDraftView = (
           ),
         )
         .attr("placeholder", m(msg("Add a comment…")))
-        .attr("dir", "auto")
+        .attr("dir", markdownProseDirection(draft.text))
         .attr("rows", "3")
         .value(draft.text)
         .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))

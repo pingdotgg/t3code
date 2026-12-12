@@ -156,6 +156,34 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
   }),
 );
 
+const RTL_COMMENT_WITH_CODE = "استخدم `const user = await fetchUser(id)` هنا";
+
+it.effect(
+  "a right-to-left comment or draft with inline code reads right to left, as apps/web (#54121)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
+      s.shared(I18n, { locale: "en" })
+        .shared(DiffWhitespaceOverride, null)
+        .shared(DraftReviewComments, [comment("saved-rtl", 1, RTL_COMMENT_WITH_CODE)])
+        .keepPending("context")
+        .keepPending("vcsStatus")
+        .loaded("gitDiff", preview)
+        .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
+      s.expect(Locator.inside(slot(1), Locator.text(RTL_COMMENT_WITH_CODE))).toHaveAttribute(
+        "dir",
+        "rtl",
+      );
+      s.mounted(RenderCommentableReviewDiff, {
+        _tag: "Began",
+        comment: comment("draft-rtl", 3, ""),
+      }).mounted(FocusCommentField);
+      const field = HtmlLocator.label("Comment on lines +3");
+      s.type(field, RTL_COMMENT_WITH_CODE);
+      s.expect(field).toHaveAttribute("dir", "rtl");
+    }),
+);
+
 it.effect(
   "a refreshed diff keeps the draft and queued comments on the lines they quote, as apps/web (#51340, #51484)",
   () =>
