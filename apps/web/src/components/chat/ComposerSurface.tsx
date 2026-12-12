@@ -76,4 +76,30 @@ function ContextStrip({ className, ...props }: ComponentProps<"div">) {
   );
 }
 
-export const ComposerSurface = { Shell, Host, ContextStrip };
+/**
+ * Opaque bottom floor behind a floating composer so scrolled content never shows in the bottom
+ * gutter or rounded lower corners, inset from the scrollbar so it stays unclipped.
+ */
+function Backdrop({
+  contextRow = false,
+  className,
+  ...props
+}: ComponentProps<"div"> & { contextRow?: boolean }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-slot="composer-backdrop"
+      className={cn(
+        "pointer-events-none absolute right-(--app-scrollbar-width) bottom-0 left-0 z-0 bg-background",
+        "before:pointer-events-none before:absolute before:inset-x-0 before:bottom-[calc(100%-1px)] before:h-4 before:bg-linear-to-t before:from-background before:to-transparent",
+        contextRow
+          ? "h-[calc(env(safe-area-inset-bottom)+4.25rem)]"
+          : "h-[calc(env(safe-area-inset-bottom)+2rem)] sm:h-[calc(env(safe-area-inset-bottom)+2.25rem)]",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export const ComposerSurface = { Shell, Host, ContextStrip, Backdrop };
