@@ -735,6 +735,12 @@ const make = Effect.gen(function* () {
       const expiresAt = DateTime.add(issuedAt, {
         milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
       });
+      if (Number.isNaN(expiresAt.epochMilliseconds)) {
+        return yield* new SessionCredentialIssueError({
+          sessionId,
+          cause: new RangeError("The TTL puts the expiry date out of range."),
+        });
+      }
       const sessionExpiresAt = input?.renewalWindow
         ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
         : expiresAt;

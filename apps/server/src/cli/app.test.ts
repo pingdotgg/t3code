@@ -230,3 +230,34 @@ describe("t3 app", () => {
     ),
   );
 });
+
+describe("t3 auth --ttl", () => {
+  it.effect("rejects a TTL whose expiry date cannot be represented", () =>
+    withTempDirectory("t3-cli-auth-ttl-", (root) =>
+      Effect.gen(function* () {
+        const auth = (command: ReadonlyArray<string>, ttl: string) =>
+          runCli([
+            "auth",
+            ...command,
+            "--base-dir",
+            NodePath.join(root, "home"),
+            `--ttl=${ttl}`,
+            "--json",
+          ]);
+        for (const ttl of ["100000000000d", "Infinity"]) {
+          for (const command of [
+            ["pairing", "create"],
+            ["session", "issue"],
+          ]) {
+            const error = yield* auth(command, ttl).pipe(Effect.flip);
+            expect(error).toMatchObject({
+              cause: { cause: { message: "The TTL puts the expiry date out of range." } },
+            });
+          }
+        }
+        yield* auth(["pairing", "create"], "3650001d");
+        expect((yield* TestConsole.logLines).join("\n")).toContain('"expiresAt": "+0');
+      }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
+    ),
+  );
+});
