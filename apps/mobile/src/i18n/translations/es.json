@@ -3645,7 +3645,7 @@
   "c2c58c0234355f79": "Subagente",
   "19706e06b349f9c3": "No se muestran los pasos anteriores.",
   "31534e5a9b2104e4": "Aún no hay transcripción.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Se ejecuta por sí solo"],
+  "80495e728ff94d05": [["statusLabel"], ". Funciona por su cuenta y no acepta mensajes."],
   "5de8bd442d1af980": "Trabajo",
   "43d4ed1d0f0b2b36": "Abrir el principal",
   "79439ef13d052933": "Cola en pausa",
@@ -12632,13 +12632,6 @@
     ", ",
     ["statusLabel"],
     ". Funciona por su cuenta y no acepta mensajes."
-  ],
-  "438a7cae358e3219": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · Funciona por su cuenta"
   ],
   "3c7d6219554ab7dc": "Demasiados adjuntos.",
   "7a107d22578ec4fd": ["Referencia de ", ["label"], " en ", ["source"]],
