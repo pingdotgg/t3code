@@ -1159,7 +1159,9 @@ function worktreeSetupPending(
 }
 
 function hasRestartHold(run: OrchestrationV2Run) {
-  return run.status === "queued" && run.queueHoldOwner?.reason === "restart";
+  return (
+    run.status === "queued" && run.queueHeld === true && run.queueHoldOwner?.reason === "restart"
+  );
 }
 
 function nextQueuedRun(
@@ -3362,6 +3364,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : "automatic-queue";
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        queueHoldOwner: undefined,
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -3843,7 +3846,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false, queueHoldOwner: undefined },
+        // A crash before promotion re-holds queued messages. Keep their owner until start.
+        payload: { ...run, queueHeld: false },
       })),
     );
   });
@@ -8534,7 +8538,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "queue_after_active" };
     }
     let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue: boolean }
       | undefined;
     if (goalCommand !== null) {
       // A goal command never joins a running turn. One that starts or ends goal
@@ -8561,7 +8565,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
           !(yield* stopReachedRun(command, command.threadId, target.id))
         ) {
-          queuedRunStop = { runId: target.id, reason: "Stopped to apply /goal" };
+          queuedRunStop = {
+            runId: target.id,
+            reason: "Stopped to apply /goal",
+            skipsHeldQueue: target.restartContinuationOfRunId !== undefined,
+          };
         }
         dispatchMode = { type: "queue_after_active" };
       }
@@ -8900,12 +8908,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A restart can still be waiting in the outbox when the next message arrives.
     const recoveringQueue =
       command.restartContinuationOfRunId === undefined && projection.runs.some(hasRestartHold);
+    const restartSource =
+      recoveringQueue && !activeRun ? latestStartedRun(projection.runs) : undefined;
     const pendingRestart =
-      recoveringQueue &&
-      !activeRun &&
-      latestRun &&
-      (yield* awaitsRestartContinuation(latestRun).pipe(mapDispatchError(command)))
-        ? latestRun
+      restartSource &&
+      (yield* awaitsRestartContinuation(restartSource).pipe(mapDispatchError(command)))
+        ? restartSource
         : undefined;
     const queueBehindRun = activeRun ?? pendingRestart ?? worktreeMissingRun ?? steerFollowUpSource;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
@@ -8946,9 +8954,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const restartHoldOfRunId = recoveringQueue
-      ? (pendingRestart?.id ?? activeRun?.restartContinuationOfRunId)
-      : undefined;
+    const restartHoldOfRunId =
+      recoveringQueue && steerFollowUpSource?.status !== "cancelled"
+        ? (pendingRestart?.id ??
+          activeRun?.restartContinuationOfRunId ??
+          steerFollowUpSource?.restartContinuationOfRunId)
+        : undefined;
     const heldRunsToRelease =
       sentByUserFromClient &&
       startsOrQueuesRun &&
@@ -9128,7 +9139,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunStop?.skipsHeldQueue !== true)
           ? {
               queueHeld: true,
-              ...(sentByUserFromClient && restartHoldOfRunId !== undefined
+              ...(command.createdBy === "user" && restartHoldOfRunId !== undefined
                 ? { queueHoldOwner: { reason: "restart" as const, runId: restartHoldOfRunId } }
                 : {}),
             }
