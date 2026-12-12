@@ -61,18 +61,24 @@ function ChangedFileRow(props: Rows["file"]) {
       >
         <Icon name={fileIconName(file.path)} size={17} color={theme.iconMuted} />
         <View layout={{ flex: 1, gap: 1 }}>
-          <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={15}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          >
             {fileBasename(file.path)}
           </Text>
           {dir !== "" ? (
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {dir}
             </Text>
           ) : null}
         </View>
-        <Text fontSize={12} fontWeight="semibold" color={theme.done}>{`+${file.additions}`}</Text>
+        <Text fontSize={12} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
         <Text fontSize={12} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
-        {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.done} /> : null}
+        {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.online} /> : null}
       </Pressable>
     </View>
   );

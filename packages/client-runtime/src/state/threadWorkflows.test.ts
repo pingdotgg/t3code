@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 
 import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   resolveLatestMergeBackRun,
+  queuedRunMoves,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
@@ -209,6 +210,32 @@ describe("thread workflows", () => {
     expect(
       state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
     ).toEqual([["queued", blocked]]);
+  });
+
+  it("marks queued runs that must start their own turn", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [
+        { id: "plain", status: "queued", userMessageId: "a", ordinal: 1 },
+        { id: "fresh", status: "queued", userMessageId: "b", ordinal: 2, freshContext: true },
+        { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
+      ],
+      messages: [
+        { id: "a", text: "A" },
+        { id: "b", text: "B" },
+        { id: "c", text: "C" },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.queuedRuns.map(({ run, startsOwnTurn }) => [run.id, startsOwnTurn])).toEqual([
+      ["plain", false],
+      ["fresh", true],
+      ["result", true],
+    ]);
   });
 
   it.each(["completed"])(
@@ -456,4 +483,18 @@ describe("thread workflows", () => {
       expect(resolveLatestMergeBackRun(projection)).toBeNull();
     },
   );
+
+  it("resolves queued run reorder targets for move up and move down", () => {
+    const a = RunId.make("run-a");
+    const b = RunId.make("run-b");
+    const c = RunId.make("run-c");
+    const queued = [a, b, c].map((id) => ({ run: { id } }));
+    const targets = (index: number) =>
+      queuedRunMoves(queued, index).map((move) => move.beforeRunId);
+    expect(targets(0)).toEqual([undefined, c]);
+    expect(targets(1)).toEqual([a, null]);
+    expect(targets(2)).toEqual([b, undefined]);
+    expect(targets(-1)).toEqual([]);
+    expect(queuedRunMoves(queued.slice(0, 1), 0)).toEqual([]);
+  });
 });

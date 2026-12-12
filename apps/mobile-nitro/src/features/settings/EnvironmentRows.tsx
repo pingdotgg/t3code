@@ -161,7 +161,7 @@ export function ConnectionDiagnosisDetails(props: {
           <Text
             key={hop.hop}
             fontSize={14}
-            color={hop.result === "failed" ? theme.danger : theme.secondary}
+            color={hop.result === "failed" ? theme.danger : theme.muted}
           >
             {hop.result === "failed"
               ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Failed`)
@@ -176,18 +176,18 @@ export function ConnectionDiagnosisDetails(props: {
           {m(msg("What to try"))}
         </Text>
         {diagnosis.steps.map((step, index) => (
-          <Text key={step} fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text key={step} fontSize={14} color={theme.muted} numberOfLines={0}>
             {`${index + 1}. ${step}`}
           </Text>
         ))}
       </View>
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0}>
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
       <PillButton
         icon="doc.on.doc"
         title={m(msg("Copy diagnostics"))}
-        tone="primary"
+        tone="secondary"
         onPress={() => copyText(connectionDiagnosisText(props.hostLabel, diagnosis))}
       />
       {diagnosis.moreInfoUrl ? (
@@ -210,7 +210,7 @@ function PillButton(props: {
 }) {
   const theme = useTheme();
   const primary = props.tone === "primary";
-  const color = primary ? theme.primaryForeground : theme.foreground;
+  const color = primary ? theme.primaryForeground : theme.secondaryButtonForeground;
   return (
     <Pressable
       onPress={props.onPress}
@@ -223,7 +223,7 @@ function PillButton(props: {
         paddingLeft: 14,
         paddingRight: 14,
       }}
-      style={{ background: primary ? theme.primary : theme.subtle, cornerRadius: 14 }}
+      style={{ background: primary ? theme.primary : theme.secondaryButton, cornerRadius: 14 }}
     >
       {props.icon === undefined ? null : <Icon name={props.icon} size={14} color={color} />}
       <Text fontSize={15} fontWeight="semibold" color={color}>
@@ -368,7 +368,7 @@ export function ConnectionEnvironmentRow(props: {
           alignItems: "center",
           gap: 12,
           paddingLeft: 16,
-          paddingRight: 4,
+          paddingRight: props.opensDetails ? 16 : 4,
           paddingTop: 14,
           paddingBottom: 14,
         }}
@@ -382,13 +382,14 @@ export function ConnectionEnvironmentRow(props: {
               fontWeight="bold"
               color={theme.foreground}
               numberOfLines={1}
+              iosRenderer="core-text"
               layout={{ flexShrink: 1 }}
             >
               {label}
             </Text>
           </View>
           {!relay && displayUrl.trim() !== "" ? (
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {displayUrl}
             </Text>
           ) : null}
@@ -433,23 +434,26 @@ export function ConnectionEnvironmentRow(props: {
             opacity={entry.pinned === true ? 1 : 0.45}
           />
         </Pressable>
+        {props.opensDetails ? (
+          <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+        ) : null}
         <Switch
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
           onChange={(next) => setEnvironmentEnabled(environmentId, next)}
         />
-        <Pressable
-          onPress={props.onToggle}
-          layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-        >
-          <Icon
-            name={
-              props.opensDetails ? "chevron.right" : props.expanded ? "chevron.up" : "chevron.down"
-            }
-            size={12}
-            color={theme.iconMuted}
-          />
-        </Pressable>
+        {!props.opensDetails ? (
+          <Pressable
+            onPress={props.onToggle}
+            layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
+          >
+            <Icon
+              name={props.expanded ? "chevron.up" : "chevron.down"}
+              size={12}
+              color={theme.iconMuted}
+            />
+          </Pressable>
+        ) : null}
       </View>
 
       {props.expanded ? (
@@ -534,7 +538,7 @@ function CloudRowShell(props: {
   readonly pinned?: boolean;
   readonly onTogglePinned?: () => void;
   readonly onOpen?: () => void;
-  readonly chevron: "open" | "dimmed" | null;
+  readonly opensDetails?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -547,7 +551,7 @@ function CloudRowShell(props: {
         alignItems: "center",
         gap: 12,
         paddingLeft: 16,
-        paddingRight: 4,
+        paddingRight: 16,
         paddingTop: 14,
         paddingBottom: 14,
       }}
@@ -565,6 +569,7 @@ function CloudRowShell(props: {
             fontWeight="bold"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flexShrink: 1 }}
           >
             {props.label}
@@ -593,16 +598,10 @@ function CloudRowShell(props: {
           />
         </Pressable>
       )}
+      {props.opensDetails ? (
+        <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
+      ) : null}
       <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
-      {props.chevron === null ? null : (
-        <Pressable
-          onPress={open ?? (() => undefined)}
-          layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
-          style={{ opacity: props.chevron === "open" ? 1 : 0.4 }}
-        >
-          <Icon name="chevron.right" size={12} color={theme.iconMuted} />
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -645,8 +644,7 @@ function ConnectedCloudRow(props: {
       onValueChange={(enabled) => setEnvironmentEnabled(environmentId, enabled)}
       pinned={presentation.entry.pinned === true}
       onTogglePinned={() => setEnvironmentPinned(environmentId, presentation.entry.pinned !== true)}
-      {...(open === undefined ? {} : { onOpen: () => open(environmentId) })}
-      chevron={open === undefined ? null : "open"}
+      {...(open === undefined ? {} : { onOpen: () => open(environmentId), opensDetails: true })}
     />
   );
 }
@@ -703,7 +701,7 @@ function availablePresentation(
   };
 }
 
-function AvailableCloudRow(props: { readonly entry: AvailableRelay; readonly chevron: boolean }) {
+function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
   const m = useMessages();
   const { entry } = props;
   const presented = availablePresentation(entry, m);
@@ -733,7 +731,6 @@ function AvailableCloudRow(props: { readonly entry: AvailableRelay; readonly che
             ),
         );
       }}
-      chevron={props.chevron ? "dimmed" : null}
     />
   );
 }
@@ -790,11 +787,7 @@ export function CloudEnvironmentRows(props: {
             />
           ))}
           {shown.map((entry) => (
-            <AvailableCloudRow
-              key={entry.environment.environmentId}
-              entry={entry}
-              chevron={props.onOpenEnvironment !== undefined}
-            />
+            <AvailableCloudRow key={entry.environment.environmentId} entry={entry} />
           ))}
         </Card>
       ) : discovery.refreshing ? (

@@ -1,4 +1,7 @@
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   ContextHandoffId,
   ContextTransferId,
   EventId,
@@ -7,6 +10,7 @@ import {
   OrchestrationV2ThreadStreamItem,
   PlanId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
@@ -249,6 +253,167 @@ describe("compact bounded snapshots", () => {
       throw new Error("Expected snapshots");
     }
     expect(boundedSnapshotProjection(decodedCompact)).toEqual(decodedFull.projection);
+  });
+
+  it("compacts reasoning, subagent, and checkpoint turn items without breaking turnItems compaction or checkpoints", () => {
+    const base = timelineProjection(4);
+    const checkpointId = CheckpointId.make("checkpoint-stream");
+    const scopeId = CheckpointScopeId.make("scope-stream");
+    const subagentId = NodeId.make("node:stream-subagent");
+    const checkpointFiles = [
+      { path: "src/index.ts", kind: "modified", additions: 8, deletions: 2 },
+      { path: "src/util.ts", kind: "added", additions: 15, deletions: 0 },
+    ];
+    const itemBase = {
+      threadId: THREAD_ID,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "completed" as const,
+      title: null,
+      startedAt: NOW,
+      completedAt: NOW,
+      updatedAt: NOW,
+    };
+    const reasoningItem: OrchestrationV2TurnItem = {
+      ...itemBase,
+      id: TurnItemId.make("reasoning-stream"),
+      ordinal: 5,
+      type: "reasoning",
+      text: "Long settled reasoning trace for bounded snapshot. ".repeat(15),
+      streaming: false,
+    };
+    const subagentItem: OrchestrationV2TurnItem = {
+      ...itemBase,
+      id: TurnItemId.make("subagent-stream"),
+      ordinal: 6,
+      type: "subagent",
+      subagentId,
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      title: "Inspect stream",
+      prompt: "Long subagent prompt. ".repeat(30),
+      result: "Long subagent result. ".repeat(30),
+    };
+    const checkpointItem: OrchestrationV2TurnItem = {
+      ...itemBase,
+      id: TurnItemId.make("checkpoint-stream-item"),
+      ordinal: 7,
+      type: "checkpoint",
+      checkpointId,
+      scopeId,
+      files: checkpointFiles,
+    };
+    const added = [reasoningItem, subagentItem, checkpointItem];
+    const projection: OrchestrationV2ThreadProjection = {
+      ...base,
+      thread: {
+        ...base.thread,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      },
+      subagents: [
+        {
+          id: subagentId,
+          threadId: THREAD_ID,
+          runId: null,
+          parentNodeId: NodeId.make("node:root"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerThreadId: null,
+          childThreadId: null,
+          nativeTaskRef: null,
+          prompt: subagentItem.prompt,
+          title: subagentItem.title,
+          model: null,
+          status: "completed",
+          result: subagentItem.result,
+          startedAt: NOW,
+          completedAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      checkpoints: [
+        {
+          id: checkpointId,
+          threadId: THREAD_ID,
+          scopeId,
+          runId: null,
+          nodeId: NodeId.make("node:root"),
+          parentCheckpointId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          ref: CheckpointRef.make("refs/t3/checkpoints/stream"),
+          status: "ready",
+          files: checkpointFiles,
+          capturedAt: NOW,
+        },
+      ],
+      turnItems: [...base.turnItems, ...added],
+      visibleTurnItems: [
+        ...base.visibleTurnItems,
+        ...added.map((item, offset) => ({
+          position: base.visibleTurnItems.length + offset,
+          visibility: "local" as const,
+          sourceThreadId: THREAD_ID,
+          sourceItemId: item.id,
+          item,
+        })),
+      ],
+    };
+
+    const compact = buildBoundedThreadStreamSnapshot({
+      snapshotSequence: 55,
+      projection,
+      compactTurnItems: true,
+      dedupeBodies: true,
+      compactIds: true,
+      compactItemBodies: true,
+    });
+    expect(compact.turnItemsOmitLocalVisible).toBe(true);
+    expect(compact.projection.turnItems).toEqual([]);
+    expect(compact.projection.checkpoints[0]?.files).toEqual(checkpointFiles);
+
+    const decoded = decodeStreamItem(JSON.parse(JSON.stringify(encodeStreamItem(compact))));
+    if (decoded.kind !== "snapshot") throw new Error("Expected snapshot");
+    const restored = boundedSnapshotProjection(decoded);
+    const restoredReasoning = restored.visibleTurnItems.find(
+      (row) => row.item.id === reasoningItem.id,
+    )?.item;
+    const restoredSubagent = restored.visibleTurnItems.find(
+      (row) => row.item.id === subagentItem.id,
+    )?.item;
+    const restoredCheckpoint = restored.visibleTurnItems.find(
+      (row) => row.item.id === checkpointItem.id,
+    )?.item;
+
+    expect(restoredReasoning).toMatchObject({ type: "reasoning", textOmitted: true });
+    if (restoredReasoning?.type === "reasoning") {
+      expect(restoredReasoning.text.length).toBeLessThanOrEqual(200);
+    }
+    expect(restoredSubagent).toMatchObject({
+      type: "subagent",
+      prompt: "",
+      promptOmitted: true,
+      resultOmitted: true,
+    });
+    if (restoredSubagent?.type === "subagent") {
+      expect(restoredSubagent.result?.length).toBeGreaterThan(0);
+      expect(restoredSubagent.result?.length).toBeLessThanOrEqual(320);
+    }
+    // Checkpoints present in `projection.checkpoints` restore complete files and strip `filesTotal`/`filesOmitted`.
+    expect(restoredCheckpoint).toMatchObject({
+      type: "checkpoint",
+      files: checkpointFiles,
+    });
+    expect("filesTotal" in (restoredCheckpoint ?? {})).toBe(false);
+    expect("filesOmitted" in (restoredCheckpoint ?? {})).toBe(false);
   });
 });
 

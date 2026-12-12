@@ -38,7 +38,12 @@ import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import type { RouteCheck } from "./driver.ts";
-import { connectionRouteId, connectionRouteKind, connectionRoutes } from "./routes.ts";
+import {
+  connectionRouteId,
+  connectionRouteKind,
+  connectionRoutes,
+  isRelayLearnedRoute,
+} from "./routes.ts";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -61,7 +66,11 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import { adoptDiscoveredEnvironments, watchDiscoveredCompatibility } from "./layer.ts";
+import {
+  adoptDiscoveredEnvironments,
+  wakeBackedOffDiscoveredEnvironments,
+  watchDiscoveredCompatibility,
+} from "./layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
@@ -779,6 +788,120 @@ describe("EnvironmentRegistry", () => {
         ).toBeUndefined();
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
+  );
+
+  it.effect(
+    "wakes a backed-off T3 Connect environment when discovery reports a fresh online check, and ignores offline or stale checks",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = RELAY_TARGET.environmentId;
+        const label = RELAY_TARGET.label;
+        const endpoint = {
+          httpBaseUrl: "https://relay.example.test",
+          wsBaseUrl: "wss://relay.example.test",
+          providerKind: "cloudflare_tunnel" as const,
+        };
+        const harness = yield* makeHarness([RELAY_TARGET]);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const discoveryState =
+            yield* SubscriptionRef.make<RelayEnvironmentDiscovery.RelayEnvironmentDiscoveryState>(
+              RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            );
+          const publish = (
+            availability: RelayEnvironmentDiscovery.RelayEnvironmentAvailability,
+            checkedAt: string,
+          ) => {
+            const status: RelayEnvironmentStatusResponse = {
+              environmentId,
+              endpoint,
+              status: availability === "online" ? "online" : "offline",
+              checkedAt,
+              descriptor: {
+                environmentId,
+                label,
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "1.0.0",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                capabilities: { repositoryIdentity: true },
+              },
+            };
+            const environments = new Map<
+              string,
+              RelayEnvironmentDiscovery.RelayDiscoveredEnvironment
+            >([
+              [
+                environmentId,
+                {
+                  environment: { environmentId, label, endpoint, linkedAt: checkedAt },
+                  availability,
+                  status: Option.some(status),
+                  error: Option.none(),
+                },
+              ],
+            ]);
+            return SubscriptionRef.set(discoveryState, {
+              ...RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+              listed: true,
+              environments,
+            });
+          };
+
+          yield* registry.start;
+          yield* wakeBackedOffDiscoveredEnvironments().pipe(
+            Effect.provideService(
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+              RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.of({
+                state: discoveryState,
+                refresh: Effect.void,
+              }),
+            ),
+            Effect.forkScoped,
+          );
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "connected",
+          );
+          // Record an initial online check while already connected.
+          yield* publish("online", "2026-09-15T00:00:00Z");
+          yield* Effect.yieldNow;
+
+          // Drop the live session so the supervisor sits in backoff waiting on TestClock.
+          const first = (yield* Ref.get(harness.sessions)).at(-1)!;
+          yield* Deferred.fail(
+            first.closed,
+            new ConnectionTransientError({ reason: "transport", detail: "host stopped" }),
+          );
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "backoff",
+          );
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+
+          // Replaying the same online check must not wake backoff.
+          yield* publish("online", "2026-09-15T00:00:00Z");
+          yield* Effect.yieldNow;
+          expect((yield* registry.state(environmentId)).phase).toBe("backoff");
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+
+          // An offline health check also leaves the supervisor in backoff.
+          yield* publish("offline", "2026-09-15T00:02:00Z");
+          yield* Effect.yieldNow;
+          expect((yield* registry.state(environmentId)).phase).toBe("backoff");
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+
+          // A fresh online health check cuts backoff short without advancing TestClock.
+          yield* publish("online", "2026-09-15T00:03:00Z");
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "connected",
+          );
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(2);
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
   );
 
   it.effect(
@@ -1803,10 +1926,29 @@ describe("EnvironmentRegistry routes", () => {
 
   it.effect("signing out of T3 Connect keeps an environment that still has a LAN route", () =>
     Effect.gen(function* () {
+      // Paired with a code minted over Connect, so it belongs to the signed-in account.
+      const pairedOverConnect = new BearerConnectionTarget({
+        environmentId: SECOND_RELAY_TARGET.environmentId,
+        label: SECOND_RELAY_TARGET.label,
+        connectionId: "bearer:paired-over-connect",
+      });
       const harness = yield* makeHarness(
-        [LAN_TARGET, RELAY_TARGET, SECOND_RELAY_TARGET],
-        [LAN_PROFILE],
-        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+        [LAN_TARGET, RELAY_TARGET, pairedOverConnect, SECOND_RELAY_TARGET],
+        [
+          LAN_PROFILE,
+          new BearerConnectionProfile({
+            connectionId: pairedOverConnect.connectionId,
+            environmentId: pairedOverConnect.environmentId,
+            label: pairedOverConnect.label,
+            httpBaseUrl: "http://192.168.1.11:3773/",
+            wsBaseUrl: "ws://192.168.1.11:3773/",
+            pairedOver: "t3-connect",
+          }),
+        ],
+        [
+          [LAN_TARGET.connectionId, BEARER_CREDENTIAL],
+          [pairedOverConnect.connectionId, BEARER_CREDENTIAL],
+        ],
       );
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -1819,6 +1961,79 @@ describe("EnvironmentRegistry routes", () => {
         expect(
           (yield* SubscriptionRef.get(registry.entries)).get(LAN_TARGET.environmentId)?.target,
         ).toEqual(LAN_TARGET);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  const makeRelayWithLan = () =>
+    makeHarness([RELAY_TARGET], [], [], {
+      directEndpoints: [{ kind: "lan", httpBaseUrl: LAN_PROFILE.httpBaseUrl }],
+    });
+  const discoverLan = Effect.gen(function* () {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    yield* registry.start;
+    const route = yield* SubscriptionRef.changes(registry.entries).pipe(
+      Stream.map((entries) => {
+        const entry = entries.get(LAN_TARGET.environmentId);
+        return entry && connectionRoutes(entry).find(isRelayLearnedRoute);
+      }),
+      Stream.filter((route) => route !== undefined),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    return connectionRouteId(route.target);
+  });
+
+  it.effect.each(["removed", "paired manually"])(
+    "discards a direct pairing if the route was %s while it was in flight",
+    (change) =>
+      Effect.gen(function* () {
+        const harness = yield* makeRelayWithLan();
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const directPairing = {
+            generation: yield* registry.relayGeneration,
+            routeId: yield* discoverLan,
+          };
+          if (change === "removed") yield* registry.remove(LAN_TARGET.environmentId);
+          else yield* registry.register(lanRegistration());
+
+          const late = lanRegistration(
+            LAN_TARGET,
+            new BearerConnectionProfile({ ...LAN_PROFILE, pairedOver: "t3-connect" }),
+          );
+          expect(yield* Effect.flip(registry.register(late, { directPairing }))).toBeInstanceOf(
+            ConnectionBlockedError,
+          );
+          expect((yield* Ref.get(harness.storedCredentials)).size).toBe(
+            change === "removed" ? 0 : 1,
+          );
+          yield* registry.removeRelayEnvironments();
+          expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual(
+            change === "removed" ? [] : [LAN_TARGET],
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect("signing back in and rediscovering the same route only allows a fresh pairing", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeRelayWithLan();
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const generation = yield* registry.relayGeneration;
+        yield* registry.removeRelayEnvironments();
+        yield* registry.register(new RelayConnectionRegistration({ target: RELAY_TARGET }));
+        const routeId = yield* discoverLan;
+        expect(
+          yield* registry.register(lanRegistration(), { directPairing: { generation, routeId } }),
+        ).toBe(false);
+        expect((yield* Ref.get(harness.storedCredentials)).size).toBe(0);
+        expect(
+          yield* registry.register(lanRegistration(), {
+            directPairing: { generation: yield* registry.relayGeneration, routeId },
+          }),
+        ).toBe(true);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
