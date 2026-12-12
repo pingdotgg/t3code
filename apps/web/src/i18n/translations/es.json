@@ -17710,6 +17710,8 @@
   "43c1f0f9ff920a00": "ID de cliente",
   "c684ff9c409fc8c0": "Secreto de cliente",
   "2645be659a9140fb": "Emisor, si no es el del servidor",
+  "3c61131e43002e3d": "Puerto de callback, si el cliente espera uno",
+  "a90a0309d1c310c2": "Escribe un puerto entre 1024 y 65535.",
   "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
   "ef9d2fa913e924e7": "Este servidor MCP ya no existe.",
   "27b44316eab62b46": "Añadir servidor",

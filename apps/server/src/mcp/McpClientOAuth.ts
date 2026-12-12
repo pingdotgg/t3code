@@ -498,11 +498,15 @@ const make = Effect.gen(function* () {
     if (!tokenEndpointTrusted(server, discovery.issuer, discovery.tokenEndpoint)) {
       return yield* refuseTrust(server);
     }
+    const configured = configuredOAuth(server);
     // Nothing listens here: the user pastes back the address the browser was sent to.
-    const port = yield* random.intBetween(20_000, 60_000);
-    const redirectUri = `http://127.0.0.1:${port}/callback`;
-    const registered =
-      server.transport.type === "http" ? server.transport.oauth?.clientId : undefined;
+    // A configured port uses `localhost` to match clients registered with fixed loopback URIs
+    // (such as Slack's published app on port 3118); dynamic ports stay on `127.0.0.1`.
+    const redirectUri =
+      configured?.callbackPort !== undefined
+        ? `http://localhost:${configured.callbackPort}/callback`
+        : `http://127.0.0.1:${yield* random.intBetween(20_000, 60_000)}/callback`;
+    const registered = configured?.clientId;
     let client: { readonly clientId: string; readonly issuedClientSecret: string | undefined };
     if (registered !== undefined) {
       if (!configuredIssuerAllowed(server, discovery.issuer)) return yield* refuseTrust(server);

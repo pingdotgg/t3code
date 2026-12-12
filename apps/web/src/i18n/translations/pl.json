@@ -19147,6 +19147,8 @@
   "43c1f0f9ff920a00": "ID klienta",
   "c684ff9c409fc8c0": "Sekret klienta",
   "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
+  "3c61131e43002e3d": "Port wywołania zwrotnego, jeśli klient go wymaga",
+  "a90a0309d1c310c2": "Wpisz port z zakresu od 1024 do 65535.",
   "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
   "ef9d2fa913e924e7": "Ten serwer MCP już nie istnieje.",
   "27b44316eab62b46": "Dodaj serwer",

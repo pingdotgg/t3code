@@ -17800,6 +17800,8 @@
   "43c1f0f9ff920a00": "ID client",
   "c684ff9c409fc8c0": "Secret client",
   "2645be659a9140fb": "Émetteur, s’il n’est pas celui du serveur",
+  "3c61131e43002e3d": "Port de rappel, si le client en attend un",
+  "a90a0309d1c310c2": "Saisissez un port compris entre 1024 et 65535.",
   "7cdd2d273988c65d": "Point de terminaison des jetons, s’il n’est pas à l’adresse de l’émetteur",
   "ef9d2fa913e924e7": "Ce serveur MCP n’existe plus.",
   "27b44316eab62b46": "Ajouter un serveur",

@@ -17503,6 +17503,8 @@
   "43c1f0f9ff920a00": "Client ID",
   "c684ff9c409fc8c0": "Client secret",
   "2645be659a9140fb": "Issuer, if not the server's own",
+  "3c61131e43002e3d": "Callback port, if the client expects one",
+  "a90a0309d1c310c2": "Enter a port between 1024 and 65535.",
   "7cdd2d273988c65d": "Token endpoint, if not on the issuer's address",
   "ef9d2fa913e924e7": "This MCP server no longer exists.",
   "27b44316eab62b46": "Add server",

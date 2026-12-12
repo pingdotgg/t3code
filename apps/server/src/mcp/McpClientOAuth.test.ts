@@ -45,6 +45,7 @@ const oauthServer = (
           readonly base: string;
           readonly url: string;
           readonly grants: Array<string>;
+          readonly redirectUris: Array<string | null>;
           readonly tokenRequests: Array<TokenRequest>;
           /** What the next refresh answers; a normal grant when unset. */
           refresh: { readonly status: number; readonly body: unknown } | undefined;
@@ -54,6 +55,7 @@ const oauthServer = (
         }>((resolve) => {
           const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
+          const redirectUris: Array<string | null> = [];
           const tokenRequests: Array<TokenRequest> = [];
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
@@ -104,6 +106,7 @@ const oauthServer = (
               if (path === "/token") {
                 const form = new URLSearchParams(body);
                 grants.push(form.get("grant_type") ?? "");
+                redirectUris.push(form.get("redirect_uri"));
                 tokenRequests.push({
                   grant: form.get("grant_type") ?? "",
                   basic: (request.headers.authorization ?? "").startsWith("Basic "),
@@ -130,6 +133,7 @@ const oauthServer = (
             base: "",
             url: "",
             grants,
+            redirectUris,
             tokenRequests,
             refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
             held: undefined as
@@ -495,4 +499,39 @@ it.effect("authenticates a confidential client with Basic when the server lists 
       { grant: "authorization_code", basic: true, secretInBody: false },
     ]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "uses localhost:<callbackPort>/callback when configured, and a random 127.0.0.1 port otherwise",
+  () =>
+    Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const fixed: ResolvedMcpServer = {
+        name: "slack",
+        transport: {
+          type: "http",
+          url: mock.url,
+          headers: [],
+          oauth: { clientId: "1601185624273.8899143856786", callbackPort: 3118 },
+        },
+      };
+      const { authorizationUrl } = yield* oauth.start(fixed);
+      const authorize = new URL(authorizationUrl);
+      assert.strictEqual(
+        authorize.searchParams.get("redirect_uri"),
+        "http://localhost:3118/callback",
+      );
+      yield* oauth.complete(fixed, approve(authorizationUrl).toString());
+      assert.deepStrictEqual(mock.redirectUris, ["http://localhost:3118/callback"]);
+
+      const dynamic: ResolvedMcpServer = {
+        name: "dynamic",
+        transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "mine" } },
+      };
+      const dynamicRedirect = new URL(
+        (yield* oauth.start(dynamic)).authorizationUrl,
+      ).searchParams.get("redirect_uri");
+      assert.match(dynamicRedirect ?? "", /^http:\/\/127\.0\.0\.1:\d+\/callback$/);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );

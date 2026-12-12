@@ -65,12 +65,23 @@ export const McpStdioTransport = Schema.Struct({
 });
 export type McpStdioTransport = typeof McpStdioTransport.Type;
 
+/** Fixed loopback port for an OAuth redirect URI (`http://localhost:<port>/callback`). */
+export const McpOAuthCallbackPort = Schema.Int.check(
+  Schema.isBetween({ minimum: 1024, maximum: 65535 }),
+);
+
 /**
  * A client the user registered with the server's OAuth provider, for servers such as Google's
  * that don't let a client register itself. Its secret is kept like a variable's value.
  */
 export const McpServerOAuth = Schema.Struct({
   clientId: TrimmedNonEmptyString,
+  /**
+   * Fixed loopback port for the OAuth redirect URI (`http://localhost:<port>/callback`), for
+   * clients registered with a specific callback port such as Slack's. Without it, T3 picks a
+   * random port on `127.0.0.1`.
+   */
+  callbackPort: Schema.optionalKey(McpOAuthCallbackPort),
   /**
    * The authorization server this client belongs to. Without it, a client with a secret signs in
    * only at the MCP server's own origin, so a discovery document can't send the secret elsewhere.

@@ -3,6 +3,7 @@ import {
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
+  McpOAuthCallbackPort,
   McpServerName,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -114,6 +115,9 @@ const mcpServerFields = <Value extends Schema.Top>(value: Value) =>
     oauth: Schema.optionalKey(
       Schema.Struct({
         clientId: TrimmedNonEmptyString,
+        callbackPort: Schema.optionalKey(McpOAuthCallbackPort),
+        issuer: Schema.optionalKey(TrimmedNonEmptyString),
+        tokenEndpoint: Schema.optionalKey(TrimmedNonEmptyString),
         clientSecret: Schema.optionalKey(value),
       }),
     ),

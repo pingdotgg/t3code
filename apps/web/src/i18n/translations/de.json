@@ -17793,6 +17793,8 @@
   "43c1f0f9ff920a00": "Client-ID",
   "c684ff9c409fc8c0": "Client-Secret",
   "2645be659a9140fb": "Aussteller, falls nicht der des Servers",
+  "3c61131e43002e3d": "Callback-Port, falls der Client einen erwartet",
+  "a90a0309d1c310c2": "Gib einen Port zwischen 1024 und 65535 ein.",
   "7cdd2d273988c65d": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
   "ef9d2fa913e924e7": "Dieser MCP-Server existiert nicht mehr.",
   "27b44316eab62b46": "Server hinzufügen",

@@ -38,6 +38,80 @@ it("brings references along and leaves written secrets for the user", () => {
   assert.deepStrictEqual(server?.valuesToEnter, ["Authorization header", "X-Key header"]);
 });
 
+it("imports OAuth client settings including callbackPort without copying literal secrets", () => {
+  const servers = parseClaudeJson(
+    JSON.stringify({
+      mcpServers: {
+        slack: {
+          type: "http",
+          url: "https://mcp.slack.com/mcp",
+          oauth: {
+            clientId: "1601185624273.8899143856786",
+            callbackPort: 3118,
+          },
+        },
+        custom: {
+          type: "http",
+          url: "https://custom.example/mcp",
+          oauth: {
+            clientId: "custom-client",
+            clientSecret: "literal-secret",
+            callbackPort: 80,
+            issuer: 123,
+            tokenEndpoint: "  ",
+            unknownField: true,
+          },
+        },
+        referenced: {
+          type: "http",
+          url: "https://ref.example/mcp",
+          oauth: {
+            clientId: "ref-client",
+            clientSecret: "${OAUTH_SECRET}",
+          },
+        },
+      },
+    }),
+  );
+  const byName = Object.fromEntries(servers.map((server) => [server.name, server]));
+  assert.deepStrictEqual(byName.slack?.transport, {
+    type: "http",
+    url: "https://mcp.slack.com/mcp",
+    headers: [],
+    oauth: { clientId: "1601185624273.8899143856786", callbackPort: 3118 },
+  });
+  assert.deepStrictEqual(byName.slack?.dropped, []);
+  assert.deepStrictEqual(byName.slack?.valuesToEnter, []);
+
+  assert.deepStrictEqual(byName.custom?.transport, {
+    type: "http",
+    url: "https://custom.example/mcp",
+    headers: [],
+    oauth: {
+      clientId: "custom-client",
+      clientSecret: { value: "", sensitive: true },
+    },
+  });
+  assert.deepStrictEqual(byName.custom?.valuesToEnter, ["OAuth client secret"]);
+  assert.deepStrictEqual(byName.custom?.dropped, [
+    "oauth.unknownField",
+    "oauth.callbackPort",
+    "oauth.issuer",
+    "oauth.tokenEndpoint",
+  ]);
+
+  assert.deepStrictEqual(byName.referenced?.transport, {
+    type: "http",
+    url: "https://ref.example/mcp",
+    headers: [],
+    oauth: {
+      clientId: "ref-client",
+      clientSecret: { value: "${OAUTH_SECRET}", sensitive: false },
+    },
+  });
+  assert.deepStrictEqual(byName.referenced?.valuesToEnter, []);
+});
+
 it("reads Codex's passed-through variables and bearer token as references", () => {
   const servers = parseCodexToml(`
 [mcp_servers.notes]
