@@ -8,6 +8,7 @@ import {
   mergePathValues,
   readEnvironmentFromLoginShell,
   readPathFromLaunchctl,
+  readUserLoginShell,
   resolveWindowsEnvironment,
   setWindowsPath,
   WindowsShellEnvironment,
@@ -147,6 +148,15 @@ function hydratePosixHome(
   }
 }
 
+function hydratePosixShell(env: NodeJS.ProcessEnv, resolveShell = readUserLoginShell): void {
+  if ((env.SHELL?.trim() ?? "").length > 0) return;
+
+  const shell = resolveShell();
+  if (shell) {
+    env.SHELL = shell;
+  }
+}
+
 export const fixPath = Effect.fn("fixPath")(function* (options?: {
   readonly shellEnvironmentPrepared?: boolean | undefined;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
@@ -181,6 +191,13 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
     Effect.catchDefect((defect) =>
       Effect.sync(() => {
         logPathHydrationWarning("Failed to hydrate HOME from the user account.", defect);
+      }),
+    ),
+  );
+  yield* Effect.sync(() => hydratePosixShell(env)).pipe(
+    Effect.catchDefect((defect) =>
+      Effect.sync(() => {
+        logPathHydrationWarning("Failed to hydrate SHELL from the user account.", defect);
       }),
     ),
   );
