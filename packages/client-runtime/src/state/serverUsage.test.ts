@@ -99,10 +99,11 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
         inputs.push(input);
         const price = settings.usagePriceOverrides["custom-model"]?.inputCostPerMillionTokens ?? 0;
         yield* beforeRead(requests, input);
+        const { limitEstimate: _limitEstimate, ...echoed } = input;
         return {
           contractVersion: USAGE_CONTRACT_VERSION,
           readAt: "2026-09-04T12:00:00Z",
-          ...input,
+          ...echoed,
           buckets: [
             {
               day: input.sinceDay,

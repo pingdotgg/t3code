@@ -63,7 +63,7 @@ interface MutableBucket {
   sessions: Set<string>;
 }
 
-export interface AggregateOptions {
+export interface AggregateOptions<Origin = unknown> {
   readonly timeZone: string;
   readonly sinceDay: string;
   readonly untilDay: string;
@@ -75,6 +75,8 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
+  /** Runs once per counted record, after keyed copies merge, with its first copy's origin. */
+  readonly onPriced?: (record: UsageRecord, costUsd: number, origin: Origin | undefined) => void;
 }
 
 type MappableRecord = Pick<UsageRecord, "model" | "rateModel"> & {
@@ -251,19 +253,20 @@ function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
   };
 }
 
-interface Contribution {
+interface Contribution<Origin> {
   record: UsageRecord;
   /** Null when the first copy fell outside the window. */
   readonly bucket: MutableBucket | null;
+  readonly origin: Origin | undefined;
 }
 
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
-export class UsageAggregator {
+export class UsageAggregator<Origin = unknown> {
   readonly #buckets = new Map<string, MutableBucket>();
-  readonly #seen = new Map<string, Contribution>();
+  readonly #seen = new Map<string, Contribution<Origin>>();
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
-  readonly #options: AggregateOptions;
+  readonly #options: AggregateOptions<Origin>;
   #lastBucket: {
     readonly day: string;
     readonly hourIndex: number;
@@ -275,7 +278,7 @@ export class UsageAggregator {
   #duplicatesDropped = 0;
   #outOfWindow = 0;
 
-  constructor(options: AggregateOptions) {
+  constructor(options: AggregateOptions<Origin>) {
     this.#options = options;
     this.#toDay = makeDayFormatter(options.timeZone);
     if (options.resolution === "hour") {
@@ -291,7 +294,7 @@ export class UsageAggregator {
     }
   }
 
-  add(input: UsageRecord, sourcePath?: string): boolean {
+  add(input: UsageRecord, sourcePath?: string, origin?: Origin): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = mapUsageRecordModel(input, this.#options);
     if (record.dedupeKey !== null) {
@@ -309,13 +312,13 @@ export class UsageAggregator {
     }
 
     const bucket = this.#placeInWindow(record, sourcePath ?? "");
-    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
+    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket, origin });
     if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
     }
     // Keyed usage is counted in finish(), once all its copies are merged.
-    if (record.dedupeKey === null) this.#accumulate(bucket, record);
+    if (record.dedupeKey === null) this.#accumulate(bucket, record, origin);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
@@ -344,8 +347,9 @@ export class UsageAggregator {
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
-  #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+  #accumulate(bucket: MutableBucket, record: UsageRecord, origin: Origin | undefined): void {
     const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
+    this.#options.onPriced?.(record, priced.costUsd, origin);
 
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
@@ -433,8 +437,8 @@ export class UsageAggregator {
   }
 
   finish(): AggregateResult {
-    for (const { record, bucket } of this.#seen.values()) {
-      if (bucket !== null) this.#accumulate(bucket, record);
+    for (const { record, bucket, origin } of this.#seen.values()) {
+      if (bucket !== null) this.#accumulate(bucket, record, origin);
     }
     this.#seen.clear();
     const buckets: UsageBucket[] = [];

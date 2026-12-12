@@ -35,6 +35,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { dispatchInitiativesRoot } from "../pluginCards/dispatch/liveRegistry.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -76,6 +77,17 @@ import {
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
+import {
+  attributeSessionsToInitiatives,
+  type TranscriptCwdCache,
+  sessionIdFromTranscriptPath,
+} from "./usageInitiativeAttribution.ts";
+import { readUsageLimitSamples } from "./UsageLimitHistory.ts";
+import {
+  estimateLimitWindows,
+  LIMIT_ESTIMATE_SLOT_MS,
+  type PricedSlot,
+} from "./usageLimitEstimate.ts";
 
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -93,6 +105,9 @@ const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
+
+// The weekly window plus a day, matching how long usage limit readings are kept.
+const LIMIT_SAMPLE_LOOKBACK_MS = 8 * 24 * 60 * 60 * 1000;
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -120,6 +135,7 @@ const transcriptFormats = new Map(
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
+  readonly instanceId: ProviderInstanceId;
   readonly format: TranscriptUsageFormat<unknown>;
   readonly dir: string;
   readonly volumeId: string;
@@ -174,6 +190,11 @@ const decodeCachedSources = Schema.decodeUnknownOption(
     coveredSince: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   }),
 );
+
+interface PricedOrigin {
+  readonly instanceId: ProviderInstanceId;
+  readonly sessionId: string;
+}
 
 interface TokenPricingInput {
   readonly model: string;
@@ -462,9 +483,16 @@ export const make = Effect.gen(function* () {
       const { provider, format } = reader;
       const directories = yield* Effect.forEach(
         yield* usageInstances(driver, settings),
-        (instance) => reader.directories(instance, { awaitRefresh }),
+        (instance) =>
+          reader
+            .directories(instance, { awaitRefresh })
+            .pipe(
+              Effect.map((entries) =>
+                entries.map((entry) => ({ ...entry, instanceId: instance.instanceId })),
+              ),
+            ),
       );
-      for (const { dir: directory, fileName, refreshing } of directories.flat()) {
+      for (const { dir: directory, fileName, refreshing, instanceId } of directories.flat()) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
@@ -502,6 +530,7 @@ export const make = Effect.gen(function* () {
         const sourceId = yield* physicalSourceId(dir);
         dirs.push({
           provider,
+          instanceId,
           format,
           dir,
           volumeId,
@@ -743,6 +772,7 @@ export const make = Effect.gen(function* () {
 
   interface ScannedDir {
     readonly provider: UsageProviderKind;
+    readonly instanceId?: ProviderInstanceId;
     readonly dir: string;
     readonly volumeId: string;
     readonly physicalSourceId?: string;
@@ -766,9 +796,10 @@ export const make = Effect.gen(function* () {
     windowStartMs: number,
     fromMemory: boolean,
   ) {
-    const { provider, format, dir, volumeId, physicalSourceId, fileName } = source;
+    const { provider, instanceId, format, dir, volumeId, physicalSourceId, fileName } = source;
     const identity = {
       provider,
+      instanceId,
       dir,
       volumeId,
       ...(physicalSourceId === undefined ? {} : { physicalSourceId }),
@@ -887,6 +918,44 @@ export const make = Effect.gen(function* () {
     const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...scanDirs.flat()];
     return scanned;
   });
+
+  const transcriptCwds: TranscriptCwdCache = new Map();
+
+  const estimateLimitUsage = Effect.fn("UsageService.estimateLimitUsage")(
+    function* (slots: ReadonlyArray<PricedSlot>, transcripts: ReadonlyMap<string, string>) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const samples = yield* readUsageLimitSamples(
+        config.stateDir,
+        DateTime.toDateUtc(DateTime.makeUnsafe(nowMs - LIMIT_SAMPLE_LOOKBACK_MS)),
+      );
+      if (samples.length === 0) return undefined;
+      const sessions = [...new Set(slots.map((slot) => slot.sessionId))].flatMap((sessionId) => {
+        const transcriptPath = transcripts.get(sessionId);
+        return transcriptPath === undefined ? [] : [{ sessionId, transcriptPath }];
+      });
+      const attributions = yield* attributeSessionsToInitiatives(
+        yield* dispatchInitiativesRoot,
+        sessions,
+        transcriptCwds,
+      );
+      return estimateLimitWindows({
+        nowMs,
+        samples,
+        slots,
+        initiativeBySession: new Map(
+          [...attributions].map(([sessionId, attribution]) => [sessionId, attribution.slug]),
+        ),
+      });
+    },
+    Effect.provideContext(readerContext),
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not estimate usage limit split", { cause }).pipe(
+        Effect.as(undefined),
+      ),
+    ),
+  );
 
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
@@ -1076,7 +1145,10 @@ export const make = Effect.gen(function* () {
 
     const summaryPricing = pricing();
 
-    const aggregator = new UsageAggregator({
+    const estimateLimits = input.limitEstimate === true;
+    const pricedSlots = new Map<string, PricedSlot>();
+    const sessionTranscripts = new Map<string, string>();
+    const aggregator = new UsageAggregator<PricedOrigin>({
       timeZone: input.timeZone,
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
@@ -1087,6 +1159,18 @@ export const make = Effect.gen(function* () {
       modelAliases,
       rateModel: (provider, model) => providerRateModels.get(provider)?.(model),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      ...(estimateLimits
+        ? {
+            onPriced: (record: UsageRecord, costUsd: number, origin: PricedOrigin | undefined) => {
+              if (origin === undefined || !(costUsd > 0)) return;
+              const slotStartMs =
+                Math.floor(record.timestampMs / LIMIT_ESTIMATE_SLOT_MS) * LIMIT_ESTIMATE_SLOT_MS;
+              const key = `${origin.instanceId}\0${origin.sessionId}\0${slotStartMs}`;
+              const usd = (pricedSlots.get(key)?.usd ?? 0) + costUsd;
+              pricedSlots.set(key, { ...origin, slotStartMs, usd });
+            },
+          }
+        : {}),
     });
 
     let resolvedAny = false;
@@ -1135,6 +1219,7 @@ export const make = Effect.gen(function* () {
       index,
       {
         provider,
+        instanceId,
         dir,
         volumeId,
         physicalSourceId,
@@ -1152,6 +1237,7 @@ export const make = Effect.gen(function* () {
       // session spans days and models, so clients total this figure instead.
       const sessionIds = new Set<string>();
       let counted = false;
+      const estimateInstance = estimateLimits && provider === "claude" ? instanceId : undefined;
 
       for (const file of filesByDir[index] ?? []) {
         malformedRecords += file.malformedRecords.length;
@@ -1160,6 +1246,15 @@ export const make = Effect.gen(function* () {
           continue;
         }
         scannedFiles += 1;
+        const transcriptSession =
+          estimateInstance === undefined ? undefined : sessionIdFromTranscriptPath(file.path);
+        const origin =
+          estimateInstance === undefined || transcriptSession === undefined
+            ? undefined
+            : { instanceId: estimateInstance, sessionId: transcriptSession };
+        if (origin !== undefined && !sessionTranscripts.has(origin.sessionId)) {
+          sessionTranscripts.set(origin.sessionId, file.path);
+        }
         const eventOccurrences = new Map<string, number>();
         for (const rawRecord of file.records) {
           const record = correctedRecord(rawRecord);
@@ -1180,7 +1275,7 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, dir)) {
+          if (aggregator.add(usageRecord, dir, origin)) {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
           }
@@ -1245,6 +1340,9 @@ export const make = Effect.gen(function* () {
       );
 
     const aggregated = aggregator.finish();
+    const limitEstimate = estimateLimits
+      ? yield* estimateLimitUsage([...pricedSlots.values()], sessionTranscripts)
+      : undefined;
     const readAt = yield* DateTime.now;
     const finishedAtMs = yield* Clock.currentTimeMillis;
 
@@ -1260,6 +1358,7 @@ export const make = Effect.gen(function* () {
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       accessRequests: yield* accessRequests(settings).pipe(Effect.provideContext(readerContext)),
+      ...(limitEstimate === undefined ? {} : { limitEstimate }),
     } satisfies UsageSummary;
     return { summary, fromMemory };
   });
@@ -1294,6 +1393,7 @@ export const make = Effect.gen(function* () {
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,
+      input.limitEstimate === true,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (

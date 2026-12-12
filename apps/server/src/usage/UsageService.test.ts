@@ -57,6 +57,7 @@ import { DESKTOP_HOST_SCOPE_ENV, physicalSourceIdOf } from "./usageTranscriptRea
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import { USAGE_LIMIT_SAMPLES_FILE } from "./UsageLimitHistory.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
@@ -4811,6 +4812,101 @@ describe("UsageService", () => {
         orphanedAt,
         `interruption left the next matching request pending at scheduler check ${orphanedAt}`,
       );
+    }),
+  );
+
+  it.effect("estimates each usage window's split by initiative only when asked", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      const nowMs = Date.parse("2026-08-01T12:00:00Z");
+      yield* TestClock.setTime(nowMs);
+      const initiatives = NodePath.join(home, "initiatives");
+      yield* Effect.promise(async () => {
+        // Both messages land in the 10:00 slot: $0.0051 in "session", $0.0151 in "other".
+        await NodeFSP.writeFile(transcript, claudeLine(1, 100, "claude-fable-5", "session-1"));
+        await NodeFSP.writeFile(
+          NodePath.join(NodePath.dirname(transcript), "other.jsonl"),
+          claudeLine(2, 300, "claude-fable-5", "session-2"),
+        );
+        await NodeFSP.mkdir(NodePath.join(initiatives, ".live"), { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(initiatives, ".live", "alpha.json"),
+          encodeUnknownJsonString({
+            slug: "alpha",
+            orchestratorSession: "session",
+            closed: false,
+            totalWave: 1,
+            totalRunning: 0,
+            totalSettled: 0,
+            totalCostUsd: 0,
+            started: "2026-08-01T09:00:00Z",
+            touched: "2026-08-01T11:00:00Z",
+            liveUntil: "2026-08-02T11:00:00Z",
+          }),
+        );
+      });
+
+      const { withoutReadings, estimated, plain } = yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const withoutReadings = yield* service.readSummary({ ...WINDOW, limitEstimate: true });
+        const reading = (at: string, usedPercent: number) =>
+          encodeUnknownJsonString({
+            v: 1,
+            at,
+            instanceId: "claudeAgent",
+            account: "me@example.com",
+            windows: [{ id: "five_hour", usedPercent, resetsAt: "2026-08-01T13:00:00.000Z" }],
+          });
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            NodePath.join(stateDir, USAGE_LIMIT_SAMPLES_FILE),
+            `${reading("2026-08-01T09:00:00.000Z", 10)}\n${reading("2026-08-01T11:00:00.000Z", 30)}\n`,
+          ),
+        );
+        const estimated = yield* service.readSummary({ ...WINDOW, limitEstimate: true });
+        const plain = yield* service.readSummary(WINDOW);
+        return { withoutReadings, estimated, plain };
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-limit-estimate",
+            home,
+            ratesDocument: COPY_RATES,
+            settings,
+            environment: { DISPATCH_INITIATIVES_ROOT: initiatives },
+          }),
+        ),
+      );
+
+      assert.isFalse("limitEstimate" in withoutReadings);
+      assert.isFalse("limitEstimate" in plain);
+      assert.deepStrictEqual(plain.buckets, estimated.buckets);
+      assert.deepStrictEqual(plain.sources, estimated.sources);
+
+      // Window 13:00 − 5 h = 08:00 to now; 10 → 30 is 20 points over $0.0202 priced.
+      const sessionUsd = 10 * 1e-5 + 100 * 5e-5;
+      const otherUsd = 10 * 1e-5 + 300 * 5e-5;
+      const pricedUsd = sessionUsd + otherUsd;
+      const [account] = estimated.limitEstimate?.accounts ?? [];
+      assert.deepStrictEqual(account?.instanceIds, [ProviderInstanceId.make("claudeAgent")]);
+      assert.strictEqual(account?.lastSampleAt, "2026-08-01T11:00:00.000Z");
+      assert.strictEqual(account?.windows.length, 1);
+      const [window] = account?.windows ?? [];
+      assert.strictEqual(window?.windowId, "five_hour");
+      assert.strictEqual(window?.since, "2026-08-01T08:00:00.000Z");
+      assert.strictEqual(window?.until, "2026-08-01T12:00:00.000Z");
+      assert.strictEqual(window?.changePercent, 20);
+      assert.closeTo(window?.pricedUsd ?? 0, pricedUsd, 1e-12);
+      assert.deepStrictEqual(
+        window?.buckets.map((bucket) => bucket.initiative),
+        [null, "alpha"],
+      );
+      assert.closeTo(window?.buckets[0]?.usd ?? 0, otherUsd, 1e-12);
+      assert.closeTo(window?.buckets[0]?.percent ?? 0, (20 * otherUsd) / pricedUsd, 1e-9);
+      assert.closeTo(window?.buckets[1]?.usd ?? 0, sessionUsd, 1e-12);
+      assert.closeTo(window?.buckets[1]?.percent ?? 0, (20 * sessionUsd) / pricedUsd, 1e-9);
     }),
   );
 });

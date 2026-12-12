@@ -3,6 +3,8 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type UsageLimitEstimate,
+  type UsageLimitEstimateWindow,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -12,6 +14,7 @@ import {
   poolSources,
   resolveThreadDetailsLimits,
   resolveThreadHttpQuotas,
+  usageEstimateSplit,
 } from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
@@ -174,5 +177,159 @@ describe("resolveThreadHttpQuotas", () => {
       resolveThreadHttpQuotas(instanceId, [source]).map((quota) => quota.accountLabel),
     ).toEqual(["Work plan"]);
     expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
+  });
+});
+
+describe("usageEstimateSplit", () => {
+  const anotherInstance = ProviderInstanceId.make("other-account");
+  const window: UsageLimitEstimateWindow = {
+    windowId: "five_hour",
+    since: "2026-10-30T07:00:00.000Z",
+    until: checkedAt,
+    changePercent: 50,
+    pricedUsd: 125,
+    buckets: [
+      { initiative: "elsewhere", usd: 20, percent: 8 },
+      { initiative: "alpha", usd: 75, percent: 30 },
+      { initiative: null, usd: 30, percent: 12 },
+    ],
+  };
+  const weekly: UsageLimitEstimateWindow = {
+    ...window,
+    windowId: "seven_day",
+    pricedUsd: 40,
+    buckets: [{ initiative: "alpha", usd: 40, percent: 15 }],
+  };
+
+  function estimate(windows: readonly UsageLimitEstimateWindow[]): UsageLimitEstimate {
+    return {
+      accounts: [
+        {
+          instanceIds: [anotherInstance],
+          lastSampleAt: window.since,
+          windows: [{ ...window, pricedUsd: 999, buckets: [] }],
+        },
+        {
+          instanceIds: [ProviderInstanceId.make("alias"), instanceId],
+          lastSampleAt: checkedAt,
+          windows,
+        },
+      ],
+    };
+  }
+
+  const thisInitiative = { kind: "thisInitiative", usd: 75, percent: 30 };
+  const otherInitiatives = { kind: "otherInitiatives", usd: 20, percent: 8 };
+  const everythingElse = { kind: "everythingElse", usd: 30, percent: 12 };
+
+  it.each([
+    {
+      name: "sorts all three categories",
+      buckets: window.buckets,
+      segments: [thisInitiative, otherInitiatives, everythingElse],
+    },
+    {
+      name: "adds both amounts from every other initiative",
+      buckets: [...window.buckets, { initiative: "beta", usd: 5, percent: 2 }],
+      segments: [
+        thisInitiative,
+        { kind: "otherInitiatives", usd: 25, percent: 10 },
+        everythingElse,
+      ],
+    },
+    {
+      name: "omits this initiative with zero dollars even if its percent is nonzero",
+      buckets: window.buckets.map((bucket) =>
+        bucket.initiative === "alpha" ? { ...bucket, usd: 0 } : bucket,
+      ),
+      segments: [otherInitiatives, everythingElse],
+    },
+    {
+      name: "omits other initiatives with zero dollars",
+      buckets: window.buckets.map((bucket) =>
+        bucket.initiative === "elsewhere" ? { ...bucket, usd: 0 } : bucket,
+      ),
+      segments: [thisInitiative, everythingElse],
+    },
+    {
+      name: "omits everything else with zero dollars",
+      buckets: window.buckets.map((bucket) =>
+        bucket.initiative === null ? { ...bucket, usd: 0 } : bucket,
+      ),
+      segments: [thisInitiative, otherInitiatives],
+    },
+    {
+      name: "retains sub-cent spend with a zero percentage and drops malformed spend",
+      buckets: [
+        { initiative: "alpha", usd: 0.001, percent: 0 },
+        { initiative: "invalid", usd: -2, percent: 4 },
+        { initiative: null, usd: 5, percent: Number.NaN },
+      ],
+      segments: [{ kind: "thisInitiative", usd: 0.001, percent: 0 }],
+    },
+    {
+      name: "adds amounts if a bucket is repeated",
+      buckets: [...window.buckets, { initiative: "alpha", usd: 5, percent: 2 }],
+      segments: [
+        { kind: "thisInitiative", usd: 80, percent: 32 },
+        otherInitiatives,
+        everythingElse,
+      ],
+    },
+    {
+      name: "preserves estimates above one hundred percentage points across a reset",
+      buckets: [{ initiative: "alpha", usd: 75, percent: 101 }],
+      segments: [{ kind: "thisInitiative", usd: 75, percent: 101 }],
+    },
+  ])("$name", ({ buckets, segments }) => {
+    expect(
+      usageEstimateSplit(estimate([{ ...window, buckets }, weekly]), instanceId, "alpha"),
+    ).toEqual(
+      new Map([
+        ["five_hour", { pricedUsd: 125, segments, lastSampleAt: checkedAt }],
+        [
+          "seven_day",
+          {
+            pricedUsd: 40,
+            segments: [{ kind: "thisInitiative", usd: 40, percent: 15 }],
+            lastSampleAt: checkedAt,
+          },
+        ],
+      ]),
+    );
+  });
+
+  it("uses only the priced total of each matched window outside an initiative", () => {
+    expect(
+      usageEstimateSplit(estimate([{ ...window, buckets: [] }, weekly]), instanceId, null),
+    ).toEqual(
+      new Map([
+        ["five_hour", { pricedUsd: 125, segments: null, lastSampleAt: checkedAt }],
+        ["seven_day", { pricedUsd: 40, segments: null, lastSampleAt: checkedAt }],
+      ]),
+    );
+  });
+
+  it.each([undefined, { accounts: [] }, estimate([window])])(
+    "returns null when no account matches (%j)",
+    (input) =>
+      expect(usageEstimateSplit(input, ProviderInstanceId.make("missing"), "alpha")).toBeNull(),
+  );
+
+  it.each(
+    [
+      [],
+      [{ ...window, pricedUsd: 0 }],
+      [{ ...window, pricedUsd: -1 }],
+      [{ ...window, pricedUsd: Number.POSITIVE_INFINITY }],
+    ].map((windows) => ({ windows })),
+  )("keeps no rows without a valid priced window (%j)", ({ windows }) =>
+    expect(usageEstimateSplit(estimate(windows), instanceId, null)).toEqual(new Map()),
+  );
+
+  it("keeps no initiative rows for a window with no usable bucket", () => {
+    expect(usageEstimateSplit(estimate([{ ...window, buckets: [] }]), instanceId, "alpha")).toEqual(
+      new Map(),
+    );
   });
 });

@@ -335,6 +335,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           usageMeter: visible.usageMeter ? (
             <ThreadDetailsUsageMeter
               environmentId={props.environmentId}
+              threadId={props.threadId}
               providerInstanceId={props.usage.providerInstanceId}
               model={props.usage.model}
               providers={props.usage.providers}

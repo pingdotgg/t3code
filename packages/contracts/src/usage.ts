@@ -146,6 +146,8 @@ export const UsageSummaryInput = Schema.Struct({
   /** Accept an immediate answer from the last scan; its sources are marked refreshing. */
   provisional: Schema.optional(Schema.Boolean),
   modelFilter: Schema.optional(UsageModelFilter),
+  /** Also estimate each usage window's split by initiative. */
+  limitEstimate: Schema.optional(Schema.Boolean),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
@@ -158,6 +160,41 @@ export const UsageAccessRequest = Schema.Struct({
   paths: Schema.Array(TrimmedNonEmptyString),
 });
 export type UsageAccessRequest = typeof UsageAccessRequest.Type;
+
+export const UsageLimitEstimateBucket = Schema.Struct({
+  /** Initiative slug; null is spend outside every initiative. */
+  initiative: Schema.NullOr(TrimmedNonEmptyString),
+  /** API-equivalent priced spend in the window. */
+  usd: Schema.Number,
+  /** Estimated share of the window's change, in percentage points. */
+  percent: Schema.Number,
+});
+export type UsageLimitEstimateBucket = typeof UsageLimitEstimateBucket.Type;
+
+export const UsageLimitEstimateWindow = Schema.Struct({
+  /** Usage window id the provider limits use, such as `five_hour` or `seven_day`. */
+  windowId: TrimmedNonEmptyString,
+  since: Schema.String,
+  until: Schema.String,
+  /** Change of the window's used percentage, in percentage points. */
+  changePercent: Schema.Number,
+  /** All priced spend for the account in the window. */
+  pricedUsd: Schema.Number,
+  buckets: ForwardCompatibleArray(UsageLimitEstimateBucket),
+});
+export type UsageLimitEstimateWindow = typeof UsageLimitEstimateWindow.Type;
+
+export const UsageLimitEstimateAccount = Schema.Struct({
+  instanceIds: Schema.Array(ProviderInstanceId),
+  lastSampleAt: Schema.String,
+  windows: ForwardCompatibleArray(UsageLimitEstimateWindow),
+});
+export type UsageLimitEstimateAccount = typeof UsageLimitEstimateAccount.Type;
+
+export const UsageLimitEstimate = Schema.Struct({
+  accounts: ForwardCompatibleArray(UsageLimitEstimateAccount),
+});
+export type UsageLimitEstimate = typeof UsageLimitEstimate.Type;
 
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
@@ -173,6 +210,8 @@ export const UsageSummary = Schema.Struct({
   modelFilter: Schema.optional(UsageModelFilter),
   /** Absent from servers that read every provider without asking. */
   accessRequests: Schema.optional(ForwardCompatibleArray(UsageAccessRequest)),
+  /** Present only when the input asked and readings exist. */
+  limitEstimate: Schema.optional(UsageLimitEstimate),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 
