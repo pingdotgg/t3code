@@ -7,6 +7,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
+import { SearchMatchHintLine, ThreadSearchMatchExcerpt } from "~/components/ThreadSearchMatch";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import * as primaryAuth from "~/environments/primary/auth";
 import { getRouter } from "~/router";
@@ -31,7 +32,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-const first = threadWithHistory("search-first", 1);
+const first = {
+  ...threadWithHistory("search-first", 1),
+  title: "search-first נפתח עם תיקון חשוב.",
+};
 const second = threadWithHistory("search-second", 1);
 const storageKey = "t3code:thread-search-history:v1";
 
@@ -72,6 +76,62 @@ async function openSearchApp(history: ReadonlyArray<string> = []) {
   };
 }
 
+function wordBounds(container: Element, word: string): DOMRect {
+  const texts = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const start = node.textContent?.indexOf(word) ?? -1;
+    if (start < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + word.length);
+    return range.getBoundingClientRect();
+  }
+  throw new Error(`Could not find "${word}" in search result`);
+}
+
+it("uses the message prose direction without counting its URL", async () => {
+  const snippet = "Review https://example.com/foo בבקשה בדוק";
+  await using screen = await render(
+    <ThreadSearchMatchExcerpt match={{ source: "user", query: "בבקשה", snippet }} />,
+  );
+  const hit = screen.getByText("בבקשה", { exact: true }).element();
+  expect(hit.tagName).toBe("MARK");
+  expect(getComputedStyle(hit).direction).toBe("rtl");
+});
+
+it.each(["excerpt", "hint"] as const)(
+  "keeps the label and beginning of a clipped RTL %s visible",
+  async (kind) => {
+    const text = "Review בבקשה בדוק את כל השינויים לפני שנמשיך, כולל התיקון האחרון.";
+    const query = "בבקשה";
+    const start = text.indexOf(query);
+    const label = kind === "excerpt" ? "You:" : "Project:";
+    await using screen = await render(
+      <div className="w-56">
+        {kind === "excerpt" ? (
+          <ThreadSearchMatchExcerpt match={{ source: "user", query, snippet: text }} />
+        ) : (
+          <SearchMatchHintLine
+            hint={{
+              field: "project",
+              label: "Project",
+              text,
+              ranges: [{ start, end: start + query.length }],
+            }}
+          />
+        )}
+      </div>,
+    );
+    const labelElement = screen.getByText(label, { exact: true }).element();
+    const line = labelElement.parentElement!;
+    const opening = wordBounds(line, "Review");
+    const hit = screen.getByText(query, { exact: true }).element().getBoundingClientRect();
+    expect(hit.left).toBeGreaterThan(labelElement.getBoundingClientRect().right);
+    expect(opening.left).toBeGreaterThan(hit.right);
+    expect(opening.right).toBeLessThanOrEqual(line.getBoundingClientRect().right);
+  },
+);
+
 const menuItem = (name: string) => page.getByRole("menuitem", { name, exact: true });
 
 it("keeps the search query and results after opening a result", async () => {
@@ -80,7 +140,11 @@ it("keeps the search query and results after opening a result", async () => {
   await userEvent.fill(search, "search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
 
-  await results.getByRole("option", { name: new RegExp(first.title) }).click();
+  const result = results.getByRole("option", { name: new RegExp(first.title) });
+  const title = result.getByText(first.title, { exact: true }).element();
+  expect(wordBounds(title, ".").right).toBeLessThan(wordBounds(title, "search-first").left);
+
+  await result.click();
   await vi.waitFor(() => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
   });
