@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
+  type ProjectScript,
   TerminalNotRunningError,
   type TerminalEvent,
   type TerminalOpenInput,
@@ -13,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -50,6 +52,7 @@ const makeHarness = Effect.fn(function* (options: {
   readonly previousSession?: TerminalSessionSnapshot;
   readonly shell?: string | null;
   readonly trigger?: "setup" | "settle";
+  readonly extraScripts?: ReadonlyArray<ProjectScript>;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const opens: TerminalOpenInput[] = [];
@@ -134,6 +137,7 @@ const makeHarness = Effect.fn(function* (options: {
           runOnWorktreeCreate: true,
           ...(options.trigger === "settle" ? { runOnSettle: true } : {}),
         },
+        ...(options.extraScripts ?? []),
       ],
     },
   });
@@ -160,6 +164,32 @@ const setup = Effect.fn(function* (
 });
 
 describe("ProjectSetupScriptRunner", () => {
+  it.effect("runs the first settle script and warns which stored settle scripts it skips", () => {
+    const logs: string[] = [];
+    const logger = Logger.make(({ message }) => {
+      logs.push(JSON.stringify(message));
+    });
+    return Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        trigger: "settle",
+        extraScripts: [
+          {
+            id: "cleanup",
+            name: "Clean up worktree",
+            command: "git clean -fdx",
+            icon: "play",
+            runOnWorktreeCreate: false,
+            runOnSettle: true,
+          },
+        ],
+      });
+      const result = yield* harness.start;
+      assert.equal(result.status === "started" ? result.scriptId : result.status, "setup");
+      const warning = logs.find((line) => line.includes("only the first runs"));
+      expect(warning).toContain("Clean up worktree");
+    }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+  });
+
   it.effect("writes immediately when the spawned fallback is PowerShell", () =>
     Effect.gen(function* () {
       const { writes } = yield* setup({

@@ -519,6 +519,21 @@ export const make = Effect.gen(function* () {
         status: "no-script",
       } as const;
     }
+    // Only one settle script runs; settings saved before writes refused a second can still hold more.
+    const skippedSettleScripts =
+      trigger === "settle"
+        ? scripts.filter((candidate) => candidate.runOnSettle && candidate !== script)
+        : [];
+    if (skippedSettleScripts.length > 0) {
+      yield* Effect.logWarning(
+        "several project actions run on settle; only the first runs. Combine their commands in one action.",
+        {
+          ...errorContext,
+          ranScript: script.name,
+          skippedScripts: skippedSettleScripts.map((skipped) => skipped.name),
+        },
+      );
+    }
 
     // Earlier settle shells may still run foreground programs; do not type resumed settles into them.
     const terminalId =
