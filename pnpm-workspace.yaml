@@ -65,7 +65,7 @@ catalog:
   "@noble/curves": 1.9.1
   "@noble/hashes": 1.8.0
   "@pierre/diffs": 1.7.0-beta.4
-  "@pierre/highlights": 0.5.0
+  "@pierre/highlights": 0.6.0
   "@pierre/trees": 1.0.0
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
@@ -132,6 +132,9 @@ overrides:
   "@ff-labs/fff-node": 0.11.0
   "@legendapp/list": 3.9.0
   "@pierre/diffs": 1.7.0-beta.4
+  # 1.7.0-beta.4 pins Highlights 0.5.1, which has no Visual Basic lexer. Keep it on the catalog
+  # version, which mobile's native lexer is generated from.
+  "@pierre/diffs>@pierre/highlights": "catalog:"
   "@react-native-menu/menu": 2.0.0
   "@react-navigation/native-stack": 7.21.0
   dbus-next: 0.10.2
@@ -375,7 +378,7 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo@0.76.2"
   - "@anthropic-ai/claude-agent-sdk@0.3.321"
   - "@pierre/diffs@1.7.0-beta.4"
-  - "@pierre/highlights@0.5.0"
+  - "@pierre/highlights@0.6.0"
   - "@cursor/sdk-darwin-arm64@1.5.5"
   - "@cursor/sdk-darwin-x64@1.5.5"
   - "@cursor/sdk-linux-arm64@1.5.5"
