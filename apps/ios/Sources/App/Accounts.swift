@@ -1,6 +1,6 @@
 import UIKit
 
-final class AccountsViewController: UITableViewController {
+final class AccountsViewController: UITableViewController, UISearchResultsUpdating {
     weak var widgets: WorkspaceWidgets?
     var onSaved: ((SavedEnvironment) -> Void)?
     var onCloudReset: (([SavedEnvironment]) -> Void)?
@@ -21,10 +21,20 @@ final class AccountsViewController: UITableViewController {
     private(set) var saved: [SavedEnvironment] = []
     private var hasCloudRoutes = false
     private var hasShares = false
-    private enum Section { case environments, add, preferences, server }
-    private var sections: [Section] {
-        (saved.isEmpty ? [] : [.environments]) + [.add, .preferences] + (workspace == nil ? [] : [.server])
+    private enum Page {
+        case machine(SavedEnvironment), connect, link, routing
+        case appearance, threadRows, input, device, readAloud, shared
+        case server, defaults, workflows, schedules
     }
+
+    private struct Row {
+        let page: Page
+        let title: String
+        let symbol: String
+        let detail: String?
+    }
+
+    private var sections: [(title: String?, rows: [Row])] = []
 
     init(workspace: WorkspaceController?, onConnected: @escaping (SavedEnvironment) -> Void,
          onRemoved: @escaping () -> Void, onChangedAccount: @escaping () -> Void) {
@@ -42,6 +52,17 @@ final class AccountsViewController: UITableViewController {
         tableView.backgroundColor = .appBackground
         if original != nil {
             title = String(localized: "Settings")
+            let search = UISearchController(searchResultsController: nil)
+            search.searchBar.placeholder = String(localized: "Search settings")
+            search.searchBar.autocapitalizationType = .none
+            search.searchBar.autocorrectionType = .no
+            search.obscuresBackgroundDuringPresentation = false
+            search.searchResultsUpdater = self
+            navigationItem.searchController = search
+            navigationItem.preferredSearchBarPlacement = .stacked
+            navigationItem.hidesSearchBarWhenScrolling = false
+            definesPresentationContext = true
+            tableView.keyboardDismissMode = .onDrag
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
             })
@@ -60,12 +81,23 @@ final class AccountsViewController: UITableViewController {
             navigationItem.backButtonTitle = String(localized: "Back")
             updateWelcomeButton()
         }
+        reloadRows()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshSharedItems()
         performAction { [self] in try await reloadSaved() }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if let search = navigationItem.searchController?.searchBar, let placeholder = search.placeholder {
+            search.searchTextField.textColor = .label
+            search.searchTextField.backgroundColor = .secondarySystemBackground
+            search.searchTextField.attributedPlaceholder = NSAttributedString(
+                string: placeholder, attributes: [.foregroundColor: UIColor.label.withAlphaComponent(0.72)])
+        }
     }
 
     func reloadSaved() async throws {
@@ -76,7 +108,7 @@ final class AccountsViewController: UITableViewController {
     func refreshConnections() {
         guard isViewLoaded else { return }
         updateWelcomeButton()
-        tableView.reloadData()
+        reloadRows()
         (navigationController?.topViewController as? ConnectViewController)?.refreshConnections()
         (navigationController?.topViewController as? RoutesViewController)?.refreshConnection()
     }
@@ -155,78 +187,151 @@ final class AccountsViewController: UITableViewController {
             let pending = (try? await SharedItemsController.pending().isEmpty) == false
             guard let self, hasShares != pending else { return }
             hasShares = pending
-            tableView.reloadData()
+            reloadRows()
         }
+    }
+
+    func updateSearchResults(for searchController: UISearchController) { reloadRows() }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard navigationItem.searchController != nil else { return nil }
+        return [UIKeyCommand(title: String(localized: "Search settings"), action: #selector(findSetting),
+                             input: "f", modifierFlags: .command)]
+    }
+
+    @objc private func findSetting() {
+        guard let search = navigationItem.searchController else { return }
+        search.isActive = true
+        search.searchBar.becomeFirstResponder()
+    }
+
+    private func reloadRows() {
+        let query = navigationItem.searchController?.searchBar.text ?? ""
+        let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        var result: [(title: String?, rows: [Row])] = []
+        var rows: [Row] = []
+
+        func add(_ page: Page, _ title: String, _ icon: String, detail: String? = nil,
+                 terms: @autoclosure () -> [String] = []) {
+            var subtitle = detail
+            if !words.isEmpty {
+                let fields = [title, detail ?? ""]
+                let missing = words.filter { term in !fields.contains { $0.localizedStandardContains(term) } }
+                if !missing.isEmpty {
+                    guard let match = terms().first(where: { label in missing.allSatisfy(label.localizedStandardContains) }) else { return }
+                    subtitle = match
+                }
+            }
+            rows.append(Row(page: page, title: title, symbol: icon, detail: subtitle))
+        }
+
+        func finishSection(_ title: String? = nil) {
+            guard !rows.isEmpty else { return }
+            result.append((title, rows))
+            rows = []
+        }
+
+        for machine in saved {
+            let name = machineName(machine)
+            add(.machine(machine), name == machine.address ? machine.name : name,
+                machine.isCloud ? "cloud" : "desktopcomputer", detail: connectionLabel(machine))
+        }
+        finishSection(String(localized: "Environments"))
+
+        add(.connect, hasCloudRoutes ? String(localized: "Manage T3 Connect") : String(localized: "Sign in with T3 Connect"),
+            "cloud", terms: ConnectClient.shared.session == nil
+                ? [String(localized: "Sign in with email")]
+                : [String(localized: "Sign Out"), String(localized: "Deregister server…")])
+        add(.link, String(localized: "Pair with a link"), "link", terms: [String(localized: "Pairing code")])
+        if !saved.isEmpty {
+            add(.routing, String(localized: "Pull request routing"), "arrow.triangle.swap")
+        }
+        finishSection()
+
+        add(.appearance, String(localized: "Appearance"), "textformat.size", terms: [
+            String(localized: "Light theme"), String(localized: "Dark theme"), String(localized: "Text size"),
+            String(localized: "Code size"), String(localized: "Terminal text size"), String(localized: "Tool calls in chat"),
+            String(localized: "Follow text size"), String(localized: "Reset text sizes"), String(localized: "Zen"),
+        ] + AppAppearance.Palette.allCases.map(\.title))
+        if !words.isEmpty {
+            add(.threadRows, String(localized: "Thread rows"), "list.bullet.rectangle", detail: String(localized: "Appearance"),
+                terms: [String(localized: "Thread list"), String(localized: "Customize list")] + ThreadRowLayout.Item.allCases.map(\.name))
+        }
+        add(.input, String(localized: "Chat input"), "keyboard", terms: [
+            ComposerFollowUp.steer.title, ComposerFollowUp.queue.title, String(localized: "Return on a hardware keyboard"),
+            String(localized: "Send message"), String(localized: "Insert new line"),
+        ])
+        add(.device, String(localized: "This device"), "iphone", detail: DeviceReport.app, terms: [
+            String(localized: "Language"), String(localized: "Offline previews"), String(localized: "Clear previews"),
+            String(localized: "Connection"), String(localized: "Diagnostics"), String(localized: "Open source licenses"),
+            String(localized: "Legal"), String(localized: "About"),
+        ] + (widgets == nil ? [] : [String(localized: "Widgets and Live Activities")] + WorkspaceWidgets.Surface.allCases.map(\.title)))
+        add(.readAloud, String(localized: "Read aloud"), "speaker.wave.2", terms: [
+            String(localized: "Voice"), String(localized: "Speed"), String(localized: "Skip code blocks"),
+            String(localized: "Play in background"),
+        ])
+        if hasShares { add(.shared, String(localized: "Shared items"), "tray") }
+        finishSection()
+
+        if let workspace {
+            let permissions = workspace.environment.permissions
+            let readsConfig = permissions.contains("orchestration:read")
+            add(.server, String(localized: "Server settings"), "server.rack", terms:
+                (permissions.contains("access:read") ? [String(localized: "Devices and access")] : []) +
+                (permissions.contains("diagnostics:read") ? [String(localized: "Token usage and cost")] : []) +
+                (readsConfig ? [String(localized: "Providers and limits"), String(localized: "Threads"),
+                                String(localized: "Default model"), String(localized: "Fallback model"),
+                                String(localized: "Default permissions"), String(localized: "Merge method"),
+                                String(localized: "Worktrees and Git"), String(localized: "Source control providers"),
+                                String(localized: "Server controls"), String(localized: "Check for updates")] : []))
+            if readsConfig {
+                if !words.isEmpty, let sessions = workspace.sessions, sessions.machines.count > 1 {
+                    add(.defaults, String(localized: "Compare machine defaults"), "slider.horizontal.3",
+                        terms: ProjectThreadDefaults.Field.allCases.map(\.title))
+                }
+                add(.workflows, String(localized: "Workflows"), "arrow.triangle.branch")
+                add(.schedules, String(localized: "Scheduled tasks"), "calendar.badge.clock")
+            }
+            finishSection(machineName(workspace.environment))
+        }
+        sections = result
+        contentUnavailableConfiguration = result.isEmpty ? UIContentUnavailableConfiguration.search() : nil
+        tableView.reloadData()
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch sections[section] {
-        case .environments: saved.count
-        case .add: saved.isEmpty ? 2 : 3
-        case .preferences: hasShares ? 5 : 4
-        case .server: workspace?.environment.permissions.contains("orchestration:read") == true ? 3 : 1
-        }
+        sections[section].rows.count
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch sections[section] {
-        case .environments: String(localized: "Environments")
-        case .server: workspace.map { machineName($0.environment) }
-        default: nil
-        }
+        sections[section].title
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let row = sections[path.section].rows[path.row]
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         var content = cell.defaultContentConfiguration()
+        content.text = row.title
+        content.secondaryText = row.detail
+        content.textProperties.numberOfLines = 0
+        content.secondaryTextProperties.numberOfLines = 0
+        content.image = UIImage(systemName: row.symbol)
+        content.imageProperties.tintColor = .label
+        content.imageProperties.preferredSymbolConfiguration = .init(pointSize: 18)
         cell.accessoryType = .disclosureIndicator
-        switch sections[path.section] {
-        case .environments:
-            let env = saved[path.row]
-            let name = machineName(env)
-            content.text = name == env.address ? env.name : name
-            content.textProperties.numberOfLines = 0
-            content.secondaryText = connectionLabel(env)
-            content.secondaryTextProperties.numberOfLines = 0
-            content.image = UIImage(systemName: env.isCloud ? "cloud" : "desktopcomputer")
-            cell.accessoryView = machineSwitch(name: name, enabled: enabled(env.id)) { [weak self] in
+        switch row.page {
+        case .machine(let env):
+            cell.accessoryView = machineSwitch(name: machineName(env), enabled: enabled(env.id)) { [weak self] in
                 self?.setEnabled(env.id, $0)
             }
             if env.id == workspace?.environment.id { cell.accessibilityTraits.insert(.selected) }
-        case .add:
-            if path.row == 0 {
-                content.text = hasCloudRoutes ? String(localized: "Manage T3 Connect") : String(localized: "Sign in with T3 Connect")
-                content.image = UIImage(systemName: "cloud")
-                content.textProperties.font = .preferredFont(forTextStyle: .headline)
-            } else if path.row == 1 {
-                content.text = String(localized: "Pair with a link")
-                content.image = UIImage(systemName: "link")
-            } else {
-                content.text = String(localized: "Pull request routing")
-                content.textProperties.numberOfLines = 0
-                content.image = UIImage(systemName: "arrow.triangle.swap")
-            }
+        case .connect, .link, .routing:
+            if case .connect = row.page { content.textProperties.font = .preferredFont(forTextStyle: .headline) }
             content.directionalLayoutMargins.top = 16
             content.directionalLayoutMargins.bottom = 16
-        case .preferences:
-            let options = [(String(localized: "Appearance"), "textformat.size"),
-                           (String(localized: "Chat input"), "keyboard"),
-                           (String(localized: "This device"), "iphone"),
-                           (String(localized: "Read aloud"), "speaker.wave.2"),
-                           (String(localized: "Shared items"), "tray")]
-            content.text = options[path.row].0
-            content.image = UIImage(systemName: options[path.row].1)
-            if path.row == 2 { content.secondaryText = DeviceReport.app }
-        case .server:
-            let options = [(String(localized: "Server settings"), "server.rack"),
-                           (String(localized: "Workflows"), "arrow.triangle.branch"),
-                           (String(localized: "Scheduled tasks"), "calendar.badge.clock")]
-            content.text = options[path.row].0
-            content.image = UIImage(systemName: options[path.row].1)
+        default: break
         }
-        content.imageProperties.tintColor = .label
-        content.imageProperties.preferredSymbolConfiguration = .init(pointSize: 18)
         cell.contentConfiguration = content
         return cell
     }
@@ -234,39 +339,37 @@ final class AccountsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
         tableView.deselectRow(at: path, animated: true)
         let next: UIViewController
-        switch sections[path.section] {
-        case .environments:
-            onConnected(saved[path.row])
+        switch sections[path.section].rows[path.row].page {
+        case .machine(let env): onConnected(env); return
+        case .connect: openConnection(cloud: true); return
+        case .link: openConnection(cloud: false); return
+        case .routing: next = ReviewRoutingSettings(style: .insetGrouped)
+        case .appearance: next = ReadingSettingsViewController(additionalSections: ToolVisibility.settings)
+        case .threadRows: next = ThreadRowsViewController()
+        case .input: next = ChatInputSettingsViewController()
+        case .device: next = LocalSettingsViewController(workspace: workspace, saved: saved, widgets: widgets)
+        case .readAloud: next = ReadAloudSettingsViewController(workspace: workspace)
+        case .shared:
+            let page = SharedItemsController(workspace: nil, start: nil)
+            page.onCountChange = { [weak self] count in
+                self?.hasShares = count > 0
+                self?.reloadRows()
+            }
+            presentWorkspaceSheet(page)
             return
-        case .add:
-            guard path.row == 2 else {
-                openConnection(cloud: path.row == 0)
-                return
-            }
-            next = ReviewRoutingSettings(style: .insetGrouped)
-        case .preferences:
-            switch path.row {
-            case 0: next = ReadingSettingsViewController(additionalSections: ToolVisibility.settings)
-            case 1: next = ChatInputSettingsViewController()
-            case 3: next = ReadAloudSettingsViewController(workspace: workspace)
-            case 4:
-                let page = SharedItemsController(workspace: nil, start: nil)
-                page.onCountChange = { [weak self] count in
-                    self?.hasShares = count > 0
-                    self?.tableView.reloadData()
-                }
-                presentWorkspaceSheet(page)
-                return
-            default: next = LocalSettingsViewController(workspace: workspace, saved: saved, widgets: widgets)
-            }
         case .server:
             guard let workspace else { return }
-            switch path.row {
-            case 1: next = workspace.workflows()
-            case 2: next = workspace.schedules()
-            default:
-                next = ServerSettingsViewController(rpc: workspace.rpc, environment: workspace.environment, workspace: workspace)
-            }
+            next = ServerSettingsViewController(rpc: workspace.rpc, environment: workspace.environment, workspace: workspace)
+        case .defaults:
+            guard let workspace, let sessions = workspace.sessions, sessions.machines.count > 1,
+                  workspace.environment.permissions.contains("orchestration:read") else { return }
+            next = MachineDefaultsPage(sessions: sessions, selected: workspace.environment.id)
+        case .workflows:
+            guard let workspace else { return }
+            next = workspace.workflows()
+        case .schedules:
+            guard let workspace else { return }
+            next = workspace.schedules()
         }
         navigationController?.pushViewController(next, animated: true)
     }
@@ -302,8 +405,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard sections[path.section] == .environments else { return nil }
-        let env = saved[path.row]
+        guard case let .machine(env) = sections[path.section].rows[path.row].page else { return nil }
         let routes = UIContextualAction(style: .normal, title: String(localized: "Routes")) { [weak self] _, _, done in
             done(false)
             self?.showRoutes(env)
@@ -313,8 +415,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath) -> UISwipeActionsConfiguration? {
-        guard sections[path.section] == .environments else { return nil }
-        let env = saved[path.row]
+        guard case let .machine(env) = sections[path.section].rows[path.row].page else { return nil }
         let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [weak self] _, _, done in
             done(false)
             self?.confirmRemoval(env)
@@ -324,8 +425,7 @@ final class AccountsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt path: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
-        guard sections[path.section] == .environments else { return nil }
-        let env = saved[path.row]
+        guard case let .machine(env) = sections[path.section].rows[path.row].page else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
                 UIAction(title: String(localized: "Routes"), image: UIImage(systemName: "network")) { _ in self?.showRoutes(env) },
@@ -340,6 +440,7 @@ final class AccountsViewController: UITableViewController {
     }
 
     private func confirmRemoval(_ env: SavedEnvironment) {
+        navigationItem.searchController?.searchBar.resignFirstResponder()
         let alert = paneConfirmation(title: String(localized: "Remove \(machineName(env))?"),
             message: String(localized: "This deletes the connection, drafts, queued messages and recovery copies on this device. Your threads stay on the server."))
         alert.addAction(UIAlertAction(title: String(localized: "Review local work"), style: .default) { [weak self] _ in
