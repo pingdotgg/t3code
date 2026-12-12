@@ -2,6 +2,7 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_MAX_FIT_HEIGHT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
@@ -98,6 +99,8 @@ export function HtmlRenderFrame(props: {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
             }}
+            // Only a page past the fit cap scrolls inside the frame; an unreported one is assumed to fit.
+            fitted={contentHeight === undefined || contentHeight <= HTML_RENDER_MAX_FIT_HEIGHT}
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">

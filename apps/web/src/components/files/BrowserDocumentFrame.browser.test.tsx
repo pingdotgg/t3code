@@ -295,6 +295,54 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
   },
 );
 
+// A real gesture, so Chromium picks the element that scrolls as it would for a trackpad swipe.
+async function swipeDown(element: Element) {
+  const box = element.getBoundingClientRect();
+  const tester = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  await cdp().send("Input.synthesizeScrollGesture", {
+    x: tester.left + box.left + box.width / 2,
+    y: tester.top + box.top + 50,
+    yDistance: -150,
+    gestureSourceType: "mouse",
+    preventFling: true,
+  });
+}
+
+// A fitted page can be half a pixel taller than its frame, as rounding leaves some pages.
+it.each([
+  { name: "a fitted page", fitted: true, pageHeight: "200.5px", threadScrolls: true },
+  { name: "an unfitted page", fitted: false, pageHeight: "1000px", threadScrolls: false },
+])("gives a swipe over $name to the right scroller", async (frameCase) => {
+  const html = `<body style="margin:0;height:${frameCase.pageHeight}">`;
+  const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  const thread = document.createElement("div");
+  thread.className = "h-[300px] overflow-auto";
+  // Load does not bubble, but the thread sees it while capturing, from before the frame exists.
+  const loaded = new Promise((resolve) =>
+    thread.addEventListener("load", resolve, { capture: true, once: true }),
+  );
+  await using screen = await render(
+    <>
+      <div className="h-[200px]">
+        <HtmlRenderDocument
+          src={src}
+          title="Report"
+          className="block size-full"
+          fitted={frameCase.fitted}
+        />
+      </div>
+      <div className="h-[1000px]" />
+    </>,
+    { container: thread },
+  );
+  await loaded;
+
+  await swipeDown(screen.getByTitle("Report").element());
+  if (frameCase.threadScrolls) await vi.waitFor(() => expect(thread.scrollTop).toBeGreaterThan(0));
+  else expect(thread.scrollTop).toBe(0);
+});
+
 describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {
     // The first page scrolls itself, as a reader would; the second is served without scrolling.
