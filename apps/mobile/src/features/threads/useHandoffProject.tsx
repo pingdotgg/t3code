@@ -10,7 +10,7 @@ import {
 import type { EnvironmentId, ProjectId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
-import { repositoryCloneUrl } from "@t3tools/shared/cloneUrl";
+import { repositoryCloneUrls } from "@t3tools/shared/cloneUrl";
 import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -54,7 +54,8 @@ export function useHandoffProject(
     candidates.find(
       (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
     ) ?? (matches.length === 1 ? matches[0] : undefined);
-  const remoteUrl = repositoryCloneUrl(source?.repositoryIdentity);
+  const cloneUrls = repositoryCloneUrls(source?.repositoryIdentity);
+  const remoteUrl = cloneUrls.resolvedRemoteUrl ?? cloneUrls.remoteUrl;
 
   return {
     projectId: project?.id,
@@ -65,6 +66,9 @@ export function useHandoffProject(
               StackActions.push("AddProjectDestination", {
                 environmentId: targetId,
                 remoteUrl,
+                ...(cloneUrls.resolvedRemoteUrl
+                  ? { configuredRemoteUrl: cloneUrls.remoteUrl }
+                  : {}),
                 repositoryTitle: source?.title,
                 repositoryName: getCloneDirectoryName(remoteUrl),
                 subdirectory: source
