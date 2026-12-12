@@ -4159,20 +4159,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
         }),
       );
+    // Pin the parallel diff to the commit we may compare against the merge base.
+    const pinHead = options?.includeBranchChanges === true;
     const paths = yield* readPaths(
       "--path-format=absolute",
       "--git-path",
       "index",
       "--git-common-dir",
       "--show-toplevel",
+      ...(pinHead ? ["--verify", "--quiet", "HEAD"] : []),
     );
     if (paths === null || (paths.exitCode !== 0 && isNonRepositoryGitStderr(paths.stderr))) {
       return NON_REPOSITORY_STATUS_DETAILS;
     }
-    // Older Git may echo the flag. Newlines in paths also require the separate lookups.
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
+    const pinnedHead =
+      pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
+        ? fields.pop()
+        : undefined;
+    // --verify exits 1 after printing the paths on an unborn branch. Old Git may echo
+    // --path-format, and paths can contain newlines, so keep the separate lookups.
     const [index, commonDir, root] =
-      paths.exitCode === 0 && fields.length === 3 && fields.every(path.isAbsolute) ? fields : [];
+      (paths.exitCode === 0 || (pinHead && paths.exitCode === 1)) &&
+      fields.length === 3 &&
+      fields.every(path.isAbsolute)
+        ? fields
+        : [];
     const indexResult = index === undefined ? yield* readPaths("--git-path", "index") : undefined;
     if (indexResult === null) return NON_REPOSITORY_STATUS_DETAILS;
     const indexPath =
@@ -4237,35 +4249,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       );
+    const readWorkingTree = (ref: string) =>
+      readNumstat(ref).pipe(
+        Effect.filterOrElse(
+          (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
+          () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
+        ),
+        Effect.flatMap((result) => {
+          if (result.exitCode === 0) {
+            return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
+          }
+          return Effect.fail(
+            new GitCommandError({
+              ...gitCommandContext({
+                operation: "GitVcsDriver.statusDetails.numstat",
+                cwd,
+                args: ["diff-index", "-M", "--numstat", "-z", ref, "--"],
+              }),
+              detail: "git diff-index HEAD --numstat failed.",
+              exitCode: result.exitCode,
+              stdoutLength: result.stdout.length,
+              stderrLength: result.stderr.length,
+            }),
+          );
+        }),
+      );
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const [statusResult, numstatResult, [hasPrimaryRemote, defaultBranch]] = yield* Effect.all(
       [
         readStatus,
-        readNumstat("HEAD").pipe(
-          Effect.filterOrElse(
-            (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-            () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
-          ),
-          Effect.flatMap((result) => {
-            if (result.exitCode === 0) {
-              return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
-            }
-            return Effect.fail(
-              new GitCommandError({
-                ...gitCommandContext({
-                  operation: "GitVcsDriver.statusDetails.numstat",
-                  cwd,
-                  args: ["diff-index", "-M", "--numstat", "-z", "HEAD", "--"],
-                }),
-                detail: "git diff-index HEAD --numstat failed.",
-                exitCode: result.exitCode,
-                stdoutLength: result.stdout.length,
-                stderrLength: result.stderr.length,
-              }),
-            );
-          }),
-          Effect.result,
-        ),
+        readWorkingTree(pinnedHead ?? "HEAD").pipe(Effect.result),
         (statusCacheKey
           ? Cache.get(primaryRemoteExistsCache, statusCacheKey)
           : listRemoteNames(cwd).pipe(Effect.map((remoteNames) => remoteNames.length > 0))
@@ -4308,7 +4321,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
 
-    const numstatEntries = yield* Effect.fromResult(numstatResult);
     const statusStdout = statusResult.stdout;
 
     let refName: string | null = null;
@@ -4395,36 +4407,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (!upstreamRefExists && !isUnbornHead) upstreamRef = null;
 
-    const isDefaultBranch =
-      refName !== null &&
-      (refName === defaultBranch ||
-        (defaultBranch === null && (refName === "main" || refName === "master")));
-    const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
-    const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
-      [
-        refName !== null && (needsFallbackAhead || needsAheadOfDefault)
-          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
-          : Effect.succeed(0),
-        options?.includeBranchChanges
-          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
-              untrackedRoots,
-              headOid,
-              ...(index ? { indexPath: index } : {}),
-            }).pipe(Effect.orElseSucceed(() => undefined))
-          : Effect.undefined,
-      ],
-      { concurrency: "unbounded" },
-    );
-
-    if (needsFallbackAhead) {
-      aheadCount = baseAheadCount;
-      behindCount = 0;
-    }
-    if (needsAheadOfDefault) {
-      aheadOfDefaultCount = baseAheadCount;
-    }
-
+    // A checkout or commit between rev-parse and status invalidates the pinned diff.
+    const numstatEntries =
+      pinnedHead !== undefined && pinnedHead !== headOid
+        ? yield* readWorkingTree("HEAD")
+        : yield* Effect.fromResult(numstatResult);
     const fileStatMap = new Map<string, { insertions: number; deletions: number }>();
     for (const entry of numstatEntries) {
       const stat = fileStatMap.get(entry.path) ?? { insertions: 0, deletions: 0 };
@@ -4440,6 +4427,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       deletions += stat.deletions;
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
     });
+
+    const isDefaultBranch =
+      refName !== null &&
+      (refName === defaultBranch ||
+        (defaultBranch === null && (refName === "main" || refName === "master")));
+    const needsFallbackAhead = includeDivergence && !upstreamRef && refName !== null;
+    const needsAheadOfDefault = includeDivergence && refName !== null && !isDefaultBranch;
+    const [baseAheadCount, branchChanges] = yield* Effect.all(
+      [
+        refName !== null && (needsFallbackAhead || needsAheadOfDefault)
+          ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
+          : Effect.succeed(0),
+        options?.includeBranchChanges
+          ? readBranchChangeTotals(repositoryPaths?.worktreeRoot ?? cwd, refName, {
+              untrackedRoots,
+              headOid,
+              ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
+                ? { workingTreeTotals: { insertions, deletions } }
+                : {}),
+              ...(index ? { indexPath: index } : {}),
+            }).pipe(Effect.orElseSucceed(() => undefined))
+          : Effect.undefined,
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    if (needsFallbackAhead) {
+      aheadCount = baseAheadCount;
+      behindCount = 0;
+    }
+    if (needsAheadOfDefault) {
+      aheadOfDefaultCount = baseAheadCount;
+    }
 
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
@@ -6159,6 +6179,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     options?: {
       readonly untrackedRoots: ReadonlyArray<string>;
       readonly headOid: string | null;
+      readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
       readonly indexPath?: string;
     },
   ) {
@@ -6168,6 +6189,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       branch === null || (yield* branchExists(cwd, branch))
         ? resolved
         : { baseRef: null, mergeBase: "HEAD" };
+    // Untracked files need a temporary index. Otherwise the same base gives the same totals.
+    if (
+      options?.workingTreeTotals &&
+      options.untrackedRoots.length === 0 &&
+      (mergeBase === "HEAD" || mergeBase === options.headOid)
+    ) {
+      return { baseRef, ...options.workingTreeTotals };
+    }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
     const diffFailure = branchTotalsDiffFailures.get(cwd);
