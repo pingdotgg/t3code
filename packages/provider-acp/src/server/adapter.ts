@@ -13002,6 +13002,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               return true;
             }
           }
+          const outlives = flavor.toolOutlivesPrompt;
+          if (active !== null && outlives !== undefined) {
+            for (const tool of active.tools.values()) {
+              if (toolStatus(tool.status) === "running" && outlives(tool)) return true;
+            }
+          }
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
