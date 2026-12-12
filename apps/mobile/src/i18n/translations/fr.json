@@ -14166,5 +14166,21 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " libérera ",
+    ["size"],
+    " et devra le télécharger à nouveau pour l’utiliser."
+  ],
+  "bb69bfede12c1c8b": "Supprimer",
+  "61dcc4eb4e4ea337": "Impossible de supprimer le modèle",
+  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " n'utilisera plus ",
+    ["path"],
+    ". Le fichier reste sur le disque."
+  ]
 }

@@ -14125,5 +14125,21 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "52326d7a70b668ee": ["¿Eliminar ", ["model"], "?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " liberará ",
+    ["size"],
+    " y deberá volver a descargarlo para usarlo."
+  ],
+  "bb69bfede12c1c8b": "Eliminar",
+  "61dcc4eb4e4ea337": "No se pudo eliminar el modelo",
+  "3a77f85dc1edd82f": ["Eliminar ", ["model"]],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " dejará de usar ",
+    ["path"],
+    ". El archivo permanece en el disco."
+  ]
 }

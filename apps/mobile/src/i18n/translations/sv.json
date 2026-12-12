@@ -13982,5 +13982,21 @@
   ],
   "c868b348e6b2f4b0": "Ta bort från kön",
   "a8edc9a3b31cf829": "Ta bort från kön?",
-  "eaf3beb8101eccd9": "Inget valt"
+  "eaf3beb8101eccd9": "Inget valt",
+  "52326d7a70b668ee": ["Ta bort ", ["model"], "?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " frigör ",
+    ["size"],
+    " och måste ladda ned den igen för att kunna använda den."
+  ],
+  "bb69bfede12c1c8b": "Ta bort",
+  "61dcc4eb4e4ea337": "Det gick inte att ta bort modellen",
+  "3a77f85dc1edd82f": ["Ta bort ", ["model"]],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " slutar använda ",
+    ["path"],
+    ". Filen finns kvar på disken."
+  ]
 }

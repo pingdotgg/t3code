@@ -5,6 +5,7 @@ import { useNavigation } from "@react-navigation/native";
 import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
+  removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
 } from "@t3tools/client-runtime/voice-input";
 import {
@@ -16,7 +17,7 @@ import {
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Text as NativeText, View } from "react-native";
+import { Platform, Pressable, Text as NativeText, useWindowDimensions, View } from "react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 
@@ -27,9 +28,11 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { Menu } from "../../components/ui/Menu";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
+import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import {
   runSpeech,
   voiceConnectionAtom,
@@ -91,6 +94,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     failed: AsyncResult.isFailure(modelsResult) && !modelsResult.waiting,
     retry: refreshModels,
     canManage,
+    ready,
     requested,
     busy,
     downloading,
@@ -114,6 +118,21 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
       void run(gt`Could not select the model`, () =>
         runSpeech(selectEnvironmentSpeechModel(connection, model.id)),
       );
+    },
+    remove: (model: EnvironmentSpeechModel) => {
+      if (!ready) return;
+      Dialog.confirm({
+        title: gt`Delete ${{ model: model.name }}?`,
+        message: model.linkedFrom
+          ? gt`${{ environment: label }} will stop using ${{ path: model.linkedFrom }}. The file stays on disk.`
+          : gt`${{ environment: label }} will free ${{ size: formatBytes(model.size) }} and need to download it again to use it.`,
+        confirmText: gt({ context: "verb" })`Delete`,
+        destructive: true,
+        onConfirm: () =>
+          void run(gt`Could not delete the model`, () =>
+            runSpeech(removeEnvironmentSpeechModel(connection, model.id)),
+          ),
+      });
     },
     cancel: (model: EnvironmentSpeechModel) => {
       if (!ready) return;
@@ -209,9 +228,16 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
   );
 }
 
-function DownloadedGlyph() {
+function DownloadedGlyph(props: { readonly label: string; readonly onPress?: () => void }) {
   return (
-    <View className="size-6">
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      disabled={!props.onPress}
+      hitSlop={12}
+      onPress={props.onPress}
+      className="size-6"
+    >
       <SymbolView
         name="tray.and.arrow.down"
         size={Platform.OS === "android" ? 24 : 22}
@@ -228,7 +254,7 @@ function DownloadedGlyph() {
           weight="bold"
         />
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -241,20 +267,68 @@ export function VoiceModelRow(props: {
 }) {
   const gt = useGT();
   const { model, voice, separated } = props;
+  const { width } = useWindowDimensions();
   const meta = <ModelStats model={model} language={props.language} />;
-  if (model.state === "installed")
-    return (
+  if (model.state === "installed") {
+    const disabled = !voice.canManage || !voice.ready || voice.busy || voice.downloading;
+    const remove = () => voice.remove(model);
+    const row = (
       <ListChoiceRow
-        leading={<DownloadedGlyph />}
+        leading={
+          <DownloadedGlyph
+            label={gt`Delete ${{ model: model.name }}`}
+            onPress={disabled ? undefined : remove}
+          />
+        }
         label={model.name}
         description={model.description}
         meta={meta}
         selected={model.active}
         separated={separated}
-        disabled={!voice.canManage || voice.busy || voice.downloading}
+        disabled={disabled}
+        accessibilityActions={[{ name: "delete", label: gt`Delete ${{ model: model.name }}` }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "delete") remove();
+        }}
         onPress={() => voice.select(model)}
       />
     );
+    if (disabled) return row;
+    return (
+      <ThreadSwipeable
+        backgroundColor="transparent"
+        fullSwipeAction="primary"
+        fullSwipeWidth={width - 40}
+        onDelete={remove}
+        primaryAction={{
+          accessibilityLabel: gt`Delete ${{ model: model.name }}`,
+          destructive: true,
+          icon: "trash",
+          label: gt({ context: "verb" })`Delete`,
+          onPress: remove,
+        }}
+        secondaryAction={null}
+        threadKey={`speech-model:${model.id}`}
+        threadTitle={model.name}
+      >
+        {() => (
+          <Menu
+            shouldOpenOnLongPress
+            actions={[
+              {
+                id: "delete",
+                title: gt({ context: "verb" })`Delete`,
+                attributes: { destructive: true },
+              },
+            ]}
+            onPressAction={remove}
+          >
+            {row}
+          </Menu>
+        )}
+      </ThreadSwipeable>
+    );
+  }
   const percent =
     model.downloaded === undefined
       ? undefined

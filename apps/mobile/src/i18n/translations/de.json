@@ -14162,5 +14162,21 @@
   ],
   "c868b348e6b2f4b0": "Aus Warteschlange entfernen",
   "a8edc9a3b31cf829": "Aus Warteschlange entfernen?",
-  "eaf3beb8101eccd9": "Nichts ausgewählt"
+  "eaf3beb8101eccd9": "Nichts ausgewählt",
+  "52326d7a70b668ee": [["model"], "löschen?"],
+  "17fa7b92208c0ff6": [
+    ["environment"],
+    " gibt ",
+    ["size"],
+    " frei, und das Modell muss erneut heruntergeladen werden, um es zu verwenden."
+  ],
+  "bb69bfede12c1c8b": "Löschen",
+  "61dcc4eb4e4ea337": "Das Modell konnte nicht gelöscht werden",
+  "3a77f85dc1edd82f": [["model"], " löschen"],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " verwendet ",
+    ["path"],
+    " nicht mehr. Die Datei bleibt auf dem Datenträger."
+  ]
 }
