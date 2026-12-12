@@ -2462,6 +2462,154 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #54448 ACP v2 lists background work in the state_update `background` snapshot
+  it.effect("keeps a terminal the agent lists as background work pending after idle", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const gate = makeProviderReplayGate(["terminal-exit"]);
+      const listed = [{ type: "terminal", terminalId: "term-1" }];
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "running",
+            background: [],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            name: "Bash",
+            kind: "execute",
+            title: "Run sleep 60",
+            status: "in_progress",
+            rawInput: { command: "sleep 60", run_in_background: true },
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            command: "sleep 60",
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call-1",
+            status: "completed",
+            content: [{ type: "terminal", terminalId: "term-1" }],
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "running",
+            background: listed,
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "reply-1",
+            content: { type: "text", text: "Launched." },
+          }),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            background: listed,
+          }),
+          {
+            ...update(CLAUDE_ROOT_SESSION, {
+              sessionUpdate: "terminal_update",
+              terminalId: "term-1",
+              exitStatus: { exitCode: 0 },
+            }),
+            label: "terminal-exit",
+          },
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "state_update",
+            state: "idle",
+            stopReason: "end_turn",
+            background: [],
+          }),
+        ],
+        gate,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until((event) => event.type === "turn.terminal");
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal") throw new Error("Missing root terminal");
+      assert.equal(terminal.status, "completed");
+      const pending = events.flatMap((event) =>
+        event.type === "provider_thread.updated"
+          ? [event.providerThread.pendingBackgroundTasks ?? []]
+          : [],
+      );
+      assert.isTrue(
+        (pending.at(-1)?.length ?? 0) > 0,
+        "the listed terminal is still running, so the thread has a pending background task",
+      );
+      assert.isTrue(yield* session.runtime.hasPendingBackgroundWork!);
+
+      gate.release("terminal-exit");
+      const cleared = (yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      )).at(-1);
+      if (cleared?.type !== "provider_thread.updated") throw new Error("Missing cleared roster");
+      // The settled run stores the turn's closing roster, so the clear has to reach that run.
+      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.providerThread.status, "idle");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("clears a listed terminal the agent drops right after the turn ends", () =>
+    Effect.gen(function* () {
+      const { update } = claudeFrames;
+      const idle = (background: ReadonlyArray<unknown>) =>
+        update(CLAUDE_ROOT_SESSION, {
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason: "end_turn",
+          background,
+        });
+      const session = yield* openClaudeReplaySession(
+        [
+          ...claudeFrames.open,
+          ...claudeFrames.prompt(1),
+          update(CLAUDE_ROOT_SESSION, {
+            sessionUpdate: "terminal_update",
+            terminalId: "term-1",
+            command: "sleep 60",
+          }),
+          idle([{ type: "terminal", terminalId: "term-1" }]),
+          idle([]),
+        ],
+        undefined,
+        true,
+        { source: "local", commandPath: "/opt/bin/local-acp" },
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const events = yield* session.until(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      const rosters = events.flatMap((event) =>
+        event.type === "provider_thread.updated" || event.type === "turn.terminal" ? [event] : [],
+      );
+      const [closing, terminal, cleared] = rosters.slice(-3);
+      if (closing?.type !== "provider_thread.updated") throw new Error("Missing closing roster");
+      assert.deepEqual(closing.providerThread.pendingBackgroundTasks, [
+        { taskId: "term-1", kind: "command", description: "sleep 60" },
+      ]);
+      assert.equal(terminal?.type, "turn.terminal");
+      if (cleared?.type !== "provider_thread.updated") throw new Error("Missing cleared roster");
+      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.providerThread.status, "idle");
+      assert.isFalse(yield* session.runtime.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not take a nested child's reply on its parent as new work for the parent", () =>
     Effect.gen(function* () {
       const { update, childState } = claudeFrames;
