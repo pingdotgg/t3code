@@ -81,6 +81,7 @@ import {
 } from "./lib/foundation-fast-refresh";
 import {
   holdLaunchSplashForWelcome,
+  launchSplashWelcomeHeld,
   markLaunchSplashHidden,
   useLaunchSplashWelcomeHeld,
 } from "./lib/launch-splash";
@@ -282,8 +283,7 @@ function ConnectLaunch() {
     });
   }, [pending, empty, isSignedIn]);
 
-  const welcomeHeld = useLaunchSplashWelcomeHeld();
-  return <SplashScreenCoordinator welcomePending={pending || welcomeHeld} />;
+  return <SplashScreenCoordinator welcomePending={pending} />;
 }
 
 function SplashScreenCoordinator({
@@ -295,6 +295,7 @@ function SplashScreenCoordinator({
   const shellCachesRead = useAtomValue(shellCachesReadAtom);
   const homeRowsPending = useLaunchSplashHomeRowsPending();
   const [waitEnded, setWaitEnded] = useState(false);
+  const welcomeHeld = useLaunchSplashWelcomeHeld();
   const hidden = useRef(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the limit on how long the native splash screen waits for cached shells and their rows
@@ -314,11 +315,13 @@ function SplashScreenCoordinator({
       waitEnded,
     });
     if (!canHide || hidden.current || (welcomePending && !waitEnded)) return;
+    // Launch chose Welcome in a layout effect of this commit; wait for it to draw frame 0.
+    if (welcomeHeld || launchSplashWelcomeHeld()) return;
     hidden.current = true;
     settleLaunchSplashHomeRows();
     void SplashScreen.hide();
     markLaunchSplashHidden();
-  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomePending]);
+  }, [isReady, shellCachesRead, homeRowsPending, waitEnded, welcomeHeld, welcomePending]);
 
   return null;
 }
