@@ -115,6 +115,7 @@ private final class ReadingWindow: NSObject {
             stop.range = range
             stop.link = link
             stop.code = attributes[.chatCodeSurface] != nil
+            stop.leading = stops.isEmpty && range.location > 0 && view.textLayoutManager != nil
             stop.accessibilityFrameInContainerSpace = frame
             stop.accessibilityTraits = link == nil ? .staticText : .link
             if let level = attributes[.accessibilityTextHeadingLevel] {
@@ -142,22 +143,23 @@ private final class ReadingWindow: NSObject {
 
         let inset = view.textContainerInset
         let region = rect.offsetBy(dx: -inset.left, dy: -inset.top)
-        layout.ensureLayout(for: region)
-        let point = CGPoint(x: view.textContainer.lineFragmentPadding, y: max(0, region.minY))
+        let viewport = layout.textViewportLayoutController
         let first: any NSTextLocation
-        if let fragment = layout.textLayoutFragment(for: point) {
-            first = fragment.rangeInElement.location
-        } else {
-            // After a fold, TextKit can have visible lines but no fragment in
-            // the extra half page above them. Walk back from the visible text.
-            let viewport = layout.textViewportLayoutController
-            guard viewport.viewportBounds.intersects(region), let start = viewport.viewportRange?.location else { return }
+        if viewport.viewportBounds.intersects(region), let start = viewport.viewportRange?.location {
+            // Laying out a rectangle above the viewport after a width change can
+            // move visible fragments without moving the text drawn by UIKit.
             var leading = start
-            layout.enumerateTextLayoutFragments(from: start, options: [.reverse, .ensuresLayout]) { fragment in
+            layout.enumerateTextLayoutFragments(from: start, options: .reverse) { fragment in
+                guard fragment.state == .layoutAvailable else { return false }
                 leading = fragment.rangeInElement.location
                 return fragment.layoutFragmentFrame.minY > region.minY
             }
             first = leading
+        } else {
+            layout.ensureLayout(for: region)
+            let point = CGPoint(x: view.textContainer.lineFragmentPadding, y: max(0, region.minY))
+            guard let fragment = layout.textLayoutFragment(for: point) else { return }
+            first = fragment.rangeInElement.location
         }
         layout.enumerateTextLayoutFragments(from: first, options: .ensuresLayout) { fragment in
             let origin = fragment.layoutFragmentFrame.origin
@@ -188,6 +190,7 @@ private final class ReadingStop: UIAccessibilityElement {
     var range = NSRange()
     var link: URL?
     var code = false
+    var leading = false
     var focused = false
 
     private var view: AccessibleTextView? {
@@ -203,12 +206,20 @@ private final class ReadingStop: UIAccessibilityElement {
         focused = true
         guard let view, let scroll = view.readingScroll else { return }
         view.accessibilityBeginReading?()
-        let rect = view.convert(accessibilityFrameInContainerSpace, to: scroll)
+        var rect = view.convert(accessibilityFrameInContainerSpace, to: scroll)
         let visible = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        // A newly wrapped file may have no laid-out paragraph above this one.
+        // Bring the preceding lines into view when focus reaches the edge.
+        if leading {
+            let padding = min(visible.height / 4, max(0, visible.height - rect.height))
+            rect.origin.y -= padding
+            rect.size.height += padding
+        }
         guard rect.minY < visible.minY || rect.maxY > visible.maxY else { return }
         let before = scroll.contentOffset
         scroll.scrollRectToVisible(rect, animated: false)
         if scroll.contentOffset != before {
+            if leading { view.invalidateReadingWindow() }
             UIAccessibility.post(notification: .layoutChanged, argument: self)
         }
     }
