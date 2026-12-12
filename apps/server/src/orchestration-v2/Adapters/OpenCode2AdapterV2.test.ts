@@ -38,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Exit from "effect/Exit";
 import { TestClock } from "effect/testing";
 
@@ -231,7 +232,7 @@ const withInstructions = (
 
 const openCode2ReplayRuntimeWithInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean },
+  options?: Parameters<typeof openCode2ReplayRuntime>[1],
 ) => openCode2ReplayRuntime(withInstructions(entries), options);
 
 const opening: ReadonlyArray<ProviderReplayEntry> = [
@@ -239,9 +240,12 @@ const opening: ReadonlyArray<ProviderReplayEntry> = [
   out("model.list", "<any>"),
   reply("model.list", modelCatalog),
 ];
-const directoryModels = (directory: string): ReadonlyArray<ProviderReplayEntry> => [
+const directoryModels = (
+  directory: string,
+  catalog = modelCatalog,
+): ReadonlyArray<ProviderReplayEntry> => [
   out("model.list", { "location[directory]": directory }),
-  reply("model.list", { ...modelCatalog, location: { directory } }),
+  reply("model.list", { ...catalog, location: { directory } }),
 ];
 
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
@@ -368,6 +372,7 @@ const resumed = (
     readonly supervised?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly configDocuments?: (directory: string) => ReadonlyArray<unknown>;
     readonly borrowers?: { current: number };
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
@@ -411,6 +416,9 @@ const resumed = (
         ...(options?.borrowers === undefined ? {} : { borrowers: options.borrowers }),
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
+        ...(options?.configDocuments === undefined
+          ? {}
+          : { configDocuments: options.configDocuments }),
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.processExit === undefined ? {} : { processExit: options.processExit }),
         ...(options?.beforeResponse === undefined
@@ -526,6 +534,7 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         out("session.prompt", { sessionID: SESSION, text: "<any>" }),
         promptAccepted,
         event("session.execution.succeeded", { sessionID: SESSION }),
+        ...directoryModels(WORK),
       ]);
       assert.deepEqual(thread.nativeMetadata?.modelSelection, {
         ...bigPickle,
@@ -544,19 +553,66 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     }),
   );
 
-  it.effect("never sends a saved variant the catalog model does not list", () =>
-    Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
-        promptAccepted,
-        event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
-      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
-      yield* runtime.startTurn(
-        turnInput(thread, { ...bigPickle, options: [{ id: "variant", value: "medium" }] }),
-      );
-      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
-    }),
+  it.effect.each(["medium", "high"])(
+    "applies saved variant %s only if the refreshed catalog offers it",
+    (savedVariant) =>
+      Effect.gen(function* () {
+        const releaseCatalog = yield* Deferred.make<void>();
+        const catalogRequested = yield* Deferred.make<void>();
+        let refreshing = false;
+        const prompt = [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+        ];
+        const succeeded = event("session.execution.succeeded", { sessionID: SESSION });
+        const { runtime, thread } = yield* resumed(
+          [
+            ...prompt,
+            event("config.updated", {}),
+            out("model.list", { "location[directory]": WORK }),
+            reply("model.list", {
+              ...modelCatalog,
+              data: modelCatalog.data.map((model) => ({ ...model, variants: [{ id: "medium" }] })),
+            }),
+            succeeded,
+            ...(savedVariant === "medium"
+              ? [
+                  out("session.switchModel", {
+                    sessionID: SESSION,
+                    model: { providerID: "opencode", id: "big-pickle", variant: "medium" },
+                  }),
+                  reply("session.switchModel", null),
+                ]
+              : []),
+            ...prompt,
+            succeeded,
+          ],
+          {
+            beforeResponse: (path) =>
+              refreshing && path === "/api/model"
+                ? Deferred.succeed(catalogRequested, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseCatalog)),
+                  )
+                : Effect.void,
+          },
+        );
+        const input = turnInput(thread, {
+          ...bigPickle,
+          options: [{ id: "variant", value: savedVariant }],
+        });
+        refreshing = true;
+        const first = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(input);
+        assert.equal((yield* Fiber.join(first))?.status, "completed");
+        yield* Deferred.await(catalogRequested);
+        const second = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        const start = yield* Effect.forkScoped(runtime.startTurn(input), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(releaseCatalog, undefined);
+        yield* Fiber.join(start);
+        assert.equal((yield* Fiber.join(second))?.status, "completed");
+      }),
   );
 
   it.effect("keeps the first line's indentation of a multi-line prompt", () =>
@@ -2293,12 +2349,15 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     ended?: "succeeded",
     assistant: Record<string, unknown> = {},
     deliveredSteer?: string,
+    modelReply = reply("model.list", modelCatalog),
   ) => [
     { type: "runtime_exit", status: "success" } as const,
     out("event.subscribe"),
     out("session.active"),
     replyData("session.active", active),
+    out("model.list", { "location[directory]": WORK }),
     out("message.list", { sessionID: SESSION, order: "desc", limit: "50" }),
+    modelReply,
     reply("message.list", {
       data: [
         ...(ended === undefined
@@ -2444,25 +2503,45 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
 
   it.effect("ends a turn that finished while the stream was down with the server's outcome", () =>
     Effect.gen(function* () {
-      const { runtime, thread } = yield* resumed([
-        out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
-        promptAccepted,
-        event("session.step.started", {
-          sessionID: SESSION,
-          assistantMessageID: "msg_before_gap",
-          agent: "build",
-          model: { id: "big-pickle", providerID: "opencode", variant: "default" },
-          started: 1,
-        }),
-        event("session.step.ended", {
-          sessionID: SESSION,
-          assistantMessageID: "msg_before_gap",
-          finish: "tool-calls",
-          cost: 0,
-          tokens: { input: 100, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
-        }),
-        ...reconnected({}, "succeeded"),
-      ]);
+      const releaseInventory = yield* Deferred.make<void>();
+      let recovering = false;
+      let inventoryFinished = false;
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
+          promptAccepted,
+          event("session.step.started", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_before_gap",
+            agent: "build",
+            model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+            started: 1,
+          }),
+          event("session.step.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_before_gap",
+            finish: "tool-calls",
+            cost: 0,
+            tokens: { input: 100, output: 10, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+          ...reconnected({}, "succeeded"),
+        ],
+        {
+          external: true,
+          configDocuments: () => [{ type: "document", info: { compaction: { buffer: 8000 } } }],
+          beforeResponse: (path) =>
+            recovering && (path === "/api/model" || path === "/api/config")
+              ? Deferred.await(releaseInventory).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      inventoryFinished = true;
+                    }),
+                  ),
+                )
+              : Effect.void,
+        },
+      );
+      recovering = true;
       const events = yield* runtime.events.pipe(
         Stream.takeUntil((event) => event.type === "turn.terminal"),
         Stream.runCollect,
@@ -2470,6 +2549,8 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
       );
       yield* runtime.startTurn(turnInput(thread));
       const collected = yield* Fiber.join(events);
+      assert.isFalse(inventoryFinished);
+      yield* Deferred.succeed(releaseInventory, undefined);
       assert.includeMembers(turnItems(collected), [
         "assistant_message:completed",
         "command_execution:completed",
@@ -2484,6 +2565,11 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         settled?.type === "provider_turn.updated" ? settled.providerTurn.turnTokenUsage : undefined;
       assert.deepInclude(usage, { usageStatus: "partial", inputTokens: 100, outputTokens: 10 });
       assert.notProperty(usage, "models");
+      assert(settled?.type === "provider_turn.updated");
+      assert.include(settled.providerTurn.tokenUsage, {
+        maxTokens: 160000,
+        autoCompactThreshold: 152000,
+      });
     }),
   );
 
@@ -4423,6 +4509,261 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
         retryStartedAt: startedAt,
       });
     }),
+  );
+
+  it.effect("reports project limits after retrying a failed compaction read", () =>
+    Effect.gen(function* () {
+      const custom = "/work/opencode2-custom";
+      const measuredTurn = [
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.step.ended", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_0eb735d5b001oAFVeY5jz3WD4Z",
+          finish: "stop",
+          cost: 0,
+          tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+        }),
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
+      const entries = [
+        ...opening,
+        out("model.list", { "location[directory]": custom }),
+        reply("model.list", {
+          location: { directory: custom },
+          data: modelCatalog.data.map((model) => ({
+            ...model,
+            limit: { context: 48000, input: 96000, output: 8000 },
+          })),
+        }),
+        out("session.create", {
+          location: { directory: custom },
+          model: { providerID: "opencode", id: "big-pickle" },
+          permissions: t3Rules,
+        }),
+        replyData("session.create", sessionInfo({ location: { directory: custom } })),
+        ...measuredTurn,
+        ...measuredTurn,
+      ];
+      let configReads = 0;
+      const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
+        version: "2.4.3",
+        configDocuments: (directory) => {
+          if (directory !== custom) return [];
+          if (++configReads <= 2) {
+            throw new Error("Temporary config read failure");
+          }
+          return [
+            { type: "document", info: { compaction: { auto: false, buffer: "20%" } } },
+            { type: "document", info: { compaction: { buffer: 8000 } } },
+            { type: "document", info: { compaction: { auto: true } } },
+          ];
+        },
+      });
+      const customPolicy = { ...policy(), cwd: custom };
+      const thread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: customPolicy,
+      });
+      assert.deepEqual(thread.nativeMetadata?.modelSelection, {
+        ...bigPickle,
+        options: [{ id: "variant", value: "default" }],
+      });
+      assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 160000);
+      assert.equal(runtime.getModelContextWindow?.(bigPickle, custom), 48000);
+      const startAndCollectUsage = Effect.fnUntraced(function* () {
+        const updates = yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.tokenUsage != null,
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* runtime.startTurn({ ...turnInput(thread), runtimePolicy: customPolicy });
+        return yield* Fiber.join(updates);
+      });
+      const first = yield* startAndCollectUsage();
+      assert.equal(configReads, 2);
+      for (const event of first) {
+        assert(event.type === "provider_turn.updated");
+        assert.isUndefined(event.providerTurn.tokenUsage?.autoCompactThreshold);
+      }
+      const turns = yield* startAndCollectUsage();
+      assert.deepEqual(
+        turns.map((event) => {
+          assert(event.type === "provider_turn.updated");
+          const { completedAt, tokenUsage } = event.providerTurn;
+          return [completedAt !== null, tokenUsage?.maxTokens, tokenUsage?.autoCompactThreshold];
+        }),
+        [
+          [false, 48000, 40000],
+          [true, 48000, 40000],
+        ],
+      );
+    }),
+  );
+
+  it.effect.each(["reconnect", "config update"] as const)(
+    "reloads the model window and compaction buffer after a %s",
+    (change) =>
+      Effect.gen(function* () {
+        let buffer = 8000;
+        const releaseConfig = yield* Deferred.make<void>();
+        const configReadsEnded = yield* Queue.unbounded<void>();
+        let holdNextModelResponse = false;
+        const releaseModel = yield* Deferred.make<void>();
+        const modelReadsEnded = yield* Queue.unbounded<void>();
+        const milestones = new Map([
+          ["OpenCode2Adapter.readCompaction", configReadsEnded],
+          ["OpenCode2Adapter.readModels", modelReadsEnded],
+        ]);
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const milestone = milestones.get(options.name);
+            if (milestone && buffer !== 8000) {
+              const end = span.end.bind(span);
+              span.end = (...args) => {
+                end(...args);
+                Queue.offerUnsafe(milestone, undefined);
+              };
+            }
+            return span;
+          },
+        });
+        const prompt = [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+        ];
+        const step = event("session.step.ended", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_after_change",
+          finish: "stop",
+          cost: 0,
+          tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+        });
+        const emptySkills = [
+          out("skill.list", { "location[directory]": WORK }),
+          reply("skill.list", { location: { directory: WORK }, data: [] }),
+        ];
+        const updatedCatalog = {
+          ...modelCatalog,
+          data: modelCatalog.data.map((model) => ({
+            ...model,
+            limit: { ...model.limit, input: 96000 },
+          })),
+        };
+        const updatedModels = directoryModels(WORK, updatedCatalog);
+        const measuredTurn = [
+          ...prompt,
+          step,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ];
+        const runtime = yield* openCode2ReplayRuntimeWithInstructions(
+          [
+            ...opening,
+            out("session.create", {
+              location: { directory: WORK },
+              model: "<any>",
+              permissions: t3Rules,
+            }),
+            replyData("session.create", sessionInfo()),
+            ...prompt,
+            ...(change === "reconnect"
+              ? [
+                  ...reconnected(
+                    {},
+                    "succeeded",
+                    {},
+                    undefined,
+                    reply("model.list", { status: 503, body: {} }),
+                  ),
+                  out("model.list", { "location[directory]": WORK }),
+                  out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+                  reply("model.list", updatedCatalog),
+                  promptAccepted,
+                ]
+              : [event("session.execution.succeeded", { sessionID: SESSION }), ...prompt]),
+            step,
+            ...(change === "config update"
+              ? [event("config.updated", {}), ...directoryModels(WORK), event("config.updated", {})]
+              : []),
+            event("session.execution.succeeded", { sessionID: SESSION }),
+            ...(change === "config update"
+              ? [
+                  ...updatedModels,
+                  ...emptySkills,
+                  ...updatedModels,
+                  ...emptySkills,
+                  ...measuredTurn,
+                ]
+              : []),
+            ...measuredTurn,
+          ],
+          {
+            beforeResponse: (path) => {
+              if (path === "/api/config" && buffer !== 8000) return Deferred.await(releaseConfig);
+              if (path === "/api/model" && holdNextModelResponse) {
+                holdNextModelResponse = false;
+                return Deferred.await(releaseModel);
+              }
+              return Effect.void;
+            },
+            configDocuments: () => [{ type: "document", info: { compaction: { buffer } } }],
+          },
+        ).pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+        const thread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+        });
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        if (change === "reconnect") buffer = 16000;
+        yield* runtime.startTurn(turnInput(thread));
+        yield* Fiber.join(terminal);
+        if (change === "config update") buffer = 0;
+        const input = turnInput(thread);
+        const completeTurn = Effect.fnUntraced(function* (text = input.message.text) {
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime
+            .startTurn({ ...input, message: { ...input.message, text } })
+            .pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
+          const completed = (yield* Fiber.join(events)).find(
+            (event) =>
+              event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+          );
+          assert(completed?.type === "provider_turn.updated");
+          return completed.providerTurn.tokenUsage?.autoCompactThreshold;
+        });
+        if (change === "reconnect") yield* Queue.take(modelReadsEnded);
+        holdNextModelResponse = true;
+        const threshold = yield* completeTurn();
+        if (change === "config update") {
+          yield* Deferred.succeed(releaseModel, undefined);
+          yield* Queue.take(modelReadsEnded);
+          assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 96000);
+          assert.equal(yield* completeTurn("$unlisted"), 88000);
+          yield* Deferred.succeed(releaseConfig, undefined);
+          yield* Queue.take(configReadsEnded);
+          yield* Queue.take(configReadsEnded);
+        } else {
+          assert.equal(threshold, 152000);
+          yield* Deferred.succeed(releaseModel, undefined);
+          yield* Queue.take(modelReadsEnded);
+          assert.equal(runtime.getModelContextWindow?.(bigPickle, WORK), 96000);
+          assert.equal(yield* Queue.size(configReadsEnded), 0);
+          yield* Deferred.succeed(releaseConfig, undefined);
+          yield* Queue.take(configReadsEnded);
+        }
+        assert.equal(yield* completeTurn(), change === "config update" ? 96000 : 80000);
+      }),
   );
 
   it.effect("rolls back by reading only the cut prompt and the new head, not the history", () =>
