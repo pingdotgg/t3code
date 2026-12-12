@@ -55,6 +55,7 @@ import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {
   previewThreads,
+  resolvePreviewRemoteEnvironment,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
 
@@ -720,6 +721,13 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const { layout } = props;
   const localLabel =
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+  const localMachine = machines.get(environmentId) ?? "server";
+  const remoteEnvironments = environments
+    .filter((environment) => environment.environmentId !== environmentId)
+    .map((environment) => ({
+      label: environment.label,
+      machine: machines.get(environment.environmentId) ?? "server",
+    }));
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -777,60 +785,62 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               event.stopPropagation();
             }}
           >
-            {threads.map((sample) => (
-              <SidebarThreadRow
-                key={sample.thread.id}
-                preview
-                thread={sample.thread}
-                variant="card"
-                layout={layout}
-                variantAction="settle"
-                settlementSupported
-                snoozeSupported
-                pinningSupported
-                multiplePullRequestsSupported={multiplePullRequestsSupported}
-                isPinned={sample.pinned}
-                dropVerb={null}
-                dragOverPinned={false}
-                sweepAction={null}
-                snoozeWakeLabelText={null}
-                wokeAt={sample.wokeAt}
-                isActive={sample.thread.id === selectedId}
-                isRouteThread={false}
-                readOpensPullRequestsInRightPanel={() => false}
-                jumpLabel={null}
-                environmentLabel={
-                  showsEnvironments && sample.remote
-                    ? gt({ context: "sample computer name" })`Studio Mac`
-                    : localLabel
-                }
-                environmentMachine={
-                  showsEnvironments && sample.remote
-                    ? "laptop"
-                    : (machines.get(environmentId) ?? "server")
-                }
-                project={sample.project}
-                projectDisplayName={sample.project.title}
-                providerEntryByInstanceId={entries}
-                timestampFormat={timestampFormat}
-                onThreadClick={noop}
-                onThreadActivate={noop}
-                onStartRename={noop}
-                onRenameTitleChange={noop}
-                onCommitRename={noop}
-                onCancelRename={noop}
-                isRenaming={false}
-                renamingTitle=""
-                onContextMenu={noop}
-                onSettle={noop}
-                onActionSweepStart={noop}
-                onUnsettle={noop}
-                onSnooze={noop}
-                onUnsnooze={noop}
-                onUnpin={noop}
-                onAcknowledgeWoke={noop}
-              />
-            ))}
+            {threads.map((sample) => {
+              const remoteEnvironment =
+                showsEnvironments && sample.remote
+                  ? resolvePreviewRemoteEnvironment({
+                      remoteEnvironments,
+                      index: sample.remoteIndex ?? 0,
+                      resolve: m,
+                    })
+                  : null;
+              return (
+                <SidebarThreadRow
+                  key={sample.thread.id}
+                  preview
+                  thread={sample.thread}
+                  variant="card"
+                  layout={layout}
+                  variantAction="settle"
+                  settlementSupported
+                  snoozeSupported
+                  pinningSupported
+                  multiplePullRequestsSupported={multiplePullRequestsSupported}
+                  isPinned={sample.pinned}
+                  dropVerb={null}
+                  dragOverPinned={false}
+                  sweepAction={null}
+                  snoozeWakeLabelText={null}
+                  wokeAt={sample.wokeAt}
+                  isActive={sample.thread.id === selectedId}
+                  isRouteThread={false}
+                  readOpensPullRequestsInRightPanel={() => false}
+                  jumpLabel={null}
+                  environmentLabel={remoteEnvironment ? remoteEnvironment.label : localLabel}
+                  environmentMachine={remoteEnvironment ? remoteEnvironment.machine : localMachine}
+                  project={sample.project}
+                  projectDisplayName={sample.project.title}
+                  providerEntryByInstanceId={entries}
+                  timestampFormat={timestampFormat}
+                  onThreadClick={noop}
+                  onThreadActivate={noop}
+                  onStartRename={noop}
+                  onRenameTitleChange={noop}
+                  onCommitRename={noop}
+                  onCancelRename={noop}
+                  isRenaming={false}
+                  renamingTitle=""
+                  onContextMenu={noop}
+                  onSettle={noop}
+                  onActionSweepStart={noop}
+                  onUnsettle={noop}
+                  onSnooze={noop}
+                  onUnsnooze={noop}
+                  onUnpin={noop}
+                  onAcknowledgeWoke={noop}
+                />
+              );
+            })}
           </ul>
           <PreviewWidthHandle
             width={width}
