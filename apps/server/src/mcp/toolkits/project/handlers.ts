@@ -451,12 +451,19 @@ const launchesThread = viaFleet(
               code: "invalid_request",
               message: "outputSchema is not supported for Home or cross-environment launches.",
             });
+          // Home's launch watch already wakes Home. The fleet has no wait for anyone else.
+          if (input.notifyOnCompletion === true && !isHome)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "notifyOnCompletion is not supported for cross-environment launches. Read the thread with t3_thread_read instead.",
+            });
           // Provider instances differ per machine, so another machine uses its own default.
           const modelSelection =
             input.modelSelection ?? (remote ? undefined : caller?.modelSelection);
           if (homeThreadId !== undefined)
             yield* watchLaunched(homeThreadId, targetEnvironmentId, threadId);
-          const launched = yield* runAsHome(input.environmentId, "threads.launch", {
+          return yield* runAsHome(input.environmentId, "threads.launch", {
             ...(isHome ? { threadId } : {}),
             ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
             ...(input.scratch === undefined ? {} : { scratch: input.scratch }),
@@ -469,12 +476,6 @@ const launchesThread = viaFleet(
               : { workspaceStrategy: input.workspaceStrategy }),
             ...(input.message === undefined ? {} : { message: input.message }),
           });
-          if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
-            yield* notifyWhenLaunchEnds(
-              { ...launched, callerId: caller.id, runId: launched.runId, link: launched.link },
-              remote ? targetEnvironmentId : undefined,
-            );
-          return launched;
         }
         const projectId =
           input.scratch === true

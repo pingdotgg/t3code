@@ -1463,25 +1463,30 @@ const layerMakeServer = Layer.unwrap(
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
     );
-    // Built last, so it closes first: restart intent is saved, and background work stopped,
-    // before routes, sockets, or tunnels close, any of which can wait on a remote peer.
+    // Closes before routes, sockets, or tunnels, any of which can wait on a remote peer, so
+    // restart intent is saved and background work stopped first.
     const layerShutdownFirst = Layer.effectDiscard(
       Effect.gen(function* () {
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         yield* Effect.addFinalizer(() => startup.shutdown);
       }),
     );
-    const layerServerApplication = layerShutdownFirst.pipe(
+    // Built last, so it closes first: unused compaction forks are discarded while shutdown has
+    // not yet closed the provider connections.
+    const layerServerApplication = layerBackgroundCompactionWorker.pipe(
       Layer.provideMerge(
-        Layer.mergeAll(
-          layerBackgroundCompactionWorker,
-          layerRoutes,
-          layerHttpListening,
-          layerDesktopReadySignal,
-          layerRuntimeState.pipe(Layer.provide(layerLauncher)),
-          layerTailscaleServe,
-          layerCloudDesiredLinkReconcile,
-          HeapSnapshot.layer,
+        layerShutdownFirst.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerRoutes,
+              layerHttpListening,
+              layerDesktopReadySignal,
+              layerRuntimeState.pipe(Layer.provide(layerLauncher)),
+              layerTailscaleServe,
+              layerCloudDesiredLinkReconcile,
+              HeapSnapshot.layer,
+            ),
+          ),
         ),
       ),
     );
