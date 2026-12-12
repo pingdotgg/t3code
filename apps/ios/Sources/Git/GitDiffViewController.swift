@@ -521,7 +521,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         let revision = comparesStaging ? stagingLabel(section) : revisionLabel
         header.display(file, revision: revision,
                        openTitle: selectingLines ? nil : action, instruction: selectionPrompt, staging: stagingAction(for: file),
-                       showFullPath: parent is GitCommitReview) { [weak self, weak header] in
+                       showFullPath: parent is GitCommitReview, size: traitCollection.preferredContentSizeCategory) {
+            [weak self, weak header] in
             guard let self, files.indices.contains(section) else { return }
             if files[section].canExpand {
                 header?.loading()
@@ -937,9 +938,15 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         button.contentHorizontalAlignment = .leading
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.addAction(UIAction { [weak self] _ in self?.open?() }, for: .primaryActionTriggered)
+        stage.setContentHuggingPriority(.required, for: .horizontal)
         stage.configuration?.titleLineBreakMode = .byWordWrapping
         stage.accessibilityIdentifier = "diff.staging"
         let actions = UIStackView(arrangedSubviews: [button, stage])
+        // This toolbar stays pinned above the patch even with Find and the keyboard open.
+        actions.maximumContentSizeCategory = .extraExtraExtraLarge
+        actions.addInteraction(UILargeContentViewerInteraction())
+        button.showsLargeContentViewer = true
+        stage.showsLargeContentViewer = true
         actions.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(actions)
         NSLayoutConstraint.activate([
@@ -957,11 +964,12 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
     func loading() { button.configuration?.showsActivityIndicator = true }
 
     func display(_ file: GitPatch, revision: String?, openTitle: String?, instruction: String?,
-                 staging: UIAction?, showFullPath: Bool, open: @escaping () -> Void) {
+                 staging: UIAction?, showFullPath: Bool, size: UIContentSizeCategory, open: @escaping () -> Void) {
         stage.removeAction(identifiedBy: .init("git.staging"), for: .primaryActionTriggered)
         stage.isHidden = staging == nil
         if let staging {
             stage.configuration?.title = staging.title
+            stage.largeContentTitle = staging.title
             stage.addAction(staging, for: .primaryActionTriggered)
         }
         let canExpand = file.canExpand && instruction == nil
@@ -974,15 +982,23 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         let action = canExpand ? String(localized: "Load more") : openTitle
         let warning = GitPatch.Coverage.preview([file]).warning
         let name = showFullPath ? revision : previous + file.path
-        config.title = instruction ?? [name, counts].compactMap { $0 }.joined(separator: "   ")
+        let actionOnly = canExpand && !showFullPath && size.isAccessibilityCategory
+        let heading = canExpand ? [action, actionOnly ? nil : name] : [name, counts]
+        config.title = instruction ?? heading.compactMap { $0 }.joined(separator: "   ")
         let context = showFullPath ? visibleApprovalText(file.path) : instruction == nil ? revision : file.path
-        let detail = [warning, context, action].compactMap { $0 }
+        let detail = [warning, context, canExpand ? nil : action].compactMap { $0 }
         config.subtitle = detail.isEmpty ? nil : detail.joined(separator: " · ")
         config.subtitleLineBreakMode = warning != nil || showFullPath ? .byWordWrapping : .byTruncatingMiddle
-        config.titleLineBreakMode = instruction == nil && !showFullPath ? .byTruncatingMiddle : .byWordWrapping
+        if instruction != nil || showFullPath || actionOnly { config.titleLineBreakMode = .byWordWrapping }
+        else { config.titleLineBreakMode = canExpand ? .byTruncatingTail : .byTruncatingMiddle }
         if warning != nil {
             config.image = UIImage(systemName: "exclamationmark.triangle")
             config.imageColorTransformer = UIConfigurationColorTransformer { _ in .warningInk }
+            config.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var result = attributes
+                result.foregroundColor = UIColor.appText.withAlphaComponent(0.8)
+                return result
+            }
         } else if canOpen { config.image = UIImage(systemName: "arrow.up.forward.square") }
         config.imagePadding = 6
         config.baseForegroundColor = action != nil ? .tintColor : instruction == nil && !showFullPath ? .secondaryLabel : .label
@@ -994,6 +1010,7 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         button.accessibilityLabel = action.map { $0 + ", " + file.path } ?? config.title
         button.accessibilityValue = action != nil
             ? [warning, revision, counts].compactMap { $0 }.joined(separator: ", ") : config.subtitle
+        button.largeContentTitle = [button.accessibilityLabel, button.accessibilityValue].compactMap { $0 }.joined(separator: "\n")
         button.accessibilityTraits = action != nil ? [.header, .button] : [.header, .staticText]
     }
 }

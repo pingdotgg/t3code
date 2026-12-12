@@ -398,7 +398,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
                 ?? (page as? GitTextReader)?.workspace
             detail = files.map { checkoutName(rpc: $0.rpc, directory: $0.cwd) }
         }
-        let location = detail.map { "\(machine) · \($0)" } ?? machine
+        let update = (page as? GitTextReader)?.updateNotice
+        let location = [machine, update, detail].compactMap { $0 }.joined(separator: " · ")
         if let copy = page as? FileCopyViewController {
             copy.updateLocation(location)
             return

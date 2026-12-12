@@ -9,6 +9,7 @@ final class GitTextReader: OutputReaderController {
     var diff: GitDiffViewController? { path == nil ? nil : parentDiff }
     private var digest: Data?
     private var updated = false
+    private(set) var updateNotice: String?
     private var partial = false
     private var connection: Task<Void, Never>?
 
@@ -39,14 +40,19 @@ final class GitTextReader: OutputReaderController {
 
     private func updateTitle(offline: Bool = false) {
         guard let diff, let path else { return }
-        let status = offline ? String(localized: "Not live") : partial ? String(localized: "Partial diff")
-            : updated ? String(localized: "Updated") : nil
+        let tools = navigationController as? ThreadTools
+        let warning = offline ? String(localized: "Not live") : partial ? String(localized: "Partial diff") : nil
+        let notice = warning == nil && updated ? String(localized: "Updated") : nil
+        updateNotice = tools == nil ? nil : notice
+        let status = warning ?? (tools == nil ? notice : nil)
         title = [status, diff.revisionLabel, visibleApprovalText(path)].compactMap { $0 }.joined(separator: " · ")
+        tools?.updateMachineSubtitle(self)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         guard let diff, diff.liveSource != nil else { return }
+        if updated { updateTitle(offline: workspace != nil && diff.liveBranch == nil) }
         diff.observe(self)
         if text.refreshControl == nil {
             let refresh = UIRefreshControl()

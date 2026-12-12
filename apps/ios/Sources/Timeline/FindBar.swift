@@ -50,6 +50,11 @@ class FindBar: UIView, UITextFieldDelegate {
             bar.measureQuery()
         }
 
+        // Keep a two-line result count from pushing the match under the keyboard.
+        count.maximumContentSizeCategory = .accessibilityMedium
+        count.isUserInteractionEnabled = true
+        count.showsLargeContentViewer = true
+        count.addInteraction(UILargeContentViewerInteraction())
         count.font = .preferredFont(forTextStyle: .footnote)
         count.adjustsFontForContentSizeCategory = true
         count.adjustsFontSizeToFitWidth = true
@@ -165,12 +170,12 @@ class FindBar: UIView, UITextFieldDelegate {
         settings.isSelected = matchCase || method != .contains
     }
 
-    private var rowHeight: CGFloat {
-        max(44, field.intrinsicContentSize.height, count.font.lineHeight * (showsPart ? 2 : 1))
+    private var controlsHeight: CGFloat {
+        max(44, ceil(count.font.lineHeight * (showsPart ? 2 : 1)))
     }
 
     // Keep Replace in place while typing in either field. Both values are in Search options.
-    private func layout(for width: CGFloat) -> (stack: Bool, inline: Bool, query: CGFloat, controlsEnd: CGFloat, rows: CGFloat) {
+    private func layout(for width: CGFloat) -> (stack: Bool, inline: Bool, query: CGFloat, controlsEnd: CGFloat, fieldRows: CGFloat) {
         let large = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let buttons: CGFloat = showsPart ? 236 : 208
         let space = width - 44 - buttons
@@ -178,15 +183,16 @@ class FindBar: UIView, UITextFieldDelegate {
         let inline = replacing && !large && compact >= 160 && space - compact >= (replacement?.minimumWidth ?? 0)
         let stack = width < 390 || large || (!replacing && queryWidth > space)
         let query = inline ? compact : space
-        let rows: CGFloat = (stack ? 2 : 1) + (replacing && !inline ? 1 : 0)
-        return (stack, inline, stack ? width : query, query + buttons, rows)
+        return (stack, inline, stack ? width : query, query + buttons, replacing && !inline ? 2 : 1)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let rows = layout(for: size.width).rows
+        let layout = layout(for: size.width)
+        let controls = layout.stack ? controlsHeight : 0
+        let row = max(44, field.intrinsicContentSize.height, layout.stack ? 0 : controlsHeight)
         // Leave room for the match even in a short approval sheet at large text sizes.
         let minimum = max(44, ceil(field.font?.lineHeight ?? 0))
-        let height = min(rowHeight * rows, max(minimum * rows, size.height - 64))
+        let height = min(row * layout.fieldRows + controls, max(minimum * layout.fieldRows + controls, size.height - 64))
         return CGSize(width: size.width, height: height)
     }
 
@@ -194,15 +200,16 @@ class FindBar: UIView, UITextFieldDelegate {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
         let layout = layout(for: bounds.width)
-        let rowHeight = min(self.rowHeight, max(44, bounds.height / layout.rows))
+        let rowHeight = max(44, (bounds.height - (layout.stack ? controlsHeight : 0)) / layout.fieldRows)
+        let buttons = layout.stack ? controlsHeight : rowHeight
         let available = bounds.width - 44
         let y = layout.stack ? rowHeight : 0
         expand.isHidden = !layout.stack || (!replacing && queryWidth <= layout.query)
-        expand.frame = CGRect(x: 0, y: y, width: 44, height: rowHeight)
+        expand.frame = CGRect(x: 0, y: y, width: 44, height: buttons)
         let start = layout.stack ? (expand.isHidden ? 0 : expand.frame.maxX) : layout.query
         field.frame = CGRect(x: 0, y: 0, width: layout.query, height: rowHeight)
-        controls.frame = CGRect(x: start, y: y, width: layout.controlsEnd - start, height: rowHeight)
-        closeButton.frame = CGRect(x: available, y: controls.frame.minY, width: 44, height: rowHeight)
+        controls.frame = CGRect(x: start, y: y, width: layout.controlsEnd - start, height: buttons)
+        closeButton.frame = CGRect(x: available, y: controls.frame.minY, width: 44, height: buttons)
         replacement?.frame = layout.inline
             ? CGRect(x: controls.frame.maxX, y: y, width: available - controls.frame.maxX, height: rowHeight)
             : CGRect(x: 0, y: controls.frame.maxY, width: bounds.width, height: rowHeight)
@@ -276,6 +283,7 @@ class FindBar: UIView, UITextFieldDelegate {
         guard count.text != label else { return }
         count.numberOfLines = part == nil ? 1 : 2
         count.text = label
+        count.largeContentTitle = label
         setNeedsLayout()
     }
 
