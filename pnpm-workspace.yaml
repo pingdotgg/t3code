@@ -113,6 +113,8 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  # GHSA-ghv9-86vm-4v8m: command injection on Windows when spawning batch files.
+  "cross-spawn@>=7.0.0 <7.1.0": 7.1.2
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2
