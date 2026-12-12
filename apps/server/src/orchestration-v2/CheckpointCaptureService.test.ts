@@ -1695,28 +1695,21 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             };
           });
         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
-        // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
-        // second diff-tree checks no .gitattributes changed under it.
-        const snapshot = [
-          "rev-parse",
-          "log",
-          "config",
-          "diff-tree",
-          "cat-file",
-          "add",
-          "write-tree",
-          "diff-tree",
-          "log",
-          "commit-tree",
-          "update-ref",
-        ];
+        // lists where it differs from HEAD and cat-file checks its blobs survived gc.
+        const stage = ["rev-parse", "log", "config", "diff-tree", "cat-file", "add", "write-tree"];
+        const publish = ["log", "commit-tree", "update-ref"];
+        // Only a different tree needs the second diff-tree to check for .gitattributes changes.
+        const snapshot = [...stage, "diff-tree", ...publish];
 
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
           files: ["README.md"],
           commands: [...snapshot, "diff"],
         });
         // Nothing changed, so there is nothing to diff.
-        assert.deepEqual(yield* capture(3, Effect.void), { files: [], commands: snapshot });
+        assert.deepEqual(yield* capture(3, Effect.void), {
+          files: [],
+          commands: [...stage, ...publish],
+        });
         // A commit moves HEAD; its paths are read without resolving the range again.
         const committed = yield* capture(
           4,
