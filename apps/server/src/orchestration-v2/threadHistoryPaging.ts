@@ -14,6 +14,7 @@ import {
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/shared/turnFoldReplies";
+import { isHtmlRenderToolName } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -357,6 +358,13 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
     return item.hasQuestionAnswer === true || item.questionAnswer !== undefined
       ? { kind: "question-answer" }
       : { kind: "interactive-pause" };
+  }
+  if (
+    item.type === "dynamic_tool" &&
+    item.persistentOutput === true &&
+    isHtmlRenderToolName(item.toolName)
+  ) {
+    return { kind: "html-render" };
   }
   return turnItemFoldReplyEntry(item);
 }

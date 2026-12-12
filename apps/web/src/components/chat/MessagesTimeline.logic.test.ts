@@ -1448,6 +1448,37 @@ describe("v2 run and attempt history", () => {
       ]);
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
     });
+
+    it("keeps the answer an HTML render follows", () => {
+      const render: TimelineEntry = {
+        id: "render",
+        kind: "html-render",
+        createdAt: at(6),
+        runId,
+        htmlRender: { attachmentId: "render-1", title: "Fold rules", height: 400 },
+      };
+      const entries = [
+        message("user-1", "user", "Close the fixed issues", 0),
+        tool("work-edit", 2),
+        message("assistant-summary", "assistant", summary, 4),
+        tool("work-read", 5),
+        render,
+        message("assistant-final", "assistant", "Opened the follow-up as #25640.", 8),
+      ];
+      expect(rowIds(entries)).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "assistant-summary",
+        "render",
+        "assistant-final",
+      ]);
+      expect(rowIds(entries, "zen")).toEqual([
+        "user-1",
+        "assistant-summary",
+        "render",
+        "assistant-final",
+      ]);
+    });
   });
 
   it("hides tool calls or everything but the final answer", () => {

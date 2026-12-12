@@ -1498,6 +1498,7 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
         : turnItemFoldReplyEntry(activity.projectedItem.item),
     );
   }
+  if (entry.type === "html-render") return [{ kind: "html-render" }];
   return [turnItemFoldReplyEntry(undefined)];
 }
 

@@ -261,16 +261,19 @@ export function compactDynamicToolOutput(
 // OpenCode 2 Code Mode reports a script's nested T3 tool calls as one item with the script's result.
 const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 
+/** Whether a tool by this name can show an HTML render; its output decides if it did. */
+export function isHtmlRenderToolName(toolName: string | null | undefined): boolean {
+  return (
+    toolName === OPENCODE_CODE_MODE_TOOL_NAME ||
+    resolveT3McpToolId(toolName) === HTML_RENDER_TOOL_NAME
+  );
+}
+
 export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
-  if (
-    item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
-  ) {
-    return undefined;
-  }
+  if (!isHtmlRenderToolName(item.toolName)) return undefined;
   const output = compactDynamicToolOutput(item.output);
   return output?.isError ? undefined : output?.htmlRender;
 }
