@@ -203,7 +203,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     Digest.Digest,
   ],
 })
-  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, true);
 
 const ThreadImportTool = Tool.make("t3_thread_import", {
