@@ -428,8 +428,10 @@ const startup = Effect.gen(function* () {
   const lifecycleContext =
     yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
   yield* clerk.configure({
-    relaunch: (reason, execPath) =>
-      lifecycle.relaunch(reason, { execPath }).pipe(Effect.provideContext(lifecycleContext)),
+    relaunch: (reason, execPath, reportFailure) =>
+      lifecycle
+        .relaunch(reason, { execPath, reportFailure })
+        .pipe(Effect.provideContext(lifecycleContext)),
     awaitLanguageReady: Deferred.await(languageReady),
   });
 

@@ -60,7 +60,11 @@ export class DesktopClerk extends Context.Service<
   DesktopClerk,
   {
     readonly configure: (options?: {
-      readonly relaunch?: (reason: string, execPath: string) => Effect.Effect<void>;
+      readonly relaunch?: (
+        reason: string,
+        execPath: string,
+        reportFailure: Effect.Effect<void>,
+      ) => Effect.Effect<void>;
       readonly awaitLanguageReady?: Effect.Effect<void>;
     }) => Effect.Effect<
       void,
@@ -241,9 +245,10 @@ export const make = Effect.gen(function* () {
               const launcherReady = yield* Effect.promise(() =>
                 isExecutableFileWithNode(targetExecPath),
               );
+              const cannotSwitch = m(msg`Can't switch to ${{ requestedApp }}`);
               if (!launcherReady) {
                 yield* electronDialog.showErrorBox(
-                  m(msg`Can't switch to ${{ requestedApp }}`),
+                  cannotSwitch,
                   m(
                     msg(
                       "Check that the app is still installed and you have permission to open it.",
@@ -253,7 +258,16 @@ export const make = Effect.gen(function* () {
                 return;
               }
               switching = true;
-              yield* options.relaunch(`switch channel to ${requestedApp}`, targetExecPath);
+              yield* options.relaunch(
+                `switch channel to ${requestedApp}`,
+                targetExecPath,
+                electronDialog.showErrorBox(
+                  cannotSwitch,
+                  m(
+                    msg`${{ runningApp }} will close after this message. Open ${{ requestedApp }} yourself to continue.`,
+                  ),
+                ),
+              );
             }
           }).pipe(
             Effect.catchCause((cause) =>

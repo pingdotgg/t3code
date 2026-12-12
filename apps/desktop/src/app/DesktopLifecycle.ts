@@ -55,7 +55,11 @@ export class DesktopLifecycle extends Context.Service<
   {
     readonly relaunch: (
       reason: string,
-      options?: { readonly execPath?: string },
+      channelSwitch?: {
+        readonly execPath: string;
+        /** Shown before exiting when the switch cannot finish; the user reopens the target. */
+        readonly reportFailure: Effect.Effect<void>;
+      },
     ) => Effect.Effect<void, never, DesktopLifecycleRuntimeServices>;
     readonly register: Effect.Effect<
       void,
@@ -219,17 +223,17 @@ function quitFromSignal(
 
 /** @public */
 export const make = DesktopLifecycle.of({
-  relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, options) {
+  relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason, channelSwitch) {
     const electronApp = yield* ElectronApp.ElectronApp;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const state = yield* DesktopState.DesktopState;
-    const targetExecPath = options?.execPath;
     yield* logLifecycleInfo("desktop relaunch requested", { reason });
     yield* Effect.gen(function* () {
       yield* Effect.yieldNow;
       yield* Ref.set(state.quitting, true);
-      yield* requestDesktopShutdownAndWait();
-      if (environment.isDevelopment && !targetExecPath) {
+      const shutdown = requestDesktopShutdownAndWait();
+      yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
+      if (environment.isDevelopment && !channelSwitch) {
         yield* electronApp.exit(75);
         return;
       }
@@ -237,8 +241,8 @@ export const make = DesktopLifecycle.of({
       const appLinkPrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}:`;
       const args = yield* HostProcess.Arguments;
       yield* electronApp.relaunch({
-        execPath: targetExecPath ?? (yield* HostProcess.ExecutablePath),
-        args: targetExecPath
+        execPath: channelSwitch?.execPath ?? (yield* HostProcess.ExecutablePath),
+        args: channelSwitch
           ? []
           : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
       });
@@ -246,7 +250,13 @@ export const make = DesktopLifecycle.of({
     }).pipe(
       Effect.catchCause((cause) => {
         const error = new DesktopLifecycleRelaunchError({ reason, cause });
-        return logLifecycleError(error.message, { error });
+        const logged = logLifecycleError(error.message, { error });
+        if (!channelSwitch) return logged;
+        // Teardown may already have stopped the backend. Release the profile even if the dialog fails.
+        return logged.pipe(
+          Effect.andThen(channelSwitch.reportFailure),
+          Effect.ensuring(electronApp.exit(1)),
+        );
       }),
       Effect.forkDetach,
       Effect.asVoid,
