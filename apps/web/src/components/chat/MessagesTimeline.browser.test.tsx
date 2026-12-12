@@ -1724,6 +1724,47 @@ describe("MessagesTimeline attachments", () => {
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
   });
 
+  it("expands a photo sent as a generic file beside an image attachment", async () => {
+    const previewUrl =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    await using screen = await renderTimeline(
+      [
+        message("Compare Photo.jpg and Photo.jfif", {
+          attachments: [
+            {
+              type: "image",
+              id: "jpg",
+              name: "Photo.jpg",
+              mimeType: "image/jpeg",
+              sizeBytes: 70,
+              previewUrl,
+            },
+            {
+              type: "file",
+              id: "jfif",
+              name: "Photo.jfif",
+              mimeType: "application/octet-stream",
+              sizeBytes: 70,
+              previewUrl,
+            },
+          ],
+        }),
+      ],
+      { onImageExpand },
+    );
+    await click(screen.button("Preview Photo.jfif"));
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 1,
+        images: [
+          expect.objectContaining({ name: "Photo.jpg" }),
+          expect.objectContaining({ name: "Photo.jfif", mimeType: "image/jpeg" }),
+        ],
+      }),
+    );
+  });
+
   it("shows the quoted lines of a file comment on a .diff file", async () => {
     const comment = {
       version: 1 as const,
