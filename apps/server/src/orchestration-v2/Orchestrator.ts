@@ -140,6 +140,8 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
+  CHECKPOINT_WORKTREE_MESSAGES,
+  checkpointWorktreeMismatch,
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
@@ -3283,7 +3285,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
       // The thread may have moved between worktree and checkout while this message waited.
       const reusableCheckpointScope =
-        storedCheckpointScope?.cwd === executionCwd ? storedCheckpointScope : undefined;
+        storedCheckpointScope?.cwd === executionCwd &&
+        checkpointWorktreeMismatch(projection.thread, storedCheckpointScope) === null
+          ? storedCheckpointScope
+          : undefined;
       const checkpointScope =
         reusableCheckpointScope ??
         (yield* checkpointService
@@ -3834,7 +3839,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const hasUnsettledCheckpointCapture = Effect.fn("Orchestrator.hasUnsettledCheckpointCapture")(
     (threadId: ThreadId) =>
       effectOutbox
-        .hasUnsettledCheckpointCapture(threadId)
+        .hasUnsettledCheckpoint(threadId, "capture")
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
   );
 
@@ -5248,6 +5253,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+    }
+    // A restore can be waiting on the provider after it has checked which checkout to write.
+    if (
+      workspaceChanged &&
+      (yield* effectOutbox
+        .hasUnsettledCheckpoint(thread.id, "restore")
+        .pipe(mapDispatchError(command)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Wait for the file restore to finish before moving this thread.",
+      });
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
@@ -16497,6 +16515,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.restoreFiles !== false) {
+        const mismatch = checkpointWorktreeMismatch(projection.thread, targetScope);
+        if (mismatch !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: CHECKPOINT_WORKTREE_MESSAGES[mismatch],
+          });
+        }
         const isolated = yield* isCheckpointRestoreIsolated(
           projection.thread,
           targetScope,

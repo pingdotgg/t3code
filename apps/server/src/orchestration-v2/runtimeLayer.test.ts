@@ -1635,6 +1635,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           assert.match(String(overlap.cause), /isolated worktree/);
           assert.equal(yield* orchestrator.getThreadEventSequence(threadId), overlapSequence);
           assert.deepEqual(yield* outbox.listByCommandId(overlapCommandId), []);
+          const move = yield* orchestrator
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("runtime-rollback-move"),
+              threadId,
+              worktreePath: null,
+            })
+            .pipe(Effect.flip);
+          assert.match(String(move.cause), /file restore/);
+          yield* outbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["provider-thread.rollback"],
+            reason: "Finish the pending file restore.",
+          });
           yield* orchestrator.dispatch({
             type: "thread.metadata.update",
             commandId: CommandId.make("runtime-rollback-share"),

@@ -108,6 +108,7 @@ export interface IdAllocatorV2Allocate {
   readonly checkpointScope: (input: {
     readonly threadId: ThreadId;
     readonly name: string;
+    readonly cwd?: string;
   }) => Effect.Effect<CheckpointScopeId, IdAllocatorV2Error>;
   readonly checkpoint: (input: {
     readonly checkpointScopeId: CheckpointScopeId;
@@ -201,6 +202,20 @@ const encodePart = (part: string | number): string => encodeURIComponent(String(
 
 const joinId = (prefix: string, ...parts: ReadonlyArray<string | number>): string =>
   [prefix, ...parts.map(encodePart)].join(":");
+
+// Linked worktrees share Git refs. Keep the checkout in the scope identity without
+// repeating its path in every checkpoint id. The old, unqualified id has no known checkout.
+export function deriveCheckpointScopeId(
+  input: Parameters<IdAllocatorV2Allocate["checkpointScope"]>[0],
+) {
+  const checkout =
+    input.cwd === undefined
+      ? []
+      : [NodeCrypto.createHash("sha256").update(input.cwd).digest("hex").slice(0, 32)];
+  return CheckpointScopeId.make(
+    joinId("checkpoint-scope", "thread", input.threadId, "name", input.name, ...checkout),
+  );
+}
 
 export function deriveThreadFromProviderThread(input: {
   readonly driver: ProviderDriverKind;
@@ -401,12 +416,7 @@ const make = Effect.gen(function* () {
           ],
           make: RuntimeRequestId.make,
         })(input),
-      checkpointScope: (input) =>
-        Effect.succeed(
-          CheckpointScopeId.make(
-            joinId("checkpoint-scope", "thread", input.threadId, "name", input.name),
-          ),
-        ),
+      checkpointScope: (input) => Effect.succeed(deriveCheckpointScopeId(input)),
       checkpoint: (input) =>
         Effect.succeed(
           CheckpointId.make(
