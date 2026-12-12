@@ -133,6 +133,14 @@ export interface SlackStoreShape {
     sync: SlackHistorySync,
   ) => Effect.Effect<void, SlackStoreError>;
   readonly clearHistorySync: (ref: ConversationRef) => Effect.Effect<void, SlackStoreError>;
+  /**
+   * Records the account that owns the copy. When it is not the account that wrote the copy, or no
+   * account is recorded, every table is cleared first. Returns whether it cleared.
+   */
+  readonly claimOwner: (owner: {
+    userId: string;
+    teamId: string | undefined;
+  }) => Effect.Effect<boolean, SlackStoreError>;
   /** The thread parent's `last_read` as Slack last reported it, keyed `${channelId}:${threadTs}`. */
   readonly threadLastReads: (
     refs: ReadonlyArray<{ channelId: string; threadTs: string }>,
@@ -174,6 +182,16 @@ export class SlackStore extends Context.Service<SlackStore, SlackStoreShape>()(
 
 const DIRECTORY_LOADED_AT = "directory_loaded_at";
 const THREAD_LAST_READ_PREFIX = "thread_last_read:";
+const OWNER = "owner";
+const SLACK_TABLES = [
+  "slack_people",
+  "slack_conversations",
+  "slack_messages",
+  "slack_history_sync",
+  "slack_list_entries",
+  "slack_list_fetches",
+  "slack_meta",
+] as const;
 
 // Slack timestamps are not zero-padded, so text order is not time order: compare this padded
 // form, which the migration stores beside every timestamp that is ordered in SQL.
@@ -413,6 +431,12 @@ const make = Effect.gen(function* () {
     Request: Schema.Void,
     Result: Schema.Struct({ value: Schema.NumberFromString }),
     execute: () => sql`SELECT value AS "value" FROM slack_meta WHERE key = ${DIRECTORY_LOADED_AT}`,
+  });
+
+  const ownerRow = SqlSchema.findOneOption({
+    Request: Schema.Void,
+    Result: Schema.Struct({ value: Schema.String }),
+    execute: () => sql`SELECT value AS "value" FROM slack_meta WHERE key = ${OWNER}`,
   });
 
   const threadLastReadRows = SqlSchema.findAll({
@@ -661,6 +685,47 @@ const make = Effect.gen(function* () {
         `;
       },
       Effect.mapError(sqlOrDecodeError("clearSlackHistorySync")),
+    ),
+
+    claimOwner: Effect.fn("SlackStore.claimOwner")(
+      function* (owner) {
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const stored = Option.map(yield* ownerRow(undefined), (row) => {
+              const [teamId = "", userId = ""] = row.value.split(":");
+              return { teamId, userId };
+            });
+            const sameAccount =
+              Option.isSome(stored) &&
+              stored.value.userId === owner.userId &&
+              (owner.teamId === undefined ||
+                stored.value.teamId === "" ||
+                stored.value.teamId === owner.teamId);
+            if (!sameAccount) {
+              // The directory loads before the stream connects; with no owner recorded yet its
+              // people are the only rows this process wrote, and the next load is an hour away.
+              const keepDirectory = Option.isNone(stored);
+              yield* Effect.forEach(
+                SLACK_TABLES.filter((table) => !(keepDirectory && table === "slack_people")),
+                (table) =>
+                  table === "slack_meta" && keepDirectory
+                    ? sql`DELETE FROM slack_meta WHERE key <> ${DIRECTORY_LOADED_AT}`
+                    : sql`DELETE FROM ${sql(table)}`,
+                { discard: true },
+              );
+            }
+            // Keeps a known team when a later connection reports only the user.
+            const teamId = owner.teamId ?? (sameAccount ? stored.value.teamId : "");
+            yield* sql`
+              INSERT INTO slack_meta (key, value)
+              VALUES (${OWNER}, ${`${teamId}:${owner.userId}`})
+              ON CONFLICT (key) DO UPDATE SET value = excluded.value
+            `;
+            return !sameAccount;
+          }),
+        );
+      },
+      Effect.mapError(sqlOrDecodeError("claimSlackOwner")),
     ),
 
     threadLastReads: Effect.fn("SlackStore.threadLastReads")(

@@ -675,3 +675,47 @@ test("keeps a history sync per channel and per thread", () =>
     assert.deepEqual(yield* store.historySync(channel), Option.none());
     assert.isTrue(Option.isSome(yield* store.historySync(thread)));
   }));
+
+test("clears the copy when another account claims it and keeps it for the same account", () =>
+  Effect.gen(function* () {
+    const store = yield* SlackStore;
+    const ada = { userId: "U1", teamId: "T1" };
+    const fill = Effect.gen(function* () {
+      yield* store.upsertPeople([person("U2")]);
+      yield* store.upsertMessages([message({ ts: "1700000001.000001" })]);
+      yield* store.setHistorySync(
+        { channelId: "C1", threadTs: null },
+        { syncedAt: 1, oldestTs: null, complete: true, newestSyncedTs: null },
+      );
+      yield* store.setThreadLastRead({ channelId: "C1", threadTs: "1700000001.000001" }, "1");
+      yield* store.setDirectoryLoadedAt(5);
+    });
+    const held = Effect.gen(function* () {
+      return {
+        people: (yield* store.people(["U2"])).size,
+        messages: (yield* store.messages({ channelId: "C1", threadTs: null, limit: 5 })).length,
+        sync: Option.isSome(yield* store.historySync({ channelId: "C1", threadTs: null })),
+        reads: (yield* store.threadLastReads([{ channelId: "C1", threadTs: "1700000001.000001" }]))
+          .size,
+        loadedAt: Option.isSome(yield* store.directoryLoadedAt),
+      };
+    });
+    const everything = { people: 1, messages: 1, sync: true, reads: 1, loadedAt: true };
+    const nothing = { people: 0, messages: 0, sync: false, reads: 0, loadedAt: false };
+
+    yield* fill;
+    assert.isTrue(yield* store.claimOwner(ada));
+    assert.deepEqual(yield* held, { ...nothing, people: 1, loadedAt: true });
+
+    yield* fill;
+    assert.isFalse(yield* store.claimOwner(ada));
+    assert.isFalse(yield* store.claimOwner({ userId: "U1", teamId: undefined }));
+    assert.deepEqual(yield* held, everything);
+
+    assert.isTrue(yield* store.claimOwner({ userId: "U9", teamId: "T1" }));
+    assert.deepEqual(yield* held, nothing);
+
+    yield* fill;
+    assert.isTrue(yield* store.claimOwner({ userId: "U9", teamId: "T2" }));
+    assert.deepEqual(yield* held, nothing);
+  }));

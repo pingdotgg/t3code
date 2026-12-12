@@ -169,6 +169,7 @@ const ROW_LIMIT = 200;
 const ROW_MAX_AGE_MS = 7 * 24 * 3_600_000;
 const SETTLE_WAIT = "10 seconds";
 const READ_CONCURRENCY = 2;
+const LOCAL_COPY_REFRESH_BACKLOG = 64;
 /** The live cursor moves past a trigger once it is delivered, so a failed read is not retried by replay. */
 const TRIGGER_READ_RETRIES = 3;
 const TRIGGER_READ_RETRY_BASE = "1 second";
@@ -935,6 +936,34 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
       );
     });
 
+    // Refreshes have their own queue and permits, so a busy channel cannot hold up mention and DM
+    // handling. A full queue drops the refresh; the next list or reader refresh picks it up.
+    const refreshes = yield* Queue.dropping<{
+      readonly trigger: SlackTrigger;
+      readonly ticket: Ticket;
+    }>(LOCAL_COPY_REFRESH_BACKLOG);
+    const refreshPermits = yield* Semaphore.make(READ_CONCURRENCY);
+    yield* Queue.take(refreshes).pipe(
+      Effect.flatMap(({ trigger, ticket }) =>
+        Effect.gen(function* () {
+          yield* refreshPermits.take(1);
+          yield* FiberSet.run(readers)(
+            readAndApply(trigger, undefined, ticket).pipe(
+              survive<void>("Could not refresh the Slack local copy.", undefined),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  fence.settle(slackMessageKey(trigger.state.channel, trigger.state.ts));
+                  return refreshPermits.release(1);
+                }),
+              ),
+            ),
+          );
+        }),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+
     // A new message is fetched when the local copy lacks it; an edit only when it has it.
     const refreshLocalCopy = Effect.fnUntraced(function* (trigger: SlackTrigger) {
       const { kind, channel, ts } = trigger.state;
@@ -943,7 +972,10 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
         Effect.orElseSucceed(() => false),
       );
       if (stored === (kind === "message")) return;
-      yield* startRead(trigger, undefined);
+      const key = slackMessageKey(channel, ts);
+      const ticket = fence.issue(key);
+      const queued = yield* Queue.offer(refreshes, { trigger, ticket });
+      if (!queued) fence.settle(key);
     });
 
     const dispatchTrigger = Effect.fnUntraced(function* (trigger: SlackTrigger) {
@@ -1003,6 +1035,8 @@ export const make = Effect.fn("SlackActivity.make")(function* (options: {
         case "Connected":
           return Effect.gen(function* () {
             const who = { userId: signal.userId, teamId: signal.teamId };
+            // A copy that cannot be tied to this account must not be served, so a failure stops here.
+            yield* localCopy.claimOwner(who).pipe(Effect.orDie);
             const previous = confirmed;
             confirmed = who;
             if (

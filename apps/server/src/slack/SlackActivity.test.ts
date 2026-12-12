@@ -161,6 +161,7 @@ const start = Effect.fnUntraced(function* (options: {
     yield* Layer.build(SlackStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     SlackStore.SlackStore,
   );
+  yield* localCopy.claimOwner({ userId: ME, teamId: TEAM });
   yield* localCopy.setDirectoryLoadedAt(NOW);
   if (options.seed !== undefined) yield* options.seed(localCopy);
   const directory = yield* SlackDirectory.make.pipe(
@@ -559,6 +560,7 @@ describe("SlackActivity live triggers", () => {
         }),
       ]);
       yield* subscription.until((current) => current.rows.length === 0);
+      yield* subscription.quiet;
 
       expect(
         subscription.received.flatMap((event) =>
@@ -2645,6 +2647,53 @@ describe("SlackActivity local copy", () => {
       expect(slack.callsTo("slack_get_channel_history")).toEqual([
         expect.objectContaining({ channel_id: INCIDENTS }),
       ]);
+    }),
+  );
+
+  it.effect(
+    "clears the local copy when Slack reports a different account than the one stored",
+    () =>
+      Effect.gen(function* () {
+        const slack = yield* start({
+          seed: (store) =>
+            store.upsertMessages([storedMessage({ channelId: DM_ADA, ts: TS_B, text: "private" })]),
+        });
+        const subscription = yield* slack.subscribe();
+        yield* slack.play(yield* slack.nextConnection, [otherUserFrame]);
+        yield* subscription.until((current) => current.status._tag === "connected");
+
+        expect(
+          yield* slack.localCopy.messages({ channelId: DM_ADA, threadTs: null, limit: 5 }),
+        ).toEqual([]);
+      }),
+  );
+
+  it.effect("handles a direct message mention while every local copy refresh is held", () =>
+    Effect.gen(function* () {
+      const first = yield* heldRead();
+      const second = yield* heldRead();
+      const { slack, subscription, connection } = yield* connected({
+        handlers: {
+          slack_get_channel_history: ({ channel_id }) =>
+            channel_id === DM_BEN
+              ? first.hold(messageIn(TS_A))
+              : channel_id === DEPLOYS
+                ? second.hold(messageIn(TS_B))
+                : Effect.succeed(messageIn(TS_C)),
+        },
+      });
+      yield* slack.play(connection, [
+        trigger("Ev1", { channel: DM_BEN, ts: TS_A }),
+        trigger("Ev2", { channel: DEPLOYS, ts: TS_B }),
+        trigger("Ev3", { channel: DM_SLACKBOT, ts: TS_C, reasons: ["dm"] }),
+      ]);
+      yield* Deferred.await(first.started);
+      yield* Deferred.await(second.started);
+      const state = yield* subscription.until(hasBarrierRow);
+
+      expect(state.rows.map((row) => row.ref.channelId)).toEqual([DM_SLACKBOT]);
+      yield* Deferred.succeed(first.open, undefined);
+      yield* Deferred.succeed(second.open, undefined);
     }),
   );
 
